@@ -18,7 +18,7 @@ Append this to `~/.claude/CLAUDE.md` and adjust to your preferences. The skills 
 - For everything else outside the 4 categories, decide autonomously and report what you did, what you decided and why, and what remains unverified.
 - Post pending decisions to **YOUR TURN!!!** (`flow-board`) with evidence, selectable options, and a recommendation. Ask in chat only for quick follow-ups in the current thread or when the board is unavailable.
 - When corrected on the same kind of mistake twice, do not just add another sentence of prose. Diagnose the root cause and propose the cheapest structural fix (existing step → check → hook), consulting 1–3 relevant items from `pstack` (`cursor/plugins`) first. Remove mechanisms once the mistake stops recurring.
-- When changing a mechanism whose effect you want to measure, add a WAITING item to YOUR TURN!!! with the check date (`YYYY-MM-DD`) and metric in `waitFor`.
+- When changing a mechanism whose effect you want to measure, add a WAITING item to YOUR TURN!!! with the check date (`YYYY-MM-DD`), the metric, and whether the change adds or removes a mechanism (hook, script, or rule) in `waitFor`. For a change that adds a mechanism, removal is the default: if the numbers do not show an effect by the check date, remove it, and keep it only with a written reason.
 
 ## Capturing decisions
 
