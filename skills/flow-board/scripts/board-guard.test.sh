@@ -1,0 +1,117 @@
+#!/bin/bash
+#
+# board-guard.sh のテスト。フックに渡る JSON を流し、止めるかを確かめる。
+#   bash board-guard.test.sh
+#   LC_ALL=en_US.UTF-8 TEST_BASH=/bin/bash /bin/bash board-guard.test.sh   # macOS 標準の bash 3.2 で
+#   SETTINGS=~/.claude/settings.json bash board-guard.test.sh             # settings.json の配線も確かめる
+set -u
+
+HOOK="$(cd "$(dirname "$0")" && pwd)/board-guard.sh"
+WORK="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$WORK"' EXIT
+export BOARD_GUARD_STATE_DIR="$WORK/state"
+unset BOARD_GUARD_BOARD_ID
+export BOARD_GUARD_CLAUDE_MD="$WORK/CLAUDE.md"
+FAILED=0
+BOARD="https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"
+printf '# 決まり\n\n- YOUR TURN!!!: %s\n' "$BOARD" >"$BOARD_GUARD_CLAUDE_MD"
+PAST="2020-01-01T00:00:00.000Z"
+FUTURE="2999-01-01T00:00:00Z"
+
+run() { "${TEST_BASH:-bash}" "$HOOK" write <<<"$1"; }
+check() {
+  if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want: $3"; echo "  got:  $2"; FAILED=1; fi
+}
+decision() { local d; d="$(jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null <<<"$1")"; echo "${d:-none}"; }
+# $1: セッション, $2: tool_input の JSON
+call() { jq -nc --arg s "$1" --argjson t "$2" '{session_id: $s, tool_name: "Artifact", tool_input: $t}'; }
+one() { jq -nc --arg u "${3:-$BOARD}" --argjson d "$2" --arg op "$1" '{action: "write_db", url: $u, db_op: $op, collection: "items", doc_id: "x", data: $d}'; }
+
+# bash 3.2 は、入れ子の $( ) の中の "{...}" を中括弧の展開で崩すので、JSON は先に変数に入れる
+D_ASK='{"ask":"a"}'
+D_ASK_OK="{\"ask\":\"a\",\"handledAt\":\"$PAST\",\"updatedAt\":\"$PAST\"}"
+D_COL_EMPTY='{"column":"you","handledAt":""}'
+D_DETAIL="{\"detail\":\"d\",\"updatedAt\":\"$PAST\"}"
+D_FUT_UPD="{\"detail\":\"d\",\"updatedAt\":\"$FUTURE\"}"
+D_FUT_HND="{\"handledAt\":\"$FUTURE\"}"
+T_OTHER="$(one update "$D_ASK" https://claude.ai/code/artifact/other)"
+T_READ="$(jq -nc --arg u "$BOARD" '{action: "read_db", url: $u}')"
+T_DELETE="$(jq -nc --arg u "$BOARD" '{action: "write_db", url: $u, db_op: "delete", collection: "items", doc_id: "x"}')"
+T_ARCHIVE="$(jq -nc --arg u "$BOARD" '{action: "write_db", url: $u, db_op: "set", collection: "archive", doc_id: "x", data: {ask: "a"}}')"
+T_ASK="$(one update "$D_ASK")"
+
+check "ボードでない Artifact は見ない" "$(decision "$(run "$(call s1 "$T_OTHER")")")" none
+check "write_db でない操作は見ない" "$(decision "$(run "$(call s1 "$T_READ")")")" none
+check "handledAt を入れて ask を変えれば通す" "$(decision "$(run "$(call s1 "$(one set "$D_ASK_OK")")")")" none
+check "handledAt を空で入れても通す" "$(decision "$(run "$(call s1 "$(one update "$D_COL_EMPTY")")")")" none
+check "ask・column・choices を変えない書き込みは通す" "$(decision "$(run "$(call s1 "$(one update "$D_DETAIL")")")")" none
+check "削除は見ない" "$(decision "$(run "$(call s1 "$T_DELETE")")")" none
+check "ほかの collection は見ない" "$(decision "$(run "$(call s1 "$T_ARCHIVE")")")" none
+
+check "ask を変えて handledAt が無ければ止める" "$(decision "$(run "$(call s2 "$T_ASK")")")" deny
+check "同じ書き込みの 2 回目は通す" "$(decision "$(run "$(call s2 "$T_ASK")")")" none
+check "先の updatedAt を止める" "$(decision "$(run "$(call s3 "$(one update "$D_FUT_UPD")")")")" deny
+check "先の handledAt を止める" "$(decision "$(run "$(call s3 "$(one update "$D_FUT_HND")")")")" deny
+
+batch="$(jq -nc --arg u "$BOARD" '{action: "write_db", url: $u, db_op: "batch", writes: [
+  {op: "update", collection: "items", doc_id: "ok", data: {detail: "d"}},
+  {op: "update", collection: "items", doc_id: "ng", data: {column: "done"}}]}')"
+out="$(run "$(call s4 "$batch")")"
+check "batch の中の 1 件でも止める" "$(decision "$out")" deny
+check "止めた項目の ID を理由に書く" "$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out" | grep -c '^- ng:')" 1
+
+for field in reply replyNote repliedAt replies; do
+  data="$(jq -nc --arg key "$field" '{($key): null}')"
+  request="$(call s11 "$(one update "$data")")"
+  check "$field を書くと止める" "$(decision "$(run "$request")")" deny
+  check "$field のある同じ書き込みを再送しても止める" "$(decision "$(run "$request")")" deny
+done
+D_REPLIES='{"replies":[]}'
+check "返事の履歴を書く set も止める" "$(decision "$(run "$(call s11 "$(one set "$D_REPLIES")")")")" deny
+
+# 待ちの項目の waitFor に、読み直せる対象（URL、Issue の ID、セッションの ID、日付）があるか
+D_W_VAGUE="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"1 件の試しの結果\"}"
+D_W_MTG="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"次の開発フロー改善の MTG\"}"
+D_W_NONE="{\"column\":\"waiting\",\"handledAt\":\"\"}"
+D_W_ONLY='{"waitFor":"レビュー待ち"}'
+D_W_PR="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"https://github.com/o/r/pull/17 が approve される\"}"
+D_W_ISSUE="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"ABC-123 が Done になる\"}"
+D_W_SESSION="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"session_01ABCdef の報告\"}"
+D_W_DATE="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"2026-12-05 の MTG で決まる\"}"
+D_W_TODO="{\"column\":\"you\",\"handledAt\":\"\",\"waitFor\":\"\"}"
+check "待ち: 対象の無い waitFor を止める" "$(decision "$(run "$(call s12 "$(one update "$D_W_VAGUE")")")")" deny
+check "待ち: 日付の無い会議の waitFor を止める" "$(decision "$(run "$(call s12 "$(one update "$D_W_MTG")")")")" deny
+check "待ち: waitFor の無い待ちを止める" "$(decision "$(run "$(call s12 "$(one set "$D_W_NONE")")")")" deny
+check "待ち: column を書かずに waitFor だけ書くときも見る" "$(decision "$(run "$(call s12 "$(one update "$D_W_ONLY")")")")" deny
+D_W_EMPTY='{"waitFor":""}'
+check "待ち: column を書かずに waitFor を空にする書き込みも止める" "$(decision "$(run "$(call s13 "$(one update "$D_W_EMPTY")")")")" deny
+check "待ち: PR の URL があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_PR")")")")" none
+check "待ち: Issue の ID があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_ISSUE")")")")" none
+check "待ち: セッションの ID があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_SESSION")")")")" none
+check "待ち: 日付があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_DATE")")")")" none
+check "待ち: 待ちでない項目は見ない" "$(decision "$(run "$(call s12 "$(one update "$D_W_TODO")")")")" none
+D_W_KEEP="{\"column\":\"waiting\",\"handledAt\":\"\",\"ask\":\"CI 待ち\"}"
+check "待ち: waitFor を書かない update は、今の waitFor を残すので通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_KEEP")")")")" none
+check "待ち: 同じ書き込みの 2 回目は通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_VAGUE")")")")" none
+
+echo '{"choices":["a"]}' >"$WORK/doc.json"
+check "file_path の中身も見る" "$(decision "$(run "$(call s5 "$(jq -nc --arg u "$BOARD" --arg f "$WORK/doc.json" '{action: "write_db", url: $u, db_op: "update", collection: "items", doc_id: "x", file_path: $f}')")")")" deny
+
+# --- ボードの決め方
+T_ASK2="$(one update "$D_ASK" https://claude.ai/code/artifact/env-board)"
+check "環境変数のボードを、CLAUDE.md の行より先に使う" "$(BOARD_GUARD_BOARD_ID=env-board decision "$(BOARD_GUARD_BOARD_ID=env-board run "$(call s6 "$T_ASK2")")")" deny
+printf 'やることボード: [board](%s?x=1)\n' "$BOARD" >"$WORK/link.md"
+check "前の名前の行が、リンクの形でも読む" "$(BOARD_GUARD_CLAUDE_MD="$WORK/link.md" decision "$(BOARD_GUARD_CLAUDE_MD="$WORK/link.md" run "$(call s7 "$T_ASK")")")" deny
+printf 'やることボード: https://claude.ai/code/artifact/old-board\n- YOUR TURN?: https://claude.ai/code/artifact/old-board2\n- YOUR TURN!!!: %s\n' "$BOARD" >"$WORK/both.md"
+check "新旧の行があれば、新しい名前の行のボードを使う" "$(BOARD_GUARD_CLAUDE_MD="$WORK/both.md" decision "$(BOARD_GUARD_CLAUDE_MD="$WORK/both.md" run "$(call s9 "$T_ASK")")")" deny
+printf 'やることボード: https://claude.ai/code/artifact/old-board\n- YOUR TURN?: %s\n' "$BOARD" >"$WORK/prev.md"
+check "前の名前どうしでは、YOUR TURN? の行を先に使う" "$(BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" decision "$(BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" run "$(call s10 "$T_ASK")")")" deny
+check "ボードが決まっていなければ何もしない" "$(BOARD_GUARD_CLAUDE_MD="$WORK/none.md" decision "$(BOARD_GUARD_CLAUDE_MD="$WORK/none.md" run "$(call s8 "$T_ASK")")")" none
+
+# --- settings.json の配線（SETTINGS を渡したときだけ）
+if [ -n "${SETTINGS:-}" ]; then
+  m="$(jq -r '.hooks.PreToolUse[] | select(any(.hooks[]; .command | endswith("board-guard.sh\" write"))) | .matcher' "$SETTINGS")"
+  check "Artifact の呼び出しでつないでいる" "$(grep -qE "^($m)$" <<<Artifact && echo yes)" yes
+fi
+
+exit "$FAILED"

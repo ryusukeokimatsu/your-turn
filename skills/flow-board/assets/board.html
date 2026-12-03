@@ -1,0 +1,488 @@
+<title>YOUR TURN!!!</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* ターミナルのように、等幅の 1 列で上から読む。TODO（返事が要る）、ON HOLD（保留）、WAITING（待ち）、DONE（済み）。どの区分も見出しを押すと畳める。行を押すと説明と返事の欄が開く。DONE に出すのは、今日済みにした項目だけ。画面の文字は英語で、項目の中身は書かれた言葉のまま出す */
+:root{
+  --bg:#ffffff;--ink:#1f2328;--sub:#6e7781;--line:#d8dee4;--link:#0969da;--you:#bc4c00;--you-bg:#ffe8d1;--wait-bg:#e8edf2;--label-bg:#0969da;--label-ink:#ffffff;--ok:#1a7f37;--risk:#cf222e;--note:#8250df;--code-bg:#eff2f5;
+  --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Hiragino Sans",monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0d1117;--ink:#e6edf3;--sub:#8b949e;--line:#30363d;--link:#58a6ff;--you:#f0883e;--you-bg:#33210f;--wait-bg:#1c2530;--label-bg:#58a6ff;--label-ink:#0d1117;--ok:#3fb950;--risk:#f85149;--note:#a371f7;--code-bg:#161b22}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0d1117;--ink:#e6edf3;--sub:#8b949e;--line:#30363d;--link:#58a6ff;--you:#f0883e;--you-bg:#33210f;--wait-bg:#1c2530;--label-bg:#58a6ff;--label-ink:#0d1117;--ok:#3fb950;--risk:#f85149;--note:#a371f7;--code-bg:#161b22}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 var(--mono)}
+main{max-width:760px;margin:0 auto;padding-block:16px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:24px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:4px 12px;flex-wrap:wrap}
+h1{font-size:14px;font-weight:700;margin:0}
+#status{font-size:12px;color:var(--sub)}
+section{display:flex;flex-direction:column;gap:4px}
+.fold>summary{font-size:14px;font-weight:700;margin:0;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.fold>summary .n{font-weight:400;color:var(--sub)}
+section.you .fold>summary{color:var(--you)}
+ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.empty{font-size:12px;color:var(--sub);padding:6px 0}
+.sep{font-size:12px;font-weight:700;color:var(--sub);padding:14px 0 4px;border-bottom:1px solid var(--line)}
+button{font:inherit;font-size:12px;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:0;padding:2px 10px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--ink)}
+button:focus-visible,a:focus-visible,summary:focus-visible,textarea:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+button[disabled]{opacity:.5;cursor:default}
+
+/* 行。押すと開く。左の > と v で、開いているかが分かる */
+.item{padding:6px 0;border-bottom:1px solid var(--line)}
+.item>details>summary{cursor:pointer;list-style:none;display:grid;grid-template-columns:2ch 1fr;gap:0 4px;align-items:baseline}
+.item>details>summary::-webkit-details-marker{display:none}
+.item>details>summary::before{content:">";color:var(--sub)}
+.item>details[open]>summary::before{content:"v"}
+.what,.ask{overflow-wrap:anywhere}
+.what{font-size:12px;color:var(--sub)}
+.badge,.label{font-size:11px;font-weight:700;color:var(--label-ink);background:var(--label-bg);padding:0 6px;margin-left:8px;white-space:nowrap}
+.label{margin-left:0;margin-right:8px}
+
+/* あなたの番は、することを太字にし、薄い背景色で待ちと見分ける。ほかの列は、対象の名前を先に出し、状態を薄く出す */
+section.you .item{background:var(--you-bg);padding-inline:8px}
+section.waiting .item{background:var(--wait-bg);padding-inline:8px}
+section.you .ask{font-weight:700}
+section:not(.you) .what{font-size:14px;color:var(--ink)}
+section:not(.you) .ask{font-size:12px;color:var(--sub)}
+.fold>summary{cursor:pointer;list-style:none}
+.fold>summary::-webkit-details-marker{display:none}
+.fold>summary::before{content:">";color:var(--sub);font-weight:400}
+.fold[open]>summary::before{content:"v"}
+section.done .item{color:var(--sub)}
+
+/* 開いた中身 */
+.body{margin:8px 0 4px 2ch;padding-left:2ch;display:flex;flex-direction:column;gap:10px}
+.detail{font-size:13px;margin:0;overflow-wrap:anywhere;max-width:72ch;display:flex;flex-direction:column;gap:6px}
+.detail p,.detail ul,.detail ol{margin:0}
+.detail ul,.detail ol{display:block;padding-left:2ch}
+.detail ul>li{list-style:"- "}
+.detail ol>li{list-style:decimal}
+.detail .md-h{font-weight:700;color:var(--ink);border-bottom:1px solid var(--line)}
+.detail strong{font-weight:700}
+.detail code{background:var(--code-bg);padding:0 3px}
+.detail a,.open{color:var(--link)}
+/* 説明の行の頭（「おすすめ:」「根拠:」など）を色で見分ける */
+.tag{font-weight:700}
+.tag.t-ask{color:var(--you)}
+.tag.t-ok{color:var(--ok)}
+.tag.t-src{color:var(--link)}
+.tag.t-risk{color:var(--risk)}
+.tag.t-note{color:var(--note)}
+.links{display:flex;gap:4px 16px;flex-wrap:wrap}
+.open{font-size:13px;text-decoration:underline}
+.reply{display:flex;flex-direction:column;gap:8px}
+.reply .lead{font-size:12px;color:var(--sub)}
+.reply .choices{display:flex;gap:6px;flex-wrap:wrap}
+.reply button.on{border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.reply textarea{font:inherit;font-size:13px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:0;padding:6px 8px;min-height:2.8em;resize:vertical;width:100%}
+.reply textarea::placeholder{color:var(--sub)}
+.reply .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.reply .save{font-weight:700;border-color:var(--ink)}
+.reply small,.when{color:var(--sub);font-size:12px}
+
+/* ON HOLD（保留）: TODO の下に薄く出す。ドラッグか「Put on hold」「Back to TODO」で出し入れする */
+section.you .item.hold{color:var(--sub);background:transparent}
+section.you .item.hold .ask{font-weight:400}
+section.you summary[draggable="true"]{cursor:grab}
+section.you .item.dragging{opacity:.4}
+.drop{border:1px dashed transparent}
+body.dragging .drop{border-color:var(--sub);min-height:48px}
+body.dragging .drop.over{border-color:var(--you)}
+</style>
+<main>
+<header>
+  <h1>YOUR TURN!!!</h1>
+  <span id="status" role="status">Loading...</span>
+</header>
+<section class="you"><details class="fold" data-key="you" open><summary>TODO <span class="n" id="n-you"></span></summary><ul id="col-you" class="drop" data-hold="0"></ul><div class="sep hold-sep" id="hold-sep">ON HOLD <span id="n-hold"></span></div><ul id="col-hold" class="drop" data-hold="1"></ul></details></section>
+<section class="waiting"><details class="fold" data-key="waiting" open><summary>WAITING <span class="n" id="n-waiting"></span></summary><ul id="col-waiting"></ul></details></section>
+<section class="done"><details class="fold" data-key="done"><summary>DONE <span class="n" id="n-done"></span></summary><ul id="col-done"></ul></details></section>
+</main>
+<script>
+(function(){
+  // 項目は db の collection "items" に 1 件 1 文書で置く。ここには、欄の形、画面の出し方、読み書きに使う道具を書く。いつ、何を、どう書くかの決まりは、flow-board スキルの SKILL.md にある。
+  // Claude が書く欄:
+  //   title: 対象の名前。url: 対象の URL（https://）。links: ほかのリンク [{label, url}] か、URL の文字列の配列。work: Issue の ID や「リポジトリ#番号」。
+  //   column: "you"（TODO）| "waiting"（WAITING）| "done"（DONE）。
+  //   ask: ユーザーが次にすること。待ちの項目では、いまの状態。
+  //   detail: 開いたときに出す説明（改行つきの文）。簡単なマークダウン（# 見出し、- と 1. の箇条書き、**太字**、`コード`、[文字](https://...)）で描く。
+//           行の頭の「おすすめ:」「判断:」「根拠:」「読んだもの:」「リスク:」「影響:」「つながり:」などは、色を付けて出す。
+  //   choices: 選べる答え（文字列の配列）。
+  //   state: 項目を書いたときの対象の版。PR は「head のコミットの SHA の先頭 7 桁:base のブランチ名:draft か ready」、
+  //          Issue は updatedAt、Slack は問いかけの発言の ts。
+  //   waitFor: 待ちの項目で、待つ対象（URL、Issue の ID、セッションの ID、日付）と、それに何が起きたら動かすか。
+  //   remindAt: 保留を解く日（YYYY-MM-DD）。
+  //   hold: TODO の項目を ON HOLD に出すときは true。ユーザーも画面で切り替える（ドラッグか、ボタン）。
+  //   source: 集める手順で作った項目では "board"。ほかの手順とセッションが作った項目では入れない。session: 作業のセッションが自分の仕事について聞く項目では、そのセッションの ID（返事はそのセッションが読む）。doneBy: ユーザーの返事で済みにした項目では "user"。
+  //   handledAt: 進めた返事の repliedAt の値。updatedAt: 書いた日時（ISO 8601）。
+  // ユーザーが画面で書く欄（Claude は書かない。書くと .claude/hooks/board-guard.sh が止める）:
+  //   reply: 選んだ答え。replyNote: 補足。repliedAt: 返事を保存した日時。この 3 つは最新の返事である。Claude が進めた返事（handledAt が repliedAt 以降）は、返事の欄に出さない。返事の保存では updatedAt を変えない（並び順を動かさないため）。
+  //   replies: 返事の履歴 [{repliedAt, reply, replyNote, state}]。保存のたびに末尾に足し、上書きしない。state は、返事をしたときの項目の state である。
+  //            この欄の無い項目（以前に書いた項目）は、repliedAt があれば、いまの reply・replyNote・repliedAt を 1 件目とする履歴として扱う。
+  //   返事を取り消すと、replies から取り消した返事を外す。進めていない返事が残れば、その最新を reply・replyNote・repliedAt に戻す。
+  //   残らなければ、reply と replyNote を空にし、repliedAt を handledAt（無ければ空）にそろえる。
+  //   返事が「やらない」か「済んだ」だけ（選択肢を選ばず、補足が無い）のときは、ページが済みに移す（column: "done"、doneBy: "user"、handledAt と updatedAt に repliedAt）。Claude を呼ばなくてよい。
+  //   済みに移した項目は、その日のうちなら「Back to TODO」で戻せる（column: "you"、doneBy を空にする）。
+  // Claude が今ある項目を書き換えるときは、返事の欄（reply、replyNote、repliedAt、replies）を書き込みに入れない（flow-board の scripts/board.py writes）。
+  // TODO のうち、返事を保存して Claude がまだ進めていない項目は、列の下の「REPLIED」にまとめ、件数に数えない。
+  // TODO のうち、hold が true の項目は、その下の「ON HOLD」に出し、TODO の件数に数えない。
+  // DONE の項目のうち、画面に出すのは updatedAt が今日のものだけ。
+  // 読むときは Artifact ツールの read_db（db_op: list、collection: items）、書くときは write_db（set か update。複数は batch）を使う。
+  // ページを公開し直すときは、capabilities に {"db": {}, "user": {}} を渡す前に、組み込みの artifact-capabilities スキルを読む。
+  var COLS = ["you", "waiting", "done"];
+  var statusEl = document.getElementById("status");
+  var items = null;
+  var col = null;
+  var opened = {}; // 開いている行。描き直しても開いたままにする。
+  var drafts = {}; // 保存する前の返事。ほかの項目が変わって描き直しても、書きかけを残す。
+  var pending = false; // 入力の途中に届いた更新。入力を終えたときに描き直す。
+  // 補足を書いている途中か。途中で描き直すと、入力欄が作り直されて、カーソルと変換中の文字が消える。
+  function editing(){ var a = document.activeElement; return !!a && a.tagName === "TEXTAREA"; }
+  function refresh(){
+    if(editing()){ pending = true; say("Update pending. It applies when you finish typing."); return; }
+    pending = false;
+    render();
+    say("Updated " + new Date().toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}));
+  }
+  document.addEventListener("focusout", function(){ setTimeout(function(){ if(pending && items) refresh(); }, 0); });
+  // focusout が届かない表示に備えて、定期にも確かめる。
+  setInterval(function(){ if(pending && items) refresh(); }, 2000);
+  function say(t){ statusEl.textContent = t; }
+
+  function ago(iso){
+    var t = Date.parse(iso);
+    if(isNaN(t)) return "";
+    var m = Math.round((Date.now() - t) / 60000);
+    if(m < 1) return "just now";
+    if(m < 60) return m + " min ago";
+    var h = Math.round(m / 60);
+    if(h < 24) return h + " h ago";
+    return Math.round(h / 24) + " d ago";
+  }
+  // 説明を、簡単なマークダウンとして描く。文字は textContent で入れ、HTML として解釈しない（説明に書かれたタグはそのまま文字で出る）。
+  // 対応するのは、行の頭の # 見出し、- * ・ の箇条書き、1. の番号付き、空行の段落の区切り、行の中の **太字**、`コード`、[文字](https://...)、https:// の URL。
+  // 行の頭の「おすすめ:」などの見出しの言葉には、TAGS の色を付ける。
+  var TAGS = {"判断": "ask", "状況": "ask", "おすすめ": "ok", "根拠": "src", "読んだもの": "src", "原典": "src", "出典": "src", "理由": "src",
+    "リスク": "risk", "注意": "risk", "影響": "note", "つながり": "note", "確かめていないこと": "risk"};
+  var TAG_RE = new RegExp("^(" + Object.keys(TAGS).join("|") + ")\\s*[:：]");
+  var INLINE_RE = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https:\/\/[^\s)]+)\)|https:\/\/[^\s）」、。)]+/g;
+  function link(url, label){ var a = text("a", label); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; }
+  function inline(el, s, first){
+    if(first){
+      var t = TAG_RE.exec(s);
+      if(t){ el.appendChild(text("span", t[0], "tag t-" + TAGS[t[1]])); s = s.slice(t[0].length); }
+    }
+    var last = 0, m;
+    INLINE_RE.lastIndex = 0;
+    while((m = INLINE_RE.exec(s))){
+      el.appendChild(document.createTextNode(s.slice(last, m.index)));
+      if(m[1] !== undefined) el.appendChild(text("strong", m[1]));
+      else if(m[2] !== undefined) el.appendChild(text("code", m[2]));
+      else if(m[3] !== undefined) el.appendChild(link(m[4], m[3]));
+      else el.appendChild(link(m[0], m[0]));
+      last = m.index + m[0].length;
+    }
+    el.appendChild(document.createTextNode(s.slice(last)));
+  }
+  function markdown(src){
+    var root = document.createElement("div");
+    root.className = "detail";
+    var para = null, list = null;
+    src.replace(/\r\n?/g, "\n").split("\n").forEach(function(line){
+      var h = /^#{1,6}\s+(.*)$/.exec(line);
+      var li = /^(\s*)(?:[-*・]|(\d+)[.)])\s+(.*)$/.exec(line);
+      if(!line.trim()){ para = null; list = null; return; }
+      if(h){ para = null; list = null; var e = document.createElement("div"); e.className = "md-h"; inline(e, h[1], true); root.appendChild(e); return; }
+      if(li){
+        para = null;
+        var kind = li[2] ? "ol" : "ul";
+        if(!list || list.tagName.toLowerCase() !== kind){ list = document.createElement(kind); root.appendChild(list); }
+        var item = document.createElement("li");
+        // 字下げした箇条書きは、字下げの分だけ右にずらす。
+        if(li[1].length >= 2) item.style.marginLeft = Math.min(Math.floor(li[1].length / 2), 4) * 2 + "ch";
+        inline(item, li[3], true);
+        list.appendChild(item);
+        return;
+      }
+      list = null;
+      if(para){ para.appendChild(document.createElement("br")); inline(para, line, true); }
+      else { para = document.createElement("p"); inline(para, line, true); root.appendChild(para); }
+    });
+    return root;
+  }
+  function isToday(iso){
+    var t = new Date(iso);
+    return !isNaN(t) && t.toDateString() === new Date().toDateString();
+  }
+  function safeUrl(u){ return typeof u === "string" && /^https:\/\//.test(u) ? u : ""; }
+  function text(tag, s, cls){ var e = document.createElement(tag); e.textContent = s; if(cls) e.className = cls; return e; }
+  // 返事を保存したあと、Claude がまだ読んで進めていない項目。
+  function waitingForClaude(d){ return d.repliedAt && (!d.handledAt || String(d.handledAt) < String(d.repliedAt)); }
+
+  function row(id, d){
+    var li = document.createElement("li");
+    li.className = "item" + (d.column === "you" && d.hold && !waitingForClaude(d) ? " hold" : "");
+    var det = document.createElement("details");
+    if(opened[id]) det.open = true;
+    det.addEventListener("toggle", function(){ if(det.open) opened[id] = true; else delete opened[id]; });
+    var sum = document.createElement("summary");
+    // ドラッグできるのは見出しの行だけにする。行全体をドラッグできるようにすると、開いた説明の文を選んでコピーできなくなる。
+    if(d.column === "you" && !waitingForClaude(d)){
+      sum.draggable = true;
+      sum.addEventListener("dragstart", function(e){ dragId = id; li.classList.add("dragging"); document.body.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); });
+      sum.addEventListener("dragend", function(){ dragId = null; li.classList.remove("dragging"); document.body.classList.remove("dragging"); Array.prototype.forEach.call(document.querySelectorAll(".drop.over"), function(x){ x.classList.remove("over"); }); });
+    }
+    var head = document.createElement("div");
+    var what = text("div", d.title || d.work || id, "what");
+    var ask = text("div", d.ask || "", "ask");
+    if(waitingForClaude(d)) ask.appendChild(text("span", "REPLIED", "badge"));
+    // TODO は、することを大きく出す。ほかの列は、対象の名前を先に出す。
+    if(d.column === "you"){ head.appendChild(what); head.appendChild(ask); }
+    else { head.appendChild(what); if(d.ask) head.appendChild(ask); }
+    sum.appendChild(head);
+    det.appendChild(sum);
+
+    var body = document.createElement("div");
+    body.className = "body";
+    if(d.detail) body.appendChild(markdown(String(d.detail)));
+    var links = [];
+    var url = safeUrl(d.url);
+    if(url) links.push({label: d.title || "Open", url: url});
+    if(Array.isArray(d.links)) d.links.forEach(function(l){
+      if(typeof l === "string") l = {url: l};
+      if(l && safeUrl(l.url) && !links.some(function(x){ return x.url === l.url; })) links.push({label: String(l.label || l.url), url: l.url});
+    });
+    if(links.length){
+      var lw = document.createElement("div");
+      lw.className = "links";
+      links.forEach(function(l){ var a = text("a", l.label + " ↗", "open"); a.href = l.url; a.target = "_blank"; a.rel = "noopener noreferrer"; lw.appendChild(a); });
+      body.appendChild(lw);
+    }
+    if(!d.detail && !links.length) body.appendChild(text("p", "No details yet.", "detail"));
+    if(d.column === "done"){
+      var dr = document.createElement("div");
+      dr.className = "reply";
+      var drow = document.createElement("div");
+      drow.className = "row";
+      // ページで済みにした項目は、押し間違いを戻せるようにする。
+      if(d.doneBy === "user" && d.handledAt && d.handledAt === d.repliedAt){
+        var back = text("button", "Back to TODO");
+        back.type = "button";
+        back.addEventListener("click", function(){ write(back, id, {column: "you", doneBy: ""}, "Moved back to TODO."); });
+        drow.appendChild(back);
+      }
+      if(d.updatedAt) drow.appendChild(text("span", "Updated " + ago(d.updatedAt), "when"));
+      dr.appendChild(drow);
+      body.appendChild(dr);
+    }
+    else body.appendChild(replyBox(id, d));
+    det.appendChild(body);
+    li.appendChild(det);
+    return li;
+  }
+
+  // 返事の欄。選んだ選択肢（reply）と補足（replyNote）を、その項目の文書に保存する。Claude はこれを読んで進める。
+  function replyBox(id, d){
+    var box = document.createElement("div");
+    box.className = "reply";
+    var draft = drafts[id] || {};
+    // 前の返事を欄に入れておくのは、Claude がまだ進めていないあいだだけ。進めたあとの項目は、空の欄から答える。
+    var unhandled = waitingForClaude(d);
+    var picked = draft.reply !== undefined ? draft.reply : (unhandled ? (d.reply || "") : "");
+    if(Array.isArray(d.choices) && d.choices.length){
+      box.appendChild(text("div", "Pick one (press again to unselect)", "lead"));
+      var cs = document.createElement("div");
+      cs.className = "choices";
+      d.choices.forEach(function(c){
+        var b = text("button", String(c));
+        b.type = "button";
+        if(c === picked) b.className = "on";
+        // 選んでいる答えをもう一度押すと、選ぶのをやめる。補足だけを返したいときに使う。
+        b.addEventListener("click", function(){
+          picked = picked === c ? "" : c;
+          (drafts[id] = drafts[id] || {}).reply = picked;
+          Array.prototype.forEach.call(cs.children, function(x){ x.className = x === b && picked ? "on" : ""; });
+        });
+        cs.appendChild(b);
+      });
+      box.appendChild(cs);
+    }
+    var ta = document.createElement("textarea");
+    ta.id = "note-" + id;
+    ta.setAttribute("aria-label", "Reply or note");
+    ta.placeholder = "Write a reply or a question (optional)";
+    ta.value = draft.note !== undefined ? draft.note : (unhandled ? (d.replyNote || "") : "");
+    ta.addEventListener("input", function(){ (drafts[id] = drafts[id] || {}).note = ta.value; });
+    box.appendChild(ta);
+    var r = document.createElement("div");
+    r.className = "row";
+    var send = text("button", "Save reply", "save");
+    send.type = "button";
+    send.addEventListener("click", function(){
+      if(!picked && !ta.value.trim()){ say("Pick an answer or write something before saving."); return; }
+      saveReply(send, id, d, picked, ta.value.trim());
+    });
+    r.appendChild(send);
+    // 「やらない」「済んだ」は、補足が無ければ、Claude を呼ばずにページで済みに移す。
+    CLOSE_WORDS.forEach(function(w){
+      var b = text("button", CLOSE_LABELS[w]);
+      b.type = "button";
+      b.title = "Moves to DONE without calling Claude when the note is empty";
+      b.addEventListener("click", function(){ saveReply(b, id, d, w, ta.value.trim()); });
+      r.appendChild(b);
+    });
+    // Claude がまだ進めていない返事は、取り消して、返事をする前の状態に戻せる。repliedAt を handledAt にそろえると、進める返事が無くなる。
+    if(unhandled){
+      var undo = text("button", "Undo reply");
+      undo.type = "button";
+      undo.addEventListener("click", function(){
+        delete drafts[id];
+        var kept = history(d).filter(function(h){ return h.repliedAt !== d.repliedAt; });
+        // 進めていない返事がほかにも残っていれば、その最新を返事の欄に戻す。Claude は repliedAt を見て進める。
+        var rest = kept.filter(function(h){ return !d.handledAt || h.repliedAt > d.handledAt; });
+        var last = rest[rest.length - 1];
+        var patch = last ? {reply: last.reply || "", replyNote: last.replyNote || "", repliedAt: last.repliedAt, replies: kept}
+          : {reply: "", replyNote: "", repliedAt: d.handledAt || "", replies: kept};
+        write(undo, id, patch, "Reply undone.");
+      });
+      r.appendChild(undo);
+    }
+    // 返事を保存済みの項目は、保留にしても「返事を保存済み」に残って動かないので、保留のボタンを出さない。保留にしたいときは、返事を取り消してからにする。
+    if(d.column === "you" && !unhandled){
+      var hb = text("button", d.hold ? "Back to TODO" : "Put on hold");
+      hb.type = "button";
+      hb.addEventListener("click", function(){ delete opened[id]; setHold(hb, id, !d.hold); });
+      r.appendChild(hb);
+    }
+    if(unhandled) r.appendChild(text("small", "Replied " + ago(d.repliedAt) + (d.reply ? ": " + d.reply : "")));
+    else if(d.updatedAt) r.appendChild(text("span", "Updated " + ago(d.updatedAt), "when"));
+    box.appendChild(r);
+    return box;
+  }
+
+  // 返事の値は、Claude が読む言葉（flow-board の playbooks/answer.md）のまま保存する。ボタンの文字だけを英語にする。
+  var CLOSE_WORDS = ["やらない", "済んだ"];
+  var CLOSE_LABELS = {"やらない": "Won't do", "済んだ": "Already done"};
+  // 履歴が無い前の形の項目は、いまの返事を履歴の 1 件目として扱う。新しい返事で上書きしても、前の返事を失わないように。
+  function history(d){
+    if(Array.isArray(d.replies)) return d.replies;
+    return d.repliedAt ? [{repliedAt: d.repliedAt, reply: d.reply || "", replyNote: d.replyNote || "", state: d.state || ""}] : [];
+  }
+  // 返事が「やらない」か「済んだ」だけか。選択肢を選ばず、補足にその言葉だけを書いたときも当てる。
+  function closingWord(reply, note){
+    var t = function(s){ return String(s || "").replace(/[\s。．.！!]+$/, "").trim(); };
+    if(CLOSE_WORDS.indexOf(reply) >= 0 && !note) return reply;
+    if(!reply && CLOSE_WORDS.indexOf(t(note)) >= 0) return t(note);
+    return "";
+  }
+  // 返事を保存する。履歴（replies）に足し、最新の返事を reply・replyNote・repliedAt に入れる。
+  function saveReply(btn, id, d, reply, note){
+    var at = new Date().toISOString();
+    var w = closingWord(reply, note);
+    if(w){ reply = w; note = ""; }
+    var patch = {reply: reply, replyNote: note, repliedAt: at,
+      replies: history(d).concat([{repliedAt: at, reply: reply, replyNote: note, state: d.state || ""}])};
+    if(w){
+      patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false;
+    }
+    delete drafts[id];
+    delete opened[id]; // 答えた項目は閉じて、REPLIED か DONE に移す。
+    write(btn, id, patch, w ? "Moved to DONE (" + CLOSE_LABELS[w] + "). No need to tell Claude." : undefined);
+  }
+
+  function write(btn, id, patch, done){
+    if(!col) return;
+    btn.disabled = true;
+    col.doc(id).update(patch).then(function(){ say(done || "Reply saved. When you are done answering, tell Claude \"答えた\" once in the chat."); }, function(err){
+      btn.disabled = false;
+      say("Could not save (" + ((err && err.code) || "unknown") + ").");
+    });
+  }
+
+  // 保留の出し入れ。並び順を動かさないため、updatedAt は変えない。
+  function setHold(btn, id, hold){
+    if(!col) return;
+    if(btn) btn.disabled = true;
+    col.doc(id).update({hold: hold}).then(function(){ say(hold ? "Put on hold." : "Moved back to TODO."); }, function(err){
+      if(btn) btn.disabled = false;
+      say("Could not save (" + ((err && err.code) || "unknown") + ").");
+    });
+  }
+  var dragId = null;
+  Array.prototype.forEach.call(document.querySelectorAll(".drop"), function(zone){
+    zone.addEventListener("dragover", function(e){ if(!dragId) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; zone.classList.add("over"); });
+    zone.addEventListener("dragleave", function(e){ if(!zone.contains(e.relatedTarget)) zone.classList.remove("over"); });
+    zone.addEventListener("drop", function(e){
+      e.preventDefault(); zone.classList.remove("over");
+      var id = dragId, hold = zone.getAttribute("data-hold") === "1";
+      if(!id || !items[id] || !!items[id].hold === hold) return;
+      setHold(null, id, hold);
+    });
+  });
+
+  function render(){
+    var groups = {you: [], waiting: [], done: []};
+    Object.keys(items).forEach(function(id){
+      var d = items[id];
+      var c = COLS.indexOf(d.column) >= 0 ? d.column : "you";
+      if(c === "done" && !isToday(d.updatedAt)) return;
+      groups[c].push([id, d]);
+    });
+    COLS.forEach(function(c){
+      // 新しく更新したものを上に出す。
+      groups[c].sort(function(a, b){ return String(b[1].updatedAt || "").localeCompare(String(a[1].updatedAt || "")); });
+      var ul = document.getElementById("col-" + c);
+      ul.textContent = "";
+      var list = groups[c], answered = [];
+      if(c === "you"){
+        // 答えた項目は下にまとめる。残りの項目の並びは、答えても動かない。
+        answered = list.filter(function(p){ return waitingForClaude(p[1]); });
+        answered.sort(function(a, b){ return String(b[1].repliedAt).localeCompare(String(a[1].repliedAt)); });
+        list = list.filter(function(p){ return !waitingForClaude(p[1]); });
+        var held = list.filter(function(p){ return p[1].hold; });
+        list = groups[c] = list.filter(function(p){ return !p[1].hold; });
+        var hul = document.getElementById("col-hold");
+        hul.textContent = "";
+        held.forEach(function(p){ hul.appendChild(row(p[0], p[1])); });
+        if(!held.length) hul.appendChild(text("li", "None", "empty"));
+        document.getElementById("n-hold").textContent = String(held.length);
+      }
+      list.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
+      if(!list.length) ul.appendChild(text("li", c === "you" ? "Nothing for you right now." : "None", "empty"));
+      if(answered.length){
+        var sep = document.createElement("li"); sep.className = "sep"; sep.appendChild(text("span", "REPLIED", "label")); sep.appendChild(document.createTextNode(String(answered.length))); ul.appendChild(sep);
+        answered.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
+      }
+      document.getElementById("n-" + c).textContent = String(list.length);
+    });
+  }
+
+  // 区分の開け閉めは、見ている人のブラウザにだけ覚える。
+  Array.prototype.forEach.call(document.querySelectorAll(".fold[data-key]"), function(f){
+    var k = "board-fold-" + f.getAttribute("data-key");
+    try { var v = localStorage.getItem(k); if(v !== null) f.open = v === "1"; } catch(e){}
+    f.addEventListener("toggle", function(){ try { localStorage.setItem(k, f.open ? "1" : "0"); } catch(e){} });
+  });
+
+  var timer = setTimeout(function(){ if(!items) say("Could not connect to the data."); }, 10000);
+  if(!window.claude || !window.claude.use){ clearTimeout(timer); say("This view cannot read the data."); return; }
+  window.claude.use("db").then(function(db){
+    if(!db){ clearTimeout(timer); say("Data unavailable (sign-in required)."); return; }
+    col = db.collection("items");
+    function onSnap(snap){
+      clearTimeout(timer);
+      items = {};
+      snap.docs.forEach(function(d){ items[d.id] = d.data() || {}; });
+      refresh();
+    }
+    function onErr(err){ clearTimeout(timer); say("Could not read (" + ((err && err.code) || "unknown") + ")."); }
+    if(typeof col.onSnapshot === "function"){
+      col.onSnapshot(onSnap, onErr);
+    } else {
+      // onSnapshot がない表示では、開いている間だけ 30 秒ごとに読み直す。
+      var load = function(){ col.get().then(onSnap, onErr); };
+      load();
+      setInterval(function(){ if(!document.hidden) load(); }, 30000);
+    }
+  }).catch(function(err){ clearTimeout(timer); say("Could not read (" + ((err && err.code) || "unknown") + ")."); });
+})();
+</script>

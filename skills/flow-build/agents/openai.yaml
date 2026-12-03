@@ -1,0 +1,7 @@
+interface:
+  display_name: "Issue を PR と受け取りまで"
+  short_description: "Issue 1 件を、着手から PR と受け取りまで進める"
+  default_prompt: "$flow-buildを使って、次の Issue を PR と受け取りまで進めてください: "
+
+policy:
+  allow_implicit_invocation: true

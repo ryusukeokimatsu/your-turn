@@ -1,0 +1,93 @@
+#!/bin/bash
+#
+# metrics.py のテスト。セッションの記録を一時フォルダに置いて、物差しの数え方を確かめる。
+#   bash skills/flow-retro/scripts/metrics.test.sh
+set -u
+
+SCRIPT="$(cd "$(dirname "$0")" && pwd)/metrics.py"
+WORK="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$WORK"' EXIT
+FAILED=0
+check() {
+  if grep -qF -- "$3" <<<"$2"; then r=yes; else r=no; fi
+  if [ "$r" = "$4" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want $4: $3"; while IFS= read -r l; do echo "  got: $l"; done <<<"$2"; FAILED=1; fi
+}
+
+mkdir -p "$WORK/p/win/subagents" "$WORK/p/work"
+# 応答 1 行。$1: 時刻、$2: message.id、$3: cache_read、$4: input
+resp() { echo "{\"type\":\"assistant\",\"timestamp\":\"$1\",\"message\":{\"id\":\"$2\",\"usage\":{\"input_tokens\":$4,\"cache_read_input_tokens\":$3,\"cache_creation_input_tokens\":0}}}"; }
+human() { echo "{\"type\":\"user\",\"timestamp\":\"$1\",\"origin\":{\"kind\":\"human\"},\"message\":{\"content\":\"$2\"}}"; }
+peer() { echo "{\"type\":\"user\",\"timestamp\":\"$1\",\"origin\":{\"kind\":\"peer\"},\"isMeta\":true,\"message\":{\"content\":\"report\"}}"; }
+
+# 窓口。日付は UTC+09:00 で 2026-12-02 になる時刻にする
+{
+  human 2026-12-01T23:00:00Z 'さあやるぞ〜'
+  resp 2026-12-01T23:00:01Z w1 90000 10000      # 文脈 10 万
+  resp 2026-12-01T23:00:01Z w1 90000 10000      # 同じ応答の 2 行目
+  resp 2026-12-01T23:00:02Z w2 190000 10000     # 20 万
+  human 2026-12-01T23:10:00Z '答えたよ〜'
+  resp 2026-12-01T23:10:01Z w3 200000 10000     # 21 万
+  resp 2026-12-01T23:10:02Z w4 220000 10000     # 23 万（返事の回で +3 万）
+  resp 2026-12-01T23:10:03Z w0 0 0              # API の失敗
+  peer 2026-12-01T23:20:00Z
+  resp 2026-12-01T23:20:01Z w5 230000 10000     # 24 万（報告の回で +1 万）
+  human 2026-12-01T23:30:00Z '答えた'
+  echo '{"type":"system","subtype":"compact_boundary","timestamp":"2026-12-01T23:30:01Z"}'
+  resp 2026-12-01T23:30:02Z w6 40000 10000      # 要約のあと 5 万。増え方に数えない
+  human 2026-12-01T23:40:00Z 'これは？'
+  resp 2026-12-01T23:40:01Z w7 50000 10000      # 6 万（前の回から +1 万）
+  resp 2026-12-02T16:00:00Z w8 50000 10000      # 翌日（UTC+09:00）の応答
+} >"$WORK/p/win/s1.jsonl"
+# 窓口のサブエージェント。読み直しの合計に入り、窓口には入らない。1 つは安いモデル
+{
+  resp 2026-12-01T23:05:00Z a1 70000 1000 | sed 's/"message":{/"isSidechain":true,"message":{"model":"claude-sonnet-x",/'
+  resp 2026-12-01T23:05:01Z a2 0 1000 | sed 's/"message":{/"isSidechain":true,"message":{"model":"claude-opus-x",/'
+} >"$WORK/p/win/subagents/agent-1.jsonl"
+# 作業のセッション。窓口ではない
+{ human 2026-12-01T23:00:00Z 'Issue を進めて'; resp 2026-12-01T23:00:01Z k1 100000 0; resp 2026-12-01T23:00:02Z w2 190000 10000; } >"$WORK/p/work/s2.jsonl"
+
+out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/p")"
+# 読み直し: 窓口 9+19+20+22+23+4+5=102 万 + サブエージェント 7 万 + 作業 10 万（w2 は重複で数えない）= 119 万
+check "読み直しの合計は、重複と別の日を除いて全部を足す" "$out" '1 日の読み直しの合計: 119.0 万トークン（応答 10 回' yes
+check "窓口の読み直しは本体の応答だけ" "$out" 'うち窓口: 102.0 万トークン（85%）' yes
+check "サブエージェントのモデルを数える" "$out" 'サブエージェントの応答: 2 回（うち sonnet・haiku 50%）' yes
+check "届いたメッセージ 1 件あたりの窓口の読み直し" "$out" '1 件あたりの読み直し: 21.4 万トークン（5 件' yes
+check "集める合図のあるセッションを窓口にする" "$out" '| s1 | 7 |' yes
+check "集める合図の無いセッションは窓口にしない" "$out" '| s2 |' no
+check "最初・最大の文脈と要約の回数" "$out" '| 10.0 万 | 24.0 万 | 1 |' yes
+check "答えた 1 回あたりの応答数" "$out" '「答えた」1 回あたりの応答数: 1.5（2 回' yes
+check "集める回は最初の応答から測る" "$out" '| 集める | 1 | 10.0 万 | 10.0 万 | 2.0 | 28.0 万 |' yes
+check "返事の回は前の回の終わりから測り、要約を挟んだ回を除く" "$out" '| 返事 | 2 | 3.0 万 | 3.0 万 | 1.5 | 23.0 万 |' yes
+check "報告の回を分ける" "$out" '| 報告 | 1 | 1.0 万 | 1.0 万 | 1.0 | 23.0 万 |' yes
+check "要約のあとの回は要約後の文脈から測り、日をまたいだ応答も始めの日の回に入れる" "$out" '| そのほか | 1 | 1.0 万 | 1.0 万 | 2.0 | 10.0 万 |' yes
+check "要約を挟んだ回を知らせる" "$out" '自動の要約を挟んだ 1 回は' yes
+
+out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/p" --window s2)"
+check "--window で渡したセッションを窓口にする" "$out" '| s2 | 2 |' yes
+
+# 要約のあとに応答が無いまま次のメッセージが届いても、要約の前の文脈を基準にしない
+mkdir -p "$WORK/q/win"
+{
+  human 2026-12-01T23:00:00Z 'さあやるぞ'
+  resp 2026-12-01T23:00:01Z x1 190000 10000     # 20 万
+  human 2026-12-01T23:10:00Z 'これは？'
+  resp 2026-12-01T23:10:01Z x4 240000 10000     # 25 万。この応答のあとに要約し、要約のあとの応答は無い
+  echo '{"type":"system","subtype":"compact_boundary","timestamp":"2026-12-01T23:10:02Z"}'
+  human 2026-12-01T23:20:00Z 'それは？'
+  resp 2026-12-01T23:20:01Z x2 40000 10000      # 5 万
+  resp 2026-12-01T23:20:02Z x3 50000 10000      # 6 万
+} >"$WORK/q/win/s3.jsonl"
+# 同じ応答を持つ 2 つ目の窓口の記録（再開したセッションなど）
+{ human 2026-12-01T23:30:00Z 'さあやるぞ'; resp 2026-12-01T23:00:01Z x1 190000 10000; } >"$WORK/q/win/s4.jsonl"
+out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/q")"
+check "要約のあとの回は、要約の前の文脈と比べない" "$out" '| そのほか | 2 | 1.0 万 | 1.0 万 |' yes
+check "ほかの窓口の記録を写しただけの回は、届いたメッセージに数えない" "$out" '1 件あたりの読み直し: 17.3 万トークン（3 件' yes
+check "複数の窓口の記録にある同じ応答は、窓口の読み直しに 1 回だけ足す" "$out" 'うち窓口: 52.0 万トークン（100%）' yes
+out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/q" --until 2026-12-01T23:15:00Z)"
+check "--until より後の記録は読まない" "$out" '| s3 | 2 |' yes
+out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/q" --until 2026-12-01T23:15:00Z --window s4)"
+check "時刻の順でない記録も、境界より前の応答は読む" "$out" '| s4 | 1 |' yes
+out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/q" --until 2026-12-01T23:10:01.000Z)"
+check "--until は日時として比べる（小数の秒を含む境界）" "$out" '| s3 | 2 |' yes
+
+exit "$FAILED"
