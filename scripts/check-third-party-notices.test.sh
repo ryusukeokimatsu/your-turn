@@ -1,0 +1,84 @@
+#!/bin/bash
+#
+# check-third-party-notices.py のテスト。仮のリポジトリを作り、出典とライセンスの記載の抜けで止まるかを確かめる。
+#   bash scripts/check-third-party-notices.test.sh
+set -u
+
+DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT="$DIR/check-third-party-notices.py"
+REPO="$(cd "$DIR/.." && pwd)"
+FAILED=0
+ok() { echo "ok   $1"; }
+ng() { echo "FAIL $1"; echo "$2" | sed 's/^/  got: /'; FAILED=1; }
+# $1: 名前, $2: 期待する終了コード, $3: 出力に含むべき文字列（空なら見ない）, $4: 確かめるリポジトリ
+expect() {
+  local out rc
+  out="$(python3 "$SCRIPT" "$4" 2>&1)"; rc=$?
+  if [ "$rc" != "$2" ]; then ng "$1（終了コード $rc、期待 $2）" "$out"; return; fi
+  if [ -n "$3" ] && ! grep -qF -- "$3" <<<"$out"; then ng "$1（出力に「$3」が無い）" "$out"; return; fi
+  ok "$1"
+}
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+# 通る形のリポジトリを $1 に作る
+fixture() {
+  local r="$1"
+  mkdir -p "$r/skills/a/references"
+  cat >"$r/THIRD_PARTY_NOTICES.md" <<'EOF'
+# Third-Party Notices
+
+## foo (example/foo)
+
+- **Copyright:** Copyright (c) 2026 Someone
+- **License:** MIT License
+- **Applicable files:**
+  - `skills/a/references/one.md`
+  - `skills/a/references/two.md`
+
+The full license text is included at [foo-LICENSE.txt](skills/a/references/foo-LICENSE.txt).
+EOF
+  printf 'MIT License\n' >"$r/skills/a/references/foo-LICENSE.txt"
+  printf '# one\n\n出典: foo（example/foo、MIT ライセンス）の `x.md` を訳した。\n' >"$r/skills/a/references/one.md"
+  printf '# two\n\nSource: adapted from foo (example/foo, MIT License).\n' >"$r/skills/a/references/two.md"
+  printf '# mine\n\n自作の文書。\n' >"$r/skills/a/references/mine.md"
+}
+
+r="$WORK/ok"; fixture "$r"
+expect "出典とライセンスがそろっていれば通る" 0 "" "$r"
+
+r="$WORK/no-source"; fixture "$r"
+printf '# two\n\n出典の行が無い。\n' >"$r/skills/a/references/two.md"
+expect "載せたファイルに出典の行が無ければ止める" 1 "skills/a/references/two.md" "$r"
+
+r="$WORK/no-license"; fixture "$r"
+printf '# one\n\n出典: foo（example/foo）の `x.md` を訳した。\n' >"$r/skills/a/references/one.md"
+expect "出典の行にライセンスが無ければ止める" 1 "skills/a/references/one.md" "$r"
+
+r="$WORK/missing-file"; fixture "$r"
+rm "$r/skills/a/references/one.md"
+expect "載せたファイルが無ければ止める" 1 "skills/a/references/one.md" "$r"
+
+r="$WORK/unlisted"; fixture "$r"
+printf '# three\n\n出典: bar（example/bar、MIT ライセンス）を訳した。\n' >"$r/skills/a/references/three.md"
+expect "出典を書いたのに NOTICES に載っていないファイルを止める" 1 "skills/a/references/three.md" "$r"
+
+r="$WORK/no-license-text"; fixture "$r"
+rm "$r/skills/a/references/foo-LICENSE.txt"
+expect "ライセンスの全文のファイルが無ければ止める" 1 "foo-LICENSE.txt" "$r"
+
+r="$WORK/copyleft"; fixture "$r"
+sed -i.bak 's/MIT License$/GPL-3.0/' "$r/THIRD_PARTY_NOTICES.md"
+expect "許諾の緩いライセンスでなければ止める" 1 "GPL-3.0" "$r"
+
+r="$WORK/dir"; fixture "$r"
+sed -i.bak 's#`skills/a/references/two.md`#`skills/a/references/`#' "$r/THIRD_PARTY_NOTICES.md"
+expect "ディレクトリでなくファイルを 1 つずつ載せさせる" 1 "skills/a/references/" "$r"
+
+r="$WORK/no-files"; fixture "$r"
+sed -i.bak '/^  - `/d' "$r/THIRD_PARTY_NOTICES.md"
+expect "対象のファイルが無い節を止める" 1 "foo" "$r"
+
+expect "このリポジトリは通る" 0 "" "$REPO"
+
+exit "$FAILED"
