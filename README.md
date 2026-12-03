@@ -11,7 +11,8 @@
   <a href="#入れる"><strong>入れる</strong></a> ·
   <a href="#使う">使い方</a> ·
   <a href="INSTALL.md">前提・更新・戻し方</a> ·
-  <a href="#スキルの一覧">スキル一覧</a>
+  <a href="#スキルの一覧">スキル一覧</a> ·
+  <a href="https://zenn.dev/ryskokmt/articles/db91969413acf9">解説記事 (Zenn)</a>
 </p>
 
 <p align="center">
