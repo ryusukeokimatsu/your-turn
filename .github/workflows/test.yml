@@ -10,9 +10,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run skill script tests
+      - name: Run script tests
         run: |
-          for t in skills/*/scripts/*.test.sh; do
+          failed=0
+          for t in skills/*/scripts/*.test.sh scripts/*.test.sh; do
             echo "=== Running $t ==="
-            bash "$t"
+            bash "$t" || failed=1
           done
+          exit "$failed"
+
+  third-party-notices:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check sources and licenses of files listed in THIRD_PARTY_NOTICES.md
+        run: python3 scripts/check-third-party-notices.py
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks
+        run: |
+          f="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$f"
+          echo "${GITLEAKS_SHA256}  $f" | sha256sum -c -
+          tar -xzf "$f" gitleaks
+      - name: Scan all commits for tokens and keys
+        run: ./gitleaks git --redact --no-banner --verbose .
