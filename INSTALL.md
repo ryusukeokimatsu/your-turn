@@ -8,7 +8,7 @@
 - **GitHub CLI (`gh`)**（`gh auth login` 済み、`gh skill` 対応版。動作確認済み: v2.106.0）
 - **MCP**: Linear MCP（Slack・Google Calendar MCP は接続済みなら自動で読む）
 - **コマンド**: `jq`, `shasum`, `perl`, `python3`
-- **任意（`pair` 利用時）**: Codex CLI、Antigravity CLI（`agy`）
+- **任意（`pair` 利用時）**: Codex CLI、Antigravity CLI（`agy`）。`pair` は対象コードや差分をこれらの別モデル CLI へ渡すため、社内規定等で他社モデルへの送信が不可な場合は導入ループから `pair` を外す
 
 ## 入れると変わること
 
@@ -16,7 +16,7 @@
 |---|---|
 | `~/.claude/skills/` | 9 本のスキルを追加（[スキル一覧](README.md#スキル一覧)） |
 | `~/.claude/CLAUDE.md` | [CLAUDE.example.md](CLAUDE.example.md) のルール（止まる 4 条件・置き場・スキル表・口調）を追記。口調やフォルダは導入時に外す・変更できる |
-| `~/.claude/settings.json` | フック 2 本を追加（[board-guard.sh](skills/flow-board/scripts/board-guard.sh) / [skill-nudge.sh](skills/writing/scripts/skill-nudge.sh)） |
+| `~/.claude/settings.json` | フック 2 本を追加（[board-guard.sh](skills/flow-board/scripts/board-guard.sh) / [skill-nudge.sh](skills/writing/scripts/skill-nudge.sh)）。AI の誤操作を防ぐガードレールであり、想定外エラー時は作業を止めない fail-open 設計（セキュリティ境界ではない） |
 | `~/notes`, `~/notes/retro` | メモと振り返りの保存先（好みのフォルダに変更可） |
 | claude.ai | 初回の「さあやるぞ」で、自分だけが見られるボード用アーティファクトを作成 |
 

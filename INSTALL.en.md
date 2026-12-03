@@ -8,7 +8,7 @@
 - **GitHub CLI (`gh`)** (authenticated with `gh auth login`, with `gh skill` support; verified on v2.106.0)
 - **MCP**: Linear MCP (Slack and Google Calendar MCPs are also read automatically if connected)
 - **CLI tools**: `jq`, `shasum`, `perl`, `python3`
-- **Optional (for `pair`)**: Codex CLI, Antigravity CLI (`agy`)
+- **Optional (for `pair`)**: Codex CLI, Antigravity CLI (`agy`). Because `pair` sends target code and diffs to these external model CLIs, omit `pair` from the install loop if your organization restricts sending code to other providers.
 
 ## What gets modified
 
@@ -16,7 +16,7 @@
 |---|---|
 | `~/.claude/skills/` | Installs 9 skills ([Included Skills](README.en.md#included-skills)) |
 | `~/.claude/CLAUDE.md` | Appends rules from [CLAUDE.example.en.md](CLAUDE.example.en.md) (4 stop rules, folders, skill table, optional tone) |
-| `~/.claude/settings.json` | Registers 2 hooks ([board-guard.sh](skills/flow-board/scripts/board-guard.sh) and [skill-nudge.sh](skills/writing/scripts/skill-nudge.sh)) |
+| `~/.claude/settings.json` | Registers 2 hooks ([board-guard.sh](skills/flow-board/scripts/board-guard.sh) and [skill-nudge.sh](skills/writing/scripts/skill-nudge.sh)). These act as fail-open guardrails against accidental AI mistakes, not hard security boundaries |
 | `~/notes`, `~/notes/retro` | Default folders for notes and retrospectives (customizable during install) |
 | claude.ai | Creates a private board Artifact on first run |
 
