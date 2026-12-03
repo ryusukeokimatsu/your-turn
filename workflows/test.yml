@@ -1,0 +1,18 @@
+name: Test
+
+on:
+  push:
+     branches: [main]
+  pull_request:
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run skill script tests
+        run: |
+          for t in skills/*/scripts/*.test.sh; do
+            echo "=== Running $t ==="
+            bash "$t"
+          done
