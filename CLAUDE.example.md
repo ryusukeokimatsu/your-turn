@@ -27,11 +27,11 @@
 
 ## 置き場
 
-- 課題の置き場: Linear
+- 課題の置き場: 自動
 - 振り返りの置き場: ~/notes/retro
 - メモの置き場: ~/notes
 
-課題の置き場は `Linear`・`GitHub Issues`・`なし` から選ぶ（この行が無ければ、Linear MCP が使えれば Linear、無ければ GitHub Issues を使う）。flow-retro は、振り返りの置き場のフォルダに振り返りの文書を置き、flow-board は、メモの置き場のフォルダの文書から、付いていない「次にすること」を読む。フォルダは好きな場所に変える。
+課題の置き場は `自動`（Linear MCP が使えれば Linear、無ければ GitHub Issues）・`Linear`・`GitHub Issues`・`なし` から選ぶ（この行が無ければ `自動` として扱う）。flow-retro は、振り返りの置き場のフォルダに振り返りの文書を置き、flow-board は、メモの置き場のフォルダの文書から、付いていない「次にすること」を読む。フォルダは好きな場所に変える。
 
 ## スキル
 

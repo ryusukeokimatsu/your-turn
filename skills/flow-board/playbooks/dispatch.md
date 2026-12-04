@@ -4,7 +4,7 @@
 
 報告の「AI に任せられる作業」と、準備のできた Issue を、作業のセッションとして始められるようにする。同じ Issue の仕事は 1 つにまとめる。
 
-準備のできた Issue は、次をすべて満たすものとする。Issue に紐づく「AI に任せられる作業」にも、同じ条件を当てる。始める前に、Issue の本文・関係・コメントを読み直して確かめる（Linear では `get_issue` に `includeRelations` を付ける、GitHub Issues では `gh issue view --comments`）。
+準備のできた Issue は、次をすべて満たすものとする。Issue に紐づく「AI に任せられる作業」にも、同じ条件を当てる。始める前に、Issue の本文・関係・コメントを読み直して確かめる（Linear では `get_issue` に `includeRelations` を付ける、GitHub Issues では `gh issue view <Issue の URL> --json body,comments,assignees,labels,state,blockedBy`）。
 
 - ユーザーが担当で、未着手にある（Linear では Todo、GitHub Issues では open で進行中ラベルが無い）
 - `blockedBy`（未解決のブロッカー）が残っていない

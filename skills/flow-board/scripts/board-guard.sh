@@ -34,7 +34,7 @@ trap 'exit 0' ERR
 STATE_DIR="${BOARD_GUARD_STATE_DIR:-$HOME/.local/state/board-guard}"
 SKEW=120
 # 待ちの項目の waitFor に要る、読み直せる対象
-WAIT_TARGET='https?://|(^|[^A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|session_[A-Za-z0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}'
+WAIT_TARGET='https?://|(^|[^A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+|(^|[^A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#[0-9]+([^A-Za-z0-9]|$)|session_[A-Za-z0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}'
 
 case "${1:-}" in
   write) ;;

@@ -27,7 +27,7 @@ Append this to `~/.claude/CLAUDE.md` and adjust to your preferences. The skills 
 
 ## Folders & Sources
 
-- Issue tracker: `Linear` (`Linear`, `GitHub Issues`, or `none`; defaults to Linear if Linear MCP is connected, otherwise GitHub Issues)
+- Issue tracker: auto (`auto` uses Linear if Linear MCP is connected, otherwise GitHub Issues; or set explicitly to `Linear`, `GitHub Issues`, or `none`)
 - Retrospectives: `~/notes/retro`
 - Notes: `~/notes`
 
