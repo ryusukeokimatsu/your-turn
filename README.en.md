@@ -19,7 +19,7 @@
   <img src="images/hero.png" width="100%" alt="YOUR TURN!!! desktop light view and mobile dark view">
 </p>
 
-**YOUR TURN!!!** is a personal decision board (a claude.ai Artifact) and a suite of 9 Agent Skills that collect everything waiting on your decision across Linear, GitHub, Slack, and active Claude Code sessions. Pick an answer on the board, and AI executes the work in a separate session.
+**YOUR TURN!!!** is a personal decision board (a claude.ai Artifact) and a suite of 9 Agent Skills that collect everything waiting on your decision across GitHub (PRs & Issues), Linear, Slack, and active Claude Code sessions. Pick an answer on the board, and AI executes the work in a separate session.
 
 ## Highlights
 
@@ -42,7 +42,7 @@ See [INSTALL.en.md](INSTALL.en.md) for prerequisites, modified files, updating, 
 
 ## Usage
 
-- **Collect & triage**: Start a coordinator session to pull pending decisions from Linear, GitHub, Slack, active sessions, and notes onto the board.
+- **Collect & triage**: Start a coordinator session to pull pending decisions from GitHub, Linear, Slack, active sessions, and notes onto the board.
 - **Answer on the board**: Pick an option → `Save reply` → tell the coordinator you replied (`Won't do` and `Already done` move to DONE immediately).
 - **Retrospective**: Run `/flow-retro` to review recurring corrections and harden rules or hooks.
 - **Customize**: Adjust tone or notes folder during install. Put personal overrides in your own skills referenced from `~/.claude/CLAUDE.md` so `gh skill update` will not overwrite them.

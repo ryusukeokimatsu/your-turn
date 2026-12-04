@@ -105,7 +105,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   column: "you"（TODO）| "waiting"（WAITING）| "done"（DONE）。
   //   ask: ユーザーが次にすること。待ちの項目では、いまの状態。
   //   detail: 開いたときに出す説明（改行つきの文）。簡単なマークダウン（# 見出し、- と 1. の箇条書き、**太字**、`コード`、[文字](https://...)）で描く。
-//           行の頭の「おすすめ:」「判断:」「根拠:」「読んだもの:」「リスク:」「影響:」「つながり:」などは、色を付けて出す。
+  //           行の頭の「おすすめ:」「判断:」「根拠:」「読んだもの:」「リスク:」「影響:」「つながり:」（英語の Recommended: / Decision: / Evidence: / Risk: 等も可）などは、色を付けて出す。
   //   choices: 選べる答え（文字列の配列）。
   //   state: 項目を書いたときの対象の版。PR は「head のコミットの SHA の先頭 7 桁:base のブランチ名:draft か ready」、
   //          Issue は updatedAt、Slack は問いかけの発言の ts。
@@ -162,15 +162,22 @@ body.dragging .drop.over{border-color:var(--you)}
   // 説明を、簡単なマークダウンとして描く。文字は textContent で入れ、HTML として解釈しない（説明に書かれたタグはそのまま文字で出る）。
   // 対応するのは、行の頭の # 見出し、- * ・ の箇条書き、1. の番号付き、空行の段落の区切り、行の中の **太字**、`コード`、[文字](https://...)、https:// の URL。
   // 行の頭の「おすすめ:」などの見出しの言葉には、TAGS の色を付ける。
-  var TAGS = {"判断": "ask", "状況": "ask", "おすすめ": "ok", "根拠": "src", "読んだもの": "src", "原典": "src", "出典": "src", "理由": "src",
-    "リスク": "risk", "注意": "risk", "影響": "note", "つながり": "note", "確かめていないこと": "risk"};
-  var TAG_RE = new RegExp("^(" + Object.keys(TAGS).join("|") + ")\\s*[:：]");
+  var TAGS = {
+    "判断": "ask", "状況": "ask", "decision": "ask", "status": "ask", "context": "ask",
+    "おすすめ": "ok", "推奨": "ok", "recommended": "ok", "recommendation": "ok",
+    "根拠": "src", "読んだもの": "src", "原典": "src", "出典": "src", "理由": "src",
+    "evidence": "src", "sources": "src", "source": "src", "reason": "src", "rationale": "src",
+    "リスク": "risk", "注意": "risk", "確かめていないこと": "risk",
+    "risk": "risk", "risks": "risk", "caution": "risk", "note": "risk", "unverified": "risk",
+    "影響": "note", "つながり": "note", "impact": "note", "related": "note"
+  };
+  var TAG_RE = new RegExp("^(" + Object.keys(TAGS).join("|") + ")\\s*[:：]", "i");
   var INLINE_RE = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https:\/\/[^\s)]+)\)|https:\/\/[^\s）」、。)]+/g;
   function link(url, label){ var a = text("a", label); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; }
   function inline(el, s, first){
     if(first){
       var t = TAG_RE.exec(s);
-      if(t){ el.appendChild(text("span", t[0], "tag t-" + TAGS[t[1]])); s = s.slice(t[0].length); }
+      if(t){ el.appendChild(text("span", t[0], "tag t-" + TAGS[t[1].toLowerCase()])); s = s.slice(t[0].length); }
     }
     var last = 0, m;
     INLINE_RE.lastIndex = 0;
