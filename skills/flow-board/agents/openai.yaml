@@ -1,6 +1,6 @@
 interface:
   display_name: "YOUR TURN!!!"
-  short_description: "Linear・GitHub・Slack・カレンダー・自分のセッションを読んで YOUR TURN!!! を更新し、ボードの返事を読んで進める"
+  short_description: "GitHub・Linear・Slack・カレンダー・自分のセッションを読んで YOUR TURN!!! を更新し、ボードの返事を読んで進める"
   default_prompt: "$flow-boardを使って、YOUR TURN!!! を更新してください。"
 
 policy:

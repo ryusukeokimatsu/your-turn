@@ -19,7 +19,7 @@
   <img src="images/hero.png" width="100%" alt="YOUR TURN!!! のデスクトップ画面（ライト）とスマホ画面（ダーク）">
 </p>
 
-**YOUR TURN!!!** は、Linear・GitHub・Slack や動いている Claude Code のセッションから「人が判断すべきこと」だけを集めて並べる、自分専用の 1 枚のボード（claude.ai アーティファクト）と 9 本の Agent Skills です。
+**YOUR TURN!!!** は、GitHub（PR・Issues）・Linear・Slack や動いている Claude Code のセッションから「人が判断すべきこと」だけを集めて並べる、自分専用の 1 枚のボード（claude.ai アーティファクト）と 9 本の Agent Skills です。
 
 ## 特徴
 
@@ -42,7 +42,7 @@ ryusukeokimatsu/your-turn の INSTALL.md を gh で読んで、「入れると�
 
 ## 使い方
 
-- **「さあやるぞ」**: Linear・GitHub・Slack・進行中セッション・メモから判断待ちを集めてボードに並べる。
+- **「さあやるぞ」**: GitHub・Linear・Slack・進行中セッション・メモから判断待ちを集めてボードに並べる。
 - **ボードで答える**: 選択肢を選んで `Save reply` → 窓口で「答えた」と伝える（`Won't do` / `Already done` は押すだけで完了）。
 - **振り返る**: `/flow-retro` で直近の訂正を集計し、仕組みの改善案を出す。
 - **カスタマイズ**: 会話の口調やメモ置き場は導入時に変更可能。独自ルールは別スキルに分けて `~/.claude/CLAUDE.md` から呼ぶと `gh skill update` で上書きされない。

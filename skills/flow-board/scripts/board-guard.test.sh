@@ -76,6 +76,7 @@ D_W_NONE="{\"column\":\"waiting\",\"handledAt\":\"\"}"
 D_W_ONLY='{"waitFor":"レビュー待ち"}'
 D_W_PR="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"https://github.com/o/r/pull/17 が approve される\"}"
 D_W_ISSUE="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"ABC-123 が Done になる\"}"
+D_W_GH_ISSUE="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"owner/repo#42 が close される\"}"
 D_W_SESSION="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"session_01ABCdef の報告\"}"
 D_W_DATE="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"2026-12-05 の MTG で決まる\"}"
 D_W_TODO="{\"column\":\"you\",\"handledAt\":\"\",\"waitFor\":\"\"}"
@@ -87,6 +88,7 @@ D_W_EMPTY='{"waitFor":""}'
 check "待ち: column を書かずに waitFor を空にする書き込みも止める" "$(decision "$(run "$(call s13 "$(one update "$D_W_EMPTY")")")")" deny
 check "待ち: PR の URL があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_PR")")")")" none
 check "待ち: Issue の ID があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_ISSUE")")")")" none
+check "待ち: GitHub Issue（owner/repo#番号）があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_GH_ISSUE")")")")" none
 check "待ち: セッションの ID があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_SESSION")")")")" none
 check "待ち: 日付があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_DATE")")")")" none
 check "待ち: 待ちでない項目は見ない" "$(decision "$(run "$(call s12 "$(one update "$D_W_TODO")")")")" none

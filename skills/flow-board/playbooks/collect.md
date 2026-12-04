@@ -6,9 +6,11 @@
 
 窓口には生の出力を入れない（SKILL.md の「窓口の決まり」）。`gh` の出力は scratchpad のファイルに書き出して `jq` で要る欄だけを読む。Linear、Slack、カレンダーは、サブエージェント（`model: "sonnet"`）に読ませ、対象ごとに 1 行（ID、題名、状態、URL と、下の各項で取るもの）で返させる。サブエージェントには、読む範囲と返す形をこの手順から写して渡す。
 
-1. **Linear**（サブエージェント）: `list_issues` で自分が assignee の Issue（started / unstarted 状態）。In Progress の Issue は 1 件ずつ `get_issue` に `includeRelations` を付けて読み、In Progress になってからの日数と、blockedBy の有無を取る。直近 24 時間で更新があった Issue はコメント差分も確認。In Progress と Todo の Issue は、更新の時期にかかわらず `list_comments` で最後のコメント（スレッドの返信を含めて、最も新しいもの）を読む。最後のコメントがユーザーに判断や答えを求める内容の Issue を、答えを待っている質問として拾う
+1. **Issue**（`~/.claude/CLAUDE.md` の「課題の置き場」または `Issue tracker` に従う。行が無ければ、Linear MCP が使えれば Linear、無ければ GitHub Issues を使う。「なし」または `none` なら飛ばす）:
+    - **Linear**（サブエージェント）: `list_issues` で自分が assignee の Issue（started / unstarted 状態）。In Progress の Issue は 1 件ずつ `get_issue` に `includeRelations` を付けて読み、In Progress になってからの日数と、blockedBy の有無を取る。直近 24 時間で更新があった Issue はコメント差分も確認。In Progress と Todo の Issue は、更新の時期にかかわらず `list_comments` で最後のコメント（スレッドの返信を含めて、最も新しいもの）を読む。最後のコメントがユーザーに判断や答えを求める内容の Issue を、答えを待っている質問として拾う
+    - **GitHub Issues**（ファイルとサブエージェント）: `gh search issues --assignee=@me --state=open -L 100 --json repository,title,number,url,updatedAt,labels` をファイルに書き出し、各 Issue の本文と最後のコメントを `gh issue view <番号> -R <リポジトリ> --json body,comments,assignees,labels,state`（サブエージェント）で読む。最後のコメントがユーザーに判断や答えを求める内容の Issue を答えを待っている質問として拾い、本文やコメントに未解決のブロッカー記述（`Blocked by #...` 等）があるかを確かめる
 2. **レビュー依頼**（ファイル）: `gh search prs --review-requested=@me --state=open -L 100 --json repository,title,number,url,updatedAt,author`。人が書いた PR と、bot（Renovate など）が書いた PR に分ける
-3. **自分の open PR**（ファイル）: `gh search prs --author=@me --state=open -L 100 --json repository,title,number,url,isDraft,createdAt,updatedAt,body` → 各 PR の CI/レビュー状態と差分の行数を `gh pr view <番号> -R <リポジトリ> --json statusCheckRollup,reviewDecision,latestReviews,additions,deletions,changedFiles` で確認。draft の PR は、head のコミットの SHA と base のブランチ名（`headRefOid`、`baseRefName`）も取り、紐づく Linear の Issue を `get_issue` で読んで、担当、チーム、状態を取る。紐づく Issue は、本文の `Closes` にある Issue とし、`Closes` がなければ題名にある Issue、題名にもなければ本文にある Issue とする
+3. **自分の open PR**（ファイル）: `gh search prs --author=@me --state=open -L 100 --json repository,title,number,url,isDraft,createdAt,updatedAt,body` → 各 PR の CI/レビュー状態と差分の行数を `gh pr view <番号> -R <リポジトリ> --json statusCheckRollup,reviewDecision,latestReviews,additions,deletions,changedFiles` で確認。draft の PR は、head のコミットの SHA と base のブランチ名（`headRefOid`、`baseRefName`）も取り、紐づく Issue があれば読んで（Linear の ID なら `get_issue`、GitHub Issue の `#番号` か URL なら `gh issue view`）、担当と状態を取る。紐づく Issue は、本文の `Closes` にある Issue とし、`Closes` がなければ題名にある Issue、題名にもなければ本文にある Issue とする
 4. **Slack**（使えれば。サブエージェント）: 直近 7 日の、自分宛てのメンション、DM、自分が書いた・始めたスレッドだけを読む
     - 検索は、自分宛てのメンション、DM、自分の発言に絞ったものだけを使う。言葉で全体を検索しない（範囲の外のチャンネルが結果に混ざるため）
     - bot の通知（GitHub のリマインダーなど）は外す
@@ -32,7 +34,7 @@
 
 - bot が書いたレビュー依頼の PR は、中身を読み、approve してよいかの判断の形にして、TODO に載せる
 - base のブランチに遅れているだけの自分の PR では、base の取り込みを「AI に任せられる作業」に出さない。取り込みは、ユーザーがマージすると決めてから行う（回数と止める条件は flow-pr-fix の手順 5）
-- ずれ（In Progress のまま更新が止まっている Issue、WAITING に置く項目の Issue が Todo のままのもの、更新が止まっている PR、本文に `Closes` のない PR）は、承認の要らない操作で直せるものは直して報告に書く。直すのにユーザーの判断が要るものだけ、TODO に載せる
+- ずれ（着手のまま更新が止まっている Issue、WAITING に置く項目の Issue が未着手のままのもの、更新が止まっている PR、本文に `Closes` のない PR）は、承認の要らない操作で直せるものは直して報告に書く。直すのにユーザーの判断が要るものだけ、TODO に載せる
 
 - draft の PR は、誰の番かで分け、分けた根拠（紐づく Issue、その担当と状態）を項目の説明に添える
     - 紐づく Issue の担当がユーザーでなく（担当がいないものを含む）、Issue が完了も取り消しもされていないものは、相手の番とする

@@ -25,8 +25,9 @@ Append this to `~/.claude/CLAUDE.md` and adjust to your preferences. The skills 
 - Within the same turn, propose where to record decisions, findings, insights, or requests (following `principles/references/records.md`).
 - Put standalone insights in a note file with unchecked next-action checkboxes at the top so `flow-board` surfaces them.
 
-## Folders
+## Folders & Sources
 
+- Issue tracker: `Linear` (`Linear`, `GitHub Issues`, or `none`; defaults to Linear if Linear MCP is connected, otherwise GitHub Issues)
 - Retrospectives: `~/notes/retro`
 - Notes: `~/notes`
 
@@ -42,7 +43,7 @@ Append this to `~/.claude/CLAUDE.md` and adjust to your preferences. The skills 
 | Running a workflow retrospective (`/flow-retro`) | `flow-retro` |
 | Splitting work or reviews with Codex, Gemini, or another model | `pair` |
 | Writing docs, PR descriptions, or comments | `writing` |
-| Before requirements, design, coding, recording, or Linear operations (load only matching principle files and name principles that changed your decision) | `principles` |
+| Before requirements, design, coding, recording, or Issue operations (load only matching principle files and name principles that changed your decision) | `principles` |
 
 ## Conversation tone (optional)
 

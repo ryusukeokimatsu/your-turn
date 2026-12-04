@@ -12,7 +12,7 @@
 #             無ければ読んだ handledAt（無ければ空の文字列）を入れる（flow-board の「項目の書き方」）
 #           - WAITING の項目（column が waiting か、column を書かずに waitFor を書く。空の waitFor を含む）の waitFor に、読み直せる対象が無い。
 #             waitFor を書かない update は、今の waitFor が残るので見ない
-#             対象は、URL（PR・Issue・文書）、Issue の ID（ABC-123）、セッションの ID（session_…）、日付（YYYY-MM-DD）である。
+#             対象は、URL（PR・Issue・文書）、Issue の ID（ABC-123 または owner/repo#123）、セッションの ID（session_…）、日付（YYYY-MM-DD）である。
 #             「1 件の試しの結果」「次の MTG」のような waitFor は、集める回が待ちが済んだかを読み直せず、WAITING に残り続ける
 #
 # 見るボードは、環境変数 BOARD_GUARD_BOARD_ID（Artifact の URL の最後の部分）で決める。無ければ、
@@ -34,7 +34,7 @@ trap 'exit 0' ERR
 STATE_DIR="${BOARD_GUARD_STATE_DIR:-$HOME/.local/state/board-guard}"
 SKEW=120
 # 待ちの項目の waitFor に要る、読み直せる対象
-WAIT_TARGET='https?://|(^|[^A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+|session_[A-Za-z0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}'
+WAIT_TARGET='https?://|(^|[^A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|session_[A-Za-z0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}'
 
 case "${1:-}" in
   write) ;;

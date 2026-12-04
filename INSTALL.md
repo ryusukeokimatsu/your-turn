@@ -6,7 +6,7 @@
 
 - **Claude Code**（デスクトップアプリ推奨。別セッション起動と Artifact ツールを使う。Artifact 非対応環境では会話に出力）
 - **GitHub CLI (`gh`)**（`gh auth login` 済み、`gh skill` 対応版。動作確認済み: v2.106.0）
-- **MCP**: Linear MCP（Slack・Google Calendar MCP は接続済みなら自動で読む）
+- **MCP（任意）**: Linear・Slack・Google Calendar MCP（接続済みなら自動で読む。課題管理は `gh` だけで GitHub Issues も使え、課題管理なしでも動作する）
 - **コマンド**: `jq`, `shasum`, `perl`, `python3`
 - **任意（`pair` 利用時）**: Codex CLI、Antigravity CLI（`agy`）。`pair` は対象コードや差分をこれらの別モデル CLI へ渡すため、社内規定等で他社モデルへの送信が不可な場合は導入ループから `pair` を外す
 

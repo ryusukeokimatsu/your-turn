@@ -6,7 +6,7 @@
 
 - **Claude Code** (Desktop app recommended for spawning worker sessions and Artifact tools; falls back to chat output without Artifact support)
 - **GitHub CLI (`gh`)** (authenticated with `gh auth login`, with `gh skill` support; verified on v2.106.0)
-- **MCP**: Linear MCP (Slack and Google Calendar MCPs are also read automatically if connected)
+- **MCP (optional)**: Linear, Slack, and Google Calendar MCPs (read automatically if connected; issue tracking also works with GitHub Issues via `gh`, or without an issue tracker)
 - **CLI tools**: `jq`, `shasum`, `perl`, `python3`
 - **Optional (for `pair`)**: Codex CLI, Antigravity CLI (`agy`). Because `pair` sends target code and diffs to these external model CLIs, omit `pair` from the install loop if your organization restricts sending code to other providers.
 
