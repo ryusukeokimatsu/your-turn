@@ -11,6 +11,7 @@
   <a href="#install"><strong>Install</strong></a> ·
   <a href="#usage">Usage</a> ·
   <a href="INSTALL.en.md">Setup, Update & Uninstall</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://zenn.dev/ryskokmt/articles/db91969413acf9">Article (Japanese)</a> ·
   <a href="README.md">日本語</a>
 </p>

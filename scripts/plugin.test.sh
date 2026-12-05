@@ -31,6 +31,17 @@ if [ -f "$PJ" ] && [ -f "$MJ" ]; then
   check "plugin.json の license が MIT" "$(jq -r '.license // empty' "$PJ")" "MIT"
   check "marketplace.json の source が ./" "$(jq -r '.plugins[0].source // empty' "$MJ")" "./"
   check "marketplace.json と plugin.json の version が一致" "$(jq -r '.plugins[0].version // empty' "$MJ")" "$(jq -r '.version // empty' "$PJ")"
+  CL="$ROOT/CHANGELOG.md"
+  check "CHANGELOG.md がある" "$([ -f "$CL" ] && echo yes || echo no)" yes
+  has_ver_heading() {
+    awk -v h="## [$2]" '/^(```|~~~)/ { fence = !fence; next } !fence && ($0 == h || index($0, h " ") == 1) { found=1 } END { exit !found }' "$1" 2>/dev/null
+  }
+  check "CHANGELOG.md に plugin.json と同じバージョンの見出しがある" \
+    "$([ -f "$CL" ] && has_ver_heading "$CL" "$(jq -r '.version // empty' "$PJ")" && echo yes || echo no)" yes
+  printf '## [2.3.00build.1] - 2026-12-05\n```markdown\n## [2.3.0+build.1] - 2026-12-05\n```\n' >"$WORK/cl-bad.md"
+  printf '## [2.3.0+build.1] - 2026-12-05\n' >"$WORK/cl-good.md"
+  check "CHANGELOG 見出し検査が SemVer の + メタ文字を誤解釈しない" \
+    "$(has_ver_heading "$WORK/cl-bad.md" "2.3.0+build.1" && echo bad || echo ok)-$(has_ver_heading "$WORK/cl-good.md" "2.3.0+build.1" && echo ok || echo bad)" "ok-ok"
 fi
 
 if [ -f "$ICON" ]; then

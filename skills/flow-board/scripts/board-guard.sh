@@ -47,6 +47,9 @@ tool="$(jq -c '.tool_input // {}' <<<"$input")"
 BOARD_ID="${BOARD_GUARD_BOARD_ID:-}"
 if [ -z "$BOARD_ID" ] && [ -f "$CONFIG_FILE" ]; then
   board_url="$(jq -r '.boardUrl // empty' "$CONFIG_FILE" 2>/dev/null)"
+  if [ -z "$board_url" ] && [ -f "$(dirname "$CONFIG_FILE")/profile.md" ]; then
+    board_url="$(sed -n -E 's/.*ボード[[:space:]]*[:：].*(https:[^[:space:])>`]*).*/\1/p' "$(dirname "$CONFIG_FILE")/profile.md" 2>/dev/null | head -n 1)"
+  fi
   board_url="${board_url%%[#?]*}"
   board_url="${board_url%/}"
   BOARD_ID="${board_url##*/}"

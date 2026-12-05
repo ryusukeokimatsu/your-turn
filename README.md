@@ -11,6 +11,7 @@
   <a href="#入れる"><strong>入れる</strong></a> ·
   <a href="#使い方">使い方</a> ·
   <a href="INSTALL.md">前提・更新・外し方</a> ·
+  <a href="CHANGELOG.md">変更履歴</a> ·
   <a href="https://zenn.dev/ryskokmt/articles/db91969413acf9">解説記事 (Zenn)</a> ·
   <a href="README.en.md">English</a>
 </p>

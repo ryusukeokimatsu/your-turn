@@ -19,8 +19,8 @@ license: MIT
 
 ## ボード
 
-- `~/.config/your-turn/config.json` の `boardUrl`（または `profile.md` のボード URL）があれば、そのボードを使う。
-- 無ければ、`setup` スキルの手順で [assets/board.html](assets/board.html) を capabilities `{"db": {}, "user": {}}` 付きで自分だけが見られる Artifact として公開し、`~/.config/your-turn/config.json` と `profile.md` に保存する。
+- `~/.config/your-turn/config.json` の `boardUrl`（空なら `profile.md` の記載）があれば、そのボードを使う。
+- 無ければ、`setup` スキルの手順で [assets/board.html](assets/board.html) を capabilities `{"db": {}, "user": {}}` 付きで自分だけが見られる Artifact として公開し、`~/.config/your-turn/config.json` の `boardUrl` に保存する。
 - Artifact を使えない環境では、ボードの代わりに、同じ分け方で会話に出す。
 - 項目は collection `items` に、対象 1 つにつき 1 文書を置き、Artifact ツールの `read_db` と `write_db` で読み書きする。欄の形は、board.html のスクリプトの冒頭にある。いつ、何を、どう書くかの決まりは、このスキルにだけ書く。
 
@@ -68,7 +68,7 @@ WAITING に置いた PR の動き（人のレビューとコメント、CI の�
 
 - ID は対象ごとに決める。PR は `pr-<owner>-<リポジトリ名>-<番号>`、Issue は `issue-<Issue の ID>`（GitHub Issues は `issue-<owner>-<リポジトリ名>-<番号>`）、Slack は `slack-<チャンネルの ID>-<問いかけの発言の ts の . を - に替えたもの>`、メモは `note-<文書の名前>-<項目の短い名前>` とする。
 - `ask` には、ユーザーが次にすることを 1 文で書く。WAITING の項目では、いまの状態を書く。`detail` には、何を、なぜ、どうすればよいかを書き、判断材料へのリンクを `links` に入れる。`detail` は、簡単なマークダウン（見出し、箇条書き、太字、リンク）で書ける。行の頭の「おすすめ:」「根拠:」「リスク:」（英語の `Recommended:` 等も可）などは、ページが色を付けて出す（書ける形は [assets/board.html](assets/board.html) の欄の説明にある）。
-- TODO の項目を書いたら、書き込む前に、writing の「読み手の試験」で確かめる。
+- TODO の項目を書いたら、書き込む前に、writing の「読み手の試験」（`config.json` の `requiredSkills.writing` で別スキルに差し替えた場合はその基準）で確かめる。
 - TODO の項目には、選べる答えを `choices` に入れる。おすすめは、選べる答えのうちの 1 つとし、`おすすめ: `（英語の `Recommended: ` 等も可）で書き出して、根拠にした事実（CI、レビューの状態、差分の行数、Issue の状態など）と一緒に `detail` に書く。根拠を読んだ原典（ファイル:行、URL、コマンド）は、`links` に入れるか、`detail` に「読んだもの: 」（`Sources: ` 等も可）で書く。無ければ [scripts/board-guard.sh](scripts/board-guard.sh) が止める。事実から言えない項目には、おすすめを付けず、足りない事実を書く。
 - 投稿（PR のレビュー、PR や Issue へのコメント、Slack の文面）の承認を聞く項目は、投稿する文面そのものを `detail` に入れる。下書きのファイルのパスや要約だけにしない。ユーザーはボードだけを見て承認するため。
 - 項目の本題と別に決めてほしいことや、そのあとにする案（「あわせて」の案）は、`choices` か返事で答えが決まらないまま残らないようにする。本題の答えのあとに続けて行うことなら、WAITING に移すときの `waitFor` に次の一手として書く。ユーザーの判断が要ることなら、別の項目にする。
