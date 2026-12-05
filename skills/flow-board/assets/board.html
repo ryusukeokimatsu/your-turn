@@ -110,7 +110,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   state: 項目を書いたときの対象の版。PR は「head のコミットの SHA の先頭 7 桁:base のブランチ名:draft か ready」、
   //          Issue は updatedAt、Slack は問いかけの発言の ts。
   //   waitFor: 待ちの項目で、待つ対象（URL、Issue の ID、セッションの ID、日付）と、それに何が起きたら動かすか。
-  //   remindAt: 保留を解く日（YYYY-MM-DD）。
+  //   remindAt: 保留を解く日（YYYY-MM-DD。画面で保留・解除・済みにすると空に戻る）。
   //   hold: TODO の項目を ON HOLD に出すときは true。ユーザーも画面で切り替える（ドラッグか、ボタン）。
   //   source: 集める手順で作った項目では "board"。ほかの手順とセッションが作った項目では入れない。session: 作業のセッションが自分の仕事について聞く項目では、そのセッションの ID（返事はそのセッションが読む）。doneBy: ユーザーの返事で済みにした項目では "user"。
   //   handledAt: 進めた返事の repliedAt の値。updatedAt: 書いた日時（ISO 8601）。
