@@ -1,102 +1,73 @@
-# YOUR TURN!!! の導入・更新・戻し方
+# YOUR TURN!!! の導入・更新・外し方
 
 [README](README.md) · [English](INSTALL.en.md)
 
 ## 前提
 
 - **Claude Code**（デスクトップアプリ推奨。別セッション起動と Artifact ツールを使う。Artifact 非対応環境では会話に出力）
-- **GitHub CLI (`gh`)**（`gh auth login` 済み、`gh skill` 対応版。動作確認済み: v2.106.0）
-- **MCP（任意）**: Linear・Slack・Google Calendar MCP（接続済みなら自動で読む。課題管理は `gh` だけで GitHub Issues も使え、課題管理なしでも動作する）
+- **GitHub CLI (`gh`)**（PR・GitHub Issues の取得で利用する場合は `gh auth login` 済み）
+- **MCP（任意）**: Linear・Slack・Chatwork・Google Calendar 等の MCP（使うものだけ `/your-turn:setup` で選ぶ。連携なしでも動作する）
 - **コマンド**: `jq`, `shasum`, `perl`, `python3`
-- **任意（`pair` 利用時）**: Codex CLI、Antigravity CLI（`agy`）。`pair` は対象コードや差分をこれらの別モデル CLI へ渡すため、社内規定等で他社モデルへの送信が不可な場合は導入ループから `pair` を外す
+- **任意（`pair` 利用時）**: Codex CLI、Antigravity CLI（`agy`）。`pair` は対象コードや差分をこれらの別モデル CLI へ渡すため、社内規定等で他社モデルへの送信が不可な場合は `/your-turn:setup` で「外部モデル（pair）: 使わない」を選ぶ（スキルの手順上で外部 CLI を選ばなくなる。システム側で実行自体を遮断したい場合は `~/.claude/settings.json` の `permissions.deny` に `Bash(codex *)`・`Bash(agy *)` を追加する）
 
-## 入れると変わること
+## 入れると作られるもの
 
-| 場所 | 変更内容 |
+| 場所 | 内容 |
 |---|---|
-| `~/.claude/skills/` | 9 本のスキルを追加（[スキル一覧](README.md#スキル一覧)） |
-| `~/.claude/CLAUDE.md` | [CLAUDE.example.md](CLAUDE.example.md) のルール（止まる 4 条件・置き場・スキル表・口調）を追記。口調やフォルダは導入時に外す・変更できる |
-| `~/.claude/settings.json` | フック 2 本を追加（[board-guard.sh](skills/flow-board/scripts/board-guard.sh) / [skill-nudge.sh](skills/writing/scripts/skill-nudge.sh)）。AI の誤操作を防ぐガードレールであり、想定外エラー時は作業を止めない fail-open 設計（セキュリティ境界ではない） |
-| `~/notes`, `~/notes/retro` | メモと振り返りの保存先（好みのフォルダに変更可） |
-| claude.ai | 初回の「さあやるぞ」で、自分だけが見られるボード用アーティファクトを作成 |
+| Claude Code Plugin | 11 本のスキル（`your-turn:<スキル>`）とフック 3 本（`session-start.sh` / `board-guard.sh` / `skill-nudge.sh`）。フックは未キッティング時は無動作（`exit 0`）で、想定外エラー時も作業を止めない fail-open 設計（セキュリティ境界ではない） |
+| `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json`（フック用 2 キー）と `profile.md`（使うツール・読む範囲・スキル拡張設定）を作成。`~/.claude/CLAUDE.md` や `~/.claude/settings.json` は書き換えない |
+| claude.ai | `/your-turn:setup` で、自分だけが見られるボード用アーティファクトを作成。**ボードの全項目（TODO・ON HOLD・WAITING・DONE）と返信履歴・アーカイブは claude.ai 側の DB に保存されるため、Claude Code や Plugin を入れ直しても同じ `boardUrl` を指定すればそのまま復元される** |
 
-## 入れる
+## 入れる（Claude Code Plugin・推奨）
 
-Claude Code にそのまま貼り付けます。
-
-```text
-ryusukeokimatsu/your-turn の INSTALL.md を gh で読んで、「入れるときに AI が行うこと」のとおりに入れて。~/.claude の CLAUDE.md と settings.json を変える前に、差分を見せて。
+```bash
+claude plugin marketplace add ryusukeokimatsu/your-turn
+claude plugin install your-turn@your-turn
 ```
 
-入れたら、新しいセッションで **「さあやるぞ」** と伝えてください。
+新しいセッションを開き、**`/your-turn:setup`**（または **「さあやるぞ」**）を実行して初期設定を行います。
+自分のローカルクローン（例: `~/sandbox/your-turn`）を直接読ませたい場合は、`marketplace add` の引数にローカルパスを指定するとキャッシュコピーなしで元の作業ツリーがそのまま読まれます。
 
 <details>
-<summary>入れるときに AI が行うこと（クリックで展開）</summary>
+<summary>旧バージョン（gh skill + settings.json 手動登録）から移行する場合（クリックで展開）</summary>
 
-1. **既存スキルの確認とインストール**
-   - 9 本のうち、すでに `ryusukeokimatsu/your-turn` から入っているスキル名を控えてユーザーに伝える（戻すときに残すため。再実行時は控え直さない）。
-   - 下のコマンドで 9 本をインストールする。別の置き場から入っている同名スキルやシンボリックリンクがある場合は止まる。中身を見せて確認し、残したい場合は `~/.claude/skills-backup/<スキル>` へ退避、リンクの場合は先に `rm` してから入れ直す。1 本でも失敗したら手順 2 に進まず報告する。
+Plugin 版と旧版のスキル・フックが二重に動くのを防ぐため、Plugin を入れたあと `/your-turn:setup` の案内に従って次を整理します（ボードの URL とクラウド上のデータはそのまま引き継げます）。
 
-   ```bash
-   for s in flow-board flow-build flow-decide flow-pr-fix flow-pr-review flow-retro pair writing principles; do
-     d="$HOME/.claude/skills/$s"
-     if [ -e "$d" ] || [ -L "$d" ]; then
-       { [ -d "$d" ] && [ ! -L "$d" ] && grep -q "github-repo: https://github.com/ryusukeokimatsu/your-turn$" "$d/SKILL.md" 2>/dev/null && grep -q "github-path: skills/$s$" "$d/SKILL.md"; } || { echo "$s は別の置き場から入っている"; exit 1; }
-     fi
-     gh skill install ryusukeokimatsu/your-turn "$s" --agent claude-code --scope user --force || { echo "$s を入れられなかった"; exit 1; }
-   done
-   ```
+1. `~/.claude/settings.json` の `hooks` から、旧版の `board-guard.sh` と `skill-nudge.sh` の行を外す。
+2. `~/.claude/skills/` から、`ryusukeokimatsu/your-turn` 由来の 9 スキルのフォルダを削除する。
+3. `~/.claude/CLAUDE.md` に追記していた `CLAUDE.example.md` の節は、不要なら削除してよい（自前のルールとして残したい節があれば `/your-turn:setup` で優先規則に指定できます）。
 
-2. **`~/.claude/CLAUDE.md` の追記**
-   - 最新コミットを取得: `gh api 'repos/ryusukeokimatsu/your-turn/commits?path=CLAUDE.example.md&per_page=1' --jq '.[0].sha'`
-   - そのコミットの `CLAUDE.example.md` を取得: `gh api 'repos/ryusukeokimatsu/your-turn/contents/CLAUDE.example.md?ref=<コミット>' -H 'Accept: application/vnd.github.raw'`
-   - 差分を見せて `~/.claude/CLAUDE.md` に追記する（競合箇所はユーザーに確認、口調の節は不要と言われたら外す）。末尾に `CLAUDE.example.md の版: <コミット>` を記録する。
+</details>
 
-3. **フックの登録**
-   - [board-guard.sh](skills/flow-board/scripts/board-guard.sh) と [skill-nudge.sh](skills/writing/scripts/skill-nudge.sh) の冒頭の「入れ方」に従い、差分を見せてから `~/.claude/settings.json` に登録する（パスは手順 1 の配置先に合わせる）。
+<details>
+<summary>Codex CLI・Antigravity・Agent Skills 単体で使う場合（クリックで展開）</summary>
 
-4. **完了案内**
-   - 新しいセッションで「さあやるぞ」と伝えるよう案内する。
+1. リポジトリをクローンしてスキルをリンクするか、`gh skill install` で導入します（すでにほかのスキルが入っている場合はフォルダ全体ではなく `skills/*` を個別にリンクします）。
+   - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、常時ルールとして [CLAUDE.example.md](CLAUDE.example.md) を参考に `~/.codex/AGENTS.md` を用意します。
+   - **Antigravity**: `~/.gemini/config/skills/` に `your-turn/skills/*` をリンクし、必要に応じて `~/.gemini/config/AGENTS.md` を置きます。
+   - **`gh skill` で個別導入する場合**（既存の同名スキルがある場合は上書き前に確認してください）:
+     ```bash
+     for s in setup help flow-board flow-build flow-decide flow-pr-fix flow-pr-review flow-retro pair writing principles; do
+       gh skill install ryusukeokimatsu/your-turn "$s" --agent claude-code --scope user
+     done
+     ```
+2. セッションを開き、`setup` スキルに従って `~/.config/your-turn/config.json` と `profile.md` を作成します。
 
 </details>
 
 ## 更新する
 
-Claude Code にそのまま貼り付けます。
-
-```text
-ryusukeokimatsu/your-turn の INSTALL.md を gh で読んで、「更新するときに AI が行うこと」のとおりに更新して。~/.claude の CLAUDE.md・settings.json と、フック・許可のファイルを変える前に、差分を見せて。
+```bash
+claude plugin update your-turn@your-turn
 ```
 
-<details>
-<summary>更新するときに AI が行うこと（クリックで展開）</summary>
+リリースごとに `plugin.json` のバージョンが上がった分を取り込みます（ローカルクローンを `marketplace add` した場合はバージョン更新なしで最新の作業ツリーがそのまま読まれます）。`skills/flow-board/assets/board.html` に画面更新があった場合は、窓口セッションでボードの再公開を行うと新しい画面が反映されます。
 
-途中で止まってやり直す場合は `~/.claude/your-turn-update/` を消さずに手順 1 から再開する。
+## 一時停止・アンインストール
 
-1. **スキルの更新確認と差分提示**
-   - `gh skill update --dir ~/.claude/skills --dry-run flow-board flow-build flow-decide flow-pr-fix flow-pr-review flow-retro pair writing principles` を実行し、更新元が `ryusukeokimatsu/your-turn` のものだけを抽出してユーザーに見せる（無ければ更新しない）。
-   - 対象スキルに挙動を変えるファイル（`flow-board/scripts/board-guard.sh`, `writing/scripts/skill-nudge.sh`, `pair/assets/agy-build.json`, `pair/assets/agy-review.json`, `flow-board/assets/board.html`）が含まれる場合、更新前に新しい版を `~/.claude/your-turn-update/<スキル>/` へ取得して `diff` を確認する（既存ファイルは上書きしない。配布側から削除された場合はその旨を伝える）。
-   - 確認後、対象スキル名だけを指定して `gh skill update --dir ~/.claude/skills --all <対象スキル...>` を実行する。
-
-2. **`~/.claude/CLAUDE.md` の差分反映**
-   - `CLAUDE.example.md の版: <コミット>` と最新コミットの `CLAUDE.example.md` の差分を見せ、変更箇所ごとに取り込むか確認して反映し、版の行を更新する（版の行が無い場合は今の内容を基準に版の行だけ足す）。
-
-3. **フック設定の確認**
-   - `board-guard.sh`・`skill-nudge.sh` 冒頭の「入れ方」と `~/.claude/settings.json` を比べ、差分があれば見せて合わせる。
-
-4. **許可ファイルとボードの再公開**
-   - `pair` の許可ファイルを独自コピーしている場合は、配布版の増減差分を見せて反映するか確認する。
-   - `flow-board/assets/board.html` に変更があれば、ボード URL（`~/.claude/CLAUDE.md` の `YOUR TURN!!!: <URL>` 行）へ再公開するか確認する。
-
-5. **後片付け**
-   - `~/.claude/your-turn-update/` を削除し、新しいセッションを開くよう伝える。
-
-</details>
-
-## 元に戻す
-
-1. `~/.claude/skills/` から、`SKILL.md` に `github-repo: https://github.com/ryusukeokimatsu/your-turn`・`github-path: skills/<スキル>` の記録があるフォルダを削除する（退避した `~/.claude/skills-backup/` があれば戻す）。
-2. ボードが不要なら、`~/.claude/CLAUDE.md` の `YOUR TURN!!!: <URL>` を開いて claude.ai 上で削除する。
-3. `~/.claude/CLAUDE.md` から追記した節・`CLAUDE.example.md の版`・ボード URL の行を削除する。
-4. `~/.claude/settings.json` から 2 本のフックを削除する。
-5. 状態フォルダ `~/.local/state/board-guard` と `~/.local/state/skill-nudge`（必要なら `~/notes` も）を削除する。
+- **一時停止（設定を残したままスキル・フックを止める）**:
+  Claude Code 内で `/plugin disable your-turn`（再開は `/plugin enable your-turn`）
+- **完全アンインストール**:
+  1. クラウド上のボードも削除したい場合は、先に `~/.config/your-turn/config.json` の `boardUrl` を開いて claude.ai 上で削除する（残しておけば再導入時にそのまま復元できる）
+  2. `claude plugin uninstall your-turn@your-turn`（必要に応じて `claude plugin marketplace remove your-turn`）
+  3. 手元の設定と状態を消す場合は `rm -rf ~/.config/your-turn ~/.local/state/board-guard ~/.local/state/skill-nudge`

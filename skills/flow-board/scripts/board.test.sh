@@ -65,6 +65,13 @@ n="$(jq -c '.[] | select(.doc_id == "issue-new")' <<<"$out")"
 check "書き出しに無い項目は set で作る" "$n" '"op":"set"' yes
 check "新しい項目には空の欄を足さない" "$n" '"waitFor"' no
 check "進めた返事の無い新しい項目にも、空の handledAt を入れる" "$n" '"handledAt":""' yes
+echo '{"todo-no-col": {"title": "列省略の新規", "ask": "確認するか"}, "todo-empty-wait": {"title": "空待ち新規", "ask": "確認するか", "waitFor": ""}, "wait-no-col": {"title": "待ち新規", "ask": "CI 待ち", "waitFor": "https://github.com/o/a/pull/2"}}' >"$WORK/new-nocol.json"
+out_new="$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/new-nocol.json")"
+check "新規項目で column も waitFor も無ければ column: you を補う" "$(jq -c '.[] | select(.doc_id == "todo-no-col")' <<<"$out_new")" '"column":"you"' yes
+check "新規項目で空の waitFor なら column: you にし空の waitFor を落とす" "$(jq -c '.[] | select(.doc_id == "todo-empty-wait")' <<<"$out_new")" '"waitFor"' no
+check "新規項目で column が無く waitFor があれば column: waiting を補う" "$(jq -c '.[] | select(.doc_id == "wait-no-col")' <<<"$out_new")" '"column":"waiting"' yes
+HTML="$(cd "$(dirname "$0")/../assets" && pwd)/board.html"
+check "board.html が column 省略項目でも colOf(d) で Put on hold を出す" "$(cat "$HTML")" 'd.column === "you"' no
 echo '{"pr-d-4": {"column": "you", "ask": "CI が落ちた"}}' >"$WORK/nohandled.json"
 check "進めた返事の無い今ある項目には、いまの handledAt を入れる" "$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/nohandled.json")" '"handledAt":' yes
 

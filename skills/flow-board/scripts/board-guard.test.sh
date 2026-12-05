@@ -11,10 +11,11 @@ WORK="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
 export BOARD_GUARD_STATE_DIR="$WORK/state"
 unset BOARD_GUARD_BOARD_ID
-export BOARD_GUARD_CLAUDE_MD="$WORK/CLAUDE.md"
+unset BOARD_GUARD_CLAUDE_MD
+export YOUR_TURN_CONFIG="$WORK/config.json"
 FAILED=0
 BOARD="https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"
-printf '# 決まり\n\n- YOUR TURN!!!: %s\n' "$BOARD" >"$BOARD_GUARD_CLAUDE_MD"
+jq -nc --arg u "$BOARD" '{boardUrl: $u}' >"$YOUR_TURN_CONFIG"
 PAST="2020-01-01T00:00:00.000Z"
 FUTURE="2999-01-01T00:00:00Z"
 
@@ -105,16 +106,39 @@ check "待ち: 同じ書き込みの 2 回目は通す" "$(decision "$(run "$(ca
 echo '{"choices":["a"]}' >"$WORK/doc.json"
 check "file_path の中身も見る" "$(decision "$(run "$(call s5 "$(jq -nc --arg u "$BOARD" --arg f "$WORK/doc.json" '{action: "write_db", url: $u, db_op: "update", collection: "items", doc_id: "x", file_path: $f}')")")")" deny
 
+# --- おすすめの根拠（TODO でおすすめを出すときは、読んだ原典か links が要る）
+D_REC_NG='{"column":"you","handledAt":"","detail":"おすすめ: マージする"}'
+D_REC_SRC='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n読んだもの: PR #3 の CI と差分"}'
+D_REC_LNK='{"column":"you","handledAt":"","detail":"おすすめ: マージする","links":[{"label":"PR","url":"https://github.com/o/r/pull/3"}]}'
+D_REC_EN_NG='{"handledAt":"","detail":"Recommended: Review resource usage"}'
+D_REC_EN_EMPTY=$'{"handledAt":"","detail":"Recommended: Merge now\\nSources:\\nRisk: cost"}'
+D_REC_BAD_LNK='{"handledAt":"","detail":"おすすめ: マージする","links":[""]}'
+D_REC_EN_OK='{"handledAt":"","detail":"Recommended: Merge now\nSources: PR #3"}'
+D_REC_WAIT='{"column":"waiting","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: マージする"}'
+check "おすすめ: 原典も links も無い TODO を止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_NG")")")")" deny
+check "おすすめ: detail に読んだものがあれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_SRC")")")")" none
+check "おすすめ: links があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK")")")")" none
+check "おすすめ: 英語見出しで本文の resource には誤一致せず止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_NG")")")")" deny
+check "おすすめ: Sources: の同じ行が空で次行があるときも止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_EMPTY")")")")" deny
+check "おすすめ: 空文字だけの links は通さない" "$(decision "$(run "$(call s15 "$(one update "$D_REC_BAD_LNK")")")")" deny
+check "おすすめ: 英語見出しで Sources があれば通す" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_OK")")")")" none
+check "おすすめ: TODO 以外の列では見ない" "$(decision "$(run "$(call s15 "$(one update "$D_REC_WAIT")")")")" none
+
 # --- ボードの決め方
 T_ASK2="$(one update "$D_ASK" https://claude.ai/code/artifact/env-board)"
-check "環境変数のボードを、CLAUDE.md の行より先に使う" "$(BOARD_GUARD_BOARD_ID=env-board decision "$(BOARD_GUARD_BOARD_ID=env-board run "$(call s6 "$T_ASK2")")")" deny
+check "未キッティング（config.json 無し・CLAUDE_MD 指定無し）では何もしない" \
+  "$(YOUR_TURN_CONFIG="$WORK/no-config.json" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" run "$(call s16 "$T_ASK")")")" none
+jq -nc --arg u "${BOARD}?x=1" '{boardUrl: $u}' >"$WORK/q-config.json"
+check "config.json の boardUrl にクエリが付いていても読む" \
+  "$(YOUR_TURN_CONFIG="$WORK/q-config.json" decision "$(YOUR_TURN_CONFIG="$WORK/q-config.json" run "$(call s17 "$T_ASK")")")" deny
+check "環境変数のボードを、config.json より先に使う" "$(BOARD_GUARD_BOARD_ID=env-board decision "$(BOARD_GUARD_BOARD_ID=env-board run "$(call s6 "$T_ASK2")")")" deny
 printf 'やることボード: [board](%s?x=1)\n' "$BOARD" >"$WORK/link.md"
-check "前の名前の行が、リンクの形でも読む" "$(BOARD_GUARD_CLAUDE_MD="$WORK/link.md" decision "$(BOARD_GUARD_CLAUDE_MD="$WORK/link.md" run "$(call s7 "$T_ASK")")")" deny
+check "BOARD_GUARD_CLAUDE_MD を明示したときは旧形式のリンク行も読む" "$( YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" run "$(call s7 "$T_ASK")")")" deny
 printf 'やることボード: https://claude.ai/code/artifact/old-board\n- YOUR TURN?: https://claude.ai/code/artifact/old-board2\n- YOUR TURN!!!: %s\n' "$BOARD" >"$WORK/both.md"
-check "新旧の行があれば、新しい名前の行のボードを使う" "$(BOARD_GUARD_CLAUDE_MD="$WORK/both.md" decision "$(BOARD_GUARD_CLAUDE_MD="$WORK/both.md" run "$(call s9 "$T_ASK")")")" deny
+check "旧形式の新旧の行があれば、新しい名前の行のボードを使う" "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/both.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/both.md" run "$(call s9 "$T_ASK")")")" deny
 printf 'やることボード: https://claude.ai/code/artifact/old-board\n- YOUR TURN?: %s\n' "$BOARD" >"$WORK/prev.md"
-check "前の名前どうしでは、YOUR TURN? の行を先に使う" "$(BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" decision "$(BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" run "$(call s10 "$T_ASK")")")" deny
-check "ボードが決まっていなければ何もしない" "$(BOARD_GUARD_CLAUDE_MD="$WORK/none.md" decision "$(BOARD_GUARD_CLAUDE_MD="$WORK/none.md" run "$(call s8 "$T_ASK")")")" none
+check "旧形式の前の名前どうしでは、YOUR TURN? の行を先に使う" "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" run "$(call s10 "$T_ASK")")")" deny
+check "ボードが決まっていなければ何もしない" "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/none.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/none.md" run "$(call s8 "$T_ASK")")")" none
 
 # --- settings.json の配線（SETTINGS を渡したときだけ）
 if [ -n "${SETTINGS:-}" ]; then

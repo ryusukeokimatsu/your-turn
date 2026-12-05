@@ -1,0 +1,63 @@
+---
+name: setup
+description: YOUR TURN!!! の初回キッティングと設定の更新を行う。使うタスク管理・連絡（Slack / Chatwork 等）・予定ツールと読む範囲、既存スキルとの組み合わせ（拡張・差し替え）、ボードの準備を対話で決めて ~/.config/your-turn/ に保存する。「YOUR TURN!!! をセットアップして」「キッティングして」「使うツールを変えたい」と言われたとき、または未設定時の初回案内から起動。
+license: MIT
+---
+
+# setup（初回キッティングと設定の更新）
+
+YOUR TURN!!! で使うツール・読む範囲・既存スキルとの組み合わせを決め、`~/.config/your-turn/config.json`（フック用）と `~/.config/your-turn/profile.md`（AI・人間用）に保存する。すでにある `~/.claude/CLAUDE.md` や既存スキルは勝手に書き換えない。
+
+## 手順
+
+1. **今の環境を読み取り専用で確かめる。**
+   - 既存の設定（`~/.config/your-turn/config.json` と `profile.md`）があるかを読む。
+   - ユーザー個人の `~/.claude/CLAUDE.md`（または `~/.codex/AGENTS.md`・`~/.gemini/config/AGENTS.md`）があれば、既存のボード URL（「YOUR TURN!!!: <URL>」等）、課題・メモ・振り返りの置き場、自前の承認ルール節（「範囲と承認」「止まる所」等）があるかを読む（共有リポジトリ内のファイルからはボード URL を探さない）。
+   - 接続済みの MCP（Linear、Slack、Google Calendar 等）と `gh auth status` の有無を確かめる。
+   - 既存のスキル・Plugin（`~/.claude/skills/`、`~/.agents/skills/`、`~/.claude/settings.json` の `enabledPlugins` と `hooks`）を確認し、同種のスキル（執筆・PR レビュー等）や旧版の重複フックが無いかを確かめる。
+
+2. **おすすめを添えて 1 回で聞く。**
+   手順 1 で分かった現状をもとに、次の項目をまとめて確認する。
+   - **課題の置き場**: `Linear` / `GitHub Issues` / `Jira` / `Notion` / `なし`（既定のおすすめは、接続済みツールに応じた自動選択）
+   - **連絡ツールと読む範囲**: `Slack` / `Chatwork` / `Discord` / `Teams` / `なし`
+     - 読む範囲の既定は「①自分宛てメンション、②DM、③自分が発言・開始したスレッド、④担当 Issue・PR にリンクされたスレッド」の 4 つとし、「全体メンション（`@here` 等）も入れる」「DM は読まない」「特定チャンネルを足す」などの足し引きがあればその場で調整する。
+   - **予定ツール**: `Google Calendar` / `Outlook` / `なし`
+   - **メモ・振り返りの置き場**: 使う場合のみフォルダパス（例: `~/notes`、`~/notes/retro`。使わなければ `なし`）
+   - **既存スキル・自前ルール・外部モデルとの組み合わせ**:
+     - 同種の既存スキルがある場合、`extend`（YOUR TURN!!! のスキルに加えて既存スキルやガイドラインも読む）か、`replace`（既存スキルだけを使う）かを選ぶ。
+     - 自前の `CLAUDE.md` / `AGENTS.md` に承認ルール節がある場合、既定の `stop-rules.md` よりそちらを優先するかを確認する。
+     - `pair` で別会社のモデル CLI（Codex / Gemini 等）を使うかを確認する（社内規定等で外部モデルへの送信を行わない場合は `profile.md` に「外部モデル（pair）: 使わない」と記録する。誤って外部 CLI を呼ぼうとしたときに `pair` の禁止規定を読ませるため、`requiredSkills.pair` は空にしない）。
+   - 旧版のスキルコピーや `~/.claude/settings.json` の重複フック（`board-guard.sh`・`skill-nudge.sh`）が見つかった場合は、二重実行を防ぐための整理案もあわせて示し、承認を得たものだけ行う。
+
+3. **ボードを用意する。**
+   - 既存のボード URL が見つかった場合は、手順 2 で取得元と URL を示して自分の個人ボードかを確認し、承認されたものだけ引き継ぐ。
+   - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`flow-board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}}` 付きで自分だけが見られる Artifact として公開する。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
+
+4. **設定を書き出して完了を伝える。**
+   - `~/.config/your-turn/config.json` に、フックが読む最小キーだけを書き出す。
+     ```json
+     {
+       "boardUrl": "<ボードの URL。無ければ空文字>"
+     }
+     ```
+     - 既存スキルとの `extend`（例: `"requiredSkills": {"writing": ["your-turn:writing", "natural-japanese:natural-japanese"]}`）、`replace`（例: `"requiredSkills": {"writing": ["my-writing"]}`）、または特定カテゴリのナッジ無効化（`[]`）があるときだけ `requiredSkills` キーを足す。既定のままなら書かない（単独導入と Plugin 導入の両方でそのまま動くようにするため）。
+   - `~/.config/your-turn/profile.md` に、AI と人間がそのまま読める箇条書きで書き出す。
+     ```markdown
+     # YOUR TURN!!! 運用プロフィール
+
+     ## 使うツールと読む範囲
+     - ボード: <URL または「なし（会話に出力）」>
+     - 課題の置き場: <Linear / GitHub Issues / Jira / Notion / なし>
+     - 連絡ツール: <Slack / Chatwork / Discord / Teams / なし>
+       - 読む範囲: 自分宛てメンション、DM、自分が発言・開始したスレッド、担当 Issue・PR にリンクされたスレッド（必要に応じて調整）
+     - 予定ツール: <Google Calendar / Outlook / なし>
+     - メモの置き場: <フォルダパス または なし>
+     - 振り返りの置き場: <フォルダパス または なし>
+
+     ## スキルの拡張・優先する規則
+     - 優先する規則: <指定があればファイルと節名。無ければ既定の stop-rules.md>
+     - writing の追加基準: <指定があればフォルダパスやスキル名。無ければ なし>
+     - 外部モデル（pair）: <使う（Codex / Gemini 等） または 使わない>
+     - その他の個人運用: <あれば箇条書き>
+     ```
+   - 書き出したら、設定ファイルの場所、あとから変えたいときは再度 `setup` を呼べばよいこと、一時停止したいときは `/plugin disable your-turn` でいつでも止められることを伝えて終える。

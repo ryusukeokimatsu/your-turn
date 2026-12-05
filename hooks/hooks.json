@@ -1,0 +1,86 @@
+{
+  "description": "YOUR TURN!!! session profile pointer, board write guard, and skill reading nudge",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^Artifact$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/flow-board/scripts/board-guard.sh\" write",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" edit",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(gh pr create *)",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(gh pr new *)",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(gh pr edit *)",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(codex exec *)",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(agy *)",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Skill|Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" read",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

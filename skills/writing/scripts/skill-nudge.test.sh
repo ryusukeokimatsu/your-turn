@@ -11,6 +11,8 @@ HOOK="$(cd "$(dirname "$0")" && pwd)/skill-nudge.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 export SKILL_NUDGE_STATE_DIR="$WORK/state"
+export YOUR_TURN_CONFIG="$WORK/config.json"
+echo '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"}' >"$YOUR_TURN_CONFIG"
 FAILED=0
 
 hook() { "${TEST_BASH:-bash}" "$HOOK" "$1" <<<"$2"; }
@@ -83,6 +85,7 @@ check "codex のほかのコマンドでは止めない" "$(asked "$(hook bash "
 # shellcheck disable=SC2016 # $(cat …) は、フックに渡すコマンドの文字列としてそのまま渡す
 check "Gemini を呼ぶ前に、pair を読ませる" "$(asked "$(hook bash "$(cmd s20 'cd /repo && agy -p "$(cat /tmp/p)" --sandbox --output-format json < /dev/null > /tmp/o')")")" pair
 check "-p の前に引数があっても止める" "$(asked "$(hook bash "$(cmd s21 'agy --model gemini-4-neon-xhigh --prompt x')")")" pair
+check "--prompt= の形でも止める" "$(asked "$(hook bash "$(cmd s26 'agy --prompt=x')")")" pair
 check "--print でも止める" "$(asked "$(hook bash "$(cmd s22 'agy --print x')")")" pair
 hook read "$(skill s23 pair)"
 check "pair を読んでいれば、Gemini を止めない" "$(asked "$(hook bash "$(cmd s23 'agy -p x')")")" none
@@ -90,8 +93,94 @@ hook read "$(skill s25 writing)"
 check "writing を読んでいても、PR の本文の変更と Gemini をつなげたら pair を読ませる" "$(asked "$(hook bash "$(cmd s25 'gh pr edit 1 --body x && agy -p x')")")" pair
 check "agy のほかのコマンドでは止めない" "$(asked "$(hook bash "$(cmd s24 'agy models')")")" none
 
+# --- Plugin 名前空間と config.json（未キッティング・requiredSkills の拡張/差し替え/無効化）
+SKILL_NUDGE_STATE_DIR="$WORK/unsetup-state" YOUR_TURN_CONFIG="$WORK/no-config.json" hook read "$(skill s30 writing)"
+check "未キッティング（config.json 無し）では read でも状態フォルダを作らない" \
+  "$([ -e "$WORK/unsetup-state" ] && echo exists || echo none)" none
+check "未キッティング（config.json 無し）では Edit を止めない" \
+  "$(YOUR_TURN_CONFIG="$WORK/no-config.json" asked "$(YOUR_TURN_CONFIG="$WORK/no-config.json" hook edit "$(edit s30 /repo/README.md)")")" none
+check "未キッティング（config.json 無し）では Bash も止めない" \
+  "$(YOUR_TURN_CONFIG="$WORK/no-config.json" asked "$(YOUR_TURN_CONFIG="$WORK/no-config.json" hook bash "$(cmd s30 'gh pr create --draft')")")" none
+
+hook read "$(skill s31 your-turn:writing)"
+check "Plugin 名前空間（your-turn:writing）を読んでいれば writing を満たす" "$(asked "$(hook edit "$(edit s31 /repo/README.md)")")" none
+hook read "$(readf s38 /Users/u/.claude/plugins/cache/mkt/your-turn/2.0.0/skills/principles/references/test-first.md)"
+hook read "$(skill s38 your-turn:writing)"
+check "Plugin キャッシュパスの Read でも your-turn:principles を認識する" "$(asked "$(hook edit "$(edit s38 /repo/a.go)")")" none
+
+SAME_CFG="$WORK/same-config.json"
+cat >"$SAME_CFG" <<'EOF'
+{
+  "boardUrl": "https://claude.ai/code/artifact/1",
+  "requiredSkills": {
+    "writing": ["writing", "your-turn:writing"]
+  }
+}
+EOF
+YOUR_TURN_CONFIG="$SAME_CFG" hook read "$(skill s39 writing)"
+check "requiredSkills（同名併記）: 個人 writing だけでは your-turn:writing を求める" \
+  "$(YOUR_TURN_CONFIG="$SAME_CFG" asked "$(YOUR_TURN_CONFIG="$SAME_CFG" hook edit "$(edit s39 /repo/README.md)")")" "your-turn:writing"
+YOUR_TURN_CONFIG="$SAME_CFG" hook read "$(skill s40 writing)"
+YOUR_TURN_CONFIG="$SAME_CFG" hook read "$(skill s40 your-turn:writing)"
+check "requiredSkills（同名併記）: 両方読めば通す" \
+  "$(YOUR_TURN_CONFIG="$SAME_CFG" asked "$(YOUR_TURN_CONFIG="$SAME_CFG" hook edit "$(edit s40 /repo/README.md)")")" none
+hook read "$(skill s32 your-turn:pair)"
+check "Plugin 名前空間（your-turn:pair）を読んでいれば pair を満たす" "$(asked "$(hook bash "$(cmd s32 'codex exec -s read-only -C /repo -o /tmp/o - < /tmp/p')")")" none
+hook read "$(skill s33 your-turn:principles)"; hook read "$(skill s33 your-turn:writing)"
+check "your-turn:principles の SKILL 読み込みだけでは原則ファイル未読として止める" "$(asked "$(hook edit "$(edit s33 /repo/a.go)")")" principles
+
+EXT_CFG="$WORK/ext-config.json"
+cat >"$EXT_CFG" <<'EOF'
+{
+  "boardUrl": "https://claude.ai/code/artifact/1",
+  "requiredSkills": {
+    "writing": ["your-turn:writing", "natural-japanese:natural-japanese"]
+  }
+}
+EOF
+check "requiredSkills（extend）: 両方未読なら両方を求める" \
+  "$(YOUR_TURN_CONFIG="$EXT_CFG" asked "$(YOUR_TURN_CONFIG="$EXT_CFG" hook edit "$(edit s34 /repo/README.md)")")" \
+  "your-turn:writing と natural-japanese:natural-japanese"
+YOUR_TURN_CONFIG="$EXT_CFG" hook read "$(skill s35 your-turn:writing)"
+check "requiredSkills（extend）: 片方だけでは残りのスキルを求める" \
+  "$(YOUR_TURN_CONFIG="$EXT_CFG" asked "$(YOUR_TURN_CONFIG="$EXT_CFG" hook edit "$(edit s35 /repo/README.md)")")" \
+  "natural-japanese:natural-japanese"
+YOUR_TURN_CONFIG="$EXT_CFG" hook read "$(skill s36 your-turn:writing)"
+YOUR_TURN_CONFIG="$EXT_CFG" hook read "$(skill s36 natural-japanese:natural-japanese)"
+check "requiredSkills（extend）: 両方読んでいれば通す" \
+  "$(YOUR_TURN_CONFIG="$EXT_CFG" asked "$(YOUR_TURN_CONFIG="$EXT_CFG" hook edit "$(edit s36 /repo/README.md)")")" none
+
+REP_CFG="$WORK/rep-config.json"
+cat >"$REP_CFG" <<'EOF'
+{
+  "boardUrl": "https://claude.ai/code/artifact/1",
+  "requiredSkills": {
+    "writing": ["my-writing"],
+    "pair": []
+  }
+}
+EOF
+YOUR_TURN_CONFIG="$REP_CFG" hook read "$(skill s37 my-writing)"
+check "requiredSkills（replace）: 差し替えたスキルを読んでいれば通す" \
+  "$(YOUR_TURN_CONFIG="$REP_CFG" asked "$(YOUR_TURN_CONFIG="$REP_CFG" hook edit "$(edit s37 /repo/README.md)")")" none
+check "requiredSkills（空配列）: 無効化したカテゴリでは止めない" \
+  "$(YOUR_TURN_CONFIG="$REP_CFG" asked "$(YOUR_TURN_CONFIG="$REP_CFG" hook bash "$(cmd s37 'codex exec -s read-only -C /repo -o /tmp/o - < /tmp/p')")")" none
+
+REP_SAME_CFG="$WORK/rep-same-config.json"
+cat >"$REP_SAME_CFG" <<'EOF'
+{
+  "boardUrl": "https://claude.ai/code/artifact/1",
+  "requiredSkills": {
+    "writing": ["writing"]
+  }
+}
+EOF
+YOUR_TURN_CONFIG="$REP_SAME_CFG" hook read "$(skill s41 your-turn:writing)"
+check "requiredSkills（同名個人スキルへの replace）: your-turn:writing だけでは個人 writing を求める" \
+  "$(YOUR_TURN_CONFIG="$REP_SAME_CFG" asked "$(YOUR_TURN_CONFIG="$REP_SAME_CFG" hook edit "$(edit s41 /repo/README.md)")")" "writing"
+
 # --- 何もしないとき
-check "決まりとスキルの置き場では止めない" "$(asked "$(hook edit "$(edit s12 /home/u/dotfiles/.agents/skills/pair/SKILL.md)")")$(asked "$(hook edit "$(edit s12 /home/u/dotfiles/.claude/hooks/x.sh)")")" nonenone
+check "決まりとスキルの置き場では止めない" "$(asked "$(hook edit "$(edit s12 /home/u/dotfiles/.agents/skills/pair/SKILL.md)")")$(asked "$(hook edit "$(edit s12 /home/u/dotfiles/.claude/hooks/x.sh)")")$(asked "$(hook edit "$(edit s12 /home/u/.config/your-turn/profile.md)")")" nonenonenone
 check "セッションの ID が無ければ何もしない" "$(asked "$(hook edit '{"tool_input":{"file_path":"/repo/a.go"}}')")" none
 check "壊れた入力では何もしない" "$(hook edit 'not json'; echo "rc=$?")" "rc=0"
 

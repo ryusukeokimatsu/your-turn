@@ -1,0 +1,19 @@
+{
+  "name": "your-turn",
+  "description": "Personal decision board and parallel session workflow skills for Claude Code.",
+  "owner": {
+    "name": "ryusukeokimatsu"
+  },
+  "plugins": [
+    {
+      "name": "your-turn",
+      "source": "./",
+      "description": "AI agents drive multiple workstreams in parallel while humans make only the key decisions on a single YOUR TURN!!! board.",
+      "version": "2.0.0",
+      "author": {
+        "name": "ryusukeokimatsu"
+      },
+      "license": "MIT"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+---
+name: help
+description: YOUR TURN!!! の使い方（毎日の声かけフレーズ、リンクの追加、ボード更新・整理、設定変更、一時停止）と現在の設定状況を、会話の言語（日本語・英語）に合わせて簡潔に表示する。`/your-turn:help` で呼ばれたとき、または「YOUR TURN の使い方教えて」「何ができる？」「How do I use YOUR TURN?」と聞かれたときに起動。
+argument-hint: '[ja|en]'
+license: MIT
+---
+
+# help（使い方と現在の設定を表示する）
+
+YOUR TURN!!! で使える日常の頼み方・スラッシュコマンド・現在の設定状況を 1 画面で案内する。
+
+## 言語の切り替え
+
+1. 引数に `en` が渡されたときは、会話の言語にかかわらず **英語** で出力する。
+2. 引数に `ja` が渡されたときは、会話の言語にかかわらず **日本語** で出力する。
+3. 引数が無いときだけ、直前のユーザー発言の言語（英語なら英語、日本語なら日本語）に合わせる。
+
+## 手順
+
+1. `~/.config/your-turn/config.json` と `profile.md` の両方があるかを読む（どちらかでも欠けていれば「未セットアップ（または一部未作成）」として扱う）。
+2. 上の「言語の切り替え」で決めた言語で、次の 3 節だけを短く出力する（余計な前置きは書かない）。
+
+### 日本語で出す内容
+
+- **普段のチャットでの頼み方**
+  - **「さあやるぞ」 / 「更新して」**: タスク・PR・連絡ツール・進行中セッションを巡回してボードを最新化する（前日以前の DONE の `archive` 退避と、完了した子セッションのアーカイブも行う）
+  - **「これ見といて `<URL / Issue / PR / スレッド>`」**: チャットにリンクや頼まれごとをそのまま投げれば、中身を裏取りしてボードの TODO / WAITING に載せる
+  - **「答えた」**: ボードで選んで `Save reply` した回答をまとめて進める（補足なしの `Won't do` / `Already done` はボタンを押すだけで完了）
+  - **「今どうなってる？」**: ボードを書き換えずに、今の確認待ちや待ち状況だけをサッと確認する
+  - **「整理して」**: 前日以前の DONE 項目の退避と、完了済み子セッションのアーカイブ（いつでも復元可）を行う
+- **コマンド**
+  - `/your-turn:setup` — 使うツール・読む範囲・既存スキルとの組み合わせを設定・変更する
+  - `/your-turn:flow-retro` — 繰り返した訂正を集計し、ルールやフックの改善案を作る
+  - `/your-turn:help`（`/your-turn:help en` で英語表示）— このヘルプを表示する
+  - `/plugin disable your-turn` — 設定やボードデータを残したまま一時停止する（再開は `/plugin enable your-turn`）
+- **いまの設定状況**
+  - `profile.md` があれば、ボード URL・課題の置き場・連絡ツール・予定ツールを 3〜4 行で要約する。無ければ「未設定です。`/your-turn:setup` または『さあやるぞ』で初期設定できます」と案内する。
+
+### 英語で出す内容 (When outputting in English)
+
+- **Everyday Chat Prompts**
+  - **"Let's start" / "Update board"**: Scan Issues, PRs, chat tools, and active sessions to refresh the board (also archives prior-day DONE items and completed worker sessions)
+  - **"Check this `<URL / Issue / PR / thread>`"**: Drop any link or request in chat to investigate it and add it to TODO or WAITING on your board
+  - **"Replied"**: Execute all saved replies from the board (`Won't do` / `Already done` without a note complete immediately on click)
+  - **"What's the status?"**: Check pending items and blockers without modifying or cleaning up the board
+  - **"Clean up board"**: Archive prior-day DONE items and completed worker sessions (restorable anytime from Archived sessions)
+- **Commands**
+  - `/your-turn:setup` — Configure or update connectors, reading scopes, and skill coexistence
+  - `/your-turn:flow-retro` — Analyze repeated corrections and propose rule/hook improvements
+  - `/your-turn:help` (`/your-turn:help ja` for Japanese) — Show this guide
+  - `/plugin disable your-turn` — Pause skills and hooks while keeping your board and config (`/plugin enable your-turn` to resume)
+- **Current Configuration**
+  - Summarize board URL, issue tracker, chat tool, and calendar from `profile.md` in 3–4 lines, or prompt to run `/your-turn:setup` if not yet configured.

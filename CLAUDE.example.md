@@ -1,6 +1,6 @@
-# CLAUDE.md の見本
+# CLAUDE.md / AGENTS.md の見本（手動構成・Codex / Antigravity 向け）
 
-`~/.claude/CLAUDE.md` に貼り、自分に合わせて直す。スキルは、ここの「止まる所」を参照する。
+Claude Code Plugin として導入する場合は、このファイルの追記は不要（止まる条件は Plugin 内の `skills/flow-board/references/stop-rules.md` に内蔵され、使うツールと置き場は `/your-turn:setup` が `~/.config/your-turn/` に保存する）。Codex CLI（`~/.codex/AGENTS.md`）や Antigravity（`~/.gemini/config/AGENTS.md`）、または自前の `~/.claude/CLAUDE.md` で常時ルールを手書き管理したい場合の見本として使う。
 
 ## 止まる所
 
@@ -14,6 +14,7 @@
     - 自分の PR のブランチへの push（force push を除く。push で環境への反映や自動のマージが動くときを除く）
     - 自分の PR の、bot だけが発言しているレビューのスレッドへの返信
     - 自分が担当の Issue の、本文の書き換えと、完了・取消を除く状態の変更
+    - 自分の PR の draft の解除（CI が通り、確かめていないことを本文に書いたあと。人へのレビュー依頼は含めない）
 - 承認は、ボードの返事か会話で得る。得た承認は、その操作への承認として扱い、承認された内容のとおりに、確認を重ねずに行う。
 - それ以外も、4 つに当たらなければ聞かずに進め、最後に、したこと、自分で決めたことと理由、確かめていないことを報告する。
 - 聞くことは、YOUR TURN!!!（flow-board のボード）の TODO に、根拠、選べる答え、おすすめを付けて載せる。いまの会話の続きですぐ答えが返ることだけは、会話で聞く。ボードを使えないときは、会話で 1 回にまとめて聞く。

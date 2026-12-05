@@ -5,98 +5,69 @@
 ## Prerequisites
 
 - **Claude Code** (Desktop app recommended for spawning worker sessions and Artifact tools; falls back to chat output without Artifact support)
-- **GitHub CLI (`gh`)** (authenticated with `gh auth login`, with `gh skill` support; verified on v2.106.0)
-- **MCP (optional)**: Linear, Slack, and Google Calendar MCPs (read automatically if connected; issue tracking also works with GitHub Issues via `gh`, or without an issue tracker)
+- **GitHub CLI (`gh`)** (authenticated with `gh auth login` when fetching PRs or GitHub Issues)
+- **MCP (optional)**: Linear, Slack, Chatwork, Google Calendar, or other MCPs (select only what you use during `/your-turn:setup`)
 - **CLI tools**: `jq`, `shasum`, `perl`, `python3`
-- **Optional (for `pair`)**: Codex CLI, Antigravity CLI (`agy`). Because `pair` sends target code and diffs to these external model CLIs, omit `pair` from the install loop if your organization restricts sending code to other providers.
+- **Optional (for `pair`)**: Codex CLI, Antigravity CLI (`agy`). Because `pair` sends target code and diffs to these external model CLIs, choose "External models (`pair`): disabled" during `/your-turn:setup` if your organization restricts sending code to external providers (skills will stay within your primary model/subagents; for hard OS/CLI blocking, also add `Bash(codex *)` and `Bash(agy *)` to `permissions.deny` in `~/.claude/settings.json`).
 
-## What gets modified
+## What gets created
 
-| Location | Change |
+| Location | Details |
 |---|---|
-| `~/.claude/skills/` | Installs 9 skills ([Included Skills](README.en.md#included-skills)) |
-| `~/.claude/CLAUDE.md` | Appends rules from [CLAUDE.example.en.md](CLAUDE.example.en.md) (4 stop rules, folders, skill table, optional tone) |
-| `~/.claude/settings.json` | Registers 2 hooks ([board-guard.sh](skills/flow-board/scripts/board-guard.sh) and [skill-nudge.sh](skills/writing/scripts/skill-nudge.sh)). These act as fail-open guardrails against accidental AI mistakes, not hard security boundaries |
-| `~/notes`, `~/notes/retro` | Default folders for notes and retrospectives (customizable during install) |
-| claude.ai | Creates a private board Artifact on first run |
+| Claude Code Plugin | 11 skills (`your-turn:<skill>`) and 3 hooks (`session-start.sh`, `board-guard.sh`, `skill-nudge.sh`). Hooks stay completely inert (`exit 0`) until setup and are fail-open guardrails against accidental AI mistakes, not hard security boundaries |
+| `~/.config/your-turn/` | `/your-turn:setup` writes `config.json` (2 keys for hooks) and `profile.md` (connectors, reading scopes, skill extensions). `~/.claude/CLAUDE.md` and `~/.claude/settings.json` are untouched |
+| claude.ai | Creates a private board Artifact during `/your-turn:setup`. **All board items (TODO, ON HOLD, WAITING, DONE), reply histories, and archives live in your claude.ai account's Artifact DB — reinstalling Claude Code or the Plugin (or switching machines) restores everything when pointed to the same `boardUrl`** |
 
-## Install
+## Install (Claude Code Plugin — Recommended)
 
-Paste this into Claude Code:
-
-```text
-Read INSTALL.en.md from ryusukeokimatsu/your-turn via gh and follow "Agent installation steps". Show me the diffs before editing ~/.claude/CLAUDE.md or ~/.claude/settings.json.
+```bash
+claude plugin marketplace add ryusukeokimatsu/your-turn
+claude plugin install your-turn@your-turn
 ```
 
-Then start a new session and say **"Let's start"** (or **"さあやるぞ"**).
+Open a new session and run **`/your-turn:setup`** (or say **"Let's start"** / **"さあやるぞ"**) to complete setup.
+If you pass a local clone path (e.g., `~/sandbox/your-turn`) to `marketplace add`, Claude Code loads the plugin in-place without copying to cache.
 
 <details>
-<summary>Agent installation steps (click to expand)</summary>
+<summary>Migrating from v1 (gh skill + manual settings.json hooks) (click to expand)</summary>
 
-1. **Check existing skills and install**
-   - Note any of the 9 skills already installed from `ryusukeokimatsu/your-turn` and report them to the user (so uninstall preserves pre-existing ones; do not overwrite this list on retries).
-   - Run the loop below. If a same-named skill exists from another source or as a symlink, stop and show its contents. Back up to `~/.claude/skills-backup/<skill>` if the user wants to keep it, or `rm` the symlink first before reinstalling. Stop if any skill fails.
+To avoid running duplicate skills and hooks alongside the Plugin, clean up legacy v1 entries during `/your-turn:setup` (your existing `boardUrl` and all cloud board data carry over as-is):
 
-   ```bash
-   for s in flow-board flow-build flow-decide flow-pr-fix flow-pr-review flow-retro pair writing principles; do
-     d="$HOME/.claude/skills/$s"
-     if [ -e "$d" ] || [ -L "$d" ]; then
-       { [ -d "$d" ] && [ ! -L "$d" ] && grep -q "github-repo: https://github.com/ryusukeokimatsu/your-turn$" "$d/SKILL.md" 2>/dev/null && grep -q "github-path: skills/$s$" "$d/SKILL.md"; } || { echo "$s is installed from another source"; exit 1; }
-     fi
-     gh skill install ryusukeokimatsu/your-turn "$s" --agent claude-code --scope user --force || { echo "Failed to install $s"; exit 1; }
-   done
-   ```
+1. Remove legacy `board-guard.sh` and `skill-nudge.sh` entries from `hooks` in `~/.claude/settings.json`.
+2. Remove the 9 `ryusukeokimatsu/your-turn` skill folders from `~/.claude/skills/`.
+3. Remove the appended `CLAUDE.example.en.md` sections from `~/.claude/CLAUDE.md` if no longer needed (or point to your custom rules section during `/your-turn:setup`).
 
-2. **Update `~/.claude/CLAUDE.md`**
-   - Fetch the latest commit SHA: `gh api 'repos/ryusukeokimatsu/your-turn/commits?path=CLAUDE.example.en.md&per_page=1' --jq '.[0].sha'`
-   - Fetch the file at that SHA: `gh api 'repos/ryusukeokimatsu/your-turn/contents/CLAUDE.example.en.md?ref=<sha>' -H 'Accept: application/vnd.github.raw'`
-   - Show the diff and append to `~/.claude/CLAUDE.md` (ask the user about any conflicts or optional tone section). Record `CLAUDE.example.en.md version: <sha>` at the bottom.
+</details>
 
-3. **Register hooks**
-   - Follow the setup header in [board-guard.sh](skills/flow-board/scripts/board-guard.sh) and [skill-nudge.sh](skills/writing/scripts/skill-nudge.sh), match the installed paths, show the diff, and add them to `~/.claude/settings.json`.
+<details>
+<summary>Using with Codex CLI, Antigravity, or standalone Agent Skills (click to expand)</summary>
 
-4. **Finish**
-   - Tell the user to open a new session and say "Let's start" (or "さあやるぞ").
+1. Clone this repository and symlink individual skills under `skills/*` (so existing skills in the target directory are preserved), or install via `gh skill`:
+   - **Codex CLI**: Symlink `your-turn/skills/*` into `~/.agents/skills/`, and optionally adapt [CLAUDE.example.en.md](CLAUDE.example.en.md) into `~/.codex/AGENTS.md`.
+   - **Antigravity**: Symlink `your-turn/skills/*` into `~/.gemini/config/skills/`, and optionally place `~/.gemini/config/AGENTS.md`.
+   - **Via `gh skill`** (check for same-named skills before installing):
+     ```bash
+     for s in setup help flow-board flow-build flow-decide flow-pr-fix flow-pr-review flow-retro pair writing principles; do
+       gh skill install ryusukeokimatsu/your-turn "$s" --agent claude-code --scope user
+     done
+     ```
+2. Run the `setup` skill in a new session to create `~/.config/your-turn/config.json` and `profile.md`.
 
 </details>
 
 ## Update
 
-Paste this into Claude Code:
-
-```text
-Read INSTALL.en.md from ryusukeokimatsu/your-turn via gh and follow "Agent update steps". Show me diffs before changing ~/.claude/CLAUDE.md, ~/.claude/settings.json, hooks, or permission files.
+```bash
+claude plugin update your-turn@your-turn
 ```
 
-<details>
-<summary>Agent update steps (click to expand)</summary>
+Pulls new releases when `version` in `plugin.json` advances (local clones added via `marketplace add` load in-place without version bumps). If `skills/flow-board/assets/board.html` was updated, ask your coordinator session to republish the board Artifact to pick up UI changes.
 
-If resuming an interrupted update, keep `~/.claude/your-turn-update/` and restart from step 1.
+## Pause or Uninstall
 
-1. **Check and preview skill updates**
-   - Run `gh skill update --dir ~/.claude/skills --dry-run flow-board flow-build flow-decide flow-pr-fix flow-pr-review flow-retro pair writing principles` and filter only skills whose source is `ryusukeokimatsu/your-turn` (skip if none).
-   - For skills changing runtime files (`flow-board/scripts/board-guard.sh`, `writing/scripts/skill-nudge.sh`, `pair/assets/agy-build.json`, `pair/assets/agy-review.json`, `flow-board/assets/board.html`), fetch the new version into `~/.claude/your-turn-update/<skill>/` (do not overwrite existing files) and show diffs before updating.
-   - Update only the filtered skills via `gh skill update --dir ~/.claude/skills --all <skills...>`.
-
-2. **Sync `~/.claude/CLAUDE.md`**
-   - Diff `CLAUDE.example.en.md` between the recorded version SHA and latest commit, confirm each change with the user, and update the version line.
-
-3. **Verify hooks**
-   - Compare `~/.claude/settings.json` hooks against the headers in `board-guard.sh` and `skill-nudge.sh`; show diffs if updated.
-
-4. **Permission files & board republish**
-   - If the user maintains custom copies of `pair` permission files, show upstream additions/removals and ask whether to apply them.
-   - If `flow-board/assets/board.html` changed, ask whether to republish to the board URL recorded in `~/.claude/CLAUDE.md`.
-
-5. **Clean up**
-   - Remove `~/.claude/your-turn-update/` and ask the user to open a new session.
-
-</details>
-
-## Uninstall
-
-1. Remove folders under `~/.claude/skills/` whose `SKILL.md` records `github-repo: https://github.com/ryusukeokimatsu/your-turn` and `github-path: skills/<skill>` (restore any backups from `~/.claude/skills-backup/`).
-2. If you no longer need the board, open the `YOUR TURN!!!: <URL>` link from `~/.claude/CLAUDE.md` and delete the Artifact on claude.ai.
-3. Remove the appended sections, version line, and board URL line from `~/.claude/CLAUDE.md`.
-4. Remove the 2 hook entries from `~/.claude/settings.json`.
-5. Delete `~/.local/state/board-guard` and `~/.local/state/skill-nudge` (and `~/notes` if no longer needed).
+- **Pause temporarily (keeps config)**:
+  Run `/plugin disable your-turn` inside Claude Code (re-enable anytime with `/plugin enable your-turn`).
+- **Full uninstall**:
+  1. If you also want to delete the cloud board Artifact, open `boardUrl` from `~/.config/your-turn/config.json` on claude.ai and delete it first (keep it if you may reinstall later).
+  2. `claude plugin uninstall your-turn@your-turn` (and optionally `claude plugin marketplace remove your-turn`)
+  3. Remove local config and state: `rm -rf ~/.config/your-turn ~/.local/state/board-guard ~/.local/state/skill-nudge`
