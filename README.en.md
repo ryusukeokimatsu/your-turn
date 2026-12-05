@@ -10,7 +10,9 @@
 <p align="center">
   <a href="#install"><strong>Install</strong></a> ·
   <a href="#usage">Usage</a> ·
+  <a href="INSTALL.en.md#customizing-extending-and-replacing">Customize</a> ·
   <a href="INSTALL.en.md">Setup, Update & Uninstall</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://zenn.dev/ryskokmt/articles/db91969413acf9">Article (Japanese)</a> ·
   <a href="README.md">日本語</a>
@@ -22,13 +24,17 @@
 
 **YOUR TURN!!!** is a personal decision board (a claude.ai Artifact) and a Claude Code Plugin (11 Agent Skills + guardrail hooks) that collect everything waiting on your decision across GitHub (PRs & Issues), Linear, Slack / Chatwork, and active sessions. Pick an answer on the board, and AI executes the work in a separate session.
 
+As you use it, how you delegate grows with you. Repeated corrections turn into mechanisms, delegated decisions are tallied by category, and rules that show no effect default to removal at their check date. What remains is a calibrated boundary for what to delegate — making your next decision faster.
+
 ## Highlights
 
 - **All decisions in one place** — Every TODO item shows a recommendation, verified evidence, and selectable options.
 - **Zero-friction install & disable** — Installs cleanly as a Plugin without manually editing `~/.claude/CLAUDE.md` or `settings.json`; pause anytime with `/plugin disable your-turn`.
-- **Tailored onboarding (`/your-turn:setup`)** — Configure your issue tracker, chat tool (with custom thread scopes), calendar, and how to extend or replace existing skills.
+- **Tailored onboarding (`/your-turn:setup`)** — Configure your issue tracker, chat tool (with custom thread scopes), calendar, conversation tone (defaults to an upbeat tech-savvy gal tone in chat; switchable to standard or custom), and how to extend or replace bundled skills and principles ([customization guide](INSTALL.en.md#customizing-extending-and-replacing)).
 - **Only 4 stop rules** — AI pauses only for irreversible actions, external actions, direction decisions, and out-of-scope changes.
 - **Parallel sessions & self-pruning workflow** — Spawn worker sessions per Issue and run `/your-turn:flow-retro` to turn repeated corrections into structural fixes that default to removal if metrics show no improvement by their check date.
+- **Delegation calibration compounds** — Delegated decisions are tallied by category for adoption and reversals (`flow-retro`), repeated corrections become mechanisms, and mechanisms without measured impact are removed.
+- **Shareable baseline rules** — Stop rules (`stop-rules.md`) and engineering principles (`principles`) live as portable files that can serve as a team baseline, while personal differences layer on top in `~/.config/your-turn/`.
 
 ## Install
 
@@ -56,7 +62,7 @@ Interact naturally in chat (run `/your-turn:help` anytime for a quick reference 
 - **Paste any link or note in chat**: Drop a thread, PR, or article URL in chat ("check this", "save to notes") — decisions go onto the board while findings are routed to Issues or notes.
 - **Answer on the board & say "Replied"**: Pick an option → `Save reply` → tell the coordinator "Replied" (`Won't do` and `Already done` without a note complete immediately on click; defer items anytime with `Put on hold`).
 - **Drive from your phone**: Open and answer the board from `claude.ai` or the Claude app on your phone. With Remote Control running on your Mac (`claude rc` or Desktop remote settings to also spawn and inspect worker sessions from mobile, or `claude --rc` for a single session), you can steer your workflow on the go.
-- **Reconfigure, pause, or reflect**: Run `/your-turn:setup` to adjust tools/scopes, `/plugin disable your-turn` to pause, or `/your-turn:flow-retro` to evaluate due measurement items and harden rules/hooks.
+- **Reconfigure, customize, pause, or reflect**: Run `/your-turn:setup` to adjust tools, tone, or skill coexistence without overwriting your custom extensions (see [Customizing in INSTALL.en.md](INSTALL.en.md#customizing-extending-and-replacing) for manual config), `/plugin disable your-turn` to pause, or `/your-turn:flow-retro` to evaluate due measurement items and harden rules/hooks.
 
 ## Included Skills
 
@@ -75,6 +81,10 @@ Interact naturally in chat (run `/your-turn:help` anytime for a quick reference 
 | `pair` | Split design, implementation, and review across different models (Codex, Gemini, separate Claude models) |
 | `principles` | Load only the relevant engineering principles before design or coding |
 | `writing` | Keep docs, PR descriptions, and comments concise and decision-focused |
+
+## Contributing
+
+Pull requests are welcome — both bug fixes and rules that have grown in your own workflow. When proposing a battle-tested rule for the defaults, include your measured numbers (decision category, sample size and period, adoption rate, and reversals). See [CONTRIBUTING.md](CONTRIBUTING.md) (Japanese) for guidelines and local checks.
 
 ## License
 

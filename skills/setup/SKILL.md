@@ -12,17 +12,19 @@ YOUR TURN!!! で使うツール・読む範囲・既存スキルとの組み合�
 
 1. **今の環境を読み取り専用で確かめる。**
    - 既存の設定（`~/.config/your-turn/config.json` と `profile.md`）があるかを読む。
-   - ユーザー個人の `~/.claude/CLAUDE.md`（または `~/.codex/AGENTS.md`・`~/.gemini/config/AGENTS.md`）があれば、既存のボード URL（「YOUR TURN!!!: <URL>」等）、課題・メモ・振り返りの置き場、自前の承認ルール節（「範囲と承認」「止まる所」等）があるかを読む（共有リポジトリ内のファイルからはボード URL を探さない）。
+   - ユーザー個人の `~/.claude/CLAUDE.md`（または `~/.codex/AGENTS.md`・`~/.gemini/config/AGENTS.md`）があれば、既存のボード URL（「YOUR TURN!!!: <URL>」等）、課題・メモ・振り返りの置き場、自前の承認ルール節（「範囲と承認」「止まる所」等）、既存の会話の口調指定があるかを読む（共有リポジトリ内のファイルからはボード URL を探さない）。
    - 接続済みの MCP（Linear、Slack、Google Calendar 等）と `gh auth status` の有無を確かめる。
    - 既存のスキル・Plugin（`~/.claude/skills/`、`~/.agents/skills/`、`~/.claude/settings.json` の `enabledPlugins` と `hooks`）を確認し、同種のスキル（執筆・PR レビュー等）や旧版の重複フックが無いかを確かめる。
 
 2. **おすすめを添えて 1 回で聞く。**
-   手順 1 で分かった現状をもとに、次の項目をまとめて確認する。
+   手順 1 で分かった現状をもとに、次の項目をまとめて確認する（既存の設定がある更新時は、いまの設定値を示したうえで変えたい箇所だけを聞く）。
    - **課題の置き場**: `Linear` / `GitHub Issues` / `Jira` / `Notion` / `なし`（既定のおすすめは、接続済みツールに応じた自動選択）
    - **連絡ツールと読む範囲**: `Slack` / `Chatwork` / `Discord` / `Teams` / `なし`
      - 読む範囲の既定は「①自分宛てメンション、②DM、③自分が発言・開始したスレッド、④担当 Issue・PR にリンクされたスレッド」の 4 つとし、「全体メンション（`@here` 等）も入れる」「DM は読まない」「特定チャンネルを足す」などの足し引きがあればその場で調整する。
    - **予定ツール**: `Google Calendar` / `Outlook` / `なし`
    - **メモ・振り返りの置き場**: 使う場合のみフォルダパス（例: `~/notes`、`~/notes/retro`。使わなければ `なし`）
+   - **会話の口調**: `既定（ギャル口調）` / `標準（丁寧・簡潔）` / `なし（既存の CLAUDE.md に従う）` / `自由指定（既定への追加条件や好みの口調）`
+     - 既定のおすすめは `既定（ギャル口調）`（IQ が高くて明るい技術好きギャル。日本語ではタメ口・一人称「うち」、英語でも明るくフランクで結論ファーストにし、絵文字を使う。コード・コメント・コミット・Issue・PR・連絡ツール・文書・他エージェントへの依頼文は標準文体。迎合せず壊れる場合を先に疑う）。ただし手順 1 で自前の `CLAUDE.md` / `AGENTS.md` に既存の口調指定が見つかった場合は `なし（既存の CLAUDE.md に従う）` をおすすめにする。
    - **既存スキル・自前ルール・外部モデルとの組み合わせ**:
      - 同種の既存スキルがある場合、`extend`（YOUR TURN!!! のスキルに加えて既存スキルやガイドラインも読む）か、`replace`（既存スキルだけを使う）かを選ぶ。
      - 自前の `CLAUDE.md` / `AGENTS.md` に承認ルール節がある場合、既定の `stop-rules.md` よりそちらを優先するかを確認する。
@@ -34,6 +36,7 @@ YOUR TURN!!! で使うツール・読む範囲・既存スキルとの組み合�
    - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`flow-board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}}` 付きで自分だけが見られる Artifact として公開する。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
 
 4. **設定を書き出して完了を伝える。**
+   - **既存の設定ファイルがある更新時の保護**: すでに `~/.config/your-turn/config.json` や `profile.md` が存在する場合は、下のテンプレートでファイルを丸ごと上書き（`Write`）せず、手順 2 で変更すると合意した項目だけを差分編集（`Edit`）する。既存ファイルにある独自の見出し構造・スキル別の個人拡張・その他の個人運用ルールを勝手に削除・要約しない。
    - `~/.config/your-turn/config.json` に、フックとボード参照が読む正本キーだけを書き出す（ボード URL の正本はこの `boardUrl` の 1 か所とし、`profile.md` には URL を重複して書かない）。
      ```json
      {
@@ -41,7 +44,7 @@ YOUR TURN!!! で使うツール・読む範囲・既存スキルとの組み合�
      }
      ```
      - 既存スキルとの `extend`（例: `"requiredSkills": {"writing": ["your-turn:writing", "natural-japanese:natural-japanese"]}`）、`replace`（例: `"requiredSkills": {"writing": ["my-writing"]}`）、または特定カテゴリのナッジ無効化（`[]`）があるときだけ `requiredSkills` キーを足す。指定できるカテゴリキーは `skill-nudge.sh` が読む `writing`・`principles`・`pair` の 3 つのみとし、配列の各要素は導入済み Plugin または個人スキルディレクトリ（`~/.claude/skills`・`~/.agents/skills`）に実在するスキル名であることを確かめてから書く。既定のままなら `requiredSkills` 自体を書かない（単独導入と Plugin 導入の両方でそのまま動くようにするため）。
-   - `~/.config/your-turn/profile.md` に、AI と人間がそのまま読める箇条書きで書き出す。
+   - 新規作成時は `~/.config/your-turn/profile.md` に、AI と人間がそのまま読める箇条書きで書き出す。
      ```markdown
      # YOUR TURN!!! 運用プロフィール
 
@@ -55,9 +58,10 @@ YOUR TURN!!! で使うツール・読む範囲・既存スキルとの組み合�
      - 振り返りの置き場: <フォルダパス または なし>
 
      ## スキルの拡張・優先する規則
+     - 会話の口調: <既定（ギャル口調） / 既定（ギャル口調）＋追加条件 / 標準（丁寧・簡潔） / 好みの口調 / なし（CLAUDE.md に従う）>
      - 優先する規則: <指定があればファイルと節名。無ければ既定の stop-rules.md>
-     - スキルの拡張・差し替え（writing の追加基準など）: <extend / replace があれば対象とフォルダパス・スキル名。無ければ なし>
-     - 外部モデル（pair）: <使う（Codex / Gemini 等） または 使わない>
+     - スキルの拡張・差し替え（writing・principles の追加基準など）: <extend / replace があれば対象とフォルダパス・スキル名。無ければ なし>
+     - 外部モデル（pair）: <使う（Codex / Gemini 等。agy の許可 JSON 差し替えがあればパスも併記） または 使わない>
      - その他の個人運用: <あれば箇条書き>
      ```
    - 書き出したら、設定ファイルの場所、あとから変えたいときは再度 `setup` を呼べばよいこと、一時停止したいときは `/plugin disable your-turn` でいつでも止められることを伝えて終える。
