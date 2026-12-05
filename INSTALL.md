@@ -8,15 +8,15 @@
 - **GitHub CLI (`gh`)**（PR・GitHub Issues の取得で利用する場合は `gh auth login` 済み）
 - **MCP（任意）**: Linear・Slack・Chatwork・Google Calendar 等の MCP（使うものだけ `/your-turn:setup` で選ぶ。連携なしでも動作する）
 - **コマンド**: `jq`, `shasum`, `perl`, `python3`
-- **任意（`pair` 利用時）**: Codex CLI、Antigravity CLI（`agy`）。`pair` は対象コードや差分をこれらの別モデル CLI へ渡すため、社内規定等で他社モデルへの送信が不可な場合は `/your-turn:setup` で「外部モデル（pair）: 使わない」を選ぶ（スキルの手順上で外部 CLI を選ばなくなる。システム側で実行自体を遮断したい場合は `~/.claude/settings.json` の `permissions.deny` に `Bash(codex *)`・`Bash(agy *)` を追加する）
+- **任意（`pair` 利用時）**: Codex CLI、Antigravity CLI（`agy`）。別モデル CLI へのコード送信を行わない環境では `/your-turn:setup` で「外部モデル（pair）: 使わない」を選ぶ（実行自体も遮断する場合は `settings.json` の `permissions.deny` で制限可能）
 
 ## 入れると作られるもの
 
 | 場所 | 内容 |
 |---|---|
-| Claude Code Plugin | 11 本のスキル（`your-turn:<スキル>`）とフック 3 本（`session-start.sh` / `board-guard.sh` / `skill-nudge.sh`）。フックは未キッティング時は無動作（`exit 0`）で、想定外エラー時も作業を止めない fail-open 設計（セキュリティ境界ではない） |
-| `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json`（フック用 2 キー）と `profile.md`（使うツール・読む範囲・スキル拡張設定）を作成。`~/.claude/CLAUDE.md` や `~/.claude/settings.json` は書き換えない |
-| claude.ai | `/your-turn:setup` で、自分だけが見られるボード用アーティファクトを作成。**ボードの全項目（TODO・ON HOLD・WAITING・DONE）と返信履歴・アーカイブは claude.ai 側の DB に保存されるため、Claude Code や Plugin を入れ直しても同じ `boardUrl` を指定すればそのまま復元される** |
+| Claude Code Plugin | 11 本のスキル（`your-turn:<スキル>`）とガードレール用フック 3 本（`session-start.sh` / `board-guard.sh` / `skill-nudge.sh`。未キッティング時は動作せず、セキュリティ境界ではなく誤操作防止用） |
+| `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json`（フック用設定）と `profile.md`（連携ツール・読む範囲・スキル拡張）を作成 |
+| claude.ai | `/your-turn:setup` で自分専用のボード用アーティファクトを作成。**全項目と返信履歴・アーカイブは claude.ai 側の DB に保存されるため、入れ直しや別端末でも同じ `boardUrl` でそのまま復元される** |
 
 ## 入れる（Claude Code Plugin・推奨）
 
@@ -34,17 +34,17 @@ claude plugin install your-turn@your-turn
 Plugin 版と旧版のスキル・フックが二重に動くのを防ぐため、Plugin を入れたあと `/your-turn:setup` の案内に従って次を整理します（ボードの URL とクラウド上のデータはそのまま引き継げます）。
 
 1. `~/.claude/settings.json` の `hooks` から、旧版の `board-guard.sh` と `skill-nudge.sh` の行を外す。
-2. `~/.claude/skills/` から、`ryusukeokimatsu/your-turn` 由来の 9 スキルのフォルダを削除する。
-3. `~/.claude/CLAUDE.md` に追記していた `CLAUDE.example.md` の節は、不要なら削除してよい（自前のルールとして残したい節があれば `/your-turn:setup` で優先規則に指定できます）。
+2. `~/.claude/skills/` から、旧版の `ryusukeokimatsu/your-turn` 由来のスキルフォルダを削除する。
+3. `~/.claude/CLAUDE.md` に旧見本から追記していた節があれば、不要な分を削除する（自前の承認ルールとして残したい節は `/your-turn:setup` で優先規則に指定できます）。
 
 </details>
 
 <details>
 <summary>Codex CLI・Antigravity・Agent Skills 単体で使う場合（クリックで展開）</summary>
 
-1. リポジトリをクローンしてスキルをリンクするか、`gh skill install` で導入します（すでにほかのスキルが入っている場合はフォルダ全体ではなく `skills/*` を個別にリンクします）。
-   - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、常時ルールとして [CLAUDE.example.md](CLAUDE.example.md) を参考に `~/.codex/AGENTS.md` を用意します。
-   - **Antigravity**: `~/.gemini/config/skills/` に `your-turn/skills/*` をリンクし、必要に応じて `~/.gemini/config/AGENTS.md` を置きます。
+1. リポジトリをクローンして `skills/*` を個別にリンクするか（既存の別スキルと混ぜないためスキル単位でリンク）、`gh skill install` で導入します。
+   - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、常時ルールとして [skills/flow-board/references/stop-rules.md](skills/flow-board/references/stop-rules.md) を参照する（または転記する）よう `~/.codex/AGENTS.md` に記載します。
+   - **Antigravity**: `~/.gemini/config/skills/` に `your-turn/skills/*` をリンクし、同様に `~/.gemini/config/AGENTS.md` から [skills/flow-board/references/stop-rules.md](skills/flow-board/references/stop-rules.md) を参照させます。
    - **`gh skill` で個別導入する場合**（既存の同名スキルがある場合は上書き前に確認してください）:
      ```bash
      for s in setup help flow-board flow-build flow-decide flow-pr-fix flow-pr-review flow-retro pair writing principles; do
@@ -61,7 +61,7 @@ Plugin 版と旧版のスキル・フックが二重に動くのを防ぐため�
 claude plugin update your-turn@your-turn
 ```
 
-リリースごとに `plugin.json` のバージョンが上がった分を取り込みます（ローカルクローンを `marketplace add` した場合はバージョン更新なしで最新の作業ツリーがそのまま読まれます）。`skills/flow-board/assets/board.html` に画面更新があった場合は、窓口セッションでボードの再公開を行うと新しい画面が反映されます。
+リリースごとに `plugin.json` のバージョンが上がった分を取り込みます。`skills/flow-board/assets/board.html` に画面更新があった場合は、窓口セッションでボードの再公開を行うと新しい画面が反映されます。
 
 ## 一時停止・アンインストール
 

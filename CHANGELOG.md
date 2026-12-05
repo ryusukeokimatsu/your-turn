@@ -1,6 +1,15 @@
 # Changelog
 
-Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。
+Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
+
+## [2.4.0] - 2026-12-05
+
+### 追加・変更
+- **ON HOLD の期限到来検出を機械化**（`flow-board`）: `board-check.py done` が `remindAt` の日付になった ON HOLD 項目（`hold: true`）を検出し、画面の `Back to TODO` 操作時も含めて解除時に古い `remindAt` をクリアするようにしました。
+- **スマホからの運用手順の明記と停止ルール正典の一本化**（`README`・`INSTALL`・`setup`）: Claude モバイルアプリ＋Remote Control（`claude rc` / `claude --rc`）での運用方法を `README` に追加し、旧見本 `CLAUDE.example*.md` を廃止して停止ルールの参照先を `skills/flow-board/references/stop-rules.md` に統一しました。あわせて `config.json` の `requiredSkills` に指定できる 3 カテゴリ（`writing`・`principles`・`pair`）と実在スキル確認を `setup` に明記しました。
+
+### 修正
+- **`board.py writes` での返事欄の除外**（`flow-board`）: 変更入力に誤って `reply`・`replyNote`・`repliedAt`・`replies` が含まれていた場合でも、`writes` の出力から明示的に除外するようにしました。
 
 ## [2.3.0] - 2026-12-05
 

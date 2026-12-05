@@ -25,10 +25,10 @@
 ## Highlights
 
 - **All decisions in one place** — Every TODO item shows a recommendation, verified evidence, and selectable options.
-- **Zero-friction install & disable** — Installs cleanly as a Plugin without manually editing `~/.claude/CLAUDE.md` or `settings.json`. Inert until setup; pause anytime with `/plugin disable your-turn`.
-- **Tailored onboarding (`/your-turn:setup`)** — Choose your issue tracker (`Linear`, `GitHub Issues`, `Jira`, `Notion`, `none`), chat tool (`Slack`, `Chatwork`, `Discord`, `Teams`, `none` + custom thread scopes), calendar, and how to extend or replace existing skills.
+- **Zero-friction install & disable** — Installs cleanly as a Plugin without manually editing `~/.claude/CLAUDE.md` or `settings.json`; pause anytime with `/plugin disable your-turn`.
+- **Tailored onboarding (`/your-turn:setup`)** — Configure your issue tracker, chat tool (with custom thread scopes), calendar, and how to extend or replace existing skills.
 - **Only 4 stop rules** — AI pauses only for irreversible actions, external actions, direction decisions, and out-of-scope changes.
-- **Parallel sessions & self-pruning workflow** — Spawn worker sessions per Issue and run `/your-turn:flow-retro` to turn repeated corrections into structural fixes. Newly added rules or hooks carry a measurement date (`waitFor`) that surfaces on the board on the next refresh once due — and default to removal if metrics show no improvement.
+- **Parallel sessions & self-pruning workflow** — Spawn worker sessions per Issue and run `/your-turn:flow-retro` to turn repeated corrections into structural fixes that default to removal if metrics show no improvement by their check date.
 
 ## Install
 
@@ -55,6 +55,7 @@ Interact naturally in chat (run `/your-turn:help` anytime for a quick reference 
 
 - **Paste any link or note in chat**: Drop a thread, PR, or article URL in chat ("check this", "save to notes") — decisions go onto the board while findings are routed to Issues or notes.
 - **Answer on the board & say "Replied"**: Pick an option → `Save reply` → tell the coordinator "Replied" (`Won't do` and `Already done` without a note complete immediately on click; defer items anytime with `Put on hold`).
+- **Drive from your phone**: Open and answer the board from `claude.ai` or the Claude app on your phone. With Remote Control running on your Mac (`claude rc` or Desktop remote settings to also spawn and inspect worker sessions from mobile, or `claude --rc` for a single session), you can steer your workflow on the go.
 - **Reconfigure, pause, or reflect**: Run `/your-turn:setup` to adjust tools/scopes, `/plugin disable your-turn` to pause, or `/your-turn:flow-retro` to evaluate due measurement items and harden rules/hooks.
 
 ## Included Skills

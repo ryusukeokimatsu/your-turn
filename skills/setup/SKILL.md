@@ -40,7 +40,7 @@ YOUR TURN!!! で使うツール・読む範囲・既存スキルとの組み合�
        "boardUrl": "<ボードの URL。無ければ空文字>"
      }
      ```
-     - 既存スキルとの `extend`（例: `"requiredSkills": {"writing": ["your-turn:writing", "natural-japanese:natural-japanese"]}`）、`replace`（例: `"requiredSkills": {"writing": ["my-writing"]}`）、または特定カテゴリのナッジ無効化（`[]`）があるときだけ `requiredSkills` キーを足す。既定のままなら書かない（単独導入と Plugin 導入の両方でそのまま動くようにするため）。
+     - 既存スキルとの `extend`（例: `"requiredSkills": {"writing": ["your-turn:writing", "natural-japanese:natural-japanese"]}`）、`replace`（例: `"requiredSkills": {"writing": ["my-writing"]}`）、または特定カテゴリのナッジ無効化（`[]`）があるときだけ `requiredSkills` キーを足す。指定できるカテゴリキーは `skill-nudge.sh` が読む `writing`・`principles`・`pair` の 3 つのみとし、配列の各要素は導入済み Plugin または個人スキルディレクトリ（`~/.claude/skills`・`~/.agents/skills`）に実在するスキル名であることを確かめてから書く。既定のままなら `requiredSkills` 自体を書かない（単独導入と Plugin 導入の両方でそのまま動くようにするため）。
    - `~/.config/your-turn/profile.md` に、AI と人間がそのまま読める箇条書きで書き出す。
      ```markdown
      # YOUR TURN!!! 運用プロフィール
