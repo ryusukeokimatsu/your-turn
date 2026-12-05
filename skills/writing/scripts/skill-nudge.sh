@@ -107,18 +107,39 @@ session="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)"
 [[ "$session" =~ ^[A-Za-z0-9_-]+$ ]] || exit 0
 mkdir -p "$STATE_DIR" || exit 0
 
+personal_principles_dir() {
+  local base real plugin_real=""
+  if [ -d "$PLUGIN_ROOT/skills/principles" ]; then
+    plugin_real="$(cd "$PLUGIN_ROOT/skills/principles" 2>/dev/null && pwd -P)"
+  fi
+  for base in "${SKILL_NUDGE_USER_SKILLS_DIR:-$HOME/.claude/skills}" "${SKILL_NUDGE_AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"; do
+    [ -d "$base/principles" ] || continue
+    real="$(cd "$base/principles" 2>/dev/null && pwd -P)"
+    [ -n "$real" ] && [ "$real" != "$plugin_real" ] && { printf '%s\n' "$real"; return 0; }
+  done
+  return 1
+}
+
+needs_prin_refs() {
+  local target="$1"
+  [ "$target" = "your-turn:principles" ] && return 0
+  [ "$target" = "principles" ] || return 1
+  personal_principles_dir >/dev/null && return 1
+  return 0
+}
+
 is_read() {
   local s="$1" explicit="$2" k
   k="$(key_of "$s")"
   [ -f "$STATE_DIR/$session.read.$k" ] && return 0
-  if [ "$explicit" = "0" ]; then
+  if [ "$explicit" = "0" ] || { [ "$s" = "principles" ] && ! personal_principles_dir >/dev/null; }; then
     [ -f "$STATE_DIR/$session.read.$(key_of "your-turn:$s")" ] && return 0
   fi
   return 1
 }
 
 require() {
-  local missing="" cat s k seen=" " explicit
+  local missing="" cat s k seen=" " explicit has_prin=0 hint
   for cat in "$@"; do
     explicit=0
     has_custom_targets "$cat" && explicit=1
@@ -129,12 +150,23 @@ require() {
       seen="$seen$k "
       is_read "$s" "$explicit" && continue
       ( set -o noclobber; : >"$STATE_DIR/$session.nudged.$k" ) 2>/dev/null || continue
+      if needs_prin_refs "$s"; then
+        has_prin=1
+      fi
       missing="${missing:+$missing と }$s"
     done < <(targets_for "$cat")
   done
   [ -n "$missing" ] || exit 0
-  jq -nc --arg m "$missing" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
-    permissionDecisionReason: ("この操作を 1 回だけ止めました。このセッションで、" + $m + " スキルをまだ読んでいません。この作業に当たる基準（principles は SKILL.md の索引で当たる原則のファイル（principles の references/）を Read で、writing は Skill ツールで、pair は Skill ツールで相手への依頼と受け取り方を）読んで従ってから、操作をやり直してください。やり直した操作は止めません。")}}'
+  hint="Skill ツールで"
+  if [ "$has_prin" = 1 ]; then
+    if [ "$missing" = "principles" ] || [ "$missing" = "your-turn:principles" ]; then
+      hint="SKILL.md の索引で当たる原則のファイル（principles の references/）を Read で"
+    else
+      hint="principles は SKILL.md の索引で当たる原則のファイル（principles の references/）を Read で、ほかのスキルは Skill ツールで"
+    fi
+  fi
+  jq -nc --arg m "$missing" --arg h "$hint" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
+    permissionDecisionReason: ("この操作を 1 回だけ止めました。このセッションで、" + $m + " スキルをまだ読んでいません。この作業に当たる基準を" + $h + "読んで従ってから、操作をやり直してください。やり直した操作は止めません。")}}'
 }
 
 case "${1:-}" in
@@ -142,10 +174,7 @@ read)
   case "$(jq -r '.tool_name // empty' <<<"$input")" in
   Skill)
     name="$(jq -r '.tool_input.skill // empty' <<<"$input")"
-    short="${name##*:}"
-    ns=""
-    [ "$name" != "$short" ] && ns="${name%%:*}"
-    if [ "$short" = "principles" ] && { [ -z "$ns" ] || [ "$ns" = "your-turn" ]; }; then
+    if needs_prin_refs "$name"; then
       name=""
     fi
     [ -n "$name" ] && touch "$STATE_DIR/$session.read.$(key_of "$name")"
@@ -154,23 +183,26 @@ read)
     path="$(jq -r '.tool_input.file_path // empty' <<<"$input")"
     name="$(sed -n -E 's#.*/skills/([a-z0-9_-]+)/.*#\1#p' <<<"$path")"
     [ "$name" = "pair" ] && ! grep -q '/skills/pair/SKILL\.md$' <<<"$path" && name=""
-    if [ "$name" = "principles" ]; then
+    plugin_ns=""
+    case "$path" in
+      "$PLUGIN_ROOT"/skills/*) plugin_ns="your-turn" ;;
+    esac
+    if [ -z "$plugin_ns" ] && [ -n "$name" ] && [ -d "$PLUGIN_ROOT/skills/$name" ]; then
+      skill_dir="$(sed -n -E 's#(.*/skills/[a-z0-9_-]+)/.*#\1#p' <<<"$path")"
+      if [ -d "$skill_dir" ] && [ "$(cd "$skill_dir" 2>/dev/null && pwd -P)" = "$(cd "$PLUGIN_ROOT/skills/$name" 2>/dev/null && pwd -P)" ]; then
+        plugin_ns="your-turn"
+      fi
+    fi
+    [ -z "$plugin_ns" ] && plugin_ns="$(sed -n -E 's#.*/plugins/cache/[^/]+/([^/]+)/[^/]+/skills/.*#\1#p' <<<"$path")"
+    [ -z "$plugin_ns" ] && plugin_ns="$(sed -n -E 's#.*/plugins/marketplaces/([^/]+)/skills/.*#\1#p' <<<"$path")"
+    target_name="${plugin_ns:+$plugin_ns:}$name"
+    if [ "$name" = "principles" ] && needs_prin_refs "$target_name"; then
       if ! grep -q '/skills/principles/references/[^/]*\.md$' <<<"$path" || grep -qE '/skills/principles/references/(linear|records)\.md$' <<<"$path"; then
         name=""
       fi
     fi
     if [ -n "$name" ]; then
-      plugin_ns=""
-      case "$path" in
-        "$PLUGIN_ROOT"/skills/*) plugin_ns="your-turn" ;;
-      esac
-      [ -z "$plugin_ns" ] && plugin_ns="$(sed -n -E 's#.*/plugins/cache/[^/]+/([^/]+)/[^/]+/skills/.*#\1#p' <<<"$path")"
-      [ -z "$plugin_ns" ] && plugin_ns="$(sed -n -E 's#.*/plugins/marketplaces/([^/]+)/skills/.*#\1#p' <<<"$path")"
-      if [ -n "$plugin_ns" ]; then
-        touch "$STATE_DIR/$session.read.$(key_of "$plugin_ns:$name")"
-      else
-        touch "$STATE_DIR/$session.read.$(key_of "$name")"
-      fi
+      touch "$STATE_DIR/$session.read.$(key_of "$target_name")"
     fi
     ;;
   esac

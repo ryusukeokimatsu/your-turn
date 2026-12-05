@@ -34,7 +34,7 @@ YOUR TURN!!! で使える日常の頼み方・スラッシュコマンド・現�
   - `/your-turn:help`（`/your-turn:help en` で英語表示）— このヘルプを表示する
   - `/plugin disable your-turn` — 設定やボードデータを残したまま一時停止する（再開は `/plugin enable your-turn`）
 - **いまの設定状況**
-  - `profile.md` があれば、ボード URL・課題の置き場・連絡ツール・予定ツールを 3〜4 行で要約する。無ければ「未設定です。`/your-turn:setup` または『さあやるぞ』で初期設定できます」と案内する。
+  - `config.json` と `profile.md` があれば、ボード URL（`config.json` の `boardUrl`。空なら `profile.md` の記載または「なし（会話に出力）」）・課題の置き場・連絡ツール・予定ツールを 3〜4 行で要約する。無ければ「未設定です。`/your-turn:setup` または『さあやるぞ』で初期設定できます」と案内する。
 
 ### 英語で出す内容 (When outputting in English)
 
@@ -50,4 +50,4 @@ YOUR TURN!!! で使える日常の頼み方・スラッシュコマンド・現�
   - `/your-turn:help` (`/your-turn:help ja` for Japanese) — Show this guide
   - `/plugin disable your-turn` — Pause skills and hooks while keeping your board and config (`/plugin enable your-turn` to resume)
 - **Current Configuration**
-  - Summarize board URL, issue tracker, chat tool, and calendar from `profile.md` in 3–4 lines, or prompt to run `/your-turn:setup` if not yet configured.
+  - Summarize board URL (from `config.json`'s `boardUrl`, falling back to `profile.md` or "none (chat output)" if empty), issue tracker, chat tool, and calendar in 3–4 lines, or prompt to run `/your-turn:setup` if not yet configured.

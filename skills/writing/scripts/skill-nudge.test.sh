@@ -11,6 +11,8 @@ HOOK="$(cd "$(dirname "$0")" && pwd)/skill-nudge.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 export SKILL_NUDGE_STATE_DIR="$WORK/state"
+export SKILL_NUDGE_USER_SKILLS_DIR="$WORK/empty-user-skills"
+export SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/empty-agents-skills"
 export YOUR_TURN_CONFIG="$WORK/config.json"
 echo '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"}' >"$YOUR_TURN_CONFIG"
 FAILED=0
@@ -180,11 +182,68 @@ cat >"$REP_CFG" <<'EOF'
   }
 }
 EOF
+rep_deny="$(YOUR_TURN_CONFIG="$REP_CFG" hook edit "$(edit s37pre /repo/README.md)")"
+check "requiredSkills（replace）: 差し替えたスキル名で止める" "$(asked "$rep_deny")" "my-writing"
+check "requiredSkills（replace）: 差し替え時の止める文面に不要な principles/references 案内を混ぜない" \
+  "$(grep -c 'references/' <<<"$rep_deny")" 0
 YOUR_TURN_CONFIG="$REP_CFG" hook read "$(skill s37 my-writing)"
 check "requiredSkills（replace）: 差し替えたスキルを読んでいれば通す" \
   "$(YOUR_TURN_CONFIG="$REP_CFG" asked "$(YOUR_TURN_CONFIG="$REP_CFG" hook edit "$(edit s37 /repo/README.md)")")" none
 check "requiredSkills（空配列）: 無効化したカテゴリでは止めない" \
   "$(YOUR_TURN_CONFIG="$REP_CFG" asked "$(YOUR_TURN_CONFIG="$REP_CFG" hook bash "$(cmd s37 'codex exec -s read-only -C /repo -o /tmp/o - < /tmp/p')")")" none
+
+EXT_PRIN_CFG="$WORK/ext-prin-config.json"
+cat >"$EXT_PRIN_CFG" <<'EOF'
+{
+  "boardUrl": "https://claude.ai/code/artifact/1",
+  "requiredSkills": {
+    "principles": ["principles", "my-principles"],
+    "writing": []
+  }
+}
+EOF
+SKILL_NUDGE_USER_SKILLS_DIR="$WORK/no-user-skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" \
+  hook read "$(readf s42 /Users/u/.claude/plugins/cache/mkt/your-turn/2.2.0/skills/principles/references/test-first.md)"
+SKILL_NUDGE_USER_SKILLS_DIR="$WORK/no-user-skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" \
+  hook read "$(skill s42 my-principles)"
+check "requiredSkills（principles の extend・個人同名スキル無し）: Plugin の原則ファイル Read と追加スキルで通す" \
+  "$(SKILL_NUDGE_USER_SKILLS_DIR="$WORK/no-user-skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" asked "$(SKILL_NUDGE_USER_SKILLS_DIR="$WORK/no-user-skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" hook edit "$(edit s42 /repo/a.go)")")" none
+
+mkdir -p "$WORK/has-user-skills/principles"
+SKILL_NUDGE_USER_SKILLS_DIR="$WORK/has-user-skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" \
+  hook read "$(readf s43 /Users/u/.claude/plugins/cache/mkt/your-turn/2.2.0/skills/principles/references/test-first.md)"
+SKILL_NUDGE_USER_SKILLS_DIR="$WORK/has-user-skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" \
+  hook read "$(skill s43 my-principles)"
+check "requiredSkills（同名個人 principles があるとき）: Plugin の原則ファイル Read だけでは個人 principles を求める" \
+  "$(SKILL_NUDGE_USER_SKILLS_DIR="$WORK/has-user-skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" asked "$(SKILL_NUDGE_USER_SKILLS_DIR="$WORK/has-user-skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" hook edit "$(edit s43 /repo/a.go)")")" principles
+
+mkdir -p "$WORK/agents-skills/principles"
+printf '# custom principles\n' >"$WORK/agents-skills/principles/SKILL.md"
+AGENTS_PRIN_CFG="$WORK/agents-prin-config.json"
+printf '{"boardUrl":"https://claude.ai/code/artifact/1","requiredSkills":{"principles":["principles"],"writing":[]}}\n' >"$AGENTS_PRIN_CFG"
+agents_prin_deny="$(SKILL_NUDGE_USER_SKILLS_DIR="$WORK/no-user-skills" SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/agents-skills" YOUR_TURN_CONFIG="$AGENTS_PRIN_CFG" hook edit "$(edit s44pre /repo/a.go)")"
+check "~/.agents/skills に references 無しの個人 principles があるとき: references 案内を出さない" \
+  "$(grep -c 'references/' <<<"$agents_prin_deny")" 0
+SKILL_NUDGE_USER_SKILLS_DIR="$WORK/no-user-skills" SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/agents-skills" YOUR_TURN_CONFIG="$AGENTS_PRIN_CFG" \
+  hook read "$(skill s44 principles)"
+check "~/.agents/skills に references 無しの個人 principles があるとき: Skill 呼び出しで通す" \
+  "$(SKILL_NUDGE_USER_SKILLS_DIR="$WORK/no-user-skills" SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/agents-skills" YOUR_TURN_CONFIG="$AGENTS_PRIN_CFG" asked "$(SKILL_NUDGE_USER_SKILLS_DIR="$WORK/no-user-skills" SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/agents-skills" YOUR_TURN_CONFIG="$AGENTS_PRIN_CFG" hook edit "$(edit s44 /repo/a.go)")")" none
+
+mkdir -p "$WORK/symlink-agents"
+ln -s "$(cd "$(dirname "$HOOK")/../.." && pwd)" "$WORK/symlink-agents/skills"
+SKILL_NUDGE_USER_SKILLS_DIR="$WORK/no-user-skills" SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/symlink-agents/skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" \
+  hook read "$(readf s45 "$WORK/symlink-agents/skills/principles/references/test-first.md")"
+SKILL_NUDGE_USER_SKILLS_DIR="$WORK/no-user-skills" SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/symlink-agents/skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" \
+  hook read "$(skill s45 my-principles)"
+check "~/.agents/skills が Plugin 本体へのリンクのとき: リンク経由の Read でも your-turn:principles として満たせる" \
+  "$(SKILL_NUDGE_USER_SKILLS_DIR="$WORK/no-user-skills" SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/symlink-agents/skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" asked "$(SKILL_NUDGE_USER_SKILLS_DIR="$WORK/no-user-skills" SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/symlink-agents/skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" hook edit "$(edit s45 /repo/a.go)")")" none
+
+SKILL_NUDGE_USER_SKILLS_DIR="$WORK/has-user-skills" SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/symlink-agents/skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" \
+  hook read "$(readf s46 "$WORK/symlink-agents/skills/principles/references/test-first.md")"
+SKILL_NUDGE_USER_SKILLS_DIR="$WORK/has-user-skills" SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/symlink-agents/skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" \
+  hook read "$(skill s46 my-principles)"
+check "リンク経由の Plugin 原則ファイル Read は、別にある同名個人 principles を誤って既読にしない" \
+  "$(SKILL_NUDGE_USER_SKILLS_DIR="$WORK/has-user-skills" SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/symlink-agents/skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" asked "$(SKILL_NUDGE_USER_SKILLS_DIR="$WORK/has-user-skills" SKILL_NUDGE_AGENTS_SKILLS_DIR="$WORK/symlink-agents/skills" YOUR_TURN_CONFIG="$EXT_PRIN_CFG" hook edit "$(edit s46 /repo/a.go)")")" principles
 
 REP_SAME_CFG="$WORK/rep-same-config.json"
 cat >"$REP_SAME_CFG" <<'EOF'

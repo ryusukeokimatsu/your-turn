@@ -34,7 +34,7 @@ YOUR TURN!!! で使うツール・読む範囲・既存スキルとの組み合�
    - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`flow-board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}}` 付きで自分だけが見られる Artifact として公開する。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
 
 4. **設定を書き出して完了を伝える。**
-   - `~/.config/your-turn/config.json` に、フックが読む最小キーだけを書き出す。
+   - `~/.config/your-turn/config.json` に、フックとボード参照が読む正本キーだけを書き出す（ボード URL の正本はこの `boardUrl` の 1 か所とし、`profile.md` には URL を重複して書かない）。
      ```json
      {
        "boardUrl": "<ボードの URL。無ければ空文字>"
@@ -46,17 +46,17 @@ YOUR TURN!!! で使うツール・読む範囲・既存スキルとの組み合�
      # YOUR TURN!!! 運用プロフィール
 
      ## 使うツールと読む範囲
-     - ボード: <URL または「なし（会話に出力）」>
+     - ボード: `config.json` の `boardUrl`（Artifact を使わない環境では「なし（会話に出力）」）
      - 課題の置き場: <Linear / GitHub Issues / Jira / Notion / なし>
      - 連絡ツール: <Slack / Chatwork / Discord / Teams / なし>
        - 読む範囲: 自分宛てメンション、DM、自分が発言・開始したスレッド、担当 Issue・PR にリンクされたスレッド（必要に応じて調整）
      - 予定ツール: <Google Calendar / Outlook / なし>
-     - メモの置き場: <フォルダパス または なし>
+     - メモの置き場: <フォルダパス（複数可） または なし>
      - 振り返りの置き場: <フォルダパス または なし>
 
      ## スキルの拡張・優先する規則
      - 優先する規則: <指定があればファイルと節名。無ければ既定の stop-rules.md>
-     - writing の追加基準: <指定があればフォルダパスやスキル名。無ければ なし>
+     - スキルの拡張・差し替え（writing の追加基準など）: <extend / replace があれば対象とフォルダパス・スキル名。無ければ なし>
      - 外部モデル（pair）: <使う（Codex / Gemini 等） または 使わない>
      - その他の個人運用: <あれば箇条書き>
      ```

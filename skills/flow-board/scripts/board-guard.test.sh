@@ -131,6 +131,14 @@ check "未キッティング（config.json 無し・CLAUDE_MD 指定無し）で
 jq -nc --arg u "${BOARD}?x=1" '{boardUrl: $u}' >"$WORK/q-config.json"
 check "config.json の boardUrl にクエリが付いていても読む" \
   "$(YOUR_TURN_CONFIG="$WORK/q-config.json" decision "$(YOUR_TURN_CONFIG="$WORK/q-config.json" run "$(call s17 "$T_ASK")")")" deny
+mkdir -p "$WORK/legacy-cfg"
+printf '{"boardUrl":""}\n' >"$WORK/legacy-cfg/config.json"
+printf '# profile\n- ボード: %s\n' "$BOARD" >"$WORK/legacy-cfg/profile.md"
+check "config.json の boardUrl が空でも同じフォルダの profile.md に URL があれば読む" \
+  "$(YOUR_TURN_CONFIG="$WORK/legacy-cfg/config.json" decision "$(YOUR_TURN_CONFIG="$WORK/legacy-cfg/config.json" run "$(call s18 "$T_ASK")")")" deny
+rm -f "$WORK/legacy-cfg/config.json"
+check "config.json が無ければ隣に旧 profile.md だけ残っていても何もしない" \
+  "$(YOUR_TURN_CONFIG="$WORK/legacy-cfg/config.json" decision "$(YOUR_TURN_CONFIG="$WORK/legacy-cfg/config.json" run "$(call s19 "$T_ASK")")")" none
 check "環境変数のボードを、config.json より先に使う" "$(BOARD_GUARD_BOARD_ID=env-board decision "$(BOARD_GUARD_BOARD_ID=env-board run "$(call s6 "$T_ASK2")")")" deny
 printf 'やることボード: [board](%s?x=1)\n' "$BOARD" >"$WORK/link.md"
 check "BOARD_GUARD_CLAUDE_MD を明示したときは旧形式のリンク行も読む" "$( YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" run "$(call s7 "$T_ASK")")")" deny
