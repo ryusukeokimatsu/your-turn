@@ -6,7 +6,7 @@
 
 1. このリポジトリを fork し、`main` からトピックブランチを切って変更を加えます。
 2. 下の「3. 手元での検証」をすべて通してから、`.github/pull_request_template.md` に沿って Pull Request を作成します。
-3. マージ条件は、GitHub Actions の CI 3 ジョブ（`scripts`・`third-party-notices`・`gitleaks`）すべての通過とメンテナのレビュー承認です。
+3. マージ条件は、GitHub Actions の CI 4 ジョブ（`scripts`・`scripts-macos`・`third-party-notices`・`gitleaks`）すべての成功とメンテナのレビュー承認です。
    - **初回コントリビュータの CI 実行**: GitHub Actions の保護設定（`first_time_contributors`）により、このリポジトリへ初めて PR を出した場合はメンテナが実行を承認してから CI が回ります（手元で下の検証コマンドを通しておけば同じスクリプト検査を事前に確認できます）。
    - **バージョンの扱い**: `.claude-plugin/plugin.json`・`.claude-plugin/marketplace.json`・`CHANGELOG.md`（`## [X.Y.Z]` 見出し）の 3 か所はバージョン一致が検査されます（1 か所だけ変えると CI で落ちます）。リリース時にメンテナ側でまとめて上げられるため、迷う場合は **3 か所とも据え置きのまま** PR を出してください。
 
@@ -52,6 +52,7 @@ YOUR TURN!!! では、個人の運用で試して効いたルールをデフォ�
 ```
 
 - 手元に Claude Code CLI が入っている環境では、`scripts/plugin.test.sh` の中で `claude plugin validate --profile directory --strict .` も自動実行されます。
+- `skills/flow-board/scripts/board-html.test.sh` の動的 JS テストは、`node` または macOS 標準の `osascript` がある環境（および CI）で実行されます（どちらも無い最小環境では静的整合検査のみ実行されます）。
 - フックとシェルスクリプト（`.sh`）は macOS 標準の Bash 3.2 でも動くように書きます（`declare -A` や `lastpipe` 等に依存しない）。
 
 ## 4. 作法一覧（検査スクリプトが強制する規則）
