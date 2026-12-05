@@ -93,6 +93,26 @@ hook read "$(skill s25 writing)"
 check "writing を読んでいても、PR の本文の変更と Gemini をつなげたら pair を読ませる" "$(asked "$(hook bash "$(cmd s25 'gh pr edit 1 --body x && agy -p x')")")" pair
 check "agy のほかのコマンドでは止めない" "$(asked "$(hook bash "$(cmd s24 'agy models')")")" none
 
+# --- pair の「相手の一覧」テーブル読み取り（相手を足してもフックのコードを変えずに止める）
+partners_out="$(hook partners '{"session_id":"p0"}' 2>"$WORK/partners.err")"
+check "一覧の止めるコマンドの列がすべて読める" "$(cat "$WORK/partners.err")" ""
+check "一覧から止めるコマンドを 1 つ以上読める" "$([ -n "$partners_out" ] && echo yes)" yes
+mkdir -p "$WORK/pair"
+perl -pe 'if (/^## 相手の一覧/) { $in = 1 } if ($in && /^\|---/) { print; print "| Newbie | Example | 9 | ○ | | `newbie run`、`newbie -p` | x |\n"; $in = 0; $_ = "" }' \
+  "$(dirname "$HOOK")/../../pair/SKILL.md" >"$WORK/pair/SKILL.md"
+newbie() { asked "$(SKILL_NUDGE_PAIR_SKILL="$WORK/pair/SKILL.md" hook bash "$(cmd "$1" "$2")")"; }
+check "一覧に足した相手を呼ぶ前に、pair を読ませる" "$(newbie n1 'newbie run < /tmp/p')" pair
+check "- で始まる語は前に引数を挟んでも止める" "$(newbie n2 'cd /repo && newbie --sandbox -p "x"')" pair
+check "- で始まらない語は前に引数を挟むと止めない" "$(newbie n3 'newbie help run')" none
+hook read "$(readf n10 /home/u/.claude/skills/pair/references/partners/codex.md)"
+check "相手の呼び方のファイルだけを読んでも pair 既読にしない" "$(newbie n10 'newbie run < /tmp/p')" pair
+hook read "$(readf n11 /home/u/.claude/skills/pair/SKILL.md)"
+check "pair の SKILL.md を読めば相手を止めない" "$(newbie n11 'newbie run < /tmp/p')" none
+perl -pe 's/`newbie -p`/newbie -p/' "$WORK/pair/SKILL.md" >"$WORK/pair/bad.md"
+perl -pe 's/`newbie run`、`newbie -p`/`newbie run、newbie -p`/' "$WORK/pair/SKILL.md" >"$WORK/pair/bad2.md"
+check "2 つのコマンドを 1 つに囲んだセルを検出する" "$(SKILL_NUDGE_PAIR_SKILL="$WORK/pair/bad2.md" hook partners '{"session_id":"n12"}' 2>&1 >/dev/null | grep -c '読めないセル')" 1
+check "囲み忘れたコマンドを検出する" "$(SKILL_NUDGE_PAIR_SKILL="$WORK/pair/bad.md" hook partners '{"session_id":"n9"}' 2>&1 >/dev/null | grep -c '読めないセル')" 1
+
 # --- Plugin 名前空間と config.json（未キッティング・requiredSkills の拡張/差し替え/無効化）
 SKILL_NUDGE_STATE_DIR="$WORK/unsetup-state" YOUR_TURN_CONFIG="$WORK/no-config.json" hook read "$(skill s30 writing)"
 check "未キッティング（config.json 無し）では read でも状態フォルダを作らない" \
@@ -184,10 +204,10 @@ check "決まりとスキルの置き場では止めない" "$(asked "$(hook edi
 check "セッションの ID が無ければ何もしない" "$(asked "$(hook edit '{"tool_input":{"file_path":"/repo/a.go"}}')")" none
 check "壊れた入力では何もしない" "$(hook edit 'not json'; echo "rc=$?")" "rc=0"
 
-# --- settings.json の配線（SETTINGS を渡したときだけ）
+# --- settings.json / hooks.json の配線（SETTINGS を渡したときだけ）
 if [ -n "${SETTINGS:-}" ]; then
   check "Edit と Write の前に呼ぶ" "$(jq -r '[.hooks.PreToolUse[] | select(any(.hooks[]; .command | endswith("skill-nudge.sh\" edit"))) | .matcher] | join(",")' "$SETTINGS")" "Edit|Write"
-  check "PR の作成と本文の変更、Codex と Gemini の呼び出しの前に呼ぶ" "$(jq -r '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | endswith("skill-nudge.sh\" bash")) | .if] | join(",")' "$SETTINGS")" "Bash(gh pr create *),Bash(gh pr new *),Bash(gh pr edit *),Bash(codex exec *),Bash(agy *)"
+  check "Bash の前に呼ぶ" "$(jq -r '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | endswith("skill-nudge.sh\" bash")) | (.if // "all")] | join(",")' "$SETTINGS")" "all"
   check "Skill と Read のあとに覚える" "$(jq -r '[.hooks.PostToolUse[] | select(any(.hooks[]; .command | endswith("skill-nudge.sh\" read"))) | .matcher] | join(",")' "$SETTINGS")" "Skill|Read"
 fi
 

@@ -1,0 +1,185 @@
+#!/bin/bash
+#
+# board-check.py のテスト。gh を偽物に差し替え、ボードの項目とメモを置いて、出力を確かめる。
+#   bash skills/flow-board/scripts/board-check.test.sh
+set -u
+
+SCRIPT="$(cd "$(dirname "$0")" && pwd)/board-check.py"
+WORK="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$WORK"' EXIT
+FAILED=0
+check() {
+  if grep -qF -- "$3" <<<"$2"; then r=yes; else r=no; fi
+  if [ "$r" = "$4" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want $4: $3"; echo "$2" | sed 's/^/  got: /'; FAILED=1; fi
+}
+
+mkdir -p "$WORK/bin" "$WORK/fx" "$WORK/board/items" "$WORK/notes/archive"
+cat >"$WORK/bin/gh" <<'EOF'
+#!/bin/bash
+fx="$GH_FIXTURES"
+case "$1 $2" in
+  "api user") echo me; exit 0 ;;
+  "search prs")
+    case "$3" in
+      --author=@me) cat "$fx/mine.json" ;;
+      --review-requested=@me) cat "$fx/requested.json" ;;
+    esac
+    exit 0 ;;
+esac
+if [ "$1" = api ]; then
+  path="${2%%\?*}"; f="$fx/$(echo "$path" | tr / _).json"
+  [ -f "$f" ] || exit 1
+  jq -r "${@: -1}" "$f"; exit 0
+fi
+exit 1
+EOF
+chmod +x "$WORK/bin/gh"
+export PATH="$WORK/bin:$PATH" GH_FIXTURES="$WORK/fx"
+
+U=https://github.com/o/r/pull
+echo "[{\"url\":\"$U/1\",\"title\":\"owner-repo ID で載っている\"},{\"url\":\"$U/2\",\"title\":\"URL で載っている\"},{\"url\":\"$U/3\",\"title\":\"載っていない\"},{\"url\":\"$U/4\",\"title\":\"旧 pr-repo-num ID で載っている\"}]" >"$WORK/fx/mine.json"
+echo "[{\"url\":\"$U/20\",\"title\":\"#2 の URL に前方一致するだけ\"}]" >"$WORK/fx/requested.json"
+
+cat >"$WORK/board/items/pr-o-r-1.json" <<EOF
+{"column":"you","title":"a"}
+EOF
+cat >"$WORK/board/items/pr-r-4.json" <<EOF
+{"data":{"column":"you","title":"legacy id"}}
+EOF
+cat >"$WORK/board/items/issue-EX-10.json" <<EOF
+{"column":"waiting","links":["$U/2"],"updatedAt":"2026-12-01T00:00:00Z","detail":"EX-11 と o/r#42 も見る。PR は $U/5"}
+EOF
+cat >"$WORK/board/items/issue-o-r-43.json" <<EOF
+{"column":"you","title":"GitHub Issue ID"}
+EOF
+cat >"$WORK/board/items/note-alpha.json" <<EOF
+{"column":"you"}
+EOF
+cat >"$WORK/board/items/x.json" <<EOF
+{"column":"waiting","links":[{"label":"PR","url":"$U/6"}],"updatedAt":"2026-12-01T00:00:00Z"}
+EOF
+
+printf '%s\n' \
+  "EX-10 ID で載っている" \
+  "EX-11 本文に載っている" \
+  "EX-1 載っていない（EX-10・11 の前方一致）" \
+  "o/r#42 本文に載っている GitHub Issue" \
+  "o/r#43 ID で載っている GitHub Issue" \
+  "o/r#4 載っていない GitHub Issue（#42・43 の前方一致）" >"$WORK/issues.txt"
+
+cat >"$WORK/notes/alpha.md" <<'EOF'
+## 次にすること
+- [ ] 同じ文書の項目がある
+EOF
+cat >"$WORK/notes/beta.md" <<'EOF'
+# ベータ
+
+## 次にすること
+
+- [x] 付いている
+- [ ] 載っていない
+- [ ] 項目 x にある
+- [ ] EX-10 で進める
+
+## ほかの節
+- [ ] 次にすることの外
+EOF
+cat >"$WORK/notes/archive/gamma.md" <<'EOF'
+## 次にすること
+- [ ] archive の中
+EOF
+
+out="$(python3 "$SCRIPT" missing --board "$WORK/board" --issues "$WORK/issues.txt" --notes "$WORK/notes")"
+check "PR: ID が pr-<owner>-<repo>-<番号> なら載っている" "$out" "$U/1 " no
+check "PR: 旧 ID pr-<repo>-<番号>（data ラップ含む）でも載っている" "$out" "$U/4 " no
+check "PR: links に URL があれば載っている" "$out" "$U/2 " no
+check "PR: どこにも無ければ挙げる" "$out" "自分の開いている PR: $U/3 載っていない" yes
+check "PR: URL の前方一致では載っていると見なさない" "$out" "レビューを頼まれた PR: $U/20" yes
+check "Issue: ID が issue-<ID> なら載っている" "$out" "EX-10 ID で" no
+check "Issue: 項目の本文にあれば載っている" "$out" "EX-11 本文" no
+check "Issue: ID の前方一致では載っていると見なさない" "$out" "担当 Issue: EX-1 載っていない" yes
+check "GitHub Issue: 本文に owner/repo#番号 があれば載っている" "$out" "o/r#42" no
+check "GitHub Issue: issue-owner-repo-番号 の ID があれば載っている" "$out" "o/r#43" no
+check "GitHub Issue: 番号の前方一致では載っていると見なさない" "$out" "担当 Issue: o/r#4 載っていない" yes
+check "メモ: 同じ文書の項目があれば載っている" "$out" "同じ文書の項目がある" no
+check "メモ: どこにも無ければ挙げる" "$out" "beta.md:6 載っていない" yes
+check "メモ: 付いている項目は見ない" "$out" "付いている" no
+check "メモ: 行に書いた項目の ID がボードにあれば載っている" "$out" "項目 x にある" no
+check "メモ: 行に書いた Issue がボードにあれば載っている" "$out" "EX-10 で進める" no
+check "メモ: 次にすることの外は見ない" "$out" "次にすることの外" no
+check "メモ: archive の中は見ない" "$out" "archive の中" no
+
+out="$(python3 "$SCRIPT" missing --board "$WORK/board")"
+check "Issue を渡さなければ、見ていないと出す" "$out" "Issue（--issues が無いので見ていない）" yes
+
+cat >"$WORK/fx/repos_o_r_pulls_2_reviews.json" <<'EOF'
+[{"user":{"login":"alice","type":"User"},"submitted_at":"2026-12-01T01:00:00Z","state":"APPROVED","html_url":"https://h/r1"},
+ {"user":{"login":"coderabbitai[bot]","type":"Bot"},"submitted_at":"2026-12-01T02:00:00Z","state":"COMMENTED","html_url":"https://h/r2"},
+ {"user":{"login":"me","type":"User"},"submitted_at":"2026-12-01T02:00:00Z","state":"COMMENTED","html_url":"https://h/r3"},
+ {"user":{"login":"bob","type":"User"},"submitted_at":"2026-11-30T00:00:00Z","state":"APPROVED","html_url":"https://h/r4"}]
+EOF
+echo '[]' >"$WORK/fx/repos_o_r_pulls_2_comments.json"
+echo '[{"user":{"login":"carol","type":"User"},"created_at":"2026-12-01T03:00:00Z","html_url":"https://h/c1"},{"user":null,"created_at":"2026-12-01T03:30:00Z","html_url":"https://h/c2"}]' >"$WORK/fx/repos_o_r_issues_2_comments.json"
+for f in pulls_5_reviews pulls_5_comments issues_5_comments; do echo '[]' >"$WORK/fx/repos_o_r_$f.json"; done
+cat >"$WORK/board/items/pr-o-r-5.json" <<EOF
+{"column":"waiting","waitFor":"$U/5 のレビュー","links":["$U/2"],"updatedAt":"2026-12-01T00:00:00"}
+EOF
+
+out="$(python3 "$SCRIPT" woken --board "$WORK/board")"
+check "待ち: updatedAt より後の人の approve を挙げる" "$out" "issue-EX-10: $U/2 review alice APPROVED" yes
+check "待ち: 人の PR コメントを挙げる" "$out" "pr-comment carol" yes
+check "待ち: 削除されたユーザー（user: null）でも落ちずに ghost として挙げる" "$out" "pr-comment ghost" yes
+check "待ち: waitFor に PR がある項目は links の別 PR の動きで起こさない（タイムゾーン無し updatedAt も可）" "$out" "pr-o-r-5" no
+check "待ち: bot は挙げない" "$out" "coderabbitai" no
+check "待ち: 自分は挙げない" "$out" "https://h/r3" no
+check "待ち: updatedAt より前は挙げない" "$out" "bob" no
+check "待ち: 読めない PR は取得できなかったものに出す" "$out" "x の $U/6" yes
+check "待ち: 待ちでない項目の PR は見ない" "$out" "pr-o-r-1" no
+
+mkdir -p "$WORK/board2/items"
+echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/7 がマージされる","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/pr-o-r-7.json"
+echo '{"column":"waiting","url":"https://github.com/o/r/pull/8","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/pr-o-r-8.json"
+echo '{"column":"waiting","url":"https://github.com/o/r/pull/9","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/pr-o-r-9.json"
+echo '{"column":"you","url":"https://github.com/o/r/pull/10","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/pr-o-r-10.json"
+echo '{"column":"waiting","url":"https://github.com/o/r/pull/11","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/pr-o-r-11.json"
+echo '{"state":"closed","merged_at":"2026-12-02T01:00:00Z","html_url":"https://github.com/o/r/pull/7"}' >"$WORK/fx/repos_o_r_pulls_7.json"
+echo '{"state":"closed","merged_at":null,"html_url":"https://github.com/o/r/pull/8"}' >"$WORK/fx/repos_o_r_pulls_8.json"
+echo '{"state":"open","merged_at":null,"html_url":"https://github.com/o/r/pull/9"}' >"$WORK/fx/repos_o_r_pulls_9.json"
+echo '{"state":"closed","merged_at":"2026-12-02T01:00:00Z","html_url":"https://github.com/o/r/pull/10"}' >"$WORK/fx/repos_o_r_pulls_10.json"
+
+echo '{"column":"waiting","waitFor":"2026-12-01 の開発フロー改善の MTG で決まる","updatedAt":"2026-11-30T00:00:00Z"}' >"$WORK/board2/items/note-mtg.json"
+echo '{"column":"waiting","waitFor":"2026-11-30 か 2026-12-09 の振り返り","updatedAt":"2026-11-30T00:00:00Z"}' >"$WORK/board2/items/note-retro.json"
+echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/17 が approve される","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/pr-o-r-17.json"
+echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/18 のレビュー","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/pr-o-r-18.json"
+echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/19 の CI","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/pr-o-r-19.json"
+echo '{"state":"open","merged_at":null,"requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_17.json"
+echo '{"state":"open","merged_at":null,"requested_reviewers":[{"login":"alice"}],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_18.json"
+echo '{"state":"open","merged_at":null,"requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_19.json"
+echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/20 の CodeRabbit の承認","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/pr-o-r-20.json"
+echo '{"state":"open","merged_at":null,"requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_20.json"
+echo '{"column":"waiting","waitFor":"bot の指摘を直したあと https://github.com/o/r/pull/21 の人のレビュー","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/pr-o-r-21.json"
+echo '{"state":"open","merged_at":null,"requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_21.json"
+echo '{"column":"waiting","waitFor":"CodeRabbit の指摘対応後に https://github.com/o/r/pull/22 の alice のレビュー","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/pr-o-r-22.json"
+echo '{"state":"open","merged_at":null,"requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_22.json"
+echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/23 の bot のレビューと人のレビュー","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/pr-o-r-23.json"
+echo '{"state":"open","merged_at":null,"requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_23.json"
+
+echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/9 がマージされる","links":["https://github.com/o/r/pull/7"],"detail":"前の PR: https://github.com/o/r/pull/8","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/issue-EX-245.json"
+out="$(python3 "$SCRIPT" done --board "$WORK/board2" --today 2026-12-02)"
+check "済んだ待ち: 日付を過ぎた会議の待ちを挙げる" "$out" "note-mtg: 2026-12-01 を過ぎた" yes
+check "済んだ待ち: まだ来ていない日付がある待ちは挙げない" "$out" "note-retro" no
+check "済んだ待ち: レビューの依頼先が無いレビュー待ちを挙げる" "$out" "pr-o-r-17: $U/17 にレビューの依頼先が無い" yes
+check "済んだ待ち: 依頼先のあるレビュー待ちは挙げない" "$out" "pr-o-r-18" no
+check "済んだ待ち: レビューでない待ちは依頼先を見ない" "$out" "pr-o-r-19" no
+check "済んだ待ち: bot のレビューを待つ項目は依頼先を見ない" "$out" "pr-o-r-20" no
+check "済んだ待ち: bot の指摘対応後の人のレビュー待ちで依頼先が無ければ挙げる" "$out" "pr-o-r-21: $U/21 にレビューの依頼先が無い" yes
+check "済んだ待ち: CodeRabbit の指摘対応後の個人レビュー待ちで依頼先が無ければ挙げる" "$out" "pr-o-r-22: $U/22 にレビューの依頼先が無い" yes
+check "済んだ待ち: bot のレビューと人のレビューの両方を待つ項目で依頼先が無ければ挙げる" "$out" "pr-o-r-23: $U/23 にレビューの依頼先が無い" yes
+check "済んだ待ち: links と detail だけにあるマージ済みの PR では挙げない" "$out" "issue-EX-245" no
+check "済んだ待ち: マージされた PR の待ちを挙げる" "$out" "pr-o-r-7: $U/7 merged 2026-12-02T01:00:00Z" yes
+check "済んだ待ち: マージせずに閉じた PR の待ちを挙げる" "$out" "pr-o-r-8: $U/8 closed" yes
+check "済んだ待ち: 開いている PR の待ちは挙げない" "$out" "pr-o-r-9" no
+check "済んだ待ち: 待ちでない項目は見ない" "$out" "pr-o-r-10" no
+check "済んだ待ち: 読めない PR は取得できなかったものに出す" "$out" "pr-o-r-11 の $U/11" yes
+
+exit "$FAILED"

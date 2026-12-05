@@ -64,7 +64,7 @@ Codex CLI・Antigravity 等での利用方法や、前提・更新・アンイ�
 | `flow-pr-fix` | 自分の PR の bot レビューと CI を待ち、修正・返信する |
 | `flow-pr-review` | レビュー依頼された PR を読み、指摘を絞って下書きを作る |
 | `flow-retro` | 繰り返した訂正を集計し、ルールやフックの改善案を作る |
-| `pair` | Claude Code・Codex・Gemini で実装とレビューを分担する |
+| `pair` | 自分と別のモデル（Codex・Gemini・別 Claude モデル等）で設計・実装・レビューを分担する |
 | `principles` | 要求・設計・実装の前に、場面に当たる原則だけを選んで読む |
 | `writing` | 文書・PR 本文・コメントを、読む人の判断に要ることだけで書く |
 

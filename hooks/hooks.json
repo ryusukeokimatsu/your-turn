@@ -39,31 +39,6 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(gh pr create *)",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh pr new *)",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh pr edit *)",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "if": "Bash(codex exec *)",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "if": "Bash(agy *)",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
             "timeout": 10
           }
