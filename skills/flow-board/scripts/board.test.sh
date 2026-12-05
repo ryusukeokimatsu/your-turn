@@ -97,6 +97,16 @@ check "列も ask も変えない書き込みは、choices を空にしない" "
 check "列も ask も変えない書き込みは、hold を外さない" "$d" '"hold"' no
 check "列も ask も変えない書き込みにも、いまの handledAt を入れる" "$d" '"handledAt": "2026-12-02T00:00:00Z"' yes
 
+cat >"$WORK/forbid-reply.json" <<'J'
+{"pr-a-1": {"detail": "更新", "reply": "偽造", "replyNote": "偽造メモ", "repliedAt": "2026-12-02T05:00:00Z", "replies": [{"reply": "偽造"}]},
+ "new-with-reply": {"title": "新規", "column": "you", "ask": "確認", "reply": "偽造", "replyNote": "偽造メモ", "repliedAt": "2026-12-02T05:00:00Z", "replies": []},
+ "reply-only-new": {"reply": "偽造のみ"}}
+J
+out_forbid="$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/forbid-reply.json")"
+check "changes に reply 欄が混入しても update 出力から除外し正当な欄は残す" "$(jq -c '[.[] | select(.doc_id == "pr-a-1") | {op, detail: .data.detail, bad: [.data | keys[] | select(. == "reply" or . == "replyNote" or . == "repliedAt" or . == "replies")]}]' <<<"$out_forbid")" '[{"op":"update","detail":"更新","bad":[]}]' yes
+check "changes に reply 欄が混入しても set 出力から除外し正当な欄は残す" "$(jq -c '[.[] | select(.doc_id == "new-with-reply") | {op, title: .data.title, bad: [.data | keys[] | select(. == "reply" or . == "replyNote" or . == "repliedAt" or . == "replies")]}]' <<<"$out_forbid")" '[{"op":"set","title":"新規","bad":[]}]' yes
+check "changes が禁止欄だけの ID は空の書き込みを作らない" "$(jq -c '[.[] | select(.doc_id == "reply-only-new")]' <<<"$out_forbid")" '[]' yes
+
 echo '{"pr-d-4": {"column": "you", "handled": true}}' >"$WORK/bad.json"
 check "repliedAt の無い項目に handled を付けると止まる" "$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/bad.json" 2>&1; echo "exit=$?")" 'exit=1' yes
 

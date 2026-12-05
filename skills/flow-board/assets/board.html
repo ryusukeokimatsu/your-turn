@@ -114,7 +114,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   hold: TODO の項目を ON HOLD に出すときは true。ユーザーも画面で切り替える（ドラッグか、ボタン）。
   //   source: 集める手順で作った項目では "board"。ほかの手順とセッションが作った項目では入れない。session: 作業のセッションが自分の仕事について聞く項目では、そのセッションの ID（返事はそのセッションが読む）。doneBy: ユーザーの返事で済みにした項目では "user"。
   //   handledAt: 進めた返事の repliedAt の値。updatedAt: 書いた日時（ISO 8601）。
-  // ユーザーが画面で書く欄（Claude は書かない。書くと .claude/hooks/board-guard.sh が止める）:
+  // ユーザーが画面で書く欄（Claude は書かない。書くと skills/flow-board/scripts/board-guard.sh が止める）:
   //   reply: 選んだ答え。replyNote: 補足。repliedAt: 返事を保存した日時。この 3 つは最新の返事である。Claude が進めた返事（handledAt が repliedAt 以降）は、返事の欄に出さない。返事の保存では updatedAt を変えない（並び順を動かさないため）。
   //   replies: 返事の履歴 [{repliedAt, reply, replyNote, state, detail, choices}]。保存のたびに末尾に足し、上書きしない。state・detail・choices は、返事をしたときの項目の値である
   //            （項目の detail と choices は列を移すと書き換わるので、そのとき出ていたおすすめと選べる答えは、ここにだけ残る。flow-retro が数える）。
@@ -393,7 +393,7 @@ body.dragging .drop.over{border-color:var(--you)}
       replies: history(d).concat([{repliedAt: at, reply: reply, replyNote: note, state: d.state || "",
         detail: d.detail || "", choices: Array.isArray(d.choices) ? d.choices : []}])};
     if(w){
-      patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false;
+      patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false; patch.remindAt = "";
     }
     delete drafts[id];
     delete opened[id]; // 答えた項目は閉じて、REPLIED か DONE に移す。
@@ -413,7 +413,7 @@ body.dragging .drop.over{border-color:var(--you)}
   function setHold(btn, id, hold){
     if(!col) return;
     if(btn) btn.disabled = true;
-    col.doc(id).update({hold: hold}).then(function(){ say(hold ? "Put on hold." : "Moved back to TODO."); }, function(err){
+    col.doc(id).update({hold: hold, remindAt: ""}).then(function(){ say(hold ? "Put on hold." : "Moved back to TODO."); }, function(err){
       if(btn) btn.disabled = false;
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
     });
