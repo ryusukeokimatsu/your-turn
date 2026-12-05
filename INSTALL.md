@@ -28,6 +28,56 @@ claude plugin install your-turn@your-turn
 新しいセッションを開き、**`/your-turn:setup`**（または **「さあやるぞ」**）を実行して初期設定を行います。
 自分のローカルクローン（例: `~/sandbox/your-turn`）を直接読ませたい場合は、`marketplace add` の引数にローカルパスを指定するとキャッシュコピーなしで元の作業ツリーがそのまま読まれます（以降の更新もそのクローンでの `git pull` がそのまま反映されます）。
 
+## カスタマイズ（拡張・差し替え）
+
+Plugin 本体のファイルを書き換える必要はありません（本体を編集すると `claude plugin update` で上書きされます）。個人やチームの好み・既存ルールはすべて **`~/.config/your-turn/config.json`**（フック用）と **`~/.config/your-turn/profile.md`**（AI・人間用）に重ねて持ちます。
+
+一番簡単な方法は、Claude Code で **`/your-turn:setup`** を実行して変えたい点（「口調を標準にしたい」「自前の執筆ガイドラインも併用したい」「外部モデル `pair` を無効にしたい」など）を伝えることです。既存の設定がある場合は、変更した項目だけを差分更新し、すでにある個人拡張はそのまま保たれます。手や dotfiles で直接書く場合は、次の 5 つを指定できます。
+
+| 変えられる対象 | 書く場所 | 既定の挙動 | 拡張（`extend`）・差し替え（`replace`）の書き方 |
+|---|---|---|---|
+| **連携ツールと読む範囲** | `profile.md` | 導入時に接続済みツールから選択 | `課題の置き場`・`連絡ツール`（読む範囲の足し引き含む）・`予定ツール`・`メモの置き場`・`振り返りの置き場` を箇条書きで指定（不要なら `なし`） |
+| **会話の口調** | `profile.md` の `- 会話の口調:` | 明るく結論ファーストな技術好きギャル口調（コード・PR・Issue・文書等は標準文体） | **拡張**: 先頭に `既定` または `ギャル口調` を置いて条件を追記（例: `既定（絵文字は控えめ）`）<br>**差し替え**: `標準（丁寧・簡潔）` や好みの口調を記載<br>**無効化（`CLAUDE.md` に委ねる）**: `なし`（または `なし（CLAUDE.md に従う）`・`off`） |
+| **止まる条件（承認ルール）** | `profile.md` の `- 優先する規則:` | [stop-rules.md](skills/flow-board/references/stop-rules.md)（4 条件のみ停止） | `~/.claude/CLAUDE.md` の「範囲と承認」を優先、のように自分のルールファイルと節名を指定 |
+| **スキルの基準（`writing`・`principles`・`pair`）** | `config.json` の `requiredSkills` ＋ `profile.md` | 同梱の `writing`・`principles`（設計・実装の原則）・`pair` を編集・実行前に読ませる | **拡張（併用）**: `"requiredSkills": {"writing": ["your-turn:writing", "my-plugin:style"]}` のように実在スキル名（Plugin は `<plugin>:<skill>`、個人スキル `~/.claude/skills/` 等は `<name>`）を並べ、Markdown フォルダパス（`~/dotfiles/...`）は `profile.md` 側に記載<br>**差し替え**: `"requiredSkills": {"principles": ["my-principles"]}` のように自前スキルだけを指定（`[]` でフックの促しを無効化。ただし外部 CLI 禁止時は `pair` を `[]` にしない） |
+| **外部モデル連携（`pair`）** | `profile.md` の `- 外部モデル（pair）:` | 未指定時は別会社の CLI に自動送信せず、単独または同一環境のサブエージェントで行う（会話で明示指定したときを除く） | Codex・Gemini（`agy`）を呼ぶ場合は `使う` を明記（リポジトリ・言語別の `agy` 許可 JSON があればパスも併記）。社内規定等で禁じる場合は `使わない` を明記 |
+
+<details>
+<summary>設定ファイルの最小例（クリックで展開）</summary>
+
+`~/.config/your-turn/config.json`（Artifact を使わない環境や未作成時は `"boardUrl": ""` にする。`requiredSkills` に指定できるキーは `writing`・`principles`・`pair` の 3 つのみで、既定のままなら省略可）:
+
+```json
+{
+  "boardUrl": "https://claude.ai/code/artifact/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+  "requiredSkills": {
+    "writing": ["your-turn:writing", "natural-japanese:natural-japanese"]
+  }
+}
+```
+
+`~/.config/your-turn/profile.md`:
+
+```markdown
+# YOUR TURN!!! 運用プロフィール
+
+## 使うツールと読む範囲
+- ボード: `config.json` の `boardUrl`
+- 課題の置き場: Linear、GitHub Issues
+- 連絡ツール: Slack（自分宛てメンション、DM、自分が発言・開始したスレッド、担当 Issue・PR にリンクされたスレッド）
+- 予定ツール: Google Calendar（今日の予定）
+- メモの置き場: `~/notes`
+- 振り返りの置き場: `~/notes/retro`
+
+## スキルの拡張・優先する規則
+- 会話の口調: 既定（ギャル口調）
+- 優先する規則: `~/.claude/CLAUDE.md` の「範囲と承認」を `stop-rules.md` より優先する
+- スキルの拡張・差し替え: `writing` で `~/dotfiles/writing-guidelines/` もあわせて読む
+- 外部モデル（pair）: 使う（Go リポジトリで `agy` を呼ぶときは `--settings` に `~/dotfiles/agy-build-go.json` を渡す）
+```
+
+</details>
+
 <details>
 <summary>旧バージョン（gh skill + settings.json 手動登録）から移行する場合（クリックで展開）</summary>
 
@@ -51,7 +101,7 @@ Plugin 版と旧版のスキル・フックが二重に動くのを防ぐため�
        gh skill install ryusukeokimatsu/your-turn "$s" --agent claude-code --scope user
      done
      ```
-2. セッションを開き、`setup` スキルに従って `~/.config/your-turn/config.json` と `profile.md` を作成します。
+2. セッションを開き、`setup` スキルに従って `~/.config/your-turn/config.json` と `profile.md` を作成します（Plugin を使わない単体導入では `session-start.sh`・`board-guard.sh`・`skill-nudge.sh` のフックは自動実行されないため、必要に応じて `AGENTS.md` 等から直接参照してください）。
 
 </details>
 

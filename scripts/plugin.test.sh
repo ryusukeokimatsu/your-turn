@@ -87,6 +87,33 @@ if [ -f "$SS" ]; then
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c "$WORK/cfg/profile.md")" "1"
   check "注入文に stop-rules.md のパスが含まれる" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'skills/flow-board/references/stop-rules.md')" "1"
+  check "口調未指定の profile.md では既定のギャル口調が注入される" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'ギャルの口調')" "1"
+
+  printf '# profile\n- 会話の口調: 既定のギャル口調（ただし絵文字は控えめ）\n' >"$WORK/cfg/profile.md"
+  out_ext="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+  check "既定口調の拡張指定ではギャル口調と追加条件の両方が注入される" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_ext" 2>/dev/null | grep -c 'ギャルの口調')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_ext" 2>/dev/null | grep -c '絵文字は控えめ')" "1-1"
+
+  printf '# profile\n- 会話の口調: 標準（丁寧・簡潔）\n' >"$WORK/cfg/profile.md"
+  out_rep="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+  check "口調の差し替え指定ではギャル口調を含まず指定口調が注入される" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_rep" 2>/dev/null | grep -c 'ギャルの口調')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_rep" 2>/dev/null | grep -c '標準（丁寧・簡潔）')" "0-1"
+
+  printf '# profile\n- 会話の口調: ギャル口調を使わず丁寧語にする\n' >"$WORK/cfg/profile.md"
+  out_neg="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+  check "ギャル口調の否定指定では既定のギャル口調展開を行わない" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_neg" 2>/dev/null | grep -c '技術が好きなギャル')" "0"
+
+  printf '# profile\n- Conversation tone: Gallant butler\n' >"$WORK/cfg/profile.md"
+  out_word="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+  check "英単語先頭の gal（Gallant 等）をギャル口調と誤判定しない" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c '技術が好きなギャル')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c 'Gallant butler')" "0-1"
+
+  printf '# profile\n- 会話の口調: なし（CLAUDE.md に従う）\n' >"$WORK/cfg/profile.md"
+  out_off="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+  check "口調に なし（括弧書き注記つき）や none を指定したときは口調行を注入しない" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_off" 2>/dev/null | grep -c '^会話の口調:')" "0"
 fi
 
 # --- スキル整合性検査

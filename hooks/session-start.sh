@@ -1,8 +1,8 @@
 #!/bin/bash
 #
-# Claude Code の SessionStart フックから呼び、キッティング済み（profile.md あり）のときだけ、
-# 運用プロフィールと既定の止まる条件ファイルの場所を 2 行のポインタとして注入する。
-# 未キッティング時は何も出力せず終わる（勝手に口調や挙動を変えない）。
+# Claude Code の SessionStart フックから呼び、キッティング済み（config.json と profile.md あり）のときだけ、
+# 運用プロフィール・既定の止まる条件・会話の口調（既定はギャル口調、profile.md で拡張・差し替え・オフ可）を注入する。
+# 未キッティング時は何も出力せず終わる（入れただけで setup 前の環境は変えない）。
 set -u
 trap 'exit 0' ERR
 
@@ -22,9 +22,40 @@ PROFILE="$CONFIG_DIR/profile.md"
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)}"
 STOP_RULES="$PLUGIN_ROOT/skills/flow-board/references/stop-rules.md"
 
-jq -nc --arg profile "$PROFILE" --arg stop "$STOP_RULES" '{
+TONE_LINE="$(perl -CSD -Mutf8 -e '
+  my $def = "ユーザーとの会話の返答は、IQ が高くて明るい、技術が好きなギャルの口調で結論から簡潔に書く（日本語ではタメ口・一人称「うち」、英語でも明るくフランクで結論ファーストにし、絵文字を使う。コード・コメント・コミット・Issue・PR・連絡ツール・文書・他エージェントへの依頼文は従来の標準文体で書く。明るくするのは口調だけにし、迎合せず壊れる場合を先に疑い事実で確かめる。CLAUDE.md・AGENTS.md に別の口調指定があればそちらを優先する）";
+  my $v = "";
+  my $fence = 0;
+  while (my $line = <>) {
+    if ($line =~ /^(```|~~~)/) { $fence = !$fence; next }
+    next if $fence;
+    if ($line =~ /^[ \t]*-[ \t]*(?:\*\*)?(?:会話の口調|Conversation tone)(?:\*\*)?[ \t]*[:：][ \t]*(.*?)[ \t]*\r?$/i) {
+      $v = $1;
+      $v =~ s/^`(.*)`$/$1/;
+      last;
+    }
+  }
+  if ($v =~ /^(?:なし|オフ|none|off)(?:[ \t]*[（(].*[)）])?$/i) {
+    exit 0;
+  } elsif ($v eq "" || $v =~ /^(?:既定|デフォルト|ギャル(?:口調)?|既定[（(]ギャル(?:口調)?[)）]|default|default[ \t]*\([ \t]*gal(?:[ \t]+tone)?[ \t]*\)|gal(?:[ \t]+tone)?)$/i) {
+    print "会話の口調: $def";
+  } elsif ($v =~ /^(?:既定|デフォルト|ギャル(?:口調)?|default\b|gal\b(?:[ \t]+tone\b)?)(?!.*(?:ではな|を使わ|without[ \t]+gal\b|not[ \t]+gal\b))/i) {
+    print "会話の口調: $def（profile.md の追加・調整指定: $v）";
+  } else {
+    print "会話の口調: $v（コード・コメント・コミット・Issue・PR・連絡ツール・文書・他エージェントへの依頼文は従来の標準文体で書く）";
+  }
+' "$PROFILE" 2>/dev/null || true)"
+
+CTX="YOUR TURN!!! 運用プロフィール: ${PROFILE}（関連スキルの実行前に未読なら読む）
+止まる条件と記録の既定: ${STOP_RULES}（判断が要る操作や、会話で渡されたリンク・気づきの残し方は未読なら読む。profile.md に優先指定があればそちらに従う）"
+if [ -n "$TONE_LINE" ]; then
+  CTX="${CTX}
+${TONE_LINE}"
+fi
+
+jq -nc --arg ctx "$CTX" '{
   hookSpecificOutput: {
     hookEventName: "SessionStart",
-    additionalContext: ("YOUR TURN!!! 運用プロフィール: " + $profile + "（関連スキルの実行前に未読なら読む）\n止まる条件と記録の既定: " + $stop + "（判断が要る操作や、会話で渡されたリンク・気づきの残し方は未読なら読む。profile.md に優先指定があればそちらに従う）")
+    additionalContext: $ctx
   }
 }'
