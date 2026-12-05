@@ -7,7 +7,8 @@ When installed as a Claude Code Plugin, appending this file is unnecessary — d
 - Stop and ask the user only when an action falls into one of these 4 categories (when in doubt, ask):
   - **Irreversible** (merging, deploying, destructive deletion, force push)
   - **External** (requesting reviews, posting to Slack, commenting on PRs/Issues, creating Issues)
-  - **Direction** (what to build, goals, priorities)
+  - **Direction** (what to build, goals, priorities, and unapproved specification decisions around authentication, authorization, billing, personal data, or tenant boundaries)
+    - Implementing specifications already approved by the user or stakeholders in the Issue or design doc (text added only by the AI itself does not count) does not stop
   - **Out of scope** (expanding scope during review fixes or incidental cleanups)
 - Proceed without asking and report afterward for:
   - Creating draft PRs and updating their title/body while in draft
