@@ -413,7 +413,7 @@ body.dragging .drop.over{border-color:var(--you)}
   function setHold(btn, id, hold){
     if(!col) return;
     if(btn) btn.disabled = true;
-    col.doc(id).update(hold ? {hold: true} : {hold: false, remindAt: ""}).then(function(){ say(hold ? "Put on hold." : "Moved back to TODO."); }, function(err){
+    col.doc(id).update({hold: hold, remindAt: ""}).then(function(){ say(hold ? "Put on hold." : "Moved back to TODO."); }, function(err){
       if(btn) btn.disabled = false;
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
     });
