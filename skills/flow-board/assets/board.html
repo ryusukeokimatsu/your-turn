@@ -393,7 +393,7 @@ body.dragging .drop.over{border-color:var(--you)}
       replies: history(d).concat([{repliedAt: at, reply: reply, replyNote: note, state: d.state || "",
         detail: d.detail || "", choices: Array.isArray(d.choices) ? d.choices : []}])};
     if(w){
-      patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false;
+      patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false; patch.remindAt = "";
     }
     delete drafts[id];
     delete opened[id]; // 答えた項目は閉じて、REPLIED か DONE に移す。
