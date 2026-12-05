@@ -32,15 +32,16 @@ If you pass a local clone path (e.g., `~/sandbox/your-turn`) to `marketplace add
 
 Never edit files inside the installed Plugin directory directly (they are overwritten on `claude plugin update`). Layer all personal or team preferences in **`~/.config/your-turn/config.json`** (for hooks) and **`~/.config/your-turn/profile.md`** (for AI and humans).
 
-The easiest way is to run **`/your-turn:setup`** and tell Claude what you want to adjust (e.g., "switch conversation tone to standard", "extend `writing` with my style guide", or "disable external models in `pair`"). When updating an existing setup, only the agreed fields are edited in place — your existing custom extensions remain untouched. You can also manage these 5 axes directly in dotfiles:
+The easiest way is to run **`/your-turn:setup`** and tell Claude what you want to adjust (e.g., "change conversation tone", "extend `writing` with my style guide", or "disable external models in `pair`"). When updating an existing setup, only the agreed fields are edited in place — your existing custom extensions remain untouched. You can also manage these 6 axes directly in dotfiles:
 
 | What to customize | Where | Default | How to extend or replace |
 |---|---|---|---|
 | **Connectors & reading scopes** | `profile.md` | Chosen from connected tools during setup | List your issue tracker, chat tool (with custom scope inclusions/exclusions), calendar, notes folder, and retrospectives folder (`none` if unused) |
-| **Conversation tone** | `- Conversation tone:` in `profile.md` | Upbeat, conclusion-first tech-savvy gal tone in chat; standard formal prose for code, PRs, Issues, and docs | **Extend**: Start with `default` or `gal tone` and append adjustments (e.g., `default (keep emojis minimal)`)<br>**Replace**: `Standard (concise and neutral)` or any custom persona<br>**Disable (defer to `CLAUDE.md`)**: `none` (or `none (defer to CLAUDE.md)` / `off`) |
+| **Conversation tone** | `- Conversation tone:` in `profile.md` | Standard prose (no tone injected) | **Gal tone**: `gal tone` (optionally append adjustments such as `gal tone (keep emojis minimal)`; code, PRs, Issues, and docs remain in standard formal prose)<br>**Custom**: Describe any custom persona<br>**Standard / Disable (no injection or defer to `CLAUDE.md`)**: Leave unset, `standard`, or `none` (`off`) |
 | **Stop rules (approval boundary)** | `- 優先する規則:` in `profile.md` | [stop-rules.md](skills/flow-board/references/stop-rules.md) (pauses on 4 lines only) | Point to a specific section in your `~/.claude/CLAUDE.md` or `AGENTS.md` to take precedence |
 | **Skill standards (`writing`, `principles`, `pair`)** | `requiredSkills` in `config.json` + `profile.md` | Prompts AI to read bundled `writing`, `principles` (engineering principles), and `pair` before edits/commands | **Extend (both)**: `"requiredSkills": {"writing": ["your-turn:writing", "my-plugin:style"]}` using installed skill names (`<plugin>:<skill>` for plugins, `<name>` for standalone `~/.claude/skills/` skills); place extra Markdown folder paths in `profile.md`<br>**Replace**: `"requiredSkills": {"principles": ["my-principles"]}` (`[]` disables the hook nudge for that category, though keep `pair` non-empty when blocking external CLIs) |
 | **External model CLIs (`pair`)** | `- 外部モデル（pair）:` in `profile.md` | Unset avoids automatic calls to external CLIs, running solo or with same-provider subagents (unless explicitly requested in chat) | Set to `使う` (enabled) to invoke Codex / Gemini `agy` (optionally with a custom `--settings` JSON path for `agy`), or `使わない` (disabled) when policy forbids external CLIs |
+| **Reversal window (`flow-retro`)** | `- Reversal window:` in `profile.md` | Checks adopted recommendations for reversals within **7 days** of the reply (structural/policy changes continue to be evaluated on their individual check dates) | Set a custom day count such as `14 days` |
 
 <details>
 <summary>Minimal configuration example (click to expand)</summary>
@@ -70,7 +71,7 @@ The easiest way is to run **`/your-turn:setup`** and tell Claude what you want t
 - 振り返りの置き場: `~/notes/retro`
 
 ## スキルの拡張・優先する規則
-- Conversation tone: default (gal tone)
+- Conversation tone: standard
 - 優先する規則: Prioritize "Approval Rules" in `~/.claude/CLAUDE.md` over `stop-rules.md`
 - スキルの拡張・差し替え: Also read `~/dotfiles/writing-guidelines/` when using `writing`
 - 外部モデル（pair）: 使う (pass `~/dotfiles/agy-build-go.json` to `agy --settings` in Go repos)
@@ -111,7 +112,7 @@ To avoid running duplicate skills and hooks alongside the Plugin, clean up legac
 claude plugin update your-turn@your-turn
 ```
 
-Pulls new releases when `version` in `plugin.json` advances. If `skills/flow-board/assets/board.html` was updated, ask your coordinator session to republish the board Artifact to pick up UI changes.
+Pulls new releases when `version` in `plugin.json` advances. If `skills/flow-board/assets/board.html` was updated, ask your coordinator session to republish the board Artifact to pick up UI changes. When updating from v2.5.0 or v2.5.1, setups with no tone set or bare `default` return to standard prose immediately (while explicit `default (gal tone)` or custom adjustments are preserved), and running `/your-turn:setup` prompts existing default-tone users once whether to keep the gal tone or switch to standard prose.
 
 ## Pause or Uninstall
 
