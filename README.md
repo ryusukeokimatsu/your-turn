@@ -41,7 +41,7 @@ claude plugin install your-turn@your-turn
 
 入れたら、新しいセッションで **`/your-turn:setup`**（または **「さあやるぞ」**）を実行すると、使うツールと自分専用ボードの初期設定が行われます。
 
-Codex CLI・Antigravity 等での利用方法や、前提・更新・アンインストール手順は [INSTALL.md](INSTALL.md) を参照してください。
+連携ツールはすべて任意で、GitHub だけでも連携なしでも動きます。Codex CLI・Antigravity 等での利用方法や、前提（Claude Code・`jq` 等）・更新・アンインストール手順は [INSTALL.md](INSTALL.md) を参照してください。
 
 ## 使い方
 
