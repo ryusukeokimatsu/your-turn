@@ -70,15 +70,14 @@ WAITING の項目は、作ったのがだれかにかかわらず、毎回すべ
 
 - `waitFor`（何が起きたら動かすか）と、元の置き場（`url`、`links`、作業のセッション）を読み、起きていれば、TODO か DONE に移す（連絡ツールのリンクを開く前にも現在の `profile.md` の読む範囲を当て、範囲外にした対象は開かずに今の状態を保つ）
 - `python3 scripts/board-check.py woken --board <書き出したフォルダ>` を回す。待つ対象（`url` と `waitFor`、どちらも無ければ `links` と `detail`）に書いた PR に、項目の `updatedAt` より後に人（bot でも自分でもない人）のレビューかコメントが付いた項目が挙がる。`waitFor` に書いたことにかかわらず、挙がった項目は TODO に移し、だれが何をしたか（approve、コメント）を `ask` に書く
-- `python3 scripts/board-check.py done --board <書き出したフォルダ>` を回す。次の待ちの項目が挙がる
+- `python3 scripts/board-check.py done --board <書き出したフォルダ>` を回す。次の待ちと保留の項目が挙がる
     - 待つ対象（`url` と `waitFor`）の PR がマージされたか、マージされずに閉じた（`links` と `detail` に参考に入れた PR は見ない）。マージされた項目は紐づく Issue の残作業を確かめて（[SKILL.md](../SKILL.md) の「項目の書き方」）残作業が無ければ DONE に移し、閉じた項目はほかの PR で続けるかを確かめてから DONE か TODO に移す
     - `waitFor` の日付を過ぎた（会議を待つ項目）。その会議の記録を読み、片付いていれば DONE に、残っていれば次の置き場（Issue、次の会議の日付）を `waitFor` に書き直すか、TODO に出して聞く
     - `waitFor` の日付を過ぎた（効きを数える日を待つ項目）。`waitFor` の日付を変更に含めて残したまま TODO に出し、`/flow-retro`（Plugin 導入では `/your-turn:flow-retro`）で数えることを書く（flow-retro は、ユーザーが呼んだときだけ起動する。flow-retro は `waitFor` の日付で数える対象を選ぶ）。仕組みを足した変更で、効きを数字で示した振り返りの文書がまだ無ければ、おすすめを「外す」にし、`choices` を「外す」と「残す（理由を補足に書く）」にする（[../references/stop-rules.md](../references/stop-rules.md) の「仕組みの直しと効きの計測」）
     - 人のレビューを待つのに、PR にレビューの依頼先が無い。TODO に出して、だれに頼むかを聞く。bot が自動で始めるレビュー（CodeRabbit など）を待つ項目は挙がらない
+    - ON HOLD（TODO で `hold` が true、かつ進めていない返事が無い）のうち、`remindAt` の日付になった項目。`hold` を false、`remindAt` を空文字（`""`）にして TODO に戻す（`remindAt` を残すと次回保留にしたとき即解除されるため）
 - `waitFor` の無い WAITING の項目には、元の置き場から読み取って書く。読み取れなければ、TODO に出して聞く
 - 元の置き場の最後の動きから 3 営業日たっていれば、止まっていることを書いて、TODO に出す（催促するか、やめるかを聞く）
-
-ON HOLD の項目（TODO で `hold` が true）は、`remindAt` の日になったら `hold` を外す。
 
 DONE の項目が画面に出るのは、DONE にした日のあいだだけである。前日以前の DONE の退避と、完了した子セッションの整理は、「今どうなってる？」のような状況確認だけの回では行わず、**「さあやるぞ」「更新して」「ボードを更新して」「整理して」と言われた回**（子セッションの整理は `answer.md` で完了にした直後も含む）で行う。
 
