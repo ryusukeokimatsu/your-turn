@@ -14,7 +14,7 @@
 
 | 場所 | 内容 |
 |---|---|
-| Claude Code Plugin | 11 本のスキル（`your-turn:<スキル>`）とガードレール用フック 3 本（`session-start.sh` / `board-guard.sh` / `skill-nudge.sh`。未キッティング時は動作せず、セキュリティ境界ではなく誤操作防止用） |
+| Claude Code Plugin | 11 本のスキル（`your-turn:<スキル>`）とガードレール用フック 3 本（`session-start.sh` / `board-guard.sh` / `skill-nudge.sh`。未キッティング時は無動作、想定外エラー時も作業を止めない fail-open 設計で、セキュリティ境界ではなく誤操作防止用） |
 | `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json`（フック用設定）と `profile.md`（連携ツール・読む範囲・スキル拡張）を作成 |
 | claude.ai | `/your-turn:setup` で自分専用のボード用アーティファクトを作成。**全項目と返信履歴・アーカイブは claude.ai 側の DB に保存されるため、入れ直しや別端末でも同じ `boardUrl` でそのまま復元される** |
 
@@ -26,7 +26,7 @@ claude plugin install your-turn@your-turn
 ```
 
 新しいセッションを開き、**`/your-turn:setup`**（または **「さあやるぞ」**）を実行して初期設定を行います。
-自分のローカルクローン（例: `~/sandbox/your-turn`）を直接読ませたい場合は、`marketplace add` の引数にローカルパスを指定するとキャッシュコピーなしで元の作業ツリーがそのまま読まれます。
+自分のローカルクローン（例: `~/sandbox/your-turn`）を直接読ませたい場合は、`marketplace add` の引数にローカルパスを指定するとキャッシュコピーなしで元の作業ツリーがそのまま読まれます（以降の更新もそのクローンでの `git pull` がそのまま反映されます）。
 
 <details>
 <summary>旧バージョン（gh skill + settings.json 手動登録）から移行する場合（クリックで展開）</summary>

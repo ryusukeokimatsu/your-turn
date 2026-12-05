@@ -41,7 +41,7 @@ claude plugin install your-turn@your-turn
 
 Then start a new session and run **`/your-turn:setup`** (or say **"Let's start"** / **"さあやるぞ"**) to configure your tools and create your private board.
 
-See [INSTALL.en.md](INSTALL.en.md) for Codex / Antigravity setup, prerequisites, updating, and uninstalling.
+All external connectors are optional — YOUR TURN!!! works with GitHub alone or with no connectors at all. See [INSTALL.en.md](INSTALL.en.md) for prerequisites (Claude Code, `jq`, etc.), Codex / Antigravity setup, updating, and uninstalling.
 
 ## Usage
 

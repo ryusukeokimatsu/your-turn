@@ -14,7 +14,7 @@
 
 | Location | Details |
 |---|---|
-| Claude Code Plugin | 11 skills (`your-turn:<skill>`) and 3 guardrail hooks (`session-start.sh`, `board-guard.sh`, `skill-nudge.sh`; inert until setup, designed to catch accidental AI mistakes rather than act as a security boundary) |
+| Claude Code Plugin | 11 skills (`your-turn:<skill>`) and 3 guardrail hooks (`session-start.sh`, `board-guard.sh`, `skill-nudge.sh`; inert until setup and fail-open on unexpected errors so they never block your session, designed to catch accidental AI mistakes rather than act as a security boundary) |
 | `~/.config/your-turn/` | `/your-turn:setup` writes `config.json` (hook settings) and `profile.md` (connectors, reading scopes, skill extensions) |
 | claude.ai | Creates a private board Artifact during `/your-turn:setup`. **All items, reply histories, and archives live in your claude.ai Artifact DB — reinstalling or switching machines restores everything from the same `boardUrl`** |
 
@@ -26,7 +26,7 @@ claude plugin install your-turn@your-turn
 ```
 
 Open a new session and run **`/your-turn:setup`** (or say **"Let's start"** / **"さあやるぞ"**) to complete setup.
-If you pass a local clone path (e.g., `~/sandbox/your-turn`) to `marketplace add`, Claude Code loads the plugin in-place without copying to cache.
+If you pass a local clone path (e.g., `~/sandbox/your-turn`) to `marketplace add`, Claude Code loads the plugin in-place without copying to cache (subsequent `git pull` updates in that clone take effect directly without version bumps).
 
 <details>
 <summary>Migrating from v1 (gh skill + manual settings.json hooks) (click to expand)</summary>
