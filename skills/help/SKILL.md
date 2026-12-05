@@ -23,14 +23,14 @@ YOUR TURN!!! で使える日常の頼み方・スラッシュコマンド・現�
 ### 日本語で出す内容
 
 - **普段のチャットでの頼み方**
-  - **「さあやるぞ」 / 「更新して」**: タスク・PR・連絡ツール・進行中セッションを巡回してボードを最新化する（前日以前の DONE の `archive` 退避と、完了した子セッションのアーカイブも行う）
+  - **「さあやるぞ」 / 「更新して」**（再収集＋更新＋整理）: タスク・PR・連絡ツール・進行中セッションを巡回してボードを最新化し、前日以前の DONE 退避と完了子セッションのアーカイブも行う
+  - **「今どうなってる？」**（読み取り専用）: ボードもセッションも一切書き換えず、今の確認待ち・待ち状況だけを報告する
+  - **「整理して」**（整理のみ・再収集なし）: 外部ツールの再巡回は省き、前日以前の DONE 項目の退避と完了済み子セッションのアーカイブ（いつでも復元可）だけを行う
   - **リンクや頼まれごとをそのまま貼る**: スレッドや記事の URL を貼って「確認して」「メモに残して」と伝えれば、裏取りして判断が要るものはボードへ、記録は Issue やメモへ振り分ける
   - **「答えた」**: ボードで選んで `Save reply` した回答をまとめて進める（補足なしの `Won't do` / `Already done` はボタンを押すだけで完了）
-  - **「今どうなってる？」**: ボードを書き換えずに、今の確認待ちや待ち状況だけをサッと確認する
-  - **「整理して」**: 前日以前の DONE 項目の退避と、完了済み子セッションのアーカイブ（いつでも復元可）を行う
 - **コマンド**
   - `/your-turn:setup` — 使うツール・読む範囲・既存スキルとの組み合わせを設定・変更する
-  - `/your-turn:flow-retro` — 繰り返した訂正を集計し、ルールやフックの改善案を作る
+  - `/your-turn:flow-retro` — 繰り返した訂正の集計・改善案作成と、計測日が来た仕組みの効果測定を行う
   - `/your-turn:help`（`/your-turn:help en` で英語表示）— このヘルプを表示する
   - `/plugin disable your-turn` — 設定やボードデータを残したまま一時停止する（再開は `/plugin enable your-turn`）
 - **いまの設定状況**
@@ -39,14 +39,14 @@ YOUR TURN!!! で使える日常の頼み方・スラッシュコマンド・現�
 ### 英語で出す内容 (When outputting in English)
 
 - **Everyday Chat Prompts**
-  - **"Let's start" / "Update board"**: Scan Issues, PRs, chat tools, and active sessions to refresh the board (also archives prior-day DONE items and completed worker sessions)
+  - **"Let's start" / "Update board"** (fetch + update + clean up): Scan Issues, PRs, chat tools, and active sessions to refresh the board, and archive prior-day DONE items and completed worker sessions
+  - **"What's the status?"** (read-only): Report pending items and blockers without modifying the board or archiving sessions
+  - **"Clean up board"** (clean up only, no re-fetch): Skip external scanning and only archive prior-day DONE items and completed worker sessions (restorable anytime)
   - **Paste any link or note in chat**: Share a thread, PR, or article URL ("check this", "save this to notes") — AI investigates it, routes decisions to the board, and proposes where to record notes or follow-ups
   - **"Replied"**: Execute all saved replies from the board (`Won't do` / `Already done` without a note complete immediately on click)
-  - **"What's the status?"**: Check pending items and blockers without modifying or cleaning up the board
-  - **"Clean up board"**: Archive prior-day DONE items and completed worker sessions (restorable anytime from Archived sessions)
 - **Commands**
   - `/your-turn:setup` — Configure or update connectors, reading scopes, and skill coexistence
-  - `/your-turn:flow-retro` — Analyze repeated corrections and propose rule/hook improvements
+  - `/your-turn:flow-retro` — Analyze repeated corrections, propose rule/hook improvements, and evaluate due measurement items
   - `/your-turn:help` (`/your-turn:help ja` for Japanese) — Show this guide
   - `/plugin disable your-turn` — Pause skills and hooks while keeping your board and config (`/plugin enable your-turn` to resume)
 - **Current Configuration**
