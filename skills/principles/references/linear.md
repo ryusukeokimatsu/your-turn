@@ -7,5 +7,5 @@ Linear の Issue を読む・書く・切る作業の前に読む。
 - 何を作るかを探している作業は、先にサブ Issue に切らない。手を付けるときに、題名を「〜を決める」「〜を確かめる」にした Issue を切る案を出す。
 - In Progress は、動いている Issue に付ける。着手したときと、人に聞いたり頼んだりしたときに In Progress にし、返事や作業を待っている間もそのままにする。自分も相手も手を付けずに置くと決めたら、Todo に戻す。
 - 途中で止めるときは、どこまで進んだか、次の一手、待っているものを Issue のコメントに残す。続きのセッションは、Issue を読んで始める。
-- PR の本文には `Closes <その PR で終わる Issue の ID>` を書き、題名やブランチ名に入れる Issue ID もその ID だけにする（親の ID を入れると、親もマージで Done になる）。
+- PR の本文には、その PR のマージですべての作業が終わるときだけ `Closes <その PR で終わる Issue の ID>` を書き、題名やブランチ名に入れる Issue ID もその ID だけにする（親や未完了チェックボックスが残る Issue の ID を入れると、マージで自動 Done になり残作業が消える）。マージのあとに未完了のチェックボックスや残作業が残る Issue には先にサブ Issue を切る案を出し、サブ Issue を切らない場合は `Closes`・題名・ブランチ名に ID を入れず参照 URL だけで紐づけて In Progress のまま残す。親 Issue など PR のマージで閉じない Issue は、すべてのチェックボックスが終わった根拠を示し、承認を得てから手で Done にする。Done の Issue に終わっていない作業のチェックボックスが残っていれば、In Progress に戻すか別 Issue に切り出す案を出す。
 - Issue を読むときは、サブ Issue も読む（Linear MCP の `get_issue` はサブ Issue を返さないので、`list_issues` に `parentId` を渡す）。blocks・blockedBy の関係は、`get_issue` に `includeRelations` を付けて読む。

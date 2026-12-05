@@ -223,18 +223,20 @@ body.dragging .drop.over{border-color:var(--you)}
   }
   function safeUrl(u){ return typeof u === "string" && /^https:\/\//.test(u) ? u : ""; }
   function text(tag, s, cls){ var e = document.createElement(tag); e.textContent = s; if(cls) e.className = cls; return e; }
+  function colOf(d){ return COLS.indexOf(d.column) >= 0 ? d.column : "you"; }
   // 返事を保存したあと、Claude がまだ読んで進めていない項目。
   function waitingForClaude(d){ return d.repliedAt && (!d.handledAt || String(d.handledAt) < String(d.repliedAt)); }
 
   function row(id, d){
+    var isYou = colOf(d) === "you";
     var li = document.createElement("li");
-    li.className = "item" + (d.column === "you" && d.hold && !waitingForClaude(d) ? " hold" : "");
+    li.className = "item" + (isYou && d.hold && !waitingForClaude(d) ? " hold" : "");
     var det = document.createElement("details");
     if(opened[id]) det.open = true;
     det.addEventListener("toggle", function(){ if(det.open) opened[id] = true; else delete opened[id]; });
     var sum = document.createElement("summary");
     // ドラッグできるのは見出しの行だけにする。行全体をドラッグできるようにすると、開いた説明の文を選んでコピーできなくなる。
-    if(d.column === "you" && !waitingForClaude(d)){
+    if(isYou && !waitingForClaude(d)){
       sum.draggable = true;
       sum.addEventListener("dragstart", function(e){ dragId = id; li.classList.add("dragging"); document.body.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); });
       sum.addEventListener("dragend", function(){ dragId = null; li.classList.remove("dragging"); document.body.classList.remove("dragging"); Array.prototype.forEach.call(document.querySelectorAll(".drop.over"), function(x){ x.classList.remove("over"); }); });
@@ -244,7 +246,7 @@ body.dragging .drop.over{border-color:var(--you)}
     var ask = text("div", d.ask || "", "ask");
     if(waitingForClaude(d)) ask.appendChild(text("span", "REPLIED", "badge"));
     // TODO は、することを大きく出す。ほかの列は、対象の名前を先に出す。
-    if(d.column === "you"){ head.appendChild(what); head.appendChild(ask); }
+    if(isYou){ head.appendChild(what); head.appendChild(ask); }
     else { head.appendChild(what); if(d.ask) head.appendChild(ask); }
     sum.appendChild(head);
     det.appendChild(sum);
@@ -355,7 +357,7 @@ body.dragging .drop.over{border-color:var(--you)}
       r.appendChild(undo);
     }
     // 返事を保存済みの項目は、保留にしても「返事を保存済み」に残って動かないので、保留のボタンを出さない。保留にしたいときは、返事を取り消してからにする。
-    if(d.column === "you" && !unhandled){
+    if(colOf(d) === "you" && !unhandled){
       var hb = text("button", d.hold ? "Back to TODO" : "Put on hold");
       hb.type = "button";
       hb.addEventListener("click", function(){ delete opened[id]; setHold(hb, id, !d.hold); });
@@ -432,7 +434,7 @@ body.dragging .drop.over{border-color:var(--you)}
     var groups = {you: [], waiting: [], done: []};
     Object.keys(items).forEach(function(id){
       var d = items[id];
-      var c = COLS.indexOf(d.column) >= 0 ? d.column : "you";
+      var c = colOf(d);
       if(c === "done" && !isToday(d.updatedAt)) return;
       groups[c].push([id, d]);
     });

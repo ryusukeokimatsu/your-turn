@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-<p align="center">You only make decisions. Claude Code handles the rest on a single board.</p>
+<p align="center">You only make decisions. AI handles the rest on a single board.</p>
 
 <p align="center">
   <a href="#install"><strong>Install</strong></a> ·
@@ -19,40 +19,47 @@
   <img src="images/hero.png" width="100%" alt="YOUR TURN!!! desktop light view and mobile dark view">
 </p>
 
-**YOUR TURN!!!** is a personal decision board (a claude.ai Artifact) and a suite of 9 Agent Skills that collect everything waiting on your decision across GitHub (PRs & Issues), Linear, Slack, and active Claude Code sessions. Pick an answer on the board, and AI executes the work in a separate session.
+**YOUR TURN!!!** is a personal decision board (a claude.ai Artifact) and a Claude Code Plugin (11 Agent Skills + guardrail hooks) that collect everything waiting on your decision across GitHub (PRs & Issues), Linear, Slack / Chatwork, and active sessions. Pick an answer on the board, and AI executes the work in a separate session.
 
 ## Highlights
 
-- **All decisions in one place** — Stops confirmations from scattering across sessions. Every TODO item shows a recommendation, evidence, and selectable options.
-- **Only 4 stop rules** — AI only pauses for irreversible actions, external actions, direction decisions, and out-of-scope changes. Draft PRs, pushes, and bot review fixes proceed autonomously.
-- **Parallel sessions & mobile ready** — A coordinator session spawns a worker session per Issue. Pair with `claude rc` (Remote Control) to answer from your phone.
-- **Self-improving workflow** — Run `/flow-retro` to tally repeated corrections and propose targeted rule or hook updates.
+- **All decisions in one place** — Every TODO item shows a recommendation, verified evidence, and selectable options.
+- **Zero-friction install & disable** — Installs cleanly as a Plugin without manually editing `~/.claude/CLAUDE.md` or `settings.json`. Inert until setup; pause anytime with `/plugin disable your-turn`.
+- **Tailored onboarding (`/your-turn:setup`)** — Choose your issue tracker (`Linear`, `GitHub Issues`, `Jira`, `Notion`, `none`), chat tool (`Slack`, `Chatwork`, `Discord`, `Teams`, `none` + custom thread scopes), calendar, and how to extend or replace existing skills.
+- **Only 4 stop rules** — AI pauses only for irreversible actions, external actions, direction decisions, and out-of-scope changes.
+- **Parallel sessions & self-improving workflow** — Spawn worker sessions per Issue and run `/your-turn:flow-retro` to turn repeated corrections into structural fixes.
 
 ## Install
 
-Paste this into Claude Code (it shows diffs before modifying `~/.claude`):
+Install as a Claude Code Plugin in two commands:
 
-```text
-Read INSTALL.en.md from ryusukeokimatsu/your-turn via gh and follow "Agent installation steps". Show me the diffs before editing ~/.claude/CLAUDE.md or ~/.claude/settings.json.
+```bash
+claude plugin marketplace add ryusukeokimatsu/your-turn
+claude plugin install your-turn@your-turn
 ```
 
-Once installed, open a new session and say **"Let's start"** (or **"さあやるぞ"**) to create your personal board.
+Then start a new session and run **`/your-turn:setup`** (or say **"Let's start"** / **"さあやるぞ"**) to configure your tools and create your private board.
 
-See [INSTALL.en.md](INSTALL.en.md) for prerequisites, modified files, updating, and uninstalling.
+See [INSTALL.en.md](INSTALL.en.md) for Codex / Antigravity setup, prerequisites, updating, and uninstalling.
 
 ## Usage
 
-- **Collect & triage**: Start a coordinator session to pull pending decisions from GitHub, Linear, Slack, active sessions, and notes onto the board.
-- **Answer on the board**: Pick an option → `Save reply` → tell the coordinator you replied (`Won't do` and `Already done` move to DONE immediately).
-- **Retrospective**: Run `/flow-retro` to review recurring corrections and harden rules or hooks.
-- **Customize**: Adjust tone or notes folder during install. Put personal overrides in your own skills referenced from `~/.claude/CLAUDE.md` so `gh skill update` will not overwrite them.
+Interact naturally in chat (run `/your-turn:help` anytime for a quick reference in English or Japanese):
+
+- **"Let's start" / "Update board"**: Pull pending decisions onto the board and archive prior-day DONE items and completed worker sessions.
+- **Paste any link or note in chat**: Drop a thread, PR, or article URL in chat ("check this", "save to notes") — decisions go onto the board while findings are routed to Issues or notes.
+- **Answer on the board & say "Replied"**: Pick an option → `Save reply` → tell the coordinator "Replied" (`Won't do` and `Already done` without a note complete immediately on click; defer items anytime with `Put on hold`).
+- **"What's the status?" / "Clean up board"**: Check status read-only without modifying the board, or archive finished items and completed worker sessions (restorable anytime from Archived sessions).
+- **Reconfigure, pause, or reflect**: Run `/your-turn:setup` to adjust tools/scopes, `/plugin disable your-turn` to pause, or `/your-turn:flow-retro` to harden rules and hooks.
 
 ## Included Skills
 
-> Note: Skill instructions under `skills/` are written in Japanese. Claude Code follows them regardless of your conversation language.
+> Note: Skill instructions under `skills/` are written in Japanese. Claude Code follows them regardless of your conversation language (`help` automatically replies in English or Japanese to match your chat).
 
 | Skill | Purpose |
 |---|---|
+| `setup` | Interactive onboarding for connectors, reading scopes, and skill coexistence |
+| `help` | Show everyday chat prompts, commands, and current config in English or Japanese |
 | `flow-board` | Collect pending decisions onto the board, process replies, and spawn worker sessions |
 | `flow-build` | Drive a well-defined Issue from implementation to draft PR and bot review fixes |
 | `flow-decide` | Investigate a decision Issue, present options with a recommendation, and record the outcome |

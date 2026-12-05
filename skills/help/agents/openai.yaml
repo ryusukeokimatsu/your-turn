@@ -1,0 +1,4 @@
+interface:
+  display_name: "Help"
+  short_description: "YOUR TURN!!! の使い方・声かけ例・設定状況を日英で表示"
+  default_prompt: "$help に従って、YOUR TURN!!! の使い方と現在の設定状況を表示してください。"

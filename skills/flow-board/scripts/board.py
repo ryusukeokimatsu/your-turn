@@ -109,9 +109,16 @@ def writes(args):
         data.update({k: v for k, v in change.items() if k != "handled"})
         old = old or {}
         # 列を変えない書き込みでは、waitFor を空にしない。列は書き込まない（書き出しのあとにユーザーが変えた列を戻さないため）。
-        # 列を書かずに空の waitFor を書くと、待ちの項目の待つ対象が消え、board-guard も止める
-        if "column" not in change and "waitFor" not in change:
-            data.pop("waitFor", None)
+        # 新規作成（set）で column が省略されたときは、空でない waitFor があれば waiting、無ければ you を補い空の waitFor は落とす。
+        if "column" not in change:
+            if item_id not in board:
+                raw_wait = change.get("waitFor")
+                has_wait = isinstance(raw_wait, str) and bool(raw_wait.strip())
+                data["column"] = "waiting" if has_wait else "you"
+                if not has_wait and (raw_wait is None or isinstance(raw_wait, str)):
+                    data.pop("waitFor", None)
+            elif "waitFor" not in change:
+                data.pop("waitFor", None)
         handled = change.get("handled")
         if handled is True:
             if not old.get("repliedAt"):

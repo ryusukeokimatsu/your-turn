@@ -1,6 +1,6 @@
-# CLAUDE.md Example
+# CLAUDE.md / AGENTS.md Example (for Manual Setup, Codex, or Antigravity)
 
-Append this to `~/.claude/CLAUDE.md` and adjust to your preferences. The skills reference the "Stop rules" section below.
+When installed as a Claude Code Plugin, appending this file is unnecessary — default stop rules are built into `skills/flow-board/references/stop-rules.md`, and connectors/folders are saved in `~/.config/your-turn/` by `/your-turn:setup`. Use this as a template when maintaining your own `~/.codex/AGENTS.md`, `~/.gemini/config/AGENTS.md`, or custom `~/.claude/CLAUDE.md`.
 
 ## Stop rules
 
@@ -14,6 +14,7 @@ Append this to `~/.claude/CLAUDE.md` and adjust to your preferences. The skills 
   - Pushing to your own PR branch (excluding force push or branches that trigger deploy/auto-merge)
   - Replying to bot-only review threads on your own PR
   - Updating the body or non-terminal status of Issues assigned to you
+  - Marking your own draft PR ready for review (once CI passes and unverified items are noted in the PR body, without requesting human reviewers)
 - Treat approvals from board replies or chat as direct go-ahead without re-confirming.
 - For everything else outside the 4 categories, decide autonomously and report what you did, what you decided and why, and what remains unverified.
 - Post pending decisions to **YOUR TURN!!!** (`flow-board`) with evidence, selectable options, and a recommendation. Ask in chat only for quick follow-ups in the current thread or when the board is unavailable.
