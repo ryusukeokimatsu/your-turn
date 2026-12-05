@@ -12,6 +12,7 @@
   <a href="#usage">Usage</a> ·
   <a href="INSTALL.en.md#customizing-extending-and-replacing">Customize</a> ·
   <a href="INSTALL.en.md">Setup, Update & Uninstall</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://zenn.dev/ryskokmt/articles/db91969413acf9">Article (Japanese)</a> ·
   <a href="README.md">日本語</a>
@@ -23,6 +24,8 @@
 
 **YOUR TURN!!!** is a personal decision board (a claude.ai Artifact) and a Claude Code Plugin (11 Agent Skills + guardrail hooks) that collect everything waiting on your decision across GitHub (PRs & Issues), Linear, Slack / Chatwork, and active sessions. Pick an answer on the board, and AI executes the work in a separate session.
 
+As you use it, how you delegate grows with you. Repeated corrections turn into mechanisms, delegated decisions are tallied by category, and rules that show no effect default to removal at their check date. What remains is a calibrated boundary for what to delegate — making your next decision faster.
+
 ## Highlights
 
 - **All decisions in one place** — Every TODO item shows a recommendation, verified evidence, and selectable options.
@@ -30,6 +33,8 @@
 - **Tailored onboarding (`/your-turn:setup`)** — Configure your issue tracker, chat tool (with custom thread scopes), calendar, conversation tone (defaults to an upbeat tech-savvy gal tone in chat; switchable to standard or custom), and how to extend or replace bundled skills and principles ([customization guide](INSTALL.en.md#customizing-extending-and-replacing)).
 - **Only 4 stop rules** — AI pauses only for irreversible actions, external actions, direction decisions, and out-of-scope changes.
 - **Parallel sessions & self-pruning workflow** — Spawn worker sessions per Issue and run `/your-turn:flow-retro` to turn repeated corrections into structural fixes that default to removal if metrics show no improvement by their check date.
+- **Delegation calibration compounds** — Delegated decisions are tallied by category for adoption and reversals (`flow-retro`), repeated corrections become mechanisms, and mechanisms without measured impact are removed.
+- **Shareable baseline rules** — Stop rules (`stop-rules.md`) and engineering principles (`principles`) live as portable files that can serve as a team baseline, while personal differences layer on top in `~/.config/your-turn/`.
 
 ## Install
 
@@ -76,6 +81,10 @@ Interact naturally in chat (run `/your-turn:help` anytime for a quick reference 
 | `pair` | Split design, implementation, and review across different models (Codex, Gemini, separate Claude models) |
 | `principles` | Load only the relevant engineering principles before design or coding |
 | `writing` | Keep docs, PR descriptions, and comments concise and decision-focused |
+
+## Contributing
+
+Pull requests are welcome — both bug fixes and rules that have grown in your own workflow. When proposing a battle-tested rule for the defaults, include your measured numbers (decision category, sample size and period, adoption rate, and reversals). See [CONTRIBUTING.md](CONTRIBUTING.md) (Japanese) for guidelines and local checks.
 
 ## License
 

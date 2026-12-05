@@ -1,0 +1,19 @@
+## 目的 / Purpose
+
+
+
+## 変更の種類 / Change Type
+
+- [ ] 不具合修正・リファクタリング・ドキュメント改善 / Bug fix, refactoring, or docs improvement
+- [ ] スキル・フック・スクリプトの機能変更 / Skill, hook, or script feature change
+- [ ] 自分の環境で育ったルールのデフォルトへの提案 / Proposing a workflow rule for defaults
+
+## 計測値（育ったルールの提案時） / Metrics (when proposing a rule for defaults)
+
+- [ ] 実測値を本文に添えた（対象の種類・件数と期間・採用率と採用後の手戻り/撤回） / Measured numbers attached (decision category, sample size & period, adoption rate & post-adoption reversals)
+- [ ] 未計測の提案である（導入後の効果の測り方・外す条件を本文に書いた） / Unmeasured proposal (evaluation & removal criteria noted in body)
+- [ ] 該当しない（通常の不具合修正・機能改善・ドキュメントのみ等） / N/A (bug fix, general improvement, or docs only)
+
+## ローカル検証 / Local Checks
+
+- [ ] `CONTRIBUTING.md` の「3. 手元での検証」の全コマンドが終了コード `0` で通過した / All local check commands in `CONTRIBUTING.md` passed
