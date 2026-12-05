@@ -35,6 +35,7 @@ import os
 import sys
 
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "remindAt": "", "doneBy": ""}
+FORBIDDEN = {"handled", "reply", "replyNote", "repliedAt", "replies"}
 
 
 def load_board(folder):
@@ -105,8 +106,11 @@ def writes(args):
         moved = old is not None and any(k in change and change[k] != old.get(k) for k in ("column", "ask"))
         # 列か ask が変わるときだけ、前の聞き方の欄を空にする。どちらも変わらなければ、指定した欄だけを書く
         # （ユーザーが付けた hold などを、関係の無い書き込みで消さないため）
+        cleaned = {k: v for k, v in change.items() if k not in FORBIDDEN}
+        if not cleaned and "handled" not in change:
+            continue
         data = dict(CLEAR) if moved else {}
-        data.update({k: v for k, v in change.items() if k != "handled"})
+        data.update(cleaned)
         old = old or {}
         # 列を変えない書き込みでは、waitFor を空にしない。列は書き込まない（書き出しのあとにユーザーが変えた列を戻さないため）。
         # 新規作成（set）で column が省略されたときは、空でない waitFor があれば waiting、無ければ you を補い空の waitFor は落とす。
