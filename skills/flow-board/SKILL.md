@@ -51,7 +51,7 @@ license: MIT
 
 - **生の出力を窓口に入れない。** 大きくなりうる出力（`gh` の一覧と PR・Issue の状態、ボードの全件、Linear の `list_issues`・`get_issue`・`list_comments`、Slack の検索）は、ファイルに書き出すか（`read_db` の `out_dir`、`gh` の出力を scratchpad のファイルへ）、サブエージェントに読ませる。窓口は、要約（件数、前の回から変わったもの、判断が要るもの）と、判断に要る項目の中身だけを読む。ファイルは、`jq` やスクリプトで要る欄だけを取り出して読む。
 - **ボードの定型処理には [scripts/board.py](scripts/board.py) を使う。** `pending` で進めていない返事を、`waiting` で WAITING の項目を一覧にする。`writes` で項目ごとの変更を `write_db` の batch に渡す JSON にする。
-- **定型のサブエージェントには安いモデルを使う。** 集める、中継する、定型の確かめ（一覧の要約、writing の PR の本文の削り）のサブエージェントには、`model` に `sonnet` か `haiku` を指定する。おすすめの根拠を読む裏取りのように、判断を伴うものには指定しない。
+- **定型のサブエージェントには安いモデルを使う。** 集める、中継する、定型の確かめ（一覧の要約、`board-check.py` の結果の読み取り、writing の「読み手の試験」）のサブエージェントには、`model` に `sonnet` か `haiku` を指定する。おすすめの根拠を読む裏取りのように、判断を伴うものには指定しない。
 - **窓口で仕組みを変えない。** 窓口で、仕組み（規則ファイル、`profile.md`、スキル、フック、ボードのページ）を直す案が出たら、その場では直さず、メモ（`profile.md` のメモの置き場。無ければ会話の報告）の「次にすること」に、起きたこと・訂正の中身・案を 1 行で足して、ユーザーに伝える。直すのは、別のセッション・別の作業ツリーで、まとめて行う（足すより先に、外せる仕組みが無いかを見る）。
 
 ## 待ちを見張る
@@ -61,13 +61,14 @@ WAITING に置いた PR の動き（人のレビューとコメント、CI の�
 - `subscribe_pr_activity` を使える窓口は、WAITING に置いた PR のうち、人のレビュー・コメント・マージの判断を待つものを購読する。PR の動きは、会話に届く。人のレビューかコメント、CI の失敗が届いたら、その PR の項目を TODO に移し、だれが何をしたかを `ask` に書く。bot の動きでは項目を動かさない（作業のセッションの flow-pr-fix が対応する）。PR が閉じたら、購読を外す。
 - 購読は、1 つの PR につき 1 つのセッションにしか届かない。作業のセッションが同じ PR を購読しているあいだは（結果に、ほかのセッションが見ていると出る）、作業のセッションの報告を待つ。
 - PR の外の待ちで、動かす時刻が決まっているもの（相手が返すと言った日、催促する日）は、`create_trigger` の `run_once_at`（`send_later` でもよい）で、その時刻に窓口に戻す。
-- 購読と起動が使えない環境と、取りこぼしに備えて、集める回の WAITING の読み直し（[playbooks/collect.md](playbooks/collect.md) の「ボードの更新」）も続ける。
+- 購読と起動が使えない環境と、取りこぼしに備えて、集める回の WAITING の読み直し（[playbooks/collect.md](playbooks/collect.md) の `scripts/board-check.py woken`・`done`）も続ける。
 - 初めて購読したときは、PR の動きが実際に届いたかを確かめる。届かなければ、ユーザーに伝え、集める回の読み直しに頼る。
 
 ## 項目の書き方
 
 - ID は対象ごとに決める。PR は `pr-<owner>-<リポジトリ名>-<番号>`、Issue は `issue-<Issue の ID>`（GitHub Issues は `issue-<owner>-<リポジトリ名>-<番号>`）、Slack は `slack-<チャンネルの ID>-<問いかけの発言の ts の . を - に替えたもの>`、メモは `note-<文書の名前>-<項目の短い名前>` とする。
 - `ask` には、ユーザーが次にすることを 1 文で書く。WAITING の項目では、いまの状態を書く。`detail` には、何を、なぜ、どうすればよいかを書き、判断材料へのリンクを `links` に入れる。`detail` は、簡単なマークダウン（見出し、箇条書き、太字、リンク）で書ける。行の頭の「おすすめ:」「根拠:」「リスク:」（英語の `Recommended:` 等も可）などは、ページが色を付けて出す（書ける形は [assets/board.html](assets/board.html) の欄の説明にある）。
+- TODO の項目を書いたら、書き込む前に、writing の「読み手の試験」で確かめる。
 - TODO の項目には、選べる答えを `choices` に入れる。おすすめは、選べる答えのうちの 1 つとし、`おすすめ: `（英語の `Recommended: ` 等も可）で書き出して、根拠にした事実（CI、レビューの状態、差分の行数、Issue の状態など）と一緒に `detail` に書く。根拠を読んだ原典（ファイル:行、URL、コマンド）は、`links` に入れるか、`detail` に「読んだもの: 」（`Sources: ` 等も可）で書く。無ければ [scripts/board-guard.sh](scripts/board-guard.sh) が止める。事実から言えない項目には、おすすめを付けず、足りない事実を書く。
 - 投稿（PR のレビュー、PR や Issue へのコメント、Slack の文面）の承認を聞く項目は、投稿する文面そのものを `detail` に入れる。下書きのファイルのパスや要約だけにしない。ユーザーはボードだけを見て承認するため。
 - 項目の本題と別に決めてほしいことや、そのあとにする案（「あわせて」の案）は、`choices` か返事で答えが決まらないまま残らないようにする。本題の答えのあとに続けて行うことなら、WAITING に移すときの `waitFor` に次の一手として書く。ユーザーの判断が要ることなら、別の項目にする。
@@ -77,10 +78,11 @@ WAITING に置いた PR の動き（人のレビューとコメント、CI の�
 - 項目を DONE に移す前（PR のマージ後を含む）に、紐づく Issue の本文・チェックボックス・サブ Issue を読み直す。今回済んだことに当たるチェックボックスがあれば付け、根拠（PR、コミット、発言のリンク）を添える。**未完了のチェックボックスや残作業（マージ後の反映・確認・別 PR 分など）が残っているときは、そのまま DONE にせず**、まだ開いている Issue で続けて進める作業なら着手中（Linear の In Progress / GitHub Issues の open）のまま保ってボードを次の TODO または WAITING に更新し、すでに完了状態になっている Issue を戻すか残作業を別 Issue に切り出すかはボードの TODO に案を出して聞く。メモの項目（ID が `note-` で始まる）は、元のメモの「次にすること」のチェックボックスを付け、理由を添える（principles の `references/records.md`）。Issue の本文や状態を書き換えてよいかは、「止まる所」に従う。
 - 起票したことで項目を DONE に移すときは、同じ書き込みで、起票した Issue の項目を作る。始められる Issue（[playbooks/dispatch.md](playbooks/dispatch.md) の「準備のできた Issue」）は、TODO に、作業のセッションで始めるかを聞く項目にする。`blockedBy` が残る Issue は WAITING に置き、`waitFor` に `blockedBy` の Issue を書く。親とサブに分けて起票したときは、親の項目 1 件にまとめてよい。
 - 項目には今の状態だけを書く。済んだことと、確かめた経緯は書かない。
-- 列か `ask` を変えるときは、`title`、`ask`、`detail`、`choices`、`links` を今の状態に合わせる。`source`、`state`、`work`、`url` は今の値を引き継ぐ。`board.py writes` は既存の項目で、列か `ask` が変わるときは変更に書かなかった `choices`、`links`、`waitFor`、`detail`、`hold`、`remindAt`、`doneBy` を空にする。列も `ask` も変わらなければ、書いた欄だけを書き換える（ユーザーが付けた `hold` などを残すため）。引き続き使う欄は変更に含める。
+- 列か `ask` を変えるときは、`title`、`ask`、`detail`、`choices`、`links` を今の状態に合わせる。`source`、`state`、`work`、`url`、`session` は今の値を引き継ぐ。`board.py writes` は既存の項目で、列か `ask` が変わるときは変更に書かなかった `choices`、`links`、`waitFor`、`detail`、`hold`、`remindAt`、`doneBy` を空にする。列も `ask` も変わらなければ、書いた欄だけを書き換える（ユーザーが付けた `hold` などを残すため）。引き続き使う欄は変更に含める。
+- 作業のセッション（flow-build）が作った自分の PR でマージを勧めるのは、書いていないエージェントの判定（flow-build の手順 9）が合格か注意つきの合格で、判定した差分の `patch-id` が今の差分（`gh pr diff <PR の URL> | git patch-id --stable | awk '{print $1}'`。手元にクローンが無くても取れる）と同じときだけにする。判定が無いか、差分が変わっていれば、作業のセッションに判定を取り直させ、それまでは WAITING に置く。判定と `patch-id` は `detail` に書く。
 - ページは、`handledAt` が `repliedAt` 以降の返事を処理済みとして扱う。進めた返事があれば `handledAt` にその `repliedAt` を、無ければ読み直した `handledAt`（無ければ空の文字列）を入れる。
 - `ask`・`column`・`choices` を変える書き込みに `handledAt` を入れ忘れることと、今より先の時刻を書くことを、[scripts/board-guard.sh](scripts/board-guard.sh) が Claude Code のフックとして止める。入れ方は、そのファイルの冒頭にある。
-- 集める手順で作った項目には、`source` に `board` を入れる。
+- 集める手順で作った項目には、`source` に `board` を入れる。作業のセッションが自分の仕事について聞く項目には、`session` にそのセッションの ID を、`state` に聞いたときの対象の版を入れる。その項目への返事は、作業のセッションが自分で読んで進める（[worker.md](worker.md)）。
 - WAITING に移すのは、ユーザーがする手順が残っていないときだけにする。ユーザーがすると言った操作（投稿など）は、済んだと返事が来るまで TODO に置く。
 - WAITING に置く項目には、`waitFor` に、待つ対象と、それに何が起きたら動かすか（bot のレビューの承認、作業のセッションの報告、相手の返事など）を書く。対象は、集める回が読み直せるもの（PR・Issue・文書の URL、Issue の ID か `owner/repo#番号`、作業のセッションの ID）で書く。会議のように読み直す置き場の無い待ちは、その日付（YYYY-MM-DD）を書く。無ければ [scripts/board-guard.sh](scripts/board-guard.sh) が止める。`waitFor` を書くときは `column` も書く（`board.py writes` は、`column` も `waitFor` も書かない変更では、今の `waitFor` を残す）。人のレビューを待つときは、PR に依頼先が入っていることを確かめてから WAITING に置く。入っていなければ、だれに頼むかを TODO で聞く。bot が自動で始めるレビュー（CodeRabbit など）を待つときは、依頼先を確かめない（bot がその PR を自動でレビューするかは、flow-pr-fix の手順 1 のとおり、リポジトリの設定で確かめる）。
 

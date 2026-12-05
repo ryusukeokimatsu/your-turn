@@ -3,15 +3,16 @@
 # Claude Code のフックから呼び、コードや文書を変え始めるセッションに、その作業の基準を持つスキルを読ませる。
 # スキルの手順に「従う」と書いても、読まずに進めるセッションが多かったため。
 #
-#   read   PostToolUse（Skill / Read）   このセッションが読んだスキル（Plugin 名前空間 your-turn:writing 等を含む）を覚える。
-#                                        principles は、SKILL.md が索引だけなので、Read で references/ の下の
-#                                        原則のファイル（linear.md・records.md の細則を除く）を 1 つ以上読んだときだけ数える
-#   edit   PreToolUse（Edit / Write）    変えるファイルの種類に当たるスキルをまだ読んでいなければ、その変更を止めて、読むよう伝える
-#   bash   PreToolUse（Bash の gh pr create / new / edit、codex exec、agy。hooks.json / settings.json の if で絞る）
-#                                        当たるスキルをまだ読んでいなければ、そのコマンドを止めて、読むよう伝える
+#   read      PostToolUse（Skill / Read）  このセッションが読んだスキル（Plugin 名前空間 your-turn:writing 等を含む）を覚える。
+#                                          principles は、SKILL.md が索引だけなので、Read で references/ の下の
+#                                          原則のファイル（linear.md・records.md の細則を除く）を 1 つ以上読んだときだけ数える
+#   edit      PreToolUse（Edit / Write）   変えるファイルの種類に当たるスキルをまだ読んでいなければ、その変更を止めて、読むよう伝える
+#   partners                               pair の「相手の一覧」から読んだ止めるコマンドを出す（テストで使う）
+#   bash      PreToolUse（Bash）           PR 作成・編集または pair の「相手の一覧」の「止めるコマンド」に当たるとき、
+#                                          当たるスキルをまだ読んでいなければ、そのコマンドを止めて、読むよう伝える
 #
 # 設定は ~/.config/your-turn/config.json（YOUR_TURN_CONFIG で変えられる）から読む。
-# 未キッティング（config.json が無い）ときは、状態フォルダも作らずにすぐ終わる。
+# 未キッティング（config.json が無い）ときは、状態フォルダも作らずにすぐ終わる（partners の検査のみ設定不要）。
 # config.json の requiredSkills.<カテゴリ> に配列があれば、その配列のスキルすべてを読んだとき通過とする（空配列なら無効化）。
 #
 # 止めるのは、セッションごと、スキルごとに 1 回だけで、やり直した操作は通す。
@@ -20,6 +21,32 @@
 # macOS 標準の bash 3.2 でも動かす。フックの不具合でエージェントを止めないよう、想定外のことが起きたら何もせずに終わる。
 set -u
 trap 'exit 0' ERR
+
+PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../../.." 2>/dev/null && pwd)}"
+PAIR_SKILL="${SKILL_NUDGE_PAIR_SKILL:-$PLUGIN_ROOT/skills/pair/SKILL.md}"
+
+# pair の「相手の一覧」の「止めるコマンド」の列にある、`` で囲んだコマンドを 1 行ずつ出す。
+# `` の外に、区切りの「、」と空白のほかの文字があるセルは、標準エラーに出す（読めないコマンドを黙って見逃さないため）
+partner_commands() {
+  [ -f "$PAIR_SKILL" ] || return 0
+  perl -ne '
+    if (/^## /) { $in = /^## 相手の一覧\s*$/; next }
+    next unless $in;
+    if (!/^\|/) { last if defined $col; next }
+    my @c = split /\|/;
+    if (!defined $col) { for my $i (0..$#c) { $col = $i if $c[$i] =~ /止めるコマンド/ } next }
+    next unless defined $c[$col];
+    next if $c[$col] =~ /^[\s-]+$/;
+    while ($c[$col] =~ /`([^`]+)`/g) { my $cmd = $1; if ($cmd =~ /、/) { print STDERR "読めないセル: $c[$col]\n" } else { print "$cmd\n" } }
+    (my $rest = $c[$col]) =~ s/`[^`]*`|、|\s//g;
+    print STDERR "読めないセル: $c[$col]\n" if length $rest;' "$PAIR_SKILL"
+}
+
+if [ "${1:-}" = "partners" ]; then
+  cat >/dev/null 2>&1 || true
+  partner_commands
+  exit 0
+fi
 
 STATE_DIR="${SKILL_NUDGE_STATE_DIR:-$HOME/.local/state/skill-nudge}"
 CONFIG_FILE="${YOUR_TURN_CONFIG:-${YOUR_TURN_CONFIG_DIR:-$HOME/.config/your-turn}/config.json}"
@@ -34,25 +61,37 @@ key_of() {
 }
 
 # コマンドとして実行されるものだけを見る。ヒアドキュメントの本文と、引用符の中の文字列は除き、
-# ; & | 改行 ( ) で区切った各部分の先頭（環境変数の代入は除く）を見て、pr か pair を出す
+# ; & | 改行 ( ) で区切った各部分の先頭（環境変数の代入は除く）を見て、pr か partner を出す。
+# 相手のコマンドの語のうち、- で始まる語は前にほかの引数を挟んでも当たり（--opt=val も含む）、
+# そのほかの語は、すぐ前の語に続いたときだけ当たる（codex help exec は codex exec に当たらない）
 commands_run() {
-  perl -0777 -ne '
+  PARTNERS="$(partner_commands 2>/dev/null)" perl -0777 -ne '
+    BEGIN {
+      for (grep { /\S/ } split /\n/, ($ENV{PARTNERS} // "")) {
+        my @w = split " ";
+        my $re = "^\Q$w[0]\E";
+        for my $i (1..$#w) {
+          my $tok = $w[$i];
+          my $tail = ($i == $#w && $tok =~ /^--/) ? "(?:\\s|=|\$)" : ($i == $#w ? "(?:\\s|\$)" : "");
+          $re .= ($tok =~ /^-/ ? "(?:\\s+\\S+)*?" : "") . "\\s+\Q$tok\E" . $tail;
+        }
+        $re .= "(?:\\s|\$)" if $#w == 0;
+        push @partner, $re;
+      }
+    }
     s/<<-?[ \t]*([\x27"]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(?=\n|$)//gs;
     s/\x27[^\x27]*\x27//g; s/"(?:\\.|[^"\\])*"//g;
     for (split /[;&|\n()]+/) {
       s/^\s+//; s/^(?:\w+=\S*\s+)*//;
       print "pr\n" if /^gh\s+pr\s+(?:create|new|edit)(?:\s|$)/;
-      print "pair\n" if /^codex\s+exec(?:\s|$)/ || /^agy\s(?:.*\s)?(?:-p(?:\s|$)|--(?:print|prompt)(?:\s|=|$))/;
+      for my $re (@partner) { if (/$re/) { print "partner\n"; last } }
     }' 2>/dev/null
 }
-
-PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../../.." 2>/dev/null && pwd)}"
 
 has_custom_targets() {
   jq -e --arg c "$1" '(.requiredSkills | type) == "object" and (.requiredSkills | has($c)) and (.requiredSkills[$c] | type) == "array"' "$CONFIG_FILE" >/dev/null 2>&1
 }
 
-# カテゴリ（principles / writing / pair）から、config.json の requiredSkills に従った対象スキル名を 1 行ずつ返す
 targets_for() {
   local cat="$1"
   if has_custom_targets "$cat"; then
@@ -68,9 +107,6 @@ session="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)"
 [[ "$session" =~ ^[A-Za-z0-9_-]+$ ]] || exit 0
 mkdir -p "$STATE_DIR" || exit 0
 
-# $1: 要求されたスキル名, $2: requiredSkills で明示指定されたか (1 or 0)
-# 既定（requiredSkills 未指定）のときだけ、単独導入の "<cat>" と Plugin の "your-turn:<cat>" のどちらでも満たす。
-# requiredSkills に明示指定されているときは、指定された名前との完全一致を求める（同名個人スキルへの replace 等を効かせるため）。
 is_read() {
   local s="$1" explicit="$2" k
   k="$(key_of "$s")"
@@ -81,7 +117,6 @@ is_read() {
   return 1
 }
 
-# $@: 要るカテゴリ。まだ読んでおらず、まだ止めてもいないスキルがあれば、1 回止めて伝える
 require() {
   local missing="" cat s k seen=" " explicit
   for cat in "$@"; do
@@ -110,7 +145,6 @@ read)
     short="${name##*:}"
     ns=""
     [ "$name" != "$short" ] && ns="${name%%:*}"
-    # principles の SKILL.md は索引だけなので、読み込んだだけでは原則を読んだことにしない
     if [ "$short" = "principles" ] && { [ -z "$ns" ] || [ "$ns" = "your-turn" ]; }; then
       name=""
     fi
@@ -119,16 +153,13 @@ read)
   Read)
     path="$(jq -r '.tool_input.file_path // empty' <<<"$input")"
     name="$(sed -n -E 's#.*/skills/([a-z0-9_-]+)/.*#\1#p' <<<"$path")"
-    # pair は、SKILL.md を読んだときだけ数える
     [ "$name" = "pair" ] && ! grep -q '/skills/pair/SKILL\.md$' <<<"$path" && name=""
-    # principles は、references/ の原則のファイル（linear.md・records.md を除く）を読んだときだけ数える
     if [ "$name" = "principles" ]; then
       if ! grep -q '/skills/principles/references/[^/]*\.md$' <<<"$path" || grep -qE '/skills/principles/references/(linear|records)\.md$' <<<"$path"; then
         name=""
       fi
     fi
     if [ -n "$name" ]; then
-      # この Plugin 自身のルート配下、または Plugin キャッシュ（.../plugins/cache/<mkt>/<plugin>/<ver>/skills/...）・marketplaces から名前空間を取る
       plugin_ns=""
       case "$path" in
         "$PLUGIN_ROOT"/skills/*) plugin_ns="your-turn" ;;
@@ -160,7 +191,7 @@ bash)
   run="$(jq -r '.tool_input.command // empty' <<<"$input" | commands_run)"
   has_pr=0; has_pair=0
   grep -qx pr <<<"$run" && has_pr=1
-  grep -qx pair <<<"$run" && has_pair=1
+  grep -qx partner <<<"$run" && has_pair=1
   if [ "$has_pr" = 1 ] && [ "$has_pair" = 1 ]; then
     require writing pair
   elif [ "$has_pr" = 1 ]; then

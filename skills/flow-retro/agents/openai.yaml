@@ -1,0 +1,4 @@
+interface:
+  display_name: "Flow Retro"
+  short_description: "セッションの記録とボード返事から繰り返した訂正を集計し、仕組みの改善案を出す"
+  default_prompt: "$flow-retro を使って、直近のやり取りを振り返ってください。"

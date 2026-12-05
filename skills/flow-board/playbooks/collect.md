@@ -10,7 +10,7 @@
 窓口には生の出力を入れない（SKILL.md の「窓口の決まり」）。使うツールと読む範囲は `~/.config/your-turn/profile.md` に従う。`gh` の出力は scratchpad のファイルに書き出して `jq` で要る欄だけを読む。Issue トラッカー、連絡ツール、カレンダーは、サブエージェント（`model: "sonnet"`）に読ませ、対象ごとに 1 行（ID、題名、状態、URL と、下の各項で取るもの）で返させる。サブエージェントには、読む範囲と返す形をこの手順と `profile.md` から写して渡す。
 
 1. **Issue**（`profile.md` の「課題の置き場」に従う。`自動`・`auto` または未指定のときは、Linear MCP が使えれば Linear、無ければ GitHub Issues を使う。Jira・Notion 等の指定があればその MCP / CLI で同様に担当分を読む。`なし`・`none` なら飛ばす）:
-    - **Linear**（サブエージェント）: `list_issues` で自分が assignee の Issue（started / unstarted 状態）。In Progress の Issue は 1 件ずつ `get_issue` に `includeRelations` を付けて読み、In Progress になってからの日数と、blockedBy の有無を取る。直近 24 時間で更新があった Issue はコメント差分も確認。In Progress と Todo の Issue は、更新の時期にかかわらず `list_comments` で最後のコメント（スレッドの返信を含めて、最も新しいもの）を読む。最後のコメントがユーザーに判断や答えを求める内容の Issue を、答えを待っている質問として拾う
+    - **Linear**（サブエージェント）: `list_issues` で自分が assignee の Issue（started / unstarted 状態）。ボードに載せる Issue は 1 件ずつ `get_issue` に `includeRelations` を付けて読み、`blockedBy` と `relatedTo` の Issue（ID、題名、状態）を取る。In Progress の Issue は、In Progress になってからの日数も取る。直近 24 時間で更新があった Issue はコメント差分も確認。In Progress と Todo の Issue は、更新の時期にかかわらず `list_comments` で最後のコメント（スレッドの返信を含めて、最も新しいもの）を読む。最後のコメントがユーザーに判断や答えを求める内容の Issue を、答えを待っている質問として拾う
     - **GitHub Issues**（ファイルとサブエージェント）: `gh search issues --assignee=@me --state=open -L 100 --json repository,title,number,url,updatedAt,labels` をファイルに書き出し、各 Issue の本文・コメント・依存関係を `gh issue view <Issue の URL> --json body,comments,assignees,labels,state,blockedBy`（サブエージェント）で読む。最後のコメントがユーザーに判断や答えを求める内容の Issue を答えを待っている質問として拾い、`blockedBy`（open のもの）や本文・コメントに未解決のブロッカー記述（`Blocked by #...` 等）があるかを確かめる
 2. **レビュー依頼**（ファイル）: `gh search prs --review-requested=@me --state=open -L 100 --json repository,title,number,url,updatedAt,author`。人が書いた PR と、bot（Renovate など）が書いた PR に分ける
 3. **自分の open PR**（ファイル）: `gh search prs --author=@me --state=open -L 100 --json repository,title,number,url,isDraft,createdAt,updatedAt,body` → 各 PR の CI/レビュー状態と差分の行数を `gh pr view <番号> -R <リポジトリ> --json statusCheckRollup,reviewDecision,latestReviews,additions,deletions,changedFiles` で確認。draft の PR は、head のコミットの SHA と base のブランチ名（`headRefOid`、`baseRefName`）も取り、課題の置き場が `なし`・`none` でなく紐づく Issue があれば読んで（Linear の ID なら `get_issue`、GitHub Issue なら `#番号` は `gh issue view <番号> -R <PR のリポジトリ>`、`owner/repo#番号` は `gh issue view <番号> -R owner/repo`、URL はそのまま `gh issue view <URL>` に `--json assignees,labels,state` を付けて渡す）、担当と状態を取る。紐づく Issue は、本文の `Closes` にある Issue とし、`Closes` がなければ題名にある Issue、題名にもなければ本文にある Issue とする
@@ -47,6 +47,7 @@
     - 紐づく Issue が複数あって担当が分かれるものと、Issue を読めなかったものは、そう書いてユーザーの番とする
 - メモの「次にすること」で付いていないものは、TODO に載せる（ID は `note-<文書の名前>-<項目の短い名前>`）。同じものが Issue やボードの項目にあれば載せない
 - Slack で拾ったものが自分宛てかどうかがはっきりしないときは、そう書いて載せる
+- Issue の項目の `detail` には、収集の 1 で取った `blockedBy` と `relatedTo` があれば「つながり: 」で書く。ボードにほかの項目がある Issue は、その項目の ID も書く。窓口や作業のセッションが Linear で関連になっていないつながりに気づいたら、項目の説明に書くだけでなく、ユーザーが担当の Issue の `relatedTo` に足してよい
 - 待たせている日数と、止まっている日数は、事実として説明に書く。何日から古いかの線は引かない。日数で列を移すのは、WAITING の項目の 3 営業日（「ボードの更新」）だけである
 
 ## ボードの更新
@@ -68,11 +69,12 @@
 WAITING の項目は、作ったのがだれかにかかわらず、毎回すべて読み直す。一覧は `python3 scripts/board.py waiting --board <書き出したフォルダ>` で出す（状況を聞かれたときも、これを使う）。
 
 - `waitFor`（何が起きたら動かすか）と、元の置き場（`url`、`links`、作業のセッション）を読み、起きていれば、TODO か DONE に移す（連絡ツールのリンクを開く前にも現在の `profile.md` の読む範囲を当て、範囲外にした対象は開かずに今の状態を保つ）
-- `waitFor` の日付を過ぎた項目は、待っていたもので分ける
-    - 会議を待つ項目は、その会議の記録を読み、片付いていれば DONE に、残っていれば次の置き場（Issue、次の会議の日付）を `waitFor` に書き直すか、TODO に出して聞く
-    - 効きを数える日を待つ項目は、`waitFor` の日付を変更に含めて残したまま TODO に出し、`/flow-retro`（Plugin 導入では `/your-turn:flow-retro`）で数えることを書く（flow-retro は、ユーザーが呼んだときだけ起動する。flow-retro は `waitFor` の日付で数える対象を選ぶ）。仕組みを足した変更で、効きを数字で示した振り返りの文書がまだ無ければ、おすすめを「外す」にし、`choices` を「外す」と「残す（理由を補足に書く）」にする（[../references/stop-rules.md](../references/stop-rules.md) の「仕組みの直しと効きの計測」）
-- 人のレビューを待つ項目で、PR にレビューの依頼先が無いものは、TODO に出して、だれに頼むかを聞く。bot が自動で始めるレビュー（CodeRabbit など）を待つ項目は、依頼先を見ない
-- PR がマージされたか閉じたかで済んだと見るのは、待つ対象（`url` と `waitFor`）の PR だけにする。`links` と `detail` には、参考に入れたマージ済みの PR もあるため
+- `python3 scripts/board-check.py woken --board <書き出したフォルダ>` を回す。待つ対象（`url` と `waitFor`、どちらも無ければ `links` と `detail`）に書いた PR に、項目の `updatedAt` より後に人（bot でも自分でもない人）のレビューかコメントが付いた項目が挙がる。`waitFor` に書いたことにかかわらず、挙がった項目は TODO に移し、だれが何をしたか（approve、コメント）を `ask` に書く
+- `python3 scripts/board-check.py done --board <書き出したフォルダ>` を回す。次の待ちの項目が挙がる
+    - 待つ対象（`url` と `waitFor`）の PR がマージされたか、マージされずに閉じた（`links` と `detail` に参考に入れた PR は見ない）。マージされた項目は紐づく Issue の残作業を確かめて（[SKILL.md](../SKILL.md) の「項目の書き方」）残作業が無ければ DONE に移し、閉じた項目はほかの PR で続けるかを確かめてから DONE か TODO に移す
+    - `waitFor` の日付を過ぎた（会議を待つ項目）。その会議の記録を読み、片付いていれば DONE に、残っていれば次の置き場（Issue、次の会議の日付）を `waitFor` に書き直すか、TODO に出して聞く
+    - `waitFor` の日付を過ぎた（効きを数える日を待つ項目）。`waitFor` の日付を変更に含めて残したまま TODO に出し、`/flow-retro`（Plugin 導入では `/your-turn:flow-retro`）で数えることを書く（flow-retro は、ユーザーが呼んだときだけ起動する。flow-retro は `waitFor` の日付で数える対象を選ぶ）。仕組みを足した変更で、効きを数字で示した振り返りの文書がまだ無ければ、おすすめを「外す」にし、`choices` を「外す」と「残す（理由を補足に書く）」にする（[../references/stop-rules.md](../references/stop-rules.md) の「仕組みの直しと効きの計測」）
+    - 人のレビューを待つのに、PR にレビューの依頼先が無い。TODO に出して、だれに頼むかを聞く。bot が自動で始めるレビュー（CodeRabbit など）を待つ項目は挙がらない
 - `waitFor` の無い WAITING の項目には、元の置き場から読み取って書く。読み取れなければ、TODO に出して聞く
 - 元の置き場の最後の動きから 3 営業日たっていれば、止まっていることを書いて、TODO に出す（催促するか、やめるかを聞く）
 
@@ -82,6 +84,15 @@ DONE の項目が画面に出るのは、DONE にした日のあいだだけで�
 
 - **前日以前の DONE 項目の退避**: 前の日までに DONE にした項目のうち、ID が今回集めた対象に無いものは、消す前に collection `archive` に同じ ID で `title`、`ask`、`detail`、`choices`、`reply`、`replyNote`、`repliedAt`、`replies`、`work`、`url`、`doneBy`、`updatedAt` を写してから `items` から消す。写すときは、`replies` が無く `repliedAt` だけある旧形式の項目は 1 件の履歴配列に変換し、すでに `archive` に同じ ID の文書があれば `repliedAt` で重複を除いて履歴を統合する（やり直しや再クローズで重複・上書き消失を起こさない）。ID が集めた対象にある項目（ユーザーが「やらない」と返事した、まだ開いている対象）は、同じものを載せ直さないために `items` に残す。収集を省いた「整理して」だけの回と、取得に失敗したソースの対象は、`doneBy` が `user` の項目を保持し、元の置き場で閉じたと個別に確かめられたものだけ退避する。
 - **完了した子セッションのアーカイブ**: Claude Code のデスクトップアプリで `archive_session` が使えるときは、この窓口（または前の窓口）が立てたリンク済みの作業セッションのうち、①対象のボード項目が DONE または対象 PR がマージ・クローズ済みであり、かつ ②`list_sessions`（と最後の報告）でそのセッション自身が作業中でも別の確認待ちでもなく残作業が無いと確かめたものだけを `archive_session` でアーカイブし、アーカイブしたセッション名を報告に書く。`archive_session` は `unarchive_session` やサイドバーの Archived 一覧からいつでも復活できるため承認を待たずに行ってよいが、完全削除（`delete_session`）は行わない。
+
+## 載せ漏れの突き合わせ
+
+ボードを書いたあとに、集めた対象がボードのどこかに載っているかを確かめる（「今どうなってる？」の読み取り専用回や、「整理して」単体の回では飛ばす）。
+
+1. ボードを `read_db` の `out_dir` で書き出し直す。
+2. 収集の 1 で担当 Issue を集めていれば、1 行に 1 件、行の頭に Issue の ID（`ABC-123` または `owner/repo#42`）を書いて scratchpad のファイルに書き出す。
+3. `python3 scripts/board-check.py missing --board <書き出したフォルダ>`（Issue があれば `--issues <Issue のファイル>`、メモの置き場があれば `--notes <フォルダ>` を付ける）を回す。メモの「次にすること」の付いていない項目、担当 Issue、自分の開いている PR、レビューを頼まれた PR のうち、どの項目にも載っていないものが挙がる。
+4. 挙がった対象は、「分類」に従って項目を作る。ほかの項目と同じものだと分かったものは、その項目の `links` か `detail` に対象を書き足す（次の回から挙がらなくなる）。
 
 ## 報告
 

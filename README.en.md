@@ -66,7 +66,7 @@ Interact naturally in chat (run `/your-turn:help` anytime for a quick reference 
 | `flow-pr-fix` | Wait for CI and bot reviews on your PR, fix issues, and reply to threads |
 | `flow-pr-review` | Review someone else's PR and draft focused comments |
 | `flow-retro` | Tally repeated corrections and propose the cheapest structural fix |
-| `pair` | Split implementation and review across Claude Code, Codex, and Gemini |
+| `pair` | Split design, implementation, and review across different models (Codex, Gemini, separate Claude models) |
 | `principles` | Load only the relevant engineering principles before design or coding |
 | `writing` | Keep docs, PR descriptions, and comments concise and decision-focused |
 
