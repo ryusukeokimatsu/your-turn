@@ -24,7 +24,7 @@ YOUR TURN!!! で使える日常の頼み方・スラッシュコマンド・現�
 
 - **普段のチャットでの頼み方**
   - **「さあやるぞ」 / 「更新して」**: タスク・PR・連絡ツール・進行中セッションを巡回してボードを最新化する（前日以前の DONE の `archive` 退避と、完了した子セッションのアーカイブも行う）
-  - **「これ見といて `<URL / Issue / PR / スレッド>`」**: チャットにリンクや頼まれごとをそのまま投げれば、中身を裏取りしてボードの TODO / WAITING に載せる
+  - **リンクや頼まれごとをそのまま貼る**: スレッドや記事の URL を貼って「確認して」「メモに残して」と伝えれば、裏取りして判断が要るものはボードへ、記録は Issue やメモへ振り分ける
   - **「答えた」**: ボードで選んで `Save reply` した回答をまとめて進める（補足なしの `Won't do` / `Already done` はボタンを押すだけで完了）
   - **「今どうなってる？」**: ボードを書き換えずに、今の確認待ちや待ち状況だけをサッと確認する
   - **「整理して」**: 前日以前の DONE 項目の退避と、完了済み子セッションのアーカイブ（いつでも復元可）を行う
@@ -40,7 +40,7 @@ YOUR TURN!!! で使える日常の頼み方・スラッシュコマンド・現�
 
 - **Everyday Chat Prompts**
   - **"Let's start" / "Update board"**: Scan Issues, PRs, chat tools, and active sessions to refresh the board (also archives prior-day DONE items and completed worker sessions)
-  - **"Check this `<URL / Issue / PR / thread>`"**: Drop any link or request in chat to investigate it and add it to TODO or WAITING on your board
+  - **Paste any link or note in chat**: Share a thread, PR, or article URL ("check this", "save this to notes") — AI investigates it, routes decisions to the board, and proposes where to record notes or follow-ups
   - **"Replied"**: Execute all saved replies from the board (`Won't do` / `Already done` without a note complete immediately on click)
   - **"What's the status?"**: Check pending items and blockers without modifying or cleaning up the board
   - **"Clean up board"**: Archive prior-day DONE items and completed worker sessions (restorable anytime from Archived sessions)

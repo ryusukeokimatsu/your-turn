@@ -47,7 +47,7 @@ See [INSTALL.en.md](INSTALL.en.md) for Codex / Antigravity setup, prerequisites,
 Interact naturally in chat (run `/your-turn:help` anytime for a quick reference in English or Japanese):
 
 - **"Let's start" / "Update board"**: Pull pending decisions onto the board and archive prior-day DONE items and completed worker sessions.
-- **"Check this `<URL>`"**: Drop any PR, Issue, or thread link in chat to investigate it and add it to TODO or WAITING on your board.
+- **Paste any link or note in chat**: Drop a thread, PR, or article URL in chat ("check this", "save to notes") — decisions go onto the board while findings are routed to Issues or notes.
 - **Answer on the board & say "Replied"**: Pick an option → `Save reply` → tell the coordinator "Replied" (`Won't do` and `Already done` without a note complete immediately on click; defer items anytime with `Put on hold`).
 - **"What's the status?" / "Clean up board"**: Check status read-only without modifying the board, or archive finished items and completed worker sessions (restorable anytime from Archived sessions).
 - **Reconfigure, pause, or reflect**: Run `/your-turn:setup` to adjust tools/scopes, `/plugin disable your-turn` to pause, or `/your-turn:flow-retro` to harden rules and hooks.

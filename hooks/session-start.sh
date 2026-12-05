@@ -25,6 +25,6 @@ STOP_RULES="$PLUGIN_ROOT/skills/flow-board/references/stop-rules.md"
 jq -nc --arg profile "$PROFILE" --arg stop "$STOP_RULES" '{
   hookSpecificOutput: {
     hookEventName: "SessionStart",
-    additionalContext: ("YOUR TURN!!! 運用プロフィール: " + $profile + "（関連スキルの実行前に未読なら読む）\n止まる条件の既定: " + $stop + "（profile.md に優先する規則ファイル・節の指定があればそちらに従う）")
+    additionalContext: ("YOUR TURN!!! 運用プロフィール: " + $profile + "（関連スキルの実行前に未読なら読む）\n止まる条件と記録の既定: " + $stop + "（判断が要る操作や、会話で渡されたリンク・気づきの残し方は未読なら読む。profile.md に優先指定があればそちらに従う）")
   }
 }'
