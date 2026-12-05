@@ -30,7 +30,7 @@ As you use it, how you delegate grows with you. Repeated corrections turn into m
 
 - **All decisions in one place** — Every TODO item shows a recommendation, verified evidence, and selectable options.
 - **Zero-friction install & disable** — Installs cleanly as a Plugin without manually editing `~/.claude/CLAUDE.md` or `settings.json`; pause anytime with `/plugin disable your-turn`.
-- **Tailored onboarding (`/your-turn:setup`)** — Configure your issue tracker, chat tool (with custom thread scopes), calendar, conversation tone (defaults to an upbeat tech-savvy gal tone in chat; switchable to standard or custom), and how to extend or replace bundled skills and principles ([customization guide](INSTALL.en.md#customizing-extending-and-replacing)).
+- **Tailored onboarding (`/your-turn:setup`)** — Configure your issue tracker, chat tool (with custom thread scopes), calendar, and how to extend or replace bundled skills and principles, with an optional choice for conversation tone (standard prose by default, or switch to an upbeat tech-savvy gal tone or custom persona) ([customization guide](INSTALL.en.md#customizing-extending-and-replacing)).
 - **Only 4 stop rules** — AI pauses only for irreversible actions, external actions, direction decisions, and out-of-scope changes.
 - **Parallel sessions & self-pruning workflow** — Spawn worker sessions per Issue and run `/your-turn:flow-retro` to turn repeated corrections into structural fixes that default to removal if metrics show no improvement by their check date.
 - **Delegation calibration compounds** — Delegated decisions are tallied by category for adoption and reversals (`flow-retro`), repeated corrections become mechanisms, and mechanisms without measured impact are removed.
