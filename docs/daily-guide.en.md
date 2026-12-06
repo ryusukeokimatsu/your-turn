@@ -29,3 +29,8 @@ Click any item in the top section to open everything needed to decide on the spo
 - Check current items without refreshing the page: "What's the status?"
 - Ask Claude to inspect a link: Paste the URL and say "Check this"
 - Show quick help in chat: "How do I use YOUR TURN?"
+
+## Tips: Operating from Your Phone
+
+- This is an optional setup for driving sessions while away from your desk, and Rex is recommended as a remotely accessible terminal. Run `claude rc --permission-mode auto` in a terminal on your computer, start a session in the Claude app on your connected device, and send "Let's start" to operate from your phone. If anything happens to the session, you can restart it remotely through Rex.
+- `--permission-mode auto` lets Claude Code's automatic classifier judge operations instead of asking every time, while plugin stop-gate hooks run first and still block unapproved merges, force pushes, major deployments, and outbound messages or posts to people. Unlisted commands, local deletions, ordinary edits or pushes, scope or policy judgments, and unexpected hook errors are outside the plugin's stop-gate hooks and rely on Claude Code's `auto` mode judgment instead, so use it only in trusted folders.

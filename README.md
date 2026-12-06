@@ -20,7 +20,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-インストール後は Claude Code で `/your-turn:setup` を実行します。
+インストール後は Claude Code のデスクトップアプリで `/your-turn:setup` を実行します。判断待ちのボードと並列の作業セッションは、デスクトップアプリのセッションで動きます。
 
 ## 文書
 
