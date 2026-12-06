@@ -6,9 +6,12 @@
 #   SETTINGS=~/.claude/settings.json bash skill-nudge.test.sh             # settings.json の配線も確かめる
 # settings.json の if による絞り込みは、ここでは確かめない（Claude Code が行うため）。
 set -u
+unset CDPATH
 
 HOOK="$(cd "$(dirname "$0")" && pwd)/skill-nudge.sh"
-WORK="$(mktemp -d)"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 export SKILL_NUDGE_STATE_DIR="$WORK/state"
 export SKILL_NUDGE_USER_SKILLS_DIR="$WORK/empty-user-skills"

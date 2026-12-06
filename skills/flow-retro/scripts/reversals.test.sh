@@ -3,6 +3,7 @@
 # W3 + P4 + P7: reversals.py（採用率・撤回率の自動計算、曖昧候補の分離、期間未満除外、散文棚卸し監査）のテスト。
 #   bash skills/flow-retro/scripts/reversals.test.sh
 set -u
+unset CDPATH
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$DIR/reversals.py"

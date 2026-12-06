@@ -20,6 +20,7 @@
 # 状態は $SKILL_NUDGE_STATE_DIR/<session_id>.read.<キー> と .nudged.<キー> に置く。
 # macOS 標準の bash 3.2 でも動かす。フックの不具合でエージェントを止めないよう、想定外のことが起きたら何もせずに終わる。
 set -u
+unset CDPATH
 trap 'exit 0' ERR
 
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/../../.." 2>/dev/null && pwd)}"

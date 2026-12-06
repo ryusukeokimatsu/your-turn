@@ -3,6 +3,7 @@
 # skills/ 配下のスキルが型・リンク・必須メタデータに合っているかを確かめる。
 # 合わない点を 1 行ずつ出し、1 つでもあれば 1 で終わる。
 set -u
+unset CDPATH
 
 cd "$(dirname "$0")/.." || exit 1
 root=skills

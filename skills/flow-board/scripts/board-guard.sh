@@ -22,6 +22,7 @@
 # 状態は $BOARD_GUARD_STATE_DIR/<session_id>.denied に置き、ほかのセッションの古いファイルは 14 日で消す。
 # macOS 標準の bash 3.2 でも動かす。フックの不具合でエージェントを止めないよう、想定外のことが起きたら何もせずに終わる。
 set -u
+unset CDPATH
 trap 'exit 0' ERR
 
 STATE_DIR="${BOARD_GUARD_STATE_DIR:-$HOME/.local/state/board-guard}"

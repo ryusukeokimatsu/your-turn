@@ -3,6 +3,7 @@
 # P3b: estimate-profile.py（ワークスペース境界限定・tool_use のみ・2セッション以上条件の setup 初期値推定）のテスト。
 #   bash skills/setup/scripts/estimate-profile.test.sh
 set -u
+unset CDPATH
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$DIR/estimate-profile.py"

@@ -3,6 +3,7 @@
 # Claude Code Plugin 構成・session-start.sh・スキル整合性のテスト。
 #   bash scripts/plugin.test.sh
 set -u
+unset CDPATH
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 raw_work="$(mktemp -d)" || exit 1
@@ -449,6 +450,41 @@ print(",".join(errs) if errs else "ok")
 PY
 )"
 check "人間向け文書（README・daily-guide）が行数上限内に収まる" "$doc_cap_check" "ok"
+
+# --- 全シェルスクリプトの CDPATH 解除検査（最初の cd より前に unset CDPATH があること）と相対パス実行
+missing_cdpath="$(python3 - "$ROOT" <<'PY'
+import glob, os, re, sys
+root = sys.argv[1]
+pats = [os.path.join(root, "hooks", "*.sh"), os.path.join(root, "scripts", "*.sh"), os.path.join(root, "skills", "*", "scripts", "*.sh")]
+bad = []
+for pat in pats:
+    for p in sorted(glob.glob(pat)):
+        rel = os.path.relpath(p, root)
+        unset_line = None
+        first_cd = None
+        for idx, raw in enumerate(open(p, encoding="utf-8"), start=1):
+            ln = raw.strip()
+            if not ln or ln.startswith("#"):
+                continue
+            if unset_line is None and re.match(r"^unset\s+CDPATH(?:\s|$)", ln):
+                unset_line = idx
+            if first_cd is None and re.search(r"(?:^|[;&|(\s])cd(?:\s|$)", ln):
+                first_cd = idx
+        if unset_line is None or (first_cd is not None and unset_line > first_cd):
+            bad.append(rel)
+print(",".join(bad) if bad else "none")
+PY
+)"
+check "リポジトリ内の全シェルスクリプトで最初の cd より前に unset CDPATH がある" "$missing_cdpath" "none"
+mkdir -p "$WORK/sc-cfg" "$WORK/sc-proj/.your-turn"
+printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"}\n' >"$WORK/sc-cfg/config.json"
+printf '# profile\n- 課題の置き場: GitHub Issues\n' >"$WORK/sc-cfg/profile.md"
+git -C "$WORK/sc-proj" init -q --template=""
+printf '# team stop rules\n' >"$WORK/sc-proj/.your-turn/stop-rules.md"
+sc_out="$(cd "$WORK" && YOUR_TURN_CONFIG_DIR="$WORK/sc-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" CDPATH=. "${TEST_BASH:-bash}" "$ROOT/skills/setup/scripts/self-check.sh" --project sc-proj 2>&1)"
+sc_rc=$?
+check "CDPATH=. 環境での相対パス実行（check-skills.sh・check-third-party-notices.test.sh・self-check.sh --project）が通る" \
+  "$( (cd "$ROOT" && CDPATH=. "${TEST_BASH:-bash}" scripts/check-skills.sh >/dev/null 2>&1 && CDPATH=. "${TEST_BASH:-bash}" scripts/check-third-party-notices.test.sh >/dev/null 2>&1) && [ "$sc_rc" = "0" ] && grep -qF ".your-turn/stop-rules.md" <<<"$sc_out" && echo ok || echo "ng(rc=$sc_rc)" )" "ok"
 
 # --- スキル整合性検査
 check "check-skills.sh が通る" "$(bash "$ROOT/scripts/check-skills.sh" >/dev/null 2>&1 && echo ok || echo ng)" "ok"

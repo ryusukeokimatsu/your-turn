@@ -19,7 +19,15 @@ SHELL_KEYWORDS = {"{", "}", "then", "do", "else", "elif", "fi", "done", "esac", 
 OPEN_BRANCH_KW = {"if", "while", "until", "for", "case", "select"}
 CONT_BRANCH_KW = {"then", "do", "else", "elif"}
 CLOSE_BRANCH_KW = {"fi", "done", "esac"}
-TAINT_ENV_KEYS = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "CDPATH"}
+TAINT_ENV_KEYS = {
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "CDPATH",
+    "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
+    "HOME", "XDG_CONFIG_HOME",
+}
+
+
+def _is_taint_env_key(k: str) -> bool:
+    return k in TAINT_ENV_KEYS or k.startswith("GIT_CONFIG_")
 GIT_BUILTINS = {
     "add", "am", "apply", "bisect", "blame", "branch", "bundle", "cat-file", "check-attr",
     "check-ignore", "check-ref-format", "checkout", "cherry", "cherry-pick", "clean", "clone",
@@ -49,6 +57,21 @@ KNOWN_MERGE_SEP_VAL_LONG_OPTS = {
     "--message", "--file", "--strategy", "--strategy-option", "--into-name", "--cleanup",
 }
 KNOWN_MERGE_EQ_LONG_OPTS = KNOWN_MERGE_SEP_VAL_LONG_OPTS | {"--log", "--gpg-sign", "-S"}
+KNOWN_PUSH_BOOL_LONG_OPTS = {
+    "--verbose", "--no-verbose", "--quiet", "--no-quiet",
+    "--dry-run", "--no-dry-run", "--porcelain", "--no-porcelain",
+    "--force", "--no-force", "--force-with-lease", "--no-force-with-lease",
+    "--force-if-includes", "--no-force-if-includes",
+    "--thin", "--no-thin", "--set-upstream", "--no-set-upstream",
+    "--progress", "--no-progress", "--prune", "--no-prune",
+    "--verify", "--no-verify", "--no-follow-tags", "--no-recurse-submodules",
+    "--signed", "--no-signed", "--atomic", "--no-atomic", "--ipv4", "--ipv6",
+}
+KNOWN_PUSH_SEP_VAL_LONG_OPTS = {"--push-option", "--receive-pack", "--exec"}
+KNOWN_PUSH_EQ_LONG_OPTS = KNOWN_PUSH_SEP_VAL_LONG_OPTS | {
+    "--force-with-lease", "--force-if-includes", "--signed",
+}
+HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 SCP_GITHUB_RE = re.compile(r"^(?:[^/@:\s]+@)?github\.com:([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", re.I)
 URL_GITHUB_PATH_RE = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 HEREDOC_RE = re.compile(
@@ -59,6 +82,34 @@ HEREDOC_RE = re.compile(
 
 def encode_git_merge_key(kind: str, repo_id: str, ref_id: str) -> str:
     return "git-merge-v1:" + json.dumps([kind, repo_id, ref_id], ensure_ascii=False, separators=(",", ":"))
+
+
+def canonical_force_push_ref(ref_str: str) -> str:
+    if ref_str.startswith(("refs/heads/", "refs/tags/")):
+        return ref_str
+    return f"refs/heads/{ref_str}"
+
+
+def encode_git_force_push_key(kind: str, repo_id: str, ref_id: str, push_url: str = "") -> str:
+    canon_ref = canonical_force_push_ref(ref_id)
+    arr = [kind, repo_id, canon_ref, push_url] if kind == "dir" else [kind, repo_id, canon_ref]
+    return "git-force-push-v1:" + json.dumps(arr, ensure_ascii=False, separators=(",", ":"))
+
+
+def _normalize_push_url(raw_url: str, base_dir: str) -> str:
+    u = (raw_url or "").strip()
+    if not u:
+        return ""
+    if u.startswith("file://"):
+        try:
+            p = urlparse(u).path or ""
+            return "file://" + os.path.realpath(p) if p else u
+        except ValueError:
+            return u
+    if u.startswith(("/", "./", "../", "~")) or ("://" not in u and ":" not in u):
+        exp = os.path.expanduser(u)
+        return os.path.realpath(exp if os.path.isabs(exp) else os.path.join(base_dir, exp))
+    return u
 
 
 def parse_github_origin_slug(url_str: str) -> str:
@@ -361,6 +412,7 @@ def unwrap_tokens(seg: str):
     env_vars = {}
     env_cwd = None
     state_taint = False
+    via_xargs = False
     open_b = 0
     close_b = 0
     saw_cont_b = False
@@ -388,19 +440,19 @@ def unwrap_tokens(seg: str):
             k, v = t0.split("=", 1)
             env_vars[k] = v
             toks.pop(0)
-            if not toks and any(ek in TAINT_ENV_KEYS for ek in env_vars):
+            if not toks and any(_is_taint_env_key(ek) for ek in env_vars):
                 state_taint = True
             continue
         b0 = os.path.basename(t0)
         if b0 in ("export", "declare", "typeset", "readonly", "local", "unset"):
             for arg in toks[1:]:
                 k = arg.split("=", 1)[0]
-                if k in TAINT_ENV_KEYS or arg in TAINT_ENV_KEYS:
+                if _is_taint_env_key(k) or _is_taint_env_key(arg):
                     state_taint = True
-            return [], nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b
+            return [], nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b, via_xargs
         if b0 in ("source", "."):
             state_taint = True
-            return [], nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b
+            return [], nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b, via_xargs
         if b0 == "builtin":
             toks.pop(0)
             if toks and toks[0] == "--":
@@ -416,7 +468,10 @@ def unwrap_tokens(seg: str):
                     k, v = opt.split("=", 1)
                     env_vars[k] = v
                 elif opt in ("-u", "--unset") and toks:
-                    env_vars.pop(toks.pop(0), None)
+                    u_key = toks.pop(0)
+                    env_vars.pop(u_key, None)
+                    if _is_taint_env_key(u_key):
+                        state_taint = True
                 elif opt in ("-C", "--chdir") and toks:
                     env_cwd = toks.pop(0)
                 elif opt.startswith("--chdir="):
@@ -425,6 +480,7 @@ def unwrap_tokens(seg: str):
                     env_cwd = opt[2:]
                 elif opt in ("-i", "--ignore-environment"):
                     env_vars.clear()
+                    state_taint = True
             continue
         if b0 in ("command", "exec", "nohup", "time"):
             toks.pop(0)
@@ -433,7 +489,7 @@ def unwrap_tokens(seg: str):
                 if opt == "--":
                     break
                 if opt in ("-v", "-V"):
-                    return [], nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b
+                    return [], nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b, via_xargs
             continue
         if b0 == "sudo":
             toks.pop(0)
@@ -463,6 +519,8 @@ def unwrap_tokens(seg: str):
                 toks.pop(0)
             continue
         if b0 == "xargs":
+            state_taint = True
+            via_xargs = True
             toks.pop(0)
             while toks and toks[0].startswith("-"):
                 opt = toks.pop(0)
@@ -472,7 +530,7 @@ def unwrap_tokens(seg: str):
         if b0 == "eval" and len(toks) >= 2:
             nested.append(" ".join(toks[1:]))
             state_taint = True
-            return [], nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b
+            return [], nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b, via_xargs
         if b0 in SHELL_BINS:
             idx = 1
             while idx < len(toks):
@@ -480,12 +538,12 @@ def unwrap_tokens(seg: str):
                 if arg == "-c" or (arg.startswith("-") and not arg.startswith("--") and arg.endswith("c")):
                     if idx + 1 < len(toks):
                         nested.append(toks[idx + 1])
-                    return [], nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b
+                    return [], nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b, via_xargs
                 if not arg.startswith("-"):
                     break
                 idx += 1
         break
-    return toks, nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b
+    return toks, nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b, via_xargs
 
 
 def collect_all_token_lists(root_cmd: str, initial_cwd: str):
@@ -524,7 +582,7 @@ def collect_all_token_lists(root_cmd: str, initial_cwd: str):
             for sub in extract_substitutions(seg):
                 queue.append((sub, depth + 1, set(cur_cwds), git_tainted))
 
-            toks, nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b = unwrap_tokens(seg)
+            toks, nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b, via_xargs = unwrap_tokens(seg)
             branch_depth = max(0, branch_depth + open_b - close_b)
             in_branch_block = branch_depth > 0 or open_b > 0 or saw_cont_b
 
@@ -554,9 +612,9 @@ def collect_all_token_lists(root_cmd: str, initial_cwd: str):
                     eff_cwds = next_eff
 
             child_cwds = set(eff_cwds)
-            child_taint = git_tainted or state_taint or any(k in env_vars for k in TAINT_ENV_KEYS)
+            child_taint = git_tainted or state_taint or any(_is_taint_env_key(k) for k in env_vars)
             if toks and os.path.basename(toks[0]) == "git":
-                _s, _r, c_dirs_b, gd_b, wt_b, ov_b, bang_cmd = parse_git_invocation(toks, env_vars)
+                _s, _r, c_dirs_b, gd_b, wt_b, ov_b, bang_cmd, _cc_b = parse_git_invocation(toks, env_vars, child_cwds)
                 if bang_cmd:
                     if gd_b is not None or wt_b is not None or ov_b:
                         child_taint = True
@@ -575,7 +633,7 @@ def collect_all_token_lists(root_cmd: str, initial_cwd: str):
                     toks = []
 
             if toks:
-                all_toks.append((toks, set(eff_cwds), dict(env_vars), git_tainted))
+                all_toks.append((toks, set(eff_cwds), dict(env_vars), git_tainted or state_taint, via_xargs))
             for ns in nested:
                 queue.append((ns, depth + 1, set(child_cwds), child_taint))
 
@@ -656,19 +714,22 @@ def strip_leading_opts(args, opts_with_val):
     return args[i:], captured
 
 
-def parse_git_invocation(toks, env_vars: dict):
-    """git グローバルオプションを解析し、(sub, rest, c_dirs, git_dir_raw, work_tree_raw, has_other_override, bang_alias) を返す。"""
+def parse_git_invocation(toks, env_vars: dict, cand_cwds: set = None):
+    """git グローバルオプションとエイリアスを解析し、(sub, rest, c_dirs, git_dir_raw, work_tree_raw, has_other_override, bang_alias, c_configs) を返す。"""
     i = 1
     c_dirs = []
     git_dir_raw = env_vars.get("GIT_DIR")
     work_tree_raw = env_vars.get("GIT_WORK_TREE")
-    has_other_override = any(k in env_vars for k in ("GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"))
+    has_other_override = any(
+        _is_taint_env_key(k) and k not in ("GIT_DIR", "GIT_WORK_TREE", "CDPATH") for k in env_vars
+    )
     aliases = {}
+    c_configs = []
     opts_with_arg = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
     while i < len(toks):
         t = toks[i]
         if t in ("--help", "-h"):
-            return "", [], c_dirs, git_dir_raw, work_tree_raw, has_other_override, ""
+            return "", [], c_dirs, git_dir_raw, work_tree_raw, has_other_override, "", c_configs
         if t in opts_with_arg and i + 1 < len(toks):
             val = toks[i + 1]
             if t == "-C":
@@ -680,10 +741,18 @@ def parse_git_invocation(toks, env_vars: dict):
                 work_tree_raw = val
             elif t == "--config-env":
                 has_other_override = True
-            elif t == "-c" and "=" in val:
-                k, v = val.split("=", 1)
-                if k.lower().startswith("alias."):
-                    aliases[k[6:]] = v
+            elif t == "-c":
+                if "=" in val:
+                    k, v = val.split("=", 1)
+                    kl = k.strip().lower()
+                    c_configs.append((k.strip(), v))
+                    if kl.startswith("alias."):
+                        aliases[k.strip()[6:]] = v
+                    else:
+                        has_other_override = True
+                else:
+                    c_configs.append((val.strip(), None))
+                    has_other_override = True
             i += 2
             continue
         if t.startswith("-C") and not t.startswith("--") and len(t) > 2:
@@ -696,8 +765,15 @@ def parse_git_invocation(toks, env_vars: dict):
             kv = t[3:] if t.startswith("-c=") else t[2:]
             if "=" in kv:
                 k, v = kv.split("=", 1)
-                if k.lower().startswith("alias."):
-                    aliases[k[6:]] = v
+                kl = k.strip().lower()
+                c_configs.append((k.strip(), v))
+                if kl.startswith("alias."):
+                    aliases[k.strip()[6:]] = v
+                else:
+                    has_other_override = True
+            else:
+                c_configs.append((kv.strip(), None))
+                has_other_override = True
             i += 1
             continue
         if t.startswith("--git-dir="):
@@ -720,20 +796,95 @@ def parse_git_invocation(toks, env_vars: dict):
             continue
         sub = t
         rest = toks[i + 1 :]
-        if sub in aliases and sub not in GIT_BUILTINS:
-            alias_val = aliases[sub].strip()
+        seen_aliases = set()
+        for _hop in range(10):
+            if not sub or sub in GIT_BUILTINS or sub in seen_aliases:
+                break
+            alias_val = aliases.get(sub)
+            if alias_val is None and cand_cwds:
+                for start_cwd in cand_cwds:
+                    if not start_cwd:
+                        continue
+                    cur_a = start_cwd
+                    for cd_arg in c_dirs:
+                        cur_a = _resolve_rel(cur_a, cd_arg)
+                        if not cur_a:
+                            break
+                    if cur_a and os.path.isdir(cur_a):
+                        gd_a = []
+                        if git_dir_raw is not None:
+                            gdr = _resolve_rel(cur_a, git_dir_raw)
+                            if gdr:
+                                gd_a = [f"--git-dir={gdr}"]
+                        try:
+                            ra = subprocess.run(
+                                ["git", "-C", cur_a] + gd_a + ["config", "--get", f"alias.{sub}"],
+                                capture_output=True,
+                                text=True,
+                                timeout=2,
+                            )
+                            if ra.returncode == 0 and (ra.stdout or "").strip():
+                                alias_val = (ra.stdout or "").strip()
+                                break
+                        except Exception:
+                            pass
+            if alias_val is None:
+                break
+            seen_aliases.add(sub)
+            alias_val = alias_val.strip()
             if alias_val.startswith("!"):
                 tail_str = " ".join(shlex.quote(x) for x in rest)
-                return "", [], c_dirs, git_dir_raw, work_tree_raw, has_other_override, (alias_val[1:] + (" " + tail_str if tail_str else "")).strip()
+                return "", [], c_dirs, git_dir_raw, work_tree_raw, has_other_override, (alias_val[1:] + (" " + tail_str if tail_str else "")).strip(), c_configs
             try:
                 atoks = shlex.split(alias_val)
             except ValueError:
                 atoks = alias_val.split()
-            if atoks:
-                sub = atoks[0]
-                rest = atoks[1:] + rest
-        return sub, rest, c_dirs, git_dir_raw, work_tree_raw, has_other_override, ""
-    return "", [], c_dirs, git_dir_raw, work_tree_raw, has_other_override, ""
+            ai = 0
+            while ai < len(atoks) and atoks[ai].startswith("-"):
+                at = atoks[ai]
+                if at in ("--help", "-h"):
+                    return "", [], c_dirs, git_dir_raw, work_tree_raw, has_other_override, "", c_configs
+                if at in opts_with_arg and ai + 1 < len(atoks):
+                    aval = atoks[ai + 1]
+                    if at == "-c":
+                        if "=" in aval:
+                            ak, av = aval.split("=", 1)
+                            c_configs.append((ak.strip(), av))
+                            if ak.strip().lower().startswith("alias."):
+                                aliases[ak.strip()[6:]] = av
+                            else:
+                                has_other_override = True
+                        else:
+                            c_configs.append((aval.strip(), None))
+                            has_other_override = True
+                    else:
+                        has_other_override = True
+                    ai += 2
+                    continue
+                if at.startswith("-c") and not at.startswith("--") and len(at) > 2:
+                    akv = at[3:] if at.startswith("-c=") else at[2:]
+                    if "=" in akv:
+                        ak, av = akv.split("=", 1)
+                        c_configs.append((ak.strip(), av))
+                        if ak.strip().lower().startswith("alias."):
+                            aliases[ak.strip()[6:]] = av
+                        else:
+                            has_other_override = True
+                    else:
+                        c_configs.append((akv.strip(), None))
+                        has_other_override = True
+                    ai += 1
+                    continue
+                if any(at.startswith(x) for x in ("-C", "--git-dir=", "--work-tree=", "--config-env=")):
+                    has_other_override = True
+                ai += 1
+            if ai < len(atoks):
+                sub = atoks[ai]
+                rest = atoks[ai + 1 :] + rest
+            else:
+                break
+        return sub, rest, c_dirs, git_dir_raw, work_tree_raw, has_other_override, "", c_configs
+    return "", [], c_dirs, git_dir_raw, work_tree_raw, has_other_override, "", c_configs
 
 
 def _resolve_rel(base_dir: str, raw_val: str) -> str:
@@ -928,6 +1079,342 @@ def parse_git_merge_args(rest):
     return should_skip, refs, has_unknown_opt
 
 
+def parse_git_push_args(rest):
+    """git push の引数を解析し、(saw_help, is_force, pos, saw_multi_or_delete, has_unsupported_opt, lease_refs, saw_no_follow_tags, saw_no_recurse_sub) を返す。"""
+    pos = []
+    lease_refs = []
+    saw_help = False
+    is_force = False
+    saw_multi_or_delete = False
+    has_unsupported_opt = False
+    saw_no_follow_tags = False
+    saw_no_recurse_sub = False
+    after_dd = False
+    idx = 0
+    while idx < len(rest):
+        t = rest[idx]
+        if after_dd:
+            pos.append(t)
+            if t.startswith("+") and len(t) > 1:
+                is_force = True
+            idx += 1
+            continue
+        if t == "--":
+            after_dd = True
+            idx += 1
+            continue
+        if t in ("--help", "-h"):
+            saw_help = True
+            idx += 1
+            continue
+        if t == "--force":
+            is_force = True
+            idx += 1
+            continue
+        if t == "--no-follow-tags":
+            saw_no_follow_tags = True
+            idx += 1
+            continue
+        if t in ("--no-recurse-submodules", "--recurse-submodules=no"):
+            saw_no_recurse_sub = True
+            idx += 1
+            continue
+        if t.startswith("--follow") or t.startswith("--recurse-sub"):
+            saw_multi_or_delete = True
+            idx += 1
+            continue
+        if t.startswith("--force-w") or t.startswith("--force-i"):
+            is_force = True
+            opt_head, sep_eq, eq_val = t.partition("=")
+            if opt_head not in ("--force-with-lease", "--force-if-includes"):
+                has_unsupported_opt = True
+            elif sep_eq and opt_head == "--force-with-lease" and eq_val:
+                lease_refs.append(eq_val.split(":", 1)[0])
+            idx += 1
+            continue
+        if t == "--mirror" or (t.startswith("--m") and "--mirror".startswith(t.split("=", 1)[0])):
+            is_force = True
+            saw_multi_or_delete = True
+            idx += 1
+            continue
+        if t in ("--all", "--branches", "--tags", "--delete"):
+            saw_multi_or_delete = True
+            idx += 1
+            continue
+        if t == "--repo" or (t.startswith("--rep") and "--repo".startswith(t.split("=", 1)[0])):
+            has_unsupported_opt = True
+            idx += 2 if "=" not in t else 1
+            continue
+        if t in KNOWN_PUSH_SEP_VAL_LONG_OPTS:
+            if idx + 1 >= len(rest):
+                has_unsupported_opt = True
+            idx += 2
+            continue
+        if t.startswith("--"):
+            if "=" in t:
+                opt_head = t.split("=", 1)[0]
+                if opt_head not in KNOWN_PUSH_EQ_LONG_OPTS:
+                    has_unsupported_opt = True
+                idx += 1
+                continue
+            if t not in KNOWN_PUSH_BOOL_LONG_OPTS:
+                has_unsupported_opt = True
+            idx += 1
+            continue
+        if t.startswith("-") and len(t) > 1:
+            took_next = False
+            for pos_c, ch in enumerate(t[1:], start=1):
+                if ch == "h":
+                    saw_help = True
+                elif ch == "f":
+                    is_force = True
+                elif ch == "d":
+                    saw_multi_or_delete = True
+                elif ch == "o":
+                    if pos_c == len(t) - 1:
+                        if idx + 1 >= len(rest):
+                            has_unsupported_opt = True
+                        idx += 2
+                        took_next = True
+                    break
+            if not took_next:
+                idx += 1
+            continue
+        pos.append(t)
+        if t.startswith("+") and len(t) > 1:
+            is_force = True
+        idx += 1
+    return saw_help, is_force, pos, saw_multi_or_delete, has_unsupported_opt, lease_refs, saw_no_follow_tags, saw_no_recurse_sub
+
+
+def _apply_git_url_rewrites(raw_url: str, repo_root: str, gd_opt: list) -> str:
+    """Git の url.<base>.pushInsteadOf / insteadOf 最長一致規則に従って raw_url を書き換える（-z で空白入りパスも保持）。"""
+    try:
+        r_io = subprocess.run(
+            ["git", "-C", repo_root] + gd_opt + ["config", "-z", "--get-regexp", r"^url\..*\.(push)?insteadof$"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+    except Exception:
+        return ""
+    raw_out = r_io.stdout or ""
+    if not raw_out:
+        return raw_url
+    push_rules = []
+    any_rules = []
+    for rec in raw_out.split("\0"):
+        if "\n" not in rec:
+            continue
+        key_raw, prefix = rec.split("\n", 1)
+        kl = key_raw.lower()
+        if kl.startswith("url.") and kl.endswith(".pushinsteadof"):
+            base = key_raw[4:-14]
+            push_rules.append((prefix, base))
+        elif kl.startswith("url.") and kl.endswith(".insteadof"):
+            base = key_raw[4:-10]
+            any_rules.append((prefix, base))
+    matched_push = [(p, b) for (p, b) in push_rules if p and raw_url.startswith(p)]
+    if matched_push:
+        best_p, best_b = max(matched_push, key=lambda x: len(x[0]))
+        return best_b + raw_url[len(best_p) :]
+    matched_any = [(p, b) for (p, b) in any_rules if p and raw_url.startswith(p)]
+    if matched_any:
+        best_p, best_b = max(matched_any, key=lambda x: len(x[0]))
+        return best_b + raw_url[len(best_p) :]
+    return raw_url
+
+
+def resolve_git_force_push_repo(
+    cand_cwds: set,
+    git_tainted: bool,
+    c_dirs: list,
+    git_dir_raw,
+    work_tree_raw,
+    has_other_override: bool,
+    remote_arg: str,
+    saw_no_follow_tags: bool,
+    saw_no_recurse_sub: bool,
+):
+    """ローカル作業リポジトリと push 先を検証し、(repo_root, gd_opt, matched_slug, dir_push_url, is_named_remote) を返す。"""
+    repo_root, _fetch_slug = resolve_git_merge_repo(cand_cwds, git_tainted, c_dirs, git_dir_raw, work_tree_raw, has_other_override)
+    if not repo_root or not remote_arg or remote_arg.startswith("-"):
+        return "", [], "", "", False
+
+    gd_opt = []
+    if git_dir_raw is not None:
+        start_cwd = next(iter(cand_cwds))
+        cur = start_cwd
+        for cd_arg in c_dirs:
+            cur = _resolve_rel(cur, cd_arg)
+        gd_res = _resolve_rel(cur, git_dir_raw)
+        if os.path.isfile(gd_res):
+            txt = open(gd_res, encoding="utf-8", errors="ignore").read().strip()
+            if txt.startswith("gitdir:"):
+                gd_res = _resolve_rel(os.path.dirname(gd_res), txt[7:].strip())
+        if gd_res:
+            gd_opt = [f"--git-dir={gd_res}"]
+
+    try:
+        if not saw_no_follow_tags:
+            r_ft = subprocess.run(
+                ["git", "-C", repo_root] + gd_opt + ["config", "--bool", "--get", "push.followTags"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if r_ft.returncode == 0 and (r_ft.stdout or "").strip().lower() == "true":
+                return "", [], "", "", False
+        if not saw_no_recurse_sub:
+            r_rs = subprocess.run(
+                ["git", "-C", repo_root] + gd_opt + ["config", "--get", "push.recurseSubmodules"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            rs_val = (r_rs.stdout or "").strip().lower() if r_rs.returncode == 0 else ""
+            if rs_val and rs_val not in ("no", "false"):
+                return "", [], "", "", False
+            if not rs_val:
+                r_sr = subprocess.run(
+                    ["git", "-C", repo_root] + gd_opt + ["config", "--bool", "--get", "submodule.recurse"],
+                    capture_output=True,
+                    text=True,
+                    timeout=2,
+                )
+                if r_sr.returncode == 0 and (r_sr.stdout or "").strip().lower() == "true":
+                    return "", [], "", "", False
+    except Exception:
+        return "", [], "", "", False
+
+    try:
+        r_orig = subprocess.run(
+            ["git", "-C", repo_root] + gd_opt + ["remote", "get-url", "--push", "--all", "--", "origin"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        orig_urls = (
+            list(dict.fromkeys(_normalize_push_url(ln, repo_root) for ln in (r_orig.stdout or "").splitlines() if ln.strip()))
+            if r_orig.returncode == 0
+            else []
+        )
+    except Exception:
+        orig_urls = []
+    local_origin_push_url = orig_urls[0] if len(orig_urls) == 1 else ""
+    local_origin_push_slug = parse_github_origin_slug(local_origin_push_url).lower() if local_origin_push_url else ""
+
+    try:
+        r_rem = subprocess.run(
+            ["git", "-C", repo_root] + gd_opt + ["remote", "get-url", "--push", "--all", "--", remote_arg],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+    except Exception:
+        return "", [], "", "", False
+
+    if r_rem.returncode == 0:
+        rem_urls = list(dict.fromkeys(_normalize_push_url(ln, repo_root) for ln in (r_rem.stdout or "").splitlines() if ln.strip()))
+        if len(rem_urls) != 1:
+            return "", [], "", "", False
+        dest_slug = parse_github_origin_slug(rem_urls[0]).lower()
+        dir_push_url = rem_urls[0] if remote_arg == "origin" else ""
+        is_named_remote = True
+    else:
+        rewritten = _apply_git_url_rewrites(remote_arg, repo_root, gd_opt)
+        if not rewritten:
+            return "", [], "", "", False
+        dest_slug = parse_github_origin_slug(rewritten).lower()
+        dir_push_url = ""
+        is_named_remote = False
+
+    matched_slug = dest_slug if (dest_slug and local_origin_push_slug == dest_slug) else ""
+    if not matched_slug and not dir_push_url:
+        return "", [], "", "", False
+    return repo_root, gd_opt, matched_slug, dir_push_url, is_named_remote
+
+
+def _effective_default_remote(cur: str, gd_opt: list) -> str:
+    try:
+        rb = subprocess.run(
+            ["git", "-C", cur] + gd_opt + ["symbolic-ref", "--quiet", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        br = (rb.stdout or "").strip() if rb.returncode == 0 else ""
+        if br:
+            for k in (f"branch.{br}.pushRemote", "remote.pushDefault", f"branch.{br}.remote"):
+                rc = subprocess.run(["git", "-C", cur] + gd_opt + ["config", "--get", k], capture_output=True, text=True, timeout=2)
+                if rc.returncode == 0 and (rc.stdout or "").strip():
+                    return (rc.stdout or "").strip()
+        else:
+            rc = subprocess.run(["git", "-C", cur] + gd_opt + ["config", "--get", "remote.pushDefault"], capture_output=True, text=True, timeout=2)
+            if rc.returncode == 0 and (rc.stdout or "").strip():
+                return (rc.stdout or "").strip()
+    except Exception:
+        pass
+    return "origin"
+
+
+def _has_configured_force_push(cand_cwds: set, c_dirs: list, gd_raw, p_pos: list, c_configs: list) -> bool:
+    """引数に force フラグが無い git push でも -c や設定で mirror / +push が効くかを調べる。"""
+    has_explicit_colon = len(p_pos) >= 2 and ":" in p_pos[1]
+    for k_raw, v_raw in c_configs:
+        kl = k_raw.lower()
+        if kl.startswith("remote."):
+            _rem_c, _, suf_c = k_raw[7:].rpartition(".")
+            if suf_c.lower() == "mirror" and (v_raw is None or v_raw.strip().lower() in ("true", "yes", "on", "1")):
+                return True
+            if suf_c.lower() == "push" and not has_explicit_colon and (v_raw or "").strip().startswith("+"):
+                return True
+
+    for start_cwd in cand_cwds:
+        if not start_cwd:
+            continue
+        cur = start_cwd
+        for cd_arg in c_dirs:
+            cur = _resolve_rel(cur, cd_arg)
+            if not cur:
+                break
+        if not cur or not os.path.isdir(cur):
+            continue
+        gd_opt = []
+        if gd_raw is not None:
+            gd_res = _resolve_rel(cur, gd_raw)
+            if gd_res:
+                gd_opt = [f"--git-dir={gd_res}"]
+        rem_name = p_pos[0] if p_pos else _effective_default_remote(cur, gd_opt)
+        try:
+            r_cfg = subprocess.run(
+                ["git", "-C", cur] + gd_opt + ["config", "-z", "--get-regexp", r"^remote\..*\.(mirror|push)$"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+        except Exception:
+            continue
+        for rec in (r_cfg.stdout or "").split("\0"):
+            if not rec:
+                continue
+            if "\n" in rec:
+                k_raw, val = rec.split("\n", 1)
+            else:
+                k_raw, val = rec, "true"
+            kl = k_raw.lower()
+            if not kl.startswith("remote."):
+                continue
+            rem_cfg, _, suffix = k_raw[7:].rpartition(".")
+            if rem_name and rem_cfg != rem_name:
+                continue
+            if suffix.lower() == "mirror" and val.strip().lower() in ("true", "yes", "on", "1"):
+                return True
+            if suffix.lower() == "push" and not has_explicit_colon and val.strip().startswith("+"):
+                return True
+    return False
+
+
 def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
     tool_name = str(payload.get("tool_name") or "")
     tool_input = payload.get("tool_input") or {}
@@ -944,7 +1431,11 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
         token_entries = collect_all_token_lists(command_str, real_cwd)
         real_appr_dir = os.path.realpath(os.path.expanduser(approval_dir))
         has_grant = False
-        for tl, _scwds, env_v, _gt in token_entries:
+        has_git_config_mutation = bool(re.search(r"(?:^|[\s/])\.git/config\b", command_str))
+        non_cd_cmds = 0
+        for tl, _scwds, env_v, _gt, _vx in token_entries:
+            if tl and os.path.basename(tl[0]) not in ("cd", "chdir", "pushd", "popd", "exit", "return"):
+                non_cd_cmds += 1
             joined = " ".join([f"{k}={v}" for k, v in env_v.items()] + tl)
             if (
                 any(os.path.basename(x) == "approval.py" for x in tl)
@@ -953,15 +1444,28 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                 or approval_dir in joined
             ):
                 has_grant = True
-                break
+            if tl and os.path.basename(tl[0]) == "git":
+                g_sub, g_rest, _gc, _ggd, _gwt, _gov, _gb, _gcc = parse_git_invocation(tl, env_v, _scwds)
+                if g_sub == "remote":
+                    if g_rest and g_rest[0] not in ("-v", "--verbose", "get-url", "-h", "--help"):
+                        has_git_config_mutation = True
+                elif g_sub == "config":
+                    read_flags = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l", "-h", "--help"}
+                    if not any(x in read_flags for x in g_rest):
+                        has_git_config_mutation = True
+        has_subst_or_out_redir = bool(
+            extract_substitutions(command_str)
+            or _strip_unquoted_redirections(command_str) != command_str
+        )
 
-        for toks, cand_cwds, env_vars, git_tainted in token_entries:
+        for toks, cand_cwds, env_vars, git_tainted, via_xargs in token_entries:
+            eff_git_tainted = git_tainted or has_git_config_mutation
             prog = os.path.basename(toks[0])
             if prog != "git" and any(t in ("--help", "-h") for t in toks[1:]):
                 continue
 
             if prog == "git":
-                sub, rest, c_dirs, gd_raw, wt_raw, has_ov, _bang = parse_git_invocation(toks, env_vars)
+                sub, rest, c_dirs, gd_raw, wt_raw, has_ov, _bang, c_configs = parse_git_invocation(toks, env_vars, cand_cwds)
                 if sub == "merge":
                     skip_merge, refs, has_unknown_opt = parse_git_merge_args(rest)
                     if skip_merge:
@@ -977,7 +1481,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                         hint_disp = "single-ref-only"
                     else:
                         ref_one = refs[0]
-                        repo_root, slug = resolve_git_merge_repo(cand_cwds, git_tainted, c_dirs, gd_raw, wt_raw, has_ov)
+                        repo_root, slug = resolve_git_merge_repo(cand_cwds, eff_git_tainted, c_dirs, gd_raw, wt_raw, has_ov)
                         if not repo_root:
                             targets = ["git-merge:unresolved-cwd"]
                             hint_disp = "unresolved-cwd"
@@ -997,28 +1501,184 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                         }
                     )
                 elif sub == "push":
-                    if any(t in ("--help", "-h") for t in toks[1:]):
+                    (
+                        saw_help_p,
+                        is_force,
+                        p_pos,
+                        saw_multi_del,
+                        has_unsup_p,
+                        lease_refs,
+                        saw_no_ft,
+                        saw_no_rs,
+                    ) = parse_git_push_args(rest)
+                    if saw_help_p:
                         continue
-                    is_force = False
-                    for t in rest:
-                        if (
-                            t in ("--force", "--force-with-lease", "--force-if-includes")
-                            or t.startswith("--force-with-lease=")
-                            or t.startswith("--force-if-includes=")
-                        ):
-                            is_force = True
-                        elif t.startswith("-") and not t.startswith("--") and "f" in t[1:]:
-                            is_force = True
-                        elif not t.startswith("-") and t.startswith("+") and len(t) > 1:
-                            is_force = True
-                    if is_force:
-                        pdir = real_cwd
-                        for cd_arg in c_dirs:
-                            pdir = os.path.realpath(cd_arg if os.path.isabs(cd_arg) else os.path.join(pdir, cd_arg))
-                        targets = [pdir] + [t.lstrip("+") for t in rest if not t.startswith("-")]
-                        hits.append(
-                            {"action": "force_push", "label": f"git push (force: {' '.join(rest)})", "targets": targets, "chainedGrant": has_grant}
+                    if not is_force and via_xargs:
+                        is_force = True
+                        eff_git_tainted = True
+                    elif not is_force and _has_configured_force_push(cand_cwds, c_dirs, gd_raw, p_pos, c_configs):
+                        is_force = True
+                        saw_multi_del = True
+                    if not is_force:
+                        continue
+                    fp_eff_tainted = eff_git_tainted or non_cd_cmds > 1 or has_subst_or_out_redir
+                    if has_unsup_p:
+                        targets = ["git-force-push:unsupported-option"]
+                        fp_hint = "unsupported-option"
+                    elif saw_multi_del:
+                        targets = ["git-force-push:single-ref-only"]
+                        fp_hint = "single-ref-only"
+                    elif len(p_pos) < 2:
+                        targets = ["git-force-push:explicit-ref-required"]
+                        fp_hint = "explicit-ref-required"
+                    else:
+                        remote_arg = p_pos[0]
+                        spec_args = p_pos[1:]
+                        dst_ref = ""
+                        had_colon = False
+                        is_tag_kw = False
+                        delete_spec = False
+                        multi_spec = False
+                        unqualified_colon_dst = False
+                        if len(spec_args) == 2 and spec_args[0] == "tag" and spec_args[1] and not spec_args[1].startswith("+"):
+                            dst_ref = f"refs/tags/{spec_args[1]}"
+                            is_tag_kw = True
+                        elif len(spec_args) > 1:
+                            multi_spec = True
+                        else:
+                            raw_spec = spec_args[0]
+                            spec = raw_spec[1:] if raw_spec.startswith("+") else raw_spec
+                            if spec.count(":") > 1 or any(c in spec for c in ("*", "?", "[")):
+                                multi_spec = True
+                            elif ":" in spec:
+                                had_colon = True
+                                src_part, dst_part = spec.split(":", 1)
+                                if not src_part:
+                                    delete_spec = True
+                                elif not dst_part:
+                                    dst_ref = ""
+                                elif not (
+                                    (dst_part.startswith("refs/heads/") and len(dst_part) > 11)
+                                    or (dst_part.startswith("refs/tags/") and len(dst_part) > 10)
+                                ):
+                                    unqualified_colon_dst = True
+                                    dst_ref = dst_part
+                                else:
+                                    dst_ref = dst_part
+                            else:
+                                dst_ref = spec
+
+                        invalid_dst = (
+                            not dst_ref
+                            or dst_ref in ("-", "HEAD", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD", "AUTO_MERGE")
+                            or dst_ref.startswith(("-", "@"))
+                            or dst_ref.endswith("_HEAD")
+                            or (
+                                dst_ref.startswith("refs/")
+                                and not (
+                                    (dst_ref.startswith("refs/heads/") and len(dst_ref) > 11)
+                                    or (dst_ref.startswith("refs/tags/") and len(dst_ref) > 10)
+                                )
+                            )
+                            or any(c in dst_ref for c in ("*", "?", "[", ":"))
+                            or bool(HEX_OID_RE.fullmatch(dst_ref))
                         )
+                        canon_dst = canonical_force_push_ref(dst_ref) if dst_ref else ""
+                        lease_mismatch = any(
+                            lr and canonical_force_push_ref(lr) != canon_dst for lr in lease_refs
+                        )
+                        if delete_spec:
+                            targets = ["git-force-push:delete-not-allowed"]
+                            fp_hint = "delete-not-allowed"
+                        elif multi_spec:
+                            targets = ["git-force-push:single-ref-only"]
+                            fp_hint = "single-ref-only"
+                        elif unqualified_colon_dst:
+                            targets = ["git-force-push:qualify-dst-ref"]
+                            fp_hint = "qualify-dst-ref"
+                        elif lease_mismatch:
+                            targets = ["git-force-push:unsupported-option"]
+                            fp_hint = "unsupported-option"
+                        elif invalid_dst:
+                            targets = ["git-force-push:explicit-ref-required"]
+                            fp_hint = "explicit-ref-required"
+                        else:
+                            fp_root, fp_gd_opt, fp_slug, fp_dir_url, is_named_rem = resolve_git_force_push_repo(
+                                cand_cwds, fp_eff_tainted, c_dirs, gd_raw, wt_raw, has_ov, remote_arg, saw_no_ft, saw_no_rs
+                            )
+                            ref_verified = True
+                            if fp_root and not had_colon and not is_tag_kw:
+                                try:
+                                    if is_named_rem:
+                                        r_rp = subprocess.run(
+                                            ["git", "-C", fp_root] + fp_gd_opt + ["config", "--get-all", f"remote.{remote_arg}.push"],
+                                            capture_output=True,
+                                            text=True,
+                                            timeout=2,
+                                        )
+                                        if r_rp.returncode == 0 and (r_rp.stdout or "").strip():
+                                            ref_verified = False
+                                    if ref_verified and not dst_ref.startswith("refs/"):
+                                        r_pd = subprocess.run(
+                                            ["git", "-C", fp_root] + fp_gd_opt + ["config", "--get", "push.default"],
+                                            capture_output=True,
+                                            text=True,
+                                            timeout=2,
+                                        )
+                                        pd_val = (r_pd.stdout or "").strip().lower() if r_pd.returncode == 0 else ""
+                                        if pd_val in ("upstream", "tracking"):
+                                            r_bm = subprocess.run(
+                                                ["git", "-C", fp_root] + fp_gd_opt + ["config", "--get", f"branch.{dst_ref}.merge"],
+                                                capture_output=True,
+                                                text=True,
+                                                timeout=2,
+                                            )
+                                            bm_val = (r_bm.stdout or "").strip() if r_bm.returncode == 0 else ""
+                                            if bm_val and bm_val != f"refs/heads/{dst_ref}":
+                                                ref_verified = False
+                                        r_sh = subprocess.run(
+                                            ["git", "-C", fp_root] + fp_gd_opt + ["show-ref", "--verify", "--quiet", f"refs/heads/{dst_ref}"],
+                                            capture_output=True,
+                                            timeout=2,
+                                        )
+                                        r_st = subprocess.run(
+                                            ["git", "-C", fp_root] + fp_gd_opt + ["show-ref", "--verify", "--quiet", f"refs/tags/{dst_ref}"],
+                                            capture_output=True,
+                                            timeout=2,
+                                        )
+                                        if r_sh.returncode != 0 or r_st.returncode == 0:
+                                            ref_verified = False
+                                    elif ref_verified and dst_ref.startswith("refs/"):
+                                        r_sf = subprocess.run(
+                                            ["git", "-C", fp_root] + fp_gd_opt + ["show-ref", "--verify", "--quiet", dst_ref],
+                                            capture_output=True,
+                                            timeout=2,
+                                        )
+                                        if r_sf.returncode != 0:
+                                            ref_verified = False
+                                except Exception:
+                                    ref_verified = False
+
+                            if not fp_root or not ref_verified:
+                                targets = ["git-force-push:unresolved-cwd"]
+                                fp_hint = "unresolved-cwd"
+                            else:
+                                targets = []
+                                if fp_slug:
+                                    targets.append(encode_git_force_push_key("slug", fp_slug, canon_dst))
+                                if fp_dir_url:
+                                    targets.append(encode_git_force_push_key("dir", fp_root, canon_dst, fp_dir_url))
+                                disp_ref = canon_dst[11:] if canon_dst.startswith("refs/heads/") else canon_dst
+                                fp_hint = f"{fp_slug}@{disp_ref}" if fp_slug else f"{fp_root}@{disp_ref}"
+                    hits.append(
+                        {
+                            "action": "force_push",
+                            "label": f"git push (force: {' '.join(rest)})",
+                            "targets": targets,
+                            "displayHint": fp_hint,
+                            "chainedGrant": has_grant,
+                        }
+                    )
 
             elif prog == "gh":
                 rem, gcap = strip_leading_opts(toks[1:], {"-R", "--repo", "--hostname"})
@@ -1348,7 +2008,7 @@ def main() -> int:
         if r.returncode != 0:
             tgts = h.get("targets") or []
             raw_hint = str(tgts[-1] if (len(tgts) >= 2 and str(tgts[0]).startswith("mcp__")) else (tgts[0] if tgts else "<対象>"))
-            display_hint = str(h.get("displayHint") or raw_hint)
+            display_hint = "<owner/repo>@<ブランチ>" if raw_hint.startswith(("git-merge:", "git-force-push:")) else str(h.get("displayHint") or raw_hint)
             if raw_hint.startswith(("gh-pr-merge-current:", "gh-pr-current:")):
                 extra_note = "（番号を省略せず `gh pr ... <番号>` で実行してください）"
             elif raw_hint == "gh-graphql-merge":
@@ -1357,8 +2017,22 @@ def main() -> int:
                 extra_note = "（ブランチ名を省略せず `git merge <ブランチ>` で実行してください）"
             elif raw_hint == "git-merge:single-ref-only":
                 extra_note = "（複数ブランチの同時マージではなく 1 ブランチずつ `git merge <ブランチ>` で実行してください）"
+            elif raw_hint == "git-merge:unsupported-option":
+                extra_note = "（省略形でない標準オプションで `git merge <ブランチ>` を実行してください）"
             elif raw_hint == "git-merge:unresolved-cwd":
                 extra_note = "（作業ディレクトリを一意に特定できません。対象リポジトリ直下または `git -C <リポジトリパス> merge <ブランチ>` で実行してください）"
+            elif raw_hint == "git-force-push:explicit-ref-required":
+                extra_note = "（リモートと宛先ブランチを省略せず `git push --force-with-lease origin <ブランチ>` で実行してください）"
+            elif raw_hint == "git-force-push:single-ref-only":
+                extra_note = "（複数 ref・タグ追従の一括 push ではなく 1 ブランチずつ実行してください）"
+            elif raw_hint == "git-force-push:qualify-dst-ref":
+                extra_note = "（`:` を使う refspec ではタグ誤上書き防止のため `HEAD:refs/heads/<ブランチ>` のように宛先を完全修飾してください）"
+            elif raw_hint == "git-force-push:delete-not-allowed":
+                extra_note = "（リモート ref の削除には force_push トークンを使用できません）"
+            elif raw_hint == "git-force-push:unsupported-option":
+                extra_note = "（省略形やリース対象不一致のない標準オプションで実行してください）"
+            elif raw_hint == "git-force-push:unresolved-cwd":
+                extra_note = "（作業リポジトリ・push 先・ローカル ref を一意に特定できません。対象リポジトリ直下で `origin` の実在ブランチ宛てに単独で実行してください）"
             else:
                 extra_note = ""
             blocked.append(

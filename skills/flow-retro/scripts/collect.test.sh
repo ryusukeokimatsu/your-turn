@@ -3,6 +3,7 @@
 # collect.py のテスト。セッションの記録とボードの書き出しを一時フォルダに置いて、返事とスキル使用の拾い方を確かめる。
 #   bash skills/flow-retro/scripts/collect.test.sh
 set -u
+unset CDPATH
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/collect.py"
 raw_work="$(mktemp -d)" || exit 1

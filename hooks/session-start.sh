@@ -4,6 +4,7 @@
 # 運用プロフィール・止まる条件（リポジトリの .your-turn/ があればチーム初期値を下限として併記）・会話の口調（指定時のみ）を注入する。
 # 未キッティング時は何も出力せず終わる（入れただけで setup 前の環境は変えない）。
 set -u
+unset CDPATH
 trap 'exit 0' ERR
 
 command -v jq >/dev/null || exit 0

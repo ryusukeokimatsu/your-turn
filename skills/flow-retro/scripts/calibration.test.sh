@@ -3,6 +3,7 @@
 # W1: calibration.py（スナップショット束の出力・空環境への復元・較正ダイジェスト更新と読み戻し）のテスト。
 #   bash skills/flow-retro/scripts/calibration.test.sh
 set -u
+unset CDPATH
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$DIR/calibration.py"
