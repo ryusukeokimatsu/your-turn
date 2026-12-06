@@ -2,6 +2,13 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [2.8.3] - 2026-12-06
+
+### 変更・修正
+- **PR マージ承認トークンを発行時・消費時の両方で head SHA に束縛し、`gh api` エンドポイント正規化を強化**（`skills/flow-board/scripts/approval.py`・`skills/flow-board/scripts/stop-gate-check.py`・`skills/flow-board/playbooks/answer.md`）: 承認トークン発行後に通常 push で未レビューコミットが追加された際に別コードがマージされるのを防ぐため、PR マージ承認レコードを 40〜64 桁の head SHA 付きキー（`pr-merge-v1:`）に束縛して発行時・消費時の両方で GitHub 上の現在 PR head SHA と照合するようにしました（`gh pr merge` の `--match-head-commit`、`gh api pulls/*/merge` の `-f sha=`、`mcp__*__merge_pull_request` の `sha` を必須化し、`--auto` およびドットセグメント・パーセントエンコード等の非標準エンドポイント表記をフェイルクローズで `deny` します。未消費の旧形式 PR マージ承認トークンは再承認が必要です）。
+- **返事履歴の単体書き出し（`collect.py --replies-only`）と状態欄保持・`self-check` 文書整合**（`skills/flow-retro/scripts/collect.py`・`INSTALL`・`docs/architecture-and-formats.md`）: ボードの `items`・`archive` 書き出しフォルダから期間指定やセッション記録走査なしで生の返事履歴（`replies.jsonl`）を手元に保存できる `--replies-only`（および `--since` 省略・`state`/`doneBy`/単発返信スナップショット保持・複数経路の補完マージ）を追加し、`self-check.sh` の検査範囲記述を実装実態（前提コマンド・設定構文・`hooks.json` 配線・`session-start.sh` 単体出力）に揃えました。
+- **`README.md` / `README.en.md` の 32 行再構成と合成デモ GIF 群の廃止**（`README.md`・`README.en.md`・`scripts/plugin.test.sh`）: 日英の `README` を朝のつかみ・役割と制約 4 点・`images/hero.png`・導入手順・文書リンク 2 件・ライセンスのみの 32 行に縮めて行数上限を 41 行に締め、生成フレームの合成デモ GIF 群（`images/demo-*.gif`）と `demos/` を廃止しました。
+
 ## [2.8.2] - 2026-12-06
 
 ### 変更・修正
