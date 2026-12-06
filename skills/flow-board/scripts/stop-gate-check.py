@@ -12,7 +12,7 @@ import re
 import shlex
 import subprocess
 import sys
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 SHELL_BINS = {"sh", "bash", "zsh", "dash", "ksh"}
 SHELL_KEYWORDS = {"{", "}", "then", "do", "else", "elif", "fi", "done", "esac", "if", "while", "until", "for", "case", "select", "!"}
@@ -1784,14 +1784,14 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             continue
                         if a in ("-X", "--method"):
                             if k + 1 < len(api_args):
-                                method = api_args[k + 1].upper()
+                                method = api_args[k + 1].strip().upper()
                                 k += 2
                             else:
                                 api_opt_tainted = True
                                 k += 1
                             continue
                         if a.startswith("--method="):
-                            method = a.split("=", 1)[1].upper()
+                            method = a.split("=", 1)[1].strip().upper()
                             k += 1
                             continue
                         if a == "--input":
@@ -1873,7 +1873,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                                         val_c = ""
                                         api_opt_tainted = True
                                     if ch == "X":
-                                        method = val_c.upper()
+                                        method = val_c.strip().upper()
                                     elif ch == "f":
                                         has_body_flag = True
                                         body_texts.append(val_c)
@@ -1910,17 +1910,52 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                         else:
                             ep_path = ep_raw
                         ep_path = re.split(r"[?#]", ep_path, maxsplit=1)[0]
+                        raw_stripped = ep_path.strip("/")
+                        was_obfuscated = (
+                            "%" in ep_path
+                            or "\\" in ep_path
+                            or ep_path.startswith("//")
+                            or ep_path.endswith("/")
+                            or "//" in raw_stripped
+                            or any(seg in (".", "..") for seg in raw_stripped.split("/") if seg)
+                        )
+                        decoded_ep = ep_path
+                        for _ in range(4):
+                            nxt_ep = unquote(decoded_ep)
+                            if nxt_ep == decoded_ep:
+                                break
+                            decoded_ep = nxt_ep
+                        decoded_ep = re.split(r"[?#]", decoded_ep, maxsplit=1)[0]
+                        norm_stack = []
+                        for seg in decoded_ep.replace("\\", "/").split("/"):
+                            if not seg or seg == ".":
+                                continue
+                            if seg == "..":
+                                if norm_stack:
+                                    norm_stack.pop()
+                                else:
+                                    was_obfuscated = True
+                                continue
+                            norm_stack.append(seg)
                         endpoint = re.sub(r"/+", "/", ep_path).strip("/")
+                        endpoint_norm = "/".join(norm_stack)
                         if eff_slug_api and "/" in eff_slug_api:
                             o_sub, r_sub = eff_slug_api.split("/", 1)
-                            endpoint = (
-                                endpoint.replace("{owner}", o_sub)
-                                .replace("{repo}", r_sub)
-                                .replace(":owner", o_sub)
-                                .replace(":repo", r_sub)
-                            )
+                            for target_ep_name in ("endpoint", "endpoint_norm"):
+                                cur_ep = endpoint if target_ep_name == "endpoint" else endpoint_norm
+                                cur_ep = (
+                                    cur_ep.replace("{owner}", o_sub)
+                                    .replace("{repo}", r_sub)
+                                    .replace(":owner", o_sub)
+                                    .replace(":repo", r_sub)
+                                )
+                                if target_ep_name == "endpoint":
+                                    endpoint = cur_ep
+                                else:
+                                    endpoint_norm = cur_ep
 
-                        if endpoint == "graphql" or endpoint.endswith("/graphql"):
+                        endpoint_norm_lower = endpoint_norm.lower()
+                        if endpoint_norm_lower == "graphql" or endpoint_norm_lower.endswith("/graphql"):
                             file_refs = [x for x in input_files if x and x != "-"]
                             unresolved_gql_ref = False
                             has_var_query = False
@@ -1961,10 +1996,21 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                                         "chainedGrant": has_grant,
                                     }
                                 )
-                        m_merge_exact = re.match(r"^(?:api/v3/)?repos/([^/{}:]+)/([^/{}:]+)/pulls/(\d+)/merge$", endpoint)
-                        m_merge_any = re.match(r"^(?:api/v3/)?repos/([^/]+)/([^/]+)/pulls/([^/]+)/merge$", endpoint)
-                        m_post = re.match(r"^(?:api/v3/)?repos/([^/]+)/([^/]+)/(?:pulls/(\d+)/(?:reviews|comments)|issues(?:/(\d+)(?:/comments)?)?)$", endpoint)
-                        if m_merge_any and eff_method in ("PUT", "POST"):
+                        m_merge_exact = (
+                            None
+                            if was_obfuscated
+                            else re.match(r"^(?:api/v3/)?repos/([^/{}:]+)/([^/{}:]+)/pulls/(\d+)/merge$", endpoint)
+                        )
+                        norm_segs_lower = [s.lower() for s in endpoint_norm.split("/") if s]
+                        is_pulls_merge_norm = bool(
+                            re.match(r"^(?:api/v3/)?repos/([^/]+)/([^/]+)/pulls/([^/]+)/merge$", endpoint_norm, re.I)
+                        ) or ("pulls" in norm_segs_lower[:-1] and bool(norm_segs_lower) and norm_segs_lower[-1] in ("merge", "{branch}", ":branch"))
+                        m_post = re.match(
+                            r"^(?:api/v3/)?repos/([^/]+)/([^/]+)/(?:pulls/(\d+)/(?:reviews|comments)|issues(?:/(\d+)(?:/comments)?)?)$",
+                            endpoint_norm,
+                            re.I,
+                        )
+                        if is_pulls_merge_norm and eff_method not in ("GET", "HEAD", "OPTIONS"):
                             api_shas = []
                             has_malformed_sha_field = False
                             for bt in raw_field_texts:
@@ -1978,7 +2024,8 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                                 if sep_eq and k_eq.strip().lower() == "sha":
                                     has_malformed_sha_field = True
                             if (
-                                not m_merge_exact
+                                was_obfuscated
+                                or not m_merge_exact
                                 or non_default_api_host
                                 or len(endpoints_raw) != 1
                                 or input_files
@@ -1986,8 +2033,12 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                                 or len(api_shas) != 1
                                 or not FULL_HEX_OID_RE.fullmatch(api_shas[0])
                             ):
-                                api_m_tgts = ["gh-pr-merge:missing-match-head-commit"]
-                                disp_api = f"{m_merge_exact.group(1)}/{m_merge_exact.group(2)}#{m_merge_exact.group(3)}" if m_merge_exact else endpoint
+                                api_m_tgts = (
+                                    ["gh-pr-merge:unsupported-option"]
+                                    if was_obfuscated
+                                    else ["gh-pr-merge:missing-match-head-commit"]
+                                )
+                                disp_api = f"{m_merge_exact.group(1)}/{m_merge_exact.group(2)}#{m_merge_exact.group(3)}" if m_merge_exact else endpoint_norm
                             else:
                                 o, r, num = m_merge_exact.groups()
                                 api_m_tgts = [encode_pr_merge_key(f"{o}/{r}", num, api_shas[0])]
@@ -1995,7 +2046,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             hits.append(
                                 {
                                     "action": "merge",
-                                    "label": f"gh api {endpoint}",
+                                    "label": f"gh api {endpoint_norm or endpoint}",
                                     "targets": api_m_tgts,
                                     "displayHint": disp_api,
                                     "chainedGrant": has_grant,
@@ -2004,9 +2055,12 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                         elif m_post and eff_method in ("POST", "PUT", "PATCH", "DELETE"):
                             o, r, pnum, inum = m_post.groups()
                             num = pnum or inum
-                            tgts = ["gh-post:non-default-host"] if non_default_api_host else ([f"{o}/{r}#{num}"] if num else [f"{o}/{r}"])
+                            if non_default_api_host or was_obfuscated:
+                                tgts = ["gh-post:non-default-host"]
+                            else:
+                                tgts = [f"{o}/{r}#{num}"] if num else [f"{o}/{r}"]
                             hits.append(
-                                {"action": "external_post", "label": f"gh api {eff_method} {endpoint}", "targets": tgts, "chainedGrant": has_grant}
+                                {"action": "external_post", "label": f"gh api {eff_method} {endpoint_norm}", "targets": tgts, "chainedGrant": has_grant}
                             )
 
                 elif len(rem) >= 2:
