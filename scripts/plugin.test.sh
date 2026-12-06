@@ -87,34 +87,58 @@ if [ -f "$SS" ]; then
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c "$WORK/cfg/profile.md")" "1"
   check "注入文に stop-rules.md のパスが含まれる" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'skills/flow-board/references/stop-rules.md')" "1"
-  check "口調未指定の profile.md では既定のギャル口調が注入される" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'ギャルの口調')" "1"
+  check "口調未指定の profile.md では口調を注入しない" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c '^会話の口調:')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'ギャルの口調')" "0-0"
 
-  printf '# profile\n- 会話の口調: 既定のギャル口調（ただし絵文字は控えめ）\n' >"$WORK/cfg/profile.md"
-  out_ext="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
-  check "既定口調の拡張指定ではギャル口調と追加条件の両方が注入される" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_ext" 2>/dev/null | grep -c 'ギャルの口調')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_ext" 2>/dev/null | grep -c '絵文字は控えめ')" "1-1"
+  for std_val in "標準" "標準（そのまま・既定）" "standard" "既定" "既定（なし）" "default" "default (none)" "なし（CLAUDE.md に従う）" "none"; do
+    printf '# profile\n- 会話の口調: %s\n' "$std_val" >"$WORK/cfg/profile.md"
+    out_std="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+    check "口調が「${std_val}」のときは SessionStart を維持しつつ口調を注入しない" \
+      "$(jq -r '.hookSpecificOutput.hookEventName // empty' <<<"$out_std" 2>/dev/null)-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_std" 2>/dev/null | grep -c '^会話の口調:')" "SessionStart-0"
+  done
 
-  printf '# profile\n- 会話の口調: 標準（丁寧・簡潔）\n' >"$WORK/cfg/profile.md"
-  out_rep="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
-  check "口調の差し替え指定ではギャル口調を含まず指定口調が注入される" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_rep" 2>/dev/null | grep -c 'ギャルの口調')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_rep" 2>/dev/null | grep -c '標準（丁寧・簡潔）')" "0-1"
+  for gal_val in "ギャル口調" "ギャル" "gal tone" "既定（ギャル口調）" "default (gal tone)"; do
+    printf '# profile\n- 会話の口調: %s\n' "$gal_val" >"$WORK/cfg/profile.md"
+    out_gal="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+    check "口調が「${gal_val}」のときはギャル口調が注入される" \
+      "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_gal" 2>/dev/null | grep -c 'ギャルの口調')" "1"
+  done
+
+  for ext_val in "ギャル口調（ただし絵文字は控えめ）" "既定（絵文字は控えめ）" "gal tone (keep emojis minimal)" "default (keep emojis minimal)"; do
+    printf '# profile\n- 会話の口調: %s\n' "$ext_val" >"$WORK/cfg/profile.md"
+    out_ext="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+    check "口調の追加条件指定「${ext_val}」ではギャル口調と追加条件の両方が注入される" \
+      "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_ext" 2>/dev/null | grep -c 'ギャルの口調')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_ext" 2>/dev/null | grep -E -c '絵文字は控えめ|keep emojis minimal')" "1-1"
+  done
+
+  for custom_val in "丁寧・簡潔" "標準（丁寧・簡潔）"; do
+    printf '# profile\n- 会話の口調: %s\n' "$custom_val" >"$WORK/cfg/profile.md"
+    out_rep="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+    check "カスタム口調「${custom_val}」ではギャル口調を含まず指定口調が注入される" \
+      "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_rep" 2>/dev/null | grep -c 'ギャルの口調')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_rep" 2>/dev/null | grep -F -c "$custom_val")" "0-1"
+  done
 
   printf '# profile\n- 会話の口調: ギャル口調を使わず丁寧語にする\n' >"$WORK/cfg/profile.md"
   out_neg="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
-  check "ギャル口調の否定指定では既定のギャル口調展開を行わない" \
+  check "ギャル口調の否定指定ではギャル口調展開を行わない" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_neg" 2>/dev/null | grep -c '技術が好きなギャル')" "0"
 
   printf '# profile\n- Conversation tone: Gallant butler\n' >"$WORK/cfg/profile.md"
   out_word="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
   check "英単語先頭の gal（Gallant 等）をギャル口調と誤判定しない" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c '技術が好きなギャル')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c 'Gallant butler')" "0-1"
-
-  printf '# profile\n- 会話の口調: なし（CLAUDE.md に従う）\n' >"$WORK/cfg/profile.md"
-  out_off="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
-  check "口調に なし（括弧書き注記つき）や none を指定したときは口調行を注入しない" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_off" 2>/dev/null | grep -c '^会話の口調:')" "0"
 fi
+
+# --- CI と仕様文の整合検査
+WF="$ROOT/.github/workflows/test.yml"
+check "test.yml に macos-latest ジョブがある" \
+  "$(grep -c 'runs-on: macos-latest' "$WF" 2>/dev/null)" "1"
+SETUP_MD="$ROOT/skills/setup/SKILL.md"
+check "setup の手順 5 に新規・更新両対応の任意の口調選択があり、v2.5.0 既定利用者の更新時一度きり確認がある" \
+  "$(grep -c '^5\. \*\*最後に会話の口調を任意の 1 問として案内する' "$SETUP_MD" 2>/dev/null)-$(grep -c '新規作成時および（手順 2 で口調を変更しなかった）更新時の最後に' "$SETUP_MD" 2>/dev/null)-$(grep -c '口調行が未記載・空' "$SETUP_MD" 2>/dev/null)-$(grep -c '2 回目以降の `setup` では再確認しない' "$SETUP_MD" 2>/dev/null)" "1-1-1-1"
+RETRO="$ROOT/skills/flow-retro/SKILL.md"
+check "flow-retro の撤回判定ウィンドウが既定 7 日・日英設定変更可・期間未満除外・採用推奨限定になっている" \
+  "$(grep -c '既定は \*\*7 日\*\*' "$RETRO" 2>/dev/null)-$(grep -c '撤回判定ウィンドウ:' "$RETRO" 2>/dev/null)-$(grep -c 'Reversal window:' "$RETRO" 2>/dev/null)-$(grep -c '判定ウィンドウの日数がたっていない返事は、分母に入れず' "$RETRO" 2>/dev/null)-$(grep -c '採用された推奨への撤回チェックにのみ適用し、仕組み・方針の変更' "$RETRO" 2>/dev/null)-$(grep -E -c '(^|[^0-9])30[[:space:]]*日' "$RETRO" 2>/dev/null)" "1-1-1-1-1-0"
 
 # --- スキル整合性検査
 check "check-skills.sh が通る" "$(bash "$ROOT/scripts/check-skills.sh" >/dev/null 2>&1 && echo ok || echo ng)" "ok"

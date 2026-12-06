@@ -19,6 +19,28 @@ jobs:
           done
           exit "$failed"
 
+  scripts-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Run script tests on macOS Bash 3.2
+        shell: /bin/bash -e {0}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bash32"
+          ln -sf /bin/bash "$RUNNER_TEMP/bash32/bash"
+          export PATH="$RUNNER_TEMP/bash32:$PATH"
+          export TEST_BASH=/bin/bash
+          case "$(bash -c 'echo "$BASH_VERSION"')" in
+            3.2.*) echo "Using Bash $(bash -c 'echo "$BASH_VERSION"')" ;;
+            *) echo "Expected macOS Bash 3.2, got $(bash -c 'echo "$BASH_VERSION"')" >&2; exit 1 ;;
+          esac
+          failed=0
+          for t in skills/*/scripts/*.test.sh scripts/*.test.sh; do
+            echo "=== Running $t ==="
+            /bin/bash "$t" || failed=1
+          done
+          exit "$failed"
+
   third-party-notices:
     runs-on: ubuntu-latest
     steps:
