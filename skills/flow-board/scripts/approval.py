@@ -4,15 +4,16 @@
 使い方:
   approval.py grant --action <merge|force_push|deploy|external_post> --target <対象>
                     (--from-board <書き出した項目.json> | --chat-approved --source <説明>)
-                    [--ttl 1800]
+                    [--head-sha <コミットSHA>] [--ttl 1800]
       ボードの未処理承認返事（repliedAt > handledAt、選択肢選択済み、拒否・保留語でない、スコープ一致）
       または会話での明示承認に基づき、ローカルに一回限りの承認レコードを作成する。
-      merge の --target は PR（owner/repo#番号 または PR URL）またはリポジトリ束縛付きブランチ
-      （owner/repo@ブランチ または /path/to/repo@ブランチ）、force_push の --target はリポジトリ束縛付き
+      merge の --target は PR（owner/repo#番号 または PR URL。発行時に承認済み head SHA を記録し、消費時に
+      コマンドの --match-head-commit / sha および現在の PR head SHA との一致を検証する）またはリポジトリ束縛付き
+      ブランチ（owner/repo@ブランチ または /path/to/repo@ブランチ）、force_push の --target はリポジトリ束縛付き
       宛先ブランチ/ref（owner/repo@ブランチ または /path/to/repo@ブランチ）のみ受け付け、ブランチ名単体や
       リポジトリ単体は拒否する。
       ボード項目からの発行時は項目内容に基づく識別子で二重発行も防ぐ。
-  approval.py consume --action <merge|force_push|deploy|external_post> [--target <候補> ...]
+  approval.py consume --action <merge|force_push|deploy|external_post> [--target <候補> ...] [--head-sha <SHA>]
       hooks/stop-gate.sh から呼ばれ、有効期限内かつ対象が一致する承認レコードがあれば 1 件だけ原子的に
       削除（消費）して 0 を返す。無ければ 1 を返す（再試行しても承認なしでは通らない）。
 """
@@ -41,6 +42,7 @@ AMBIGUOUS_BOARD_PR_ID_RE = re.compile(r"^(?:pr|issue)-.+-\d+$")
 SCP_GITHUB_RE = re.compile(r"^(?:[^/@:\s]+@)?github\.com:([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", re.I)
 URL_GITHUB_PATH_RE = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
+FULL_HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
 SPECIAL_MERGE_REFS = {"HEAD", "ORIG_HEAD", "MERGE_HEAD"}
 LINEAR_ID_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
 SLACK_DOC_RE = re.compile(r"^slack-([A-Za-z0-9]+)-", re.I)
@@ -250,6 +252,97 @@ def encode_git_merge_key(kind: str, repo_id: str, ref_id: str) -> str:
     return "git-merge-v1:" + json.dumps([kind, repo_id, ref_id], ensure_ascii=False, separators=(",", ":"))
 
 
+def encode_pr_merge_key(pr_slug: str, pr_num: str, head_sha: str) -> str:
+    return "pr-merge-v1:" + json.dumps([f"{pr_slug.lower()}#{pr_num}", head_sha.lower()], ensure_ascii=False, separators=(",", ":"))
+
+
+def decode_pr_merge_key(raw_key: str) -> Optional[Tuple[str, str]]:
+    if not raw_key.startswith("pr-merge-v1:"):
+        return None
+    try:
+        arr = json.loads(raw_key[len("pr-merge-v1:") :])
+        if isinstance(arr, list) and len(arr) == 2 and isinstance(arr[0], str) and isinstance(arr[1], str):
+            return (arr[0].lower(), arr[1].lower())
+    except ValueError:
+        pass
+    return None
+
+
+def parse_pr_merge_target(raw_target: str) -> Optional[Tuple[str, str, str]]:
+    s = (raw_target or "").strip().rstrip("/")
+    pm = PR_URL_RE.fullmatch(s)
+    if pm:
+        return pm.groups()
+    sm = SLUG_NUM_RE.fullmatch(s)
+    if sm:
+        return sm.groups()
+    return None
+
+
+def fetch_remote_pr_head_sha(owner: str, repo: str, num: str) -> str:
+    """GitHub 上の現在の PR head SHA（40〜64 桁 16 進）を取得する。取得できない場合は空文字を返す。"""
+    try:
+        r = subprocess.run(
+            ["gh", "api", f"repos/{owner}/{repo}/pulls/{num}", "--jq", ".head.sha"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        sha = (r.stdout or "").strip().lower()
+        if r.returncode == 0 and FULL_HEX_OID_RE.fullmatch(sha):
+            return sha
+    except Exception:
+        pass
+    return ""
+
+
+def _extract_pr_state_sha(raw_state: str) -> str:
+    """ボード項目の state（生 SHA または '<7+桁SHA>:<base>:<draft|ready>'）から SHA 部分を抽出する。"""
+    s = (raw_state or "").strip()
+    if not s:
+        return ""
+    if HEX_OID_RE.fullmatch(s):
+        return s.lower()
+    head_part = s.split(":", 1)[0].strip()
+    if ":" in s and HEX_OID_RE.fullmatch(head_part):
+        return head_part.lower()
+    return ""
+
+
+def _sha_compatible(a: str, b: str) -> bool:
+    al, bl = a.lower(), b.lower()
+    if len(al) == len(bl):
+        return al == bl
+    short, full = (al, bl) if len(al) < len(bl) else (bl, al)
+    return len(short) >= 7 and full.startswith(short)
+
+
+def resolve_pr_merge_head_sha(owner: str, repo: str, pr_num: str, board_sha: str, arg_head_sha: str) -> str:
+    """PR merge トークン発行時に束縛する完全長 head SHA を検証・確定する。"""
+    arg_clean = (arg_head_sha or "").strip().lower()
+    if arg_head_sha and not FULL_HEX_OID_RE.fullmatch(arg_clean):
+        sys.exit(f"--head-sha の形式が不正です（40〜64 桁の 16 進コミット SHA を指定してください）: {arg_head_sha}")
+    if not board_sha and not arg_clean:
+        sys.exit(
+            "PR の merge 承認トークン発行には承認時点の期待 head SHA（ボード項目の state / headRefOid、"
+            "または --head-sha <40桁SHA>）が必要です"
+        )
+    if board_sha and arg_clean and not _sha_compatible(board_sha, arg_clean):
+        sys.exit(f"ボード項目の承認時点 state ({board_sha}) と --head-sha ({arg_clean}) が一致しません")
+
+    remote_sha = fetch_remote_pr_head_sha(owner, repo, pr_num)
+    if not remote_sha:
+        sys.exit(f"GitHub API から {owner}/{repo}#{pr_num} の現在 head SHA を取得できないため merge 承認レコードを発行できません")
+    if board_sha and not _sha_compatible(board_sha, remote_sha):
+        sys.exit(
+            f"ボード承認時点の head SHA ({board_sha}) と現在の PR head SHA ({remote_sha}) が一致しません"
+            "（承認後に新しいコミットが追加された可能性があります）"
+        )
+    if arg_clean and arg_clean != remote_sha:
+        sys.exit(f"指定された --head-sha ({arg_clean}) と現在の PR head SHA ({remote_sha}) が一致しません")
+    return remote_sha
+
+
 def encode_git_force_push_key(kind: str, repo_id: str, ref_id: str, push_url: str = "") -> str:
     canon_ref = canonical_force_push_ref(ref_id)
     arr = [kind, repo_id, canon_ref, push_url] if kind == "dir" else [kind, repo_id, canon_ref]
@@ -263,7 +356,7 @@ def _parse_repo_ref_target(
     allow_ambiguous_check: bool = False,
 ) -> Optional[Tuple[str, str, str, str]]:
     s = (raw or "").strip()
-    if not s or SCHEME_RE.match(s) or s.startswith(("git-merge-v1:", "git-merge:", "git-force-push-v1:", "git-force-push:")):
+    if not s or SCHEME_RE.match(s) or s.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-merge-v1:", "git-merge:", "git-force-push-v1:", "git-force-push:")):
         return None
     if "@" not in s:
         return None
@@ -314,9 +407,9 @@ def normalize_targets(raw: str) -> Set[str]:
     if not s:
         return set()
 
-    # git-merge-v1: / git-force-push-v1: 構造化キーは JSON タプルで一意表現し、
+    # pr-merge-v1: / git-merge-v1: / git-force-push-v1: 構造化キーは JSON タプルで一意表現し、
     # パスや ref 内の '@' 衝突および他コマンド引数との交差を排除する
-    if s.startswith(("git-merge-v1:", "git-merge:", "git-force-push-v1:", "git-force-push:")):
+    if s.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-merge-v1:", "git-merge:", "git-force-push-v1:", "git-force-push:")):
         return {s}
 
     out: Set[str] = {s.lower()}
@@ -689,6 +782,21 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
     if item_scopes and not is_local_origin_doc and not (item_scopes & req_scopes):
         sys.exit(f"ボード項目のスコープと --target が一致しません: {sorted(item_scopes)} vs {sorted(req_scopes)}")
 
+    board_sha = ""
+    saw_matching_reply = False
+    replies_arr = item.get("replies")
+    if isinstance(replies_arr, list):
+        for h in reversed(replies_arr):
+            if isinstance(h, dict) and str(h.get("repliedAt") or "").strip() == replied_at:
+                saw_matching_reply = True
+                board_sha = _extract_pr_state_sha(str(h.get("state") or ""))
+                break
+    if not saw_matching_reply:
+        for k_sha in ("headRefOid", "state"):
+            board_sha = _extract_pr_state_sha(str(item.get(k_sha) or ""))
+            if board_sha:
+                break
+
     canonical_identity = explicit_id or str(item.get("url") or "").strip() or str(item.get("ask") or "").strip() or doc_id
     id_digest = hashlib.sha256(f"{canonical_identity}\0{replied_at}".encode("utf-8")).hexdigest()[:24]
     replay_key = f"{doc_id}@{replied_at}#{id_digest}"
@@ -698,11 +806,12 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
             used_hashes = {ln.strip().split("#")[-1] for ln in lf if ln.strip()}
         if id_digest in used_hashes:
             sys.exit(f"この返事からはすでに承認レコードを発行済みです: {canonical_identity}@{replied_at}")
-    os.makedirs(adir, mode=0o700, exist_ok=True)
-    with open(log_path, "a", encoding="utf-8") as lf:
-        lf.write(replay_key + "\n")
-    os.chmod(log_path, 0o600)
-    return {"source": f"board:{doc_id}@{replied_at}"}
+    return {
+        "source": f"board:{doc_id}@{replied_at}",
+        "replayKey": replay_key,
+        "logPath": log_path,
+        "boardSha": board_sha,
+    }
 
 
 def cmd_grant(args: argparse.Namespace) -> int:
@@ -727,9 +836,12 @@ def cmd_grant(args: argparse.Namespace) -> int:
     if not requested_norm:
         sys.exit("--target を正規化できません")
 
+    board_info: Optional[Dict[str, str]] = None
+    board_sha = ""
     if args.from_board:
-        info = verify_board_item(os.path.expanduser(args.from_board), adir, args.action, args.target, requested_norm)
-        source_str = info["source"]
+        board_info = verify_board_item(os.path.expanduser(args.from_board), adir, args.action, args.target, requested_norm)
+        source_str = board_info["source"]
+        board_sha = board_info.get("boardSha") or ""
     elif args.chat_approved:
         if not args.source.strip():
             sys.exit("--chat-approved には --source（会話での承認根拠）が必須です")
@@ -737,10 +849,31 @@ def cmd_grant(args: argparse.Namespace) -> int:
     else:
         sys.exit("--from-board または --chat-approved のいずれかを指定してください")
 
+    pr_ref = ""
+    head_sha = ""
+    if args.action == "merge":
+        pr_parsed = parse_pr_merge_target(args.target)
+        if pr_parsed:
+            o_pr, r_pr, n_pr = pr_parsed
+            pr_slug = f"{o_pr}/{r_pr}".lower()
+            pr_ref = f"{pr_slug}#{n_pr}"
+            head_sha = resolve_pr_merge_head_sha(o_pr, r_pr, n_pr, board_sha, args.head_sha)
+            requested_norm = {encode_pr_merge_key(pr_slug, n_pr, head_sha)}
+        elif args.head_sha:
+            sys.exit("--head-sha は PR の merge 承認（owner/repo#番号 または PR URL）でのみ指定できます")
+    elif args.head_sha:
+        sys.exit("--head-sha は --action merge でのみ指定できます")
+
+    if board_info is not None:
+        os.makedirs(adir, mode=0o700, exist_ok=True)
+        with open(board_info["logPath"], "a", encoding="utf-8") as lf:
+            lf.write(board_info["replayKey"] + "\n")
+        os.chmod(board_info["logPath"], 0o600)
+
     norm = sorted(requested_norm)
-    token_seed = f"{args.action}\0{args.target}\0{now_ts}\0{os.getpid()}"
+    token_seed = f"{args.action}\0{args.target}\0{head_sha}\0{now_ts}\0{os.getpid()}"
     token_id = hashlib.sha256(token_seed.encode("utf-8")).hexdigest()[:20]
-    rec = {
+    rec: Dict[str, object] = {
         "id": token_id,
         "action": args.action,
         "rawTarget": args.target.strip(),
@@ -749,6 +882,9 @@ def cmd_grant(args: argparse.Namespace) -> int:
         "createdAt": now_ts,
         "expiresAt": now_ts + args.ttl,
     }
+    if pr_ref and head_sha:
+        rec["prRef"] = pr_ref
+        rec["headSha"] = head_sha
     fd, tmp = tempfile.mkstemp(prefix=".appr.", suffix=".tmp", dir=adir)
     dst = os.path.join(adir, f"{token_id}.json")
     try:
@@ -762,7 +898,10 @@ def cmd_grant(args: argparse.Namespace) -> int:
             os.unlink(tmp)
         raise
 
-    print(json.dumps({"granted": token_id, "action": args.action, "target": args.target.strip()}, ensure_ascii=False))
+    out_obj: Dict[str, object] = {"granted": token_id, "action": args.action, "target": args.target.strip()}
+    if head_sha:
+        out_obj["headSha"] = head_sha
+    print(json.dumps(out_obj, ensure_ascii=False))
     return 0
 
 
@@ -776,13 +915,24 @@ def cmd_consume(args: argparse.Namespace) -> int:
     purge_expired(adir, now_ts)
 
     wanted: Set[str] = set()
+    wanted_pr_merges: List[Tuple[str, str]] = []
+    cli_head_sha = (args.head_sha or "").strip().lower()
     for t in args.target or []:
         ts = (t or "").strip()
         if not ts:
             continue
         if args.action == "merge":
-            if ts.startswith(("git-merge-v1:", "git-merge:", "gh-pr-merge-")):
+            dec_pr = decode_pr_merge_key(ts)
+            if dec_pr is not None:
+                wanted_pr_merges.append(dec_pr)
+                continue
+            if ts.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-merge-v1:", "git-merge:", "gh-pr-merge-")):
                 wanted.add(ts)
+                continue
+            pr_t = parse_pr_merge_target(ts)
+            if pr_t is not None:
+                if cli_head_sha:
+                    wanted_pr_merges.append((f"{pr_t[0]}/{pr_t[1]}#{pr_t[2]}".lower(), cli_head_sha))
                 continue
             gm = parse_git_merge_target(ts)
             if gm and (gm[0] == "slug" or gm[1]):
@@ -799,7 +949,7 @@ def cmd_consume(args: argparse.Namespace) -> int:
                     wanted.add(encode_git_force_push_key(fp[0], fp[1], fp[2], pu))
                 continue
         wanted |= normalize_targets(ts)
-    if not wanted:
+    if not wanted and not wanted_pr_merges:
         return 1
 
     candidates: List[tuple] = []
@@ -816,8 +966,38 @@ def cmd_consume(args: argparse.Namespace) -> int:
             continue
         if float(rec.get("expiresAt") or 0) < now_ts:
             continue
+
+        if args.action == "merge" and wanted_pr_merges:
+            rec_pr = str(rec.get("prRef") or "").strip().lower()
+            rec_sha = str(rec.get("headSha") or "").strip().lower()
+            if not rec_pr or not rec_sha:
+                for nt in rec.get("normalizedTargets") or []:
+                    dp = decode_pr_merge_key(str(nt))
+                    if dp is not None:
+                        rec_pr, rec_sha = dp
+                        break
+            if rec_pr and rec_sha and FULL_HEX_OID_RE.fullmatch(rec_sha):
+                matched_pr_req = False
+                for req_pr, cmd_sha in wanted_pr_merges:
+                    if req_pr != rec_pr or not FULL_HEX_OID_RE.fullmatch(cmd_sha):
+                        continue
+                    if cmd_sha != rec_sha:
+                        continue
+                    slug_p, num_p = rec_pr.split("#", 1)
+                    owner_p, repo_p = slug_p.split("/", 1)
+                    remote_sha = fetch_remote_pr_head_sha(owner_p, repo_p, num_p)
+                    if not remote_sha or remote_sha != rec_sha:
+                        continue
+                    matched_pr_req = True
+                    break
+                if matched_pr_req:
+                    candidates.append((float(rec.get("createdAt") or 0), p, rec))
+                continue
+
         rec_targets = {
-            str(x) if str(x).startswith(("git-merge-v1:", "git-merge:", "git-force-push-v1:", "git-force-push:")) else str(x).lower()
+            str(x)
+            if str(x).startswith(("pr-merge-v1:", "gh-pr-merge:", "git-merge-v1:", "git-merge:", "git-force-push-v1:", "git-force-push:"))
+            else str(x).lower()
             for x in (rec.get("normalizedTargets") or [])
         }
         if rec_targets & wanted:
@@ -845,11 +1025,13 @@ def main() -> int:
     gr.add_argument("--from-board", default="")
     gr.add_argument("--chat-approved", action="store_true")
     gr.add_argument("--source", default="")
+    gr.add_argument("--head-sha", default="")
     gr.add_argument("--ttl", type=int, default=1800)
 
     cs = sub.add_parser("consume")
     cs.add_argument("--action", required=True, choices=VALID_ACTIONS)
     cs.add_argument("--target", action="append", default=[])
+    cs.add_argument("--head-sha", default="")
 
     args = p.parse_args()
     return cmd_grant(args) if args.cmd == "grant" else cmd_consume(args)

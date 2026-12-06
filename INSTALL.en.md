@@ -48,10 +48,10 @@ For normal installation, see **[README.en.md#install](README.en.md#install)**. O
 
 ### Mechanical Gates vs. Prose Boundary
 
-Hooks and `.your-turn/` rules are guardrails against accidental execution rather than a security sandbox (unexpected hook errors fail open and are caught by `self-check.sh`; `--chat-approved` is self-attested; use `.your-turn/` in trusted repositories). For the canonical specification and full pointer table, see **[docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表](docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表)** (Japanese).
+Hooks and `.your-turn/` rules are guardrails against accidental execution rather than a security sandbox (unexpected hook errors fail open — `self-check.sh` verifies prerequisites, config syntax, `hooks.json` wiring, and standalone `session-start.sh` output, not runtime fail-open; `--chat-approved` is self-attested; use `.your-turn/` in trusted repositories). For the canonical specification and full pointer table, see **[docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表](docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表)** (Japanese).
 
 - **Mechanical (deterministic `deny` on enumerated patterns, non-bypassable on retry)**:
-  - **`hooks/stop-gate.sh` + `stop-gate-check.py` + `approval.py`**: Intercepts enumerated `Bash` and MCP patterns (`git merge` / `gh pr merge` / `gh api pulls/*/merge`, force pushes [`-f`, `-uf`, `--force`, `--force-with-lease`, `+refspec`], major deploy CLIs, PR reviews/comments, Issue closes, Slack/Chatwork/Gmail sends, attendee Calendar invites — unwrapping common shell wrappers and command substitutions while excluding `_draft` tools), denying every attempt unless a valid one-time local approval token (`~/.local/state/your-turn/approvals/`) can be atomically consumed.
+  - **`hooks/stop-gate.sh` + `stop-gate-check.py` + `approval.py`**: Intercepts enumerated `Bash` and MCP patterns (`git merge` / `gh pr merge` / `gh api pulls/*/merge` [with PR merge tokens bound to the approved head SHA, enforcing `--match-head-commit` / `sha` and live PR head match at consumption], force pushes [`-f`, `-uf`, `--force`, `--force-with-lease`, `+refspec`], major deploy CLIs, PR reviews/comments, Issue closes, Slack/Chatwork/Gmail sends, attendee Calendar invites — unwrapping common shell wrappers and command substitutions while excluding `_draft` tools), denying every attempt unless a valid one-time local approval token (`~/.local/state/your-turn/approvals/`) can be atomically consumed.
   - **`skills/flow-board/scripts/board-guard.sh`**: Denies AI writes to user reply fields (`reply`, `repliedAt`, `replies`), future timestamps, ungrounded `Recommended:` lines, and external-post approval items missing the full message draft — on retries as well (only formatting checks such as missing `handledAt` or `waitFor` target shape allow retry pass-through).
 - **Prose (enforced by prompt instructions)**:
   - Custom internal CLIs outside the enumerated patterns, good-faith use of `--chat-approved`, and semantic judgments (whether an edit changes product policy, exceeds agreed scope, or relaxes a team stop condition) remain governed by [stop-rules.md](skills/flow-board/references/stop-rules.md), `.your-turn/stop-rules.md`, and `profile.md`.
@@ -183,13 +183,15 @@ Pulls new releases when `version` in `plugin.json` advances. If `skills/flow-boa
 Your calibration assets (effective rules and adoption/reversal rate trends) are not locked inside the `claude.ai` Artifact — you can export and restore them locally at any time.
 
 - **Export or restore your calibration bundle**:
-  - **Effective rule-bundle snapshot**: Copies `~/.config/your-turn/`, personal skill overrides/diffs, and repository `.your-turn/` files into a portable directory with an integrity SHA-256 manifest (never exports raw reply histories; pass `--redact-url` when committing into a public dotfiles repo). Ask your Claude session to export/restore the bundle, or run the script directly:
+  - **Effective rule-bundle snapshot**: Copies `~/.config/your-turn/`, personal skill overrides/diffs, and repository `.your-turn/` files into a portable directory with an integrity SHA-256 manifest (this rule bundle excludes raw reply histories; pass `--redact-url` when committing into a public dotfiles repo). Ask your Claude session to export/restore the bundle, or run the script directly:
     ```bash
     python3 <path-to-your-turn>/skills/flow-retro/scripts/calibration.py snapshot --out ~/dotfiles/your-turn-bundle
     # Restore into a fresh machine (defaults to ~/.config/your-turn and ~/.claude/skills):
     python3 <path-to-your-turn>/skills/flow-retro/scripts/calibration.py restore --bundle ~/dotfiles/your-turn-bundle
     ```
   - **Calibration digest**: Each `/your-turn:flow-retro` run updates a compact plain file (`calibration-digest.json` / `calibration-digest.md`) in your retrospectives folder containing only category- and proof-step-level adoption and reversal rates over time.
+  - **Reply history export (optional)**: To export raw reply records (`replies.jsonl`) from your exported board `items` and `archive` folders (`read_db` with `out_dir`), run the following (contains raw reply text — save outside public repos, and run before deleting the cloud board if needed; add `--since YYYY-MM-DD` to filter by date):
+    `python3 <path-to-your-turn>/skills/flow-retro/scripts/collect.py --replies-only --board <items-dir> --board <archive-dir> --out ~/your-turn-replies`
 - **Pause temporarily (keeps config and board)**:
   Run `/plugin disable your-turn` inside Claude Code (re-enable anytime with `/plugin enable your-turn`).
 - **Full uninstall**:

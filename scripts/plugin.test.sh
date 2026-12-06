@@ -271,6 +271,23 @@ PY
 )"
 check "docs/architecture-and-formats.md の強制手段ポインタがすべて実在する" "$arch_ptrs" "ok"
 
+failopen_claim="$(python3 - "$ROOT" <<'PY'
+import os, re, sys
+root = sys.argv[1]
+bad = []
+for fn, pat in (
+    ("docs/architecture-and-formats.md", r"fail-open\s*とし[、,]\s*\x60?self-check"),
+    ("INSTALL.en.md", r"fail\s*open\s+and\s+are\s+caught\s+by\s+\x60?self-check"),
+    ("INSTALL.md", r"fail-open\s*とし[、,]\s*\x60?self-check"),
+):
+    txt = open(os.path.join(root, fn), encoding="utf-8").read()
+    if re.search(pat, txt, re.I):
+        bad.append(fn)
+print(",".join(bad) if bad else "ok")
+PY
+)"
+check "self-check.sh が実行時 fail-open を検知するという事実と異なる記述がない" "$failopen_claim" "ok"
+
 daily_jargon="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
 root = sys.argv[1]

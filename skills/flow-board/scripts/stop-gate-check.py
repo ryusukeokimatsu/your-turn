@@ -12,7 +12,7 @@ import re
 import shlex
 import subprocess
 import sys
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 SHELL_BINS = {"sh", "bash", "zsh", "dash", "ksh"}
 SHELL_KEYWORDS = {"{", "}", "then", "do", "else", "elif", "fi", "done", "esac", "if", "while", "until", "for", "case", "select", "!"}
@@ -22,7 +22,7 @@ CLOSE_BRANCH_KW = {"fi", "done", "esac"}
 TAINT_ENV_KEYS = {
     "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "CDPATH",
     "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
-    "HOME", "XDG_CONFIG_HOME",
+    "HOME", "XDG_CONFIG_HOME", "GH_REPO", "GH_HOST", "GH_CONFIG_DIR",
 }
 
 
@@ -72,6 +72,7 @@ KNOWN_PUSH_EQ_LONG_OPTS = KNOWN_PUSH_SEP_VAL_LONG_OPTS | {
     "--force-with-lease", "--force-if-includes", "--signed",
 }
 HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
+FULL_HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
 SCP_GITHUB_RE = re.compile(r"^(?:[^/@:\s]+@)?github\.com:([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", re.I)
 URL_GITHUB_PATH_RE = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 HEREDOC_RE = re.compile(
@@ -82,6 +83,10 @@ HEREDOC_RE = re.compile(
 
 def encode_git_merge_key(kind: str, repo_id: str, ref_id: str) -> str:
     return "git-merge-v1:" + json.dumps([kind, repo_id, ref_id], ensure_ascii=False, separators=(",", ":"))
+
+
+def encode_pr_merge_key(pr_slug: str, pr_num: str, head_sha: str) -> str:
+    return "pr-merge-v1:" + json.dumps([f"{pr_slug.lower()}#{pr_num}", head_sha.lower()], ensure_ascii=False, separators=(",", ":"))
 
 
 def canonical_force_push_ref(ref_str: str) -> str:
@@ -1461,7 +1466,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
         for toks, cand_cwds, env_vars, git_tainted, via_xargs in token_entries:
             eff_git_tainted = git_tainted or has_git_config_mutation
             prog = os.path.basename(toks[0])
-            if prog != "git" and any(t in ("--help", "-h") for t in toks[1:]):
+            if prog not in ("git", "gh") and any(t in ("--help", "-h") for t in toks[1:]):
                 continue
 
             if prog == "git":
@@ -1681,202 +1686,586 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                     )
 
             elif prog == "gh":
-                rem, gcap = strip_leading_opts(toks[1:], {"-R", "--repo", "--hostname"})
-                repo_val = gcap.get("-R") or gcap.get("--repo") or ""
+                gh_args = toks[1:]
+                gi = 0
+                repo_val = ""
+                has_gh_hostname = False
+                bad_gh_global = False
+                saw_top_gh_help = False
+                while gi < len(gh_args):
+                    gt = gh_args[gi]
+                    if gt == "--":
+                        gh_args = gh_args[gi + 1 :]
+                        gi = 0
+                        break
+                    if gt in ("--help", "-h", "--version"):
+                        saw_top_gh_help = True
+                        gi += 1
+                        continue
+                    if gt in ("-R", "--repo") and gi + 1 < len(gh_args):
+                        repo_val = gh_args[gi + 1]
+                        gi += 2
+                        continue
+                    if gt.startswith("--repo="):
+                        repo_val = gt.split("=", 1)[1]
+                        gi += 1
+                        continue
+                    if gt.startswith("-R") and not gt.startswith("--") and len(gt) > 2:
+                        repo_val = gt[3:] if gt.startswith("-R=") else gt[2:]
+                        bad_gh_global = True
+                        gi += 1
+                        continue
+                    if gt == "--hostname" and gi + 1 < len(gh_args):
+                        has_gh_hostname = True
+                        gi += 2
+                        continue
+                    if gt.startswith("--hostname="):
+                        has_gh_hostname = True
+                        gi += 1
+                        continue
+                    if gt.startswith("-"):
+                        bad_gh_global = True
+                        gi += 1
+                        continue
+                    break
+                rem = gh_args[gi:]
+                if saw_top_gh_help and not rem:
+                    continue
+
+                gh_host_tainted = bool(
+                    has_gh_hostname
+                    or env_vars.get("GH_HOST")
+                    or os.environ.get("GH_HOST")
+                    or env_vars.get("GH_CONFIG_DIR")
+                )
+
+                def _normalize_gh_repo_spec(spec: str) -> str:
+                    s = (spec or "").strip()
+                    if not s:
+                        return ""
+                    if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", s):
+                        return s
+                    m_gh = re.fullmatch(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", s, re.I)
+                    if m_gh:
+                        return m_gh.group(1)
+                    return ""
+
+                explicit_gh_repo = repo_val or env_vars.get("GH_REPO") or os.environ.get("GH_REPO") or ""
+                if gh_host_tainted:
+                    resolved_gh_slug = ""
+                elif explicit_gh_repo:
+                    resolved_gh_slug = _normalize_gh_repo_spec(explicit_gh_repo)
+                else:
+                    _gh_root, resolved_gh_slug = resolve_git_merge_repo(cand_cwds, eff_git_tainted, [], None, None, False)
+
                 if len(rem) >= 1 and rem[0] == "api":
                     api_args = rem[1:]
+                    if api_args in (["--help"], ["-h"]):
+                        continue
                     method = ""
                     has_body_flag = False
-                    endpoint = ""
+                    endpoints_raw = []
                     body_texts = []
+                    raw_field_texts = []
+                    typed_field_texts = []
                     input_files = []
+                    api_opt_tainted = bad_gh_global or gh_host_tainted
+                    after_api_dd = False
                     k = 0
                     while k < len(api_args):
                         a = api_args[k]
-                        if a in ("-X", "--method") and k + 1 < len(api_args):
-                            method = api_args[k + 1].upper()
-                            k += 2
+                        if after_api_dd:
+                            endpoints_raw.append(a)
+                            k += 1
+                            continue
+                        if a == "--":
+                            after_api_dd = True
+                            k += 1
+                            continue
+                        if a in ("-X", "--method"):
+                            if k + 1 < len(api_args):
+                                method = api_args[k + 1].strip().upper()
+                                k += 2
+                            else:
+                                api_opt_tainted = True
+                                k += 1
                             continue
                         if a.startswith("--method="):
-                            method = a.split("=", 1)[1].upper()
+                            method = a.split("=", 1)[1].strip().upper()
                             k += 1
                             continue
-                        if a.startswith("-X") and not a.startswith("--") and len(a) > 2:
-                            method = a[2:].upper()
-                            k += 1
-                            continue
-                        if a == "--input" and k + 1 < len(api_args):
+                        if a == "--input":
                             has_body_flag = True
-                            input_files.append(api_args[k + 1])
-                            k += 2
+                            if k + 1 < len(api_args):
+                                input_files.append(api_args[k + 1])
+                                k += 2
+                            else:
+                                api_opt_tainted = True
+                                k += 1
                             continue
                         if a.startswith("--input="):
                             has_body_flag = True
                             input_files.append(a.split("=", 1)[1])
                             k += 1
                             continue
-                        if a in ("-f", "-F", "--raw-field", "--field") and k + 1 < len(api_args):
+                        if a == "--raw-field":
                             has_body_flag = True
-                            body_texts.append(api_args[k + 1])
-                            k += 2
+                            if k + 1 < len(api_args):
+                                body_texts.append(api_args[k + 1])
+                                raw_field_texts.append(api_args[k + 1])
+                                k += 2
+                            else:
+                                api_opt_tainted = True
+                                k += 1
                             continue
-                        if a.startswith(("--raw-field=", "--field=")):
+                        if a.startswith("--raw-field="):
+                            val_rf = a.split("=", 1)[1]
                             has_body_flag = True
-                            body_texts.append(a.split("=", 1)[1])
+                            body_texts.append(val_rf)
+                            raw_field_texts.append(val_rf)
                             k += 1
                             continue
-                        if a.startswith(("-f", "-F")) and not a.startswith("--") and len(a) > 2:
+                        if a == "--field":
                             has_body_flag = True
-                            body_texts.append(a[2:])
+                            if k + 1 < len(api_args):
+                                body_texts.append(api_args[k + 1])
+                                typed_field_texts.append(api_args[k + 1])
+                                k += 2
+                            else:
+                                api_opt_tainted = True
+                                k += 1
+                            continue
+                        if a.startswith("--field="):
+                            val_tf = a.split("=", 1)[1]
+                            has_body_flag = True
+                            body_texts.append(val_tf)
+                            typed_field_texts.append(val_tf)
                             k += 1
                             continue
-                        if a in ("-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview") and k + 1 < len(api_args):
+                        if a == "--hostname":
+                            api_opt_tainted = True
+                            k += 2 if k + 1 < len(api_args) else 1
+                            continue
+                        if a.startswith("--hostname="):
+                            api_opt_tainted = True
+                            k += 1
+                            continue
+                        if a in ("--header", "--jq", "--template", "--cache", "--preview") and k + 1 < len(api_args):
                             k += 2
                             continue
-                        if not a.startswith("-") and not endpoint:
-                            endpoint = a.lstrip("/")
+                        if a.startswith(("--header=", "--jq=", "--template=", "--cache=", "--preview=")):
+                            k += 1
+                            continue
+                        if a.startswith("-") and not a.startswith("--") and len(a) > 1:
+                            # pflag 短オプション連結（-iX PUT, -if sha=..., -X=PUT, -fsha=... 等）を展開
+                            c_idx = 1
+                            consumed_next = False
+                            while c_idx < len(a):
+                                ch = a[c_idx]
+                                if ch in ("X", "f", "F", "H", "q", "t", "p"):
+                                    rem_c = a[c_idx + 1 :]
+                                    if rem_c != "":
+                                        val_c = rem_c[1:] if rem_c.startswith("=") else rem_c
+                                    elif k + 1 < len(api_args):
+                                        val_c = api_args[k + 1]
+                                        consumed_next = True
+                                    else:
+                                        val_c = ""
+                                        api_opt_tainted = True
+                                    if ch == "X":
+                                        method = val_c.strip().upper()
+                                    elif ch == "f":
+                                        has_body_flag = True
+                                        body_texts.append(val_c)
+                                        raw_field_texts.append(val_c)
+                                    elif ch == "F":
+                                        has_body_flag = True
+                                        body_texts.append(val_c)
+                                        typed_field_texts.append(val_c)
+                                    break
+                                c_idx += 1
+                            k += 2 if consumed_next else 1
+                            continue
+                        if a.startswith("--"):
+                            k += 1
+                            continue
+                        endpoints_raw.append(a)
                         k += 1
-                    eff_slug_api = repo_val or origin_slug(real_cwd)
-                    if eff_slug_api and ("{owner}/{repo}" in endpoint or ":owner/:repo" in endpoint):
-                        endpoint = endpoint.replace("{owner}/{repo}", eff_slug_api).replace(":owner/:repo", eff_slug_api)
+
+                    eff_slug_api = resolved_gh_slug
                     eff_method = method or ("POST" if has_body_flag else "GET")
                     gql_sources = [command_str] + body_texts
-                    if endpoint == "graphql":
-                        file_refs = [x for x in input_files if x and x != "-"]
-                        unresolved_gql_ref = False
-                        has_var_query = False
-                        for bt in body_texts:
-                            k_eq, sep_eq, v_eq = bt.partition("=")
-                            val_part = v_eq.strip() if sep_eq else bt.strip()
-                            if val_part.startswith("@"):
-                                after_at = val_part[1:].strip()
-                                if after_at and after_at != "-":
-                                    file_refs.append(after_at)
-                            elif k_eq.strip() == "query" and "$" in val_part and "{" not in val_part:
-                                has_var_query = True
-                        for m_cat in re.finditer(r"(?:\bcat\s+|<[ \t]*)([^\s|;&><\"'()]+)", command_str):
-                            file_refs.append(m_cat.group(1))
-                        if has_var_query and not file_refs:
-                            unresolved_gql_ref = True
-                        for fref in file_refs:
-                            if "$" in fref:
-                                unresolved_gql_ref = True
+                    for ep_raw in endpoints_raw or [""]:
+                        non_default_api_host = api_opt_tainted
+                        if "://" in ep_raw:
+                            try:
+                                parsed_ep = urlparse(ep_raw)
+                                ep_host = (parsed_ep.hostname or "").lower()
+                                if ep_host != "api.github.com":
+                                    non_default_api_host = True
+                                ep_path = parsed_ep.path or ""
+                            except ValueError:
+                                non_default_api_host = True
+                                ep_path = ep_raw
+                        else:
+                            ep_path = ep_raw
+                        ep_path = re.split(r"[?#]", ep_path, maxsplit=1)[0]
+                        raw_stripped = ep_path.strip("/")
+                        was_obfuscated = (
+                            "%" in ep_path
+                            or "\\" in ep_path
+                            or ep_path.startswith("//")
+                            or ep_path.endswith("/")
+                            or "//" in raw_stripped
+                            or any(seg in (".", "..") for seg in raw_stripped.split("/") if seg)
+                        )
+                        decoded_ep = ep_path
+                        for _ in range(4):
+                            nxt_ep = unquote(decoded_ep)
+                            if nxt_ep == decoded_ep:
+                                break
+                            decoded_ep = nxt_ep
+                        decoded_ep = re.split(r"[?#]", decoded_ep, maxsplit=1)[0]
+                        norm_stack = []
+                        for seg in decoded_ep.replace("\\", "/").split("/"):
+                            if not seg or seg == ".":
                                 continue
-                            cand_p = os.path.expanduser(fref)
-                            if not os.path.isabs(cand_p):
-                                cand_p = os.path.join(real_cwd, cand_p)
-                            if os.path.isfile(cand_p):
-                                try:
-                                    with open(cand_p, encoding="utf-8", errors="ignore") as gf:
-                                        gql_sources.append(gf.read(65536))
-                                except OSError:
-                                    unresolved_gql_ref = True
-                            else:
+                            if seg == "..":
+                                if norm_stack:
+                                    norm_stack.pop()
+                                else:
+                                    was_obfuscated = True
+                                continue
+                            norm_stack.append(seg)
+                        endpoint = re.sub(r"/+", "/", ep_path).strip("/")
+                        endpoint_norm = "/".join(norm_stack)
+                        if eff_slug_api and "/" in eff_slug_api:
+                            o_sub, r_sub = eff_slug_api.split("/", 1)
+                            for target_ep_name in ("endpoint", "endpoint_norm"):
+                                cur_ep = endpoint if target_ep_name == "endpoint" else endpoint_norm
+                                cur_ep = (
+                                    cur_ep.replace("{owner}", o_sub)
+                                    .replace("{repo}", r_sub)
+                                    .replace(":owner", o_sub)
+                                    .replace(":repo", r_sub)
+                                )
+                                if target_ep_name == "endpoint":
+                                    endpoint = cur_ep
+                                else:
+                                    endpoint_norm = cur_ep
+
+                        endpoint_norm_lower = endpoint_norm.lower()
+                        if endpoint_norm_lower == "graphql" or endpoint_norm_lower.endswith("/graphql"):
+                            file_refs = [x for x in input_files if x and x != "-"]
+                            unresolved_gql_ref = False
+                            has_var_query = False
+                            for bt in body_texts:
+                                k_eq, sep_eq, v_eq = bt.partition("=")
+                                val_part = v_eq.strip() if sep_eq else bt.strip()
+                                if val_part.startswith("@"):
+                                    after_at = val_part[1:].strip()
+                                    if after_at and after_at != "-":
+                                        file_refs.append(after_at)
+                                elif k_eq.strip() == "query" and "$" in val_part and "{" not in val_part:
+                                    has_var_query = True
+                            for m_cat in re.finditer(r"(?:\bcat\s+|<[ \t]*)([^\s|;&><\"'()]+)", command_str):
+                                file_refs.append(m_cat.group(1))
+                            if has_var_query and not file_refs:
                                 unresolved_gql_ref = True
-                        if unresolved_gql_ref or re.search(r"\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b", "\n".join(gql_sources)):
+                            for fref in file_refs:
+                                if "$" in fref:
+                                    unresolved_gql_ref = True
+                                    continue
+                                cand_p = os.path.expanduser(fref)
+                                if not os.path.isabs(cand_p):
+                                    cand_p = os.path.join(real_cwd, cand_p)
+                                if os.path.isfile(cand_p):
+                                    try:
+                                        with open(cand_p, encoding="utf-8", errors="ignore") as gf:
+                                            gql_sources.append(gf.read(65536))
+                                    except OSError:
+                                        unresolved_gql_ref = True
+                                else:
+                                    unresolved_gql_ref = True
+                            if unresolved_gql_ref or re.search(r"\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b", "\n".join(gql_sources)):
+                                hits.append(
+                                    {
+                                        "action": "merge",
+                                        "label": "gh api graphql (merge/auto-merge/enqueue)",
+                                        "targets": ["gh-graphql-merge"],
+                                        "chainedGrant": has_grant,
+                                    }
+                                )
+                        m_merge_exact = (
+                            None
+                            if was_obfuscated
+                            else re.match(r"^(?:api/v3/)?repos/([^/{}:]+)/([^/{}:]+)/pulls/(\d+)/merge$", endpoint)
+                        )
+                        norm_segs_lower = [s.lower() for s in endpoint_norm.split("/") if s]
+                        is_pulls_merge_norm = bool(
+                            re.match(r"^(?:api/v3/)?repos/([^/]+)/([^/]+)/pulls/([^/]+)/merge$", endpoint_norm, re.I)
+                        ) or ("pulls" in norm_segs_lower[:-1] and bool(norm_segs_lower) and norm_segs_lower[-1] in ("merge", "{branch}", ":branch"))
+                        m_post = re.match(
+                            r"^(?:api/v3/)?repos/([^/]+)/([^/]+)/(?:pulls/(\d+)/(?:reviews|comments)|issues(?:/(\d+)(?:/comments)?)?)$",
+                            endpoint_norm,
+                            re.I,
+                        )
+                        if is_pulls_merge_norm and eff_method not in ("GET", "HEAD", "OPTIONS"):
+                            api_shas = []
+                            has_malformed_sha_field = False
+                            for bt in raw_field_texts:
+                                k_eq, sep_eq, v_eq = bt.partition("=")
+                                if sep_eq and k_eq == "sha":
+                                    api_shas.append(v_eq)
+                                elif sep_eq and k_eq.strip().lower() == "sha":
+                                    has_malformed_sha_field = True
+                            for bt in typed_field_texts:
+                                k_eq, sep_eq, _v_eq = bt.partition("=")
+                                if sep_eq and k_eq.strip().lower() == "sha":
+                                    has_malformed_sha_field = True
+                            if (
+                                was_obfuscated
+                                or not m_merge_exact
+                                or non_default_api_host
+                                or len(endpoints_raw) != 1
+                                or input_files
+                                or has_malformed_sha_field
+                                or len(api_shas) != 1
+                                or not FULL_HEX_OID_RE.fullmatch(api_shas[0])
+                            ):
+                                api_m_tgts = (
+                                    ["gh-pr-merge:unsupported-option"]
+                                    if was_obfuscated
+                                    else ["gh-pr-merge:missing-match-head-commit"]
+                                )
+                                disp_api = f"{m_merge_exact.group(1)}/{m_merge_exact.group(2)}#{m_merge_exact.group(3)}" if m_merge_exact else endpoint_norm
+                            else:
+                                o, r, num = m_merge_exact.groups()
+                                api_m_tgts = [encode_pr_merge_key(f"{o}/{r}", num, api_shas[0])]
+                                disp_api = f"{o}/{r}#{num}"
                             hits.append(
                                 {
                                     "action": "merge",
-                                    "label": "gh api graphql (merge/auto-merge/enqueue)",
-                                    "targets": ["gh-graphql-merge"],
+                                    "label": f"gh api {endpoint_norm or endpoint}",
+                                    "targets": api_m_tgts,
+                                    "displayHint": disp_api,
                                     "chainedGrant": has_grant,
                                 }
                             )
-                    m_merge = re.match(r"^repos/([^/]+)/([^/]+)/pulls/(\d+)/merge$", endpoint)
-                    m_post = re.match(r"^repos/([^/]+)/([^/]+)/(?:pulls/(\d+)/(?:reviews|comments)|issues(?:/(\d+)(?:/comments)?)?)$", endpoint)
-                    if m_merge and eff_method in ("PUT", "POST"):
-                        o, r, num = m_merge.groups()
-                        hits.append(
-                            {
-                                "action": "merge",
-                                "label": f"gh api {endpoint}",
-                                "targets": [f"{o}/{r}#{num}", f"https://github.com/{o}/{r}/pull/{num}"],
-                                "chainedGrant": has_grant,
-                            }
-                        )
-                    elif m_post and eff_method in ("POST", "PUT", "PATCH", "DELETE"):
-                        o, r, pnum, inum = m_post.groups()
-                        num = pnum or inum
-                        tgts = [f"{o}/{r}#{num}"] if num else [f"{o}/{r}"]
-                        hits.append(
-                            {"action": "external_post", "label": f"gh api {eff_method} {endpoint}", "targets": tgts, "chainedGrant": has_grant}
-                        )
+                        elif m_post and eff_method in ("POST", "PUT", "PATCH", "DELETE"):
+                            o, r, pnum, inum = m_post.groups()
+                            num = pnum or inum
+                            if non_default_api_host or was_obfuscated:
+                                tgts = ["gh-post:non-default-host"]
+                            else:
+                                tgts = [f"{o}/{r}#{num}"] if num else [f"{o}/{r}"]
+                            hits.append(
+                                {"action": "external_post", "label": f"gh api {eff_method} {endpoint_norm}", "targets": tgts, "chainedGrant": has_grant}
+                            )
 
                 elif len(rem) >= 2:
                     dom, verb = rem[0], rem[1]
                     rest = rem[2:]
-                    val_opts = {
-                        "-b", "--body", "-F", "--body-file", "-t", "--title",
-                        "--match-head-commit", "--target", "--notes", "--notes-file",
-                        "--reviewer", "--assignee", "-l", "--label", "--comment",
-                        "-A", "--author-email",
-                    }
-                    if not (dom == "pr" and verb in ("review", "merge")):
-                        val_opts.update({"-a", "-r"})
-                    if dom == "pr" and verb == "close":
-                        val_opts.add("-c")
-                    pos = []
-                    j = 0
-                    while j < len(rest):
-                        t = rest[j]
-                        if t in ("-R", "--repo") and j + 1 < len(rest):
-                            repo_val = rest[j + 1]
-                            j += 2
-                            continue
-                        if t.startswith("--repo="):
-                            repo_val = t.split("=", 1)[1]
-                            j += 1
-                            continue
-                        if t in val_opts and j + 1 < len(rest):
-                            j += 2
-                            continue
-                        if not t.startswith("-"):
-                            pos.append(t)
-                        j += 1
-
-                    eff_slug = repo_val or origin_slug(real_cwd)
-                    targets = []
-                    for p in pos:
-                        if p.startswith("https://github.com/"):
-                            targets.append(p)
-                        elif p.isdigit() and eff_slug:
-                            targets.append(f"{eff_slug}#{p}")
-                        elif not p.isdigit():
-                            targets.append(p)
-                    if not targets:
-                        targets.append(eff_slug if eff_slug else f"gh:{real_cwd}")
-
                     if dom == "pr" and verb == "merge":
-                        if pos:
-                            m_tgts = []
-                            for p in pos:
-                                if p.startswith("https://github.com/"):
-                                    m_tgts.append(p)
-                                elif p.isdigit() and eff_slug:
-                                    m_tgts.append(f"{eff_slug}#{p}")
+                        pos = []
+                        match_shas = []
+                        saw_auto_merge = False
+                        saw_merge_help = False
+                        bad_pr_merge_opt = bad_gh_global or gh_host_tainted
+                        merge_repo_val = repo_val
+                        known_bool_flags = {"-s", "--squash", "-m", "--merge", "-r", "--rebase", "-d", "--delete-branch", "--admin", "--disable-auto"}
+                        known_long_bool_eq = {"--squash", "--merge", "--rebase", "--delete-branch", "--admin", "--disable-auto"}
+                        known_sep_val_flags = {"-A", "--author-email", "-b", "--body", "-F", "--body-file", "-t", "--subject"}
+                        known_long_val_eq = ("--author-email=", "--body=", "--body-file=", "--subject=")
+                        after_m_dd = False
+                        j = 0
+                        while j < len(rest):
+                            t = rest[j]
+                            if after_m_dd:
+                                pos.append(t)
+                                j += 1
+                                continue
+                            if t == "--":
+                                after_m_dd = True
+                                j += 1
+                                continue
+                            if t in ("--help", "-h") or t in ("--help=true", "--help=false"):
+                                if t != "--help=false":
+                                    saw_merge_help = True
+                                j += 1
+                                continue
+                            if t in ("-R", "--repo"):
+                                if j + 1 < len(rest):
+                                    merge_repo_val = rest[j + 1]
+                                    j += 2
                                 else:
-                                    m_tgts.append(f"gh-pr-merge-arg:{eff_slug or real_cwd}:{p}")
+                                    bad_pr_merge_opt = True
+                                    j += 1
+                                continue
+                            if t.startswith("--repo="):
+                                merge_repo_val = t.split("=", 1)[1]
+                                j += 1
+                                continue
+                            if t == "--match-head-commit":
+                                if j + 1 < len(rest):
+                                    match_shas.append(rest[j + 1])
+                                    j += 2
+                                else:
+                                    bad_pr_merge_opt = True
+                                    j += 1
+                                continue
+                            if t.startswith("--match-head-commit="):
+                                match_shas.append(t.split("=", 1)[1])
+                                j += 1
+                                continue
+                            if t in ("--auto", "--enable-auto") or t.startswith(("--auto=", "--enable-auto=")):
+                                saw_auto_merge = True
+                                j += 1
+                                continue
+                            if t in known_bool_flags:
+                                j += 1
+                                continue
+                            if t.startswith("--") and "=" in t and t.split("=", 1)[0] in known_long_bool_eq and t.split("=", 1)[1].lower() in ("true", "false"):
+                                j += 1
+                                continue
+                            if t in known_sep_val_flags:
+                                if j + 1 < len(rest):
+                                    j += 2
+                                else:
+                                    bad_pr_merge_opt = True
+                                    j += 1
+                                continue
+                            if t.startswith(known_long_val_eq):
+                                j += 1
+                                continue
+                            if t.startswith("-"):
+                                # 連結短オプション（-sb, -st, -Revil/prod 等）や省略長オプションは解釈乖離防止のため拒否
+                                bad_pr_merge_opt = True
+                                j += 1
+                                continue
+                            pos.append(t)
+                            j += 1
+
+                        if saw_merge_help and not bad_pr_merge_opt:
+                            continue
+
+                        eff_merge_explicit = merge_repo_val or env_vars.get("GH_REPO") or os.environ.get("GH_REPO") or ""
+                        if gh_host_tainted:
+                            eff_merge_slug = ""
+                        elif eff_merge_explicit:
+                            eff_merge_slug = _normalize_gh_repo_spec(eff_merge_explicit)
+                            if not eff_merge_slug:
+                                bad_pr_merge_opt = True
                         else:
-                            m_tgts = [f"gh-pr-merge-current:{eff_slug or real_cwd}"]
-                        hits.append(
-                            {
-                                "action": "merge",
-                                "label": f"gh pr merge ({' '.join(pos) or eff_slug or 'current'})",
-                                "targets": m_tgts,
-                                "chainedGrant": has_grant,
-                            }
+                            eff_merge_slug = resolved_gh_slug
+
+                        disp_m = ""
+                        if bad_pr_merge_opt:
+                            m_tgts = ["gh-pr-merge:unsupported-option"]
+                        elif not pos:
+                            m_tgts = [f"gh-pr-merge-current:{eff_merge_slug or real_cwd}"]
+                        elif len(pos) > 1:
+                            m_tgts = [f"gh-pr-merge-arg:{eff_merge_slug or real_cwd}:{' '.join(pos)}"]
+                        else:
+                            p_one = pos[0].rstrip("/")
+                            pm_u = re.fullmatch(r"https://github\.com/([^/\s\"']+)/([^/\s\"']+)/pull/(\d+)", p_one)
+                            pr_slug_m = ""
+                            pr_num_m = ""
+                            if pm_u:
+                                url_slug = f"{pm_u.group(1)}/{pm_u.group(2)}"
+                                if merge_repo_val and _normalize_gh_repo_spec(merge_repo_val).lower() != url_slug.lower():
+                                    bad_pr_merge_opt = True
+                                else:
+                                    pr_slug_m = url_slug
+                                    pr_num_m = pm_u.group(3)
+                            elif p_one.isdigit() and eff_merge_slug:
+                                pr_slug_m = eff_merge_slug
+                                pr_num_m = p_one
+                            if bad_pr_merge_opt:
+                                m_tgts = ["gh-pr-merge:unsupported-option"]
+                            elif not pr_slug_m or not pr_num_m:
+                                m_tgts = [f"gh-pr-merge-arg:{eff_merge_slug or real_cwd}:{pos[0]}"]
+                            else:
+                                disp_m = f"{pr_slug_m}#{pr_num_m}"
+                                if saw_auto_merge:
+                                    m_tgts = ["gh-pr-merge:auto-merge-not-allowed"]
+                                elif len(match_shas) != 1 or not FULL_HEX_OID_RE.fullmatch(match_shas[0]):
+                                    m_tgts = ["gh-pr-merge:missing-match-head-commit"]
+                                else:
+                                    m_tgts = [encode_pr_merge_key(pr_slug_m, pr_num_m, match_shas[0])]
+                        hit_m = {
+                            "action": "merge",
+                            "label": f"gh pr merge ({' '.join(pos) or eff_merge_slug or 'current'})",
+                            "targets": m_tgts,
+                            "chainedGrant": has_grant,
+                        }
+                        if disp_m:
+                            hit_m["displayHint"] = disp_m
+                        hits.append(hit_m)
+                    else:
+                        val_opts = {
+                            "-b", "--body", "-F", "--body-file", "-t", "--title",
+                            "--match-head-commit", "--target", "--notes", "--notes-file",
+                            "--reviewer", "--assignee", "-l", "--label", "--comment",
+                            "-A", "--author-email",
+                        }
+                        if not (dom == "pr" and verb == "review"):
+                            val_opts.update({"-a", "-r"})
+                        if dom == "pr" and verb == "close":
+                            val_opts.add("-c")
+                        pos = []
+                        saw_other_gh_help = False
+                        j = 0
+                        while j < len(rest):
+                            t = rest[j]
+                            if t in ("--help", "-h"):
+                                saw_other_gh_help = True
+                                j += 1
+                                continue
+                            if t in ("-R", "--repo") and j + 1 < len(rest):
+                                repo_val = rest[j + 1]
+                                j += 2
+                                continue
+                            if t.startswith("--repo="):
+                                repo_val = t.split("=", 1)[1]
+                                j += 1
+                                continue
+                            if t in val_opts and j + 1 < len(rest):
+                                j += 2
+                                continue
+                            if not t.startswith("-"):
+                                pos.append(t)
+                            j += 1
+                        if saw_other_gh_help:
+                            continue
+
+                        eff_slug = (
+                            ""
+                            if gh_host_tainted
+                            else (_normalize_gh_repo_spec(repo_val or env_vars.get("GH_REPO") or "") if (repo_val or env_vars.get("GH_REPO")) else resolved_gh_slug)
                         )
-                    elif dom == "pr" and verb in ("comment", "review", "close"):
-                        p_tgts = targets if pos else [f"gh-pr-current:{eff_slug or real_cwd}"]
-                        hits.append({"action": "external_post", "label": f"gh pr {verb}", "targets": p_tgts, "chainedGrant": has_grant})
-                    elif dom == "issue" and verb in ("create", "comment", "close", "delete"):
-                        hits.append({"action": "external_post", "label": f"gh issue {verb}", "targets": targets, "chainedGrant": has_grant})
-                    elif dom == "release" and verb in ("create", "delete"):
-                        rel_tgts = [f"gh-release:{eff_slug}"] if eff_slug else [f"gh-release:{real_cwd}"]
+                        targets = []
                         for p in pos:
-                            if eff_slug:
-                                rel_tgts.append(f"{eff_slug}@{p}")
-                        hits.append({"action": "deploy", "label": f"gh release {verb}", "targets": rel_tgts, "chainedGrant": has_grant})
+                            if p.startswith("https://github.com/"):
+                                targets.append(p)
+                            elif p.isdigit() and eff_slug:
+                                targets.append(f"{eff_slug}#{p}")
+                            elif not p.isdigit():
+                                targets.append(p)
+                        if not targets:
+                            targets.append(eff_slug if eff_slug else f"gh:{real_cwd}")
+
+                        if dom == "pr" and verb in ("comment", "review", "close"):
+                            p_tgts = targets if pos else [f"gh-pr-current:{eff_slug or real_cwd}"]
+                            hits.append({"action": "external_post", "label": f"gh pr {verb}", "targets": p_tgts, "chainedGrant": has_grant})
+                        elif dom == "issue" and verb in ("create", "comment", "close", "delete"):
+                            hits.append({"action": "external_post", "label": f"gh issue {verb}", "targets": targets, "chainedGrant": has_grant})
+                        elif dom == "release" and verb in ("create", "delete"):
+                            rel_tgts = [f"gh-release:{eff_slug}"] if eff_slug else [f"gh-release:{real_cwd}"]
+                            for p in pos:
+                                if eff_slug:
+                                    rel_tgts.append(f"{eff_slug}@{p}")
+                            hits.append({"action": "deploy", "label": f"gh release {verb}", "targets": rel_tgts, "chainedGrant": has_grant})
 
             elif prog == "terraform":
                 rem, tcap = strip_leading_opts(toks[1:], {"-chdir"})
@@ -1954,8 +2343,18 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                 if v is not None and str(v).strip():
                     targets.append(str(v).strip())
 
-        if re.search(r"github.*merge_pull_request", tl):
-            hits.append({"action": "merge", "label": tool_name, "targets": targets, "chainedGrant": False})
+        if re.search(r"(?:^|__)merge_pull_request$", tl) or re.search(r"github.*merge_pull_request", tl):
+            mcp_owner = str(tool_input.get("owner") or "").strip() if isinstance(tool_input, dict) else ""
+            mcp_repo = str(tool_input.get("repo") or "").strip() if isinstance(tool_input, dict) else ""
+            mcp_pn = (tool_input.get("pullNumber") or tool_input.get("pull_number")) if isinstance(tool_input, dict) else None
+            mcp_sha = str(tool_input.get("sha") or "").strip() if isinstance(tool_input, dict) else ""
+            if mcp_owner and mcp_repo and mcp_pn and FULL_HEX_OID_RE.fullmatch(mcp_sha):
+                mcp_m_tgts = [encode_pr_merge_key(f"{mcp_owner}/{mcp_repo}", str(mcp_pn), mcp_sha)]
+                mcp_disp = f"{mcp_owner}/{mcp_repo}#{mcp_pn}"
+            else:
+                mcp_m_tgts = ["gh-pr-merge:missing-match-head-commit"]
+                mcp_disp = f"{mcp_owner}/{mcp_repo}#{mcp_pn}" if (mcp_owner and mcp_repo and mcp_pn) else tool_name
+            hits.append({"action": "merge", "label": tool_name, "targets": mcp_m_tgts, "displayHint": mcp_disp, "chainedGrant": False})
         elif re.search(r"(slack|chatwork|discord|teams|gmail|mail).*(post|send|reply|forward|schedule_message|create_message|add_message)", tl):
             hits.append({"action": "external_post", "label": tool_name, "targets": targets, "chainedGrant": False})
         elif re.search(
@@ -2012,7 +2411,15 @@ def main() -> int:
             if raw_hint.startswith(("gh-pr-merge-current:", "gh-pr-current:")):
                 extra_note = "（番号を省略せず `gh pr ... <番号>` で実行してください）"
             elif raw_hint == "gh-graphql-merge":
-                extra_note = "（GraphQL ではなく `gh pr merge <番号>` で実行してください）"
+                extra_note = "（GraphQL ではなく `gh pr merge <番号> --match-head-commit <SHA>` で実行してください）"
+            elif raw_hint == "gh-pr-merge:missing-match-head-commit":
+                extra_note = "（PR のマージには承認済み 40 桁 head SHA の指定［`gh pr merge <番号> --match-head-commit <SHA>` または `gh api ... -f sha=<SHA>`］が必須です）"
+            elif raw_hint == "gh-pr-merge:auto-merge-not-allowed":
+                extra_note = "（未レビューコミットの混入を防ぐため `--auto` は使用できません。CI 通過後に `--match-head-commit <SHA>` で実行してください）"
+            elif raw_hint == "gh-pr-merge:unsupported-option":
+                extra_note = "（連結短オプション・省略形・非標準ホスト指定を使わず、標準オプションで `gh pr merge <番号> -R <owner/repo> --match-head-commit <SHA>` を実行してください）"
+            elif raw_hint.startswith("pr-merge-v1:"):
+                extra_note = "（承認レコードがないか、承認後に PR の head SHA が変化・検証失敗しています）"
             elif raw_hint == "git-merge:explicit-ref-required":
                 extra_note = "（ブランチ名を省略せず `git merge <ブランチ>` で実行してください）"
             elif raw_hint == "git-merge:single-ref-only":
