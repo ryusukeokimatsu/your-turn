@@ -7,6 +7,8 @@
                     [--ttl 1800]
       ボードの未処理承認返事（repliedAt > handledAt、選択肢選択済み、拒否・保留語でない、スコープ一致）
       または会話での明示承認に基づき、ローカルに一回限りの承認レコードを作成する。
+      merge の --target は PR（owner/repo#番号 または PR URL）またはリポジトリ束縛付きブランチ
+      （owner/repo@ブランチ または /path/to/repo@ブランチ）のみ受け付け、ブランチ名単体やリポジトリ単体は拒否する。
       ボード項目からの発行時は項目内容に基づく識別子で二重発行も防ぐ。
   approval.py consume --action <merge|force_push|deploy|external_post> [--target <候補> ...]
       hooks/stop-gate.sh から呼ばれ、有効期限内かつ対象が一致する承認レコードがあれば 1 件だけ原子的に
@@ -23,14 +25,21 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple
+from urllib.parse import urlparse
 
 VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post")
 PR_URL_RE = re.compile(r"https://github\.com/([^/\s\"']+)/([^/\s\"']+)/pull/(\d+)(?!\d)")
 ISSUE_URL_RE = re.compile(r"https://github\.com/([^/\s\"']+)/([^/\s\"']+)/issues/(\d+)(?!\d)")
 GH_REPO_URL_RE = re.compile(r"https://github\.com/([^/\s\"']+)/([^/\s\"'#?]+)")
 SLUG_NUM_RE = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#(\d+)$")
-BOARD_PR_ID_RE = re.compile(r"^(?:pr|issue)-([A-Za-z0-9_.-]+)-([A-Za-z0-9_.-]+)-(\d+)$")
+SLUG_ONLY_RE = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$")
+UNAMBIGUOUS_BOARD_PR_ID_RE = re.compile(r"^(?:pr|issue)-([A-Za-z0-9_.]+)-([A-Za-z0-9_.]+)-(\d+)$")
+AMBIGUOUS_BOARD_PR_ID_RE = re.compile(r"^(?:pr|issue)-.+-\d+$")
+SCP_GITHUB_RE = re.compile(r"^(?:[^/@:\s]+@)?github\.com:([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", re.I)
+URL_GITHUB_PATH_RE = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
+SPECIAL_MERGE_REFS = {"HEAD", "ORIG_HEAD", "MERGE_HEAD"}
 LINEAR_ID_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
 SLACK_DOC_RE = re.compile(r"^slack-([A-Za-z0-9]+)-", re.I)
 SLACK_URL_RE = re.compile(r"/(?:archives|slack)/([A-Za-z0-9]+)(?:/|$)", re.I)
@@ -63,6 +72,51 @@ def parse_iso_dt(s: str) -> Optional[datetime.datetime]:
         return None
 
 
+def parse_github_origin_slug(url_str: str) -> str:
+    u = (url_str or "").strip()
+    if not u:
+        return ""
+    if "://" in u:
+        try:
+            parsed = urlparse(u)
+        except ValueError:
+            return ""
+        if (parsed.hostname or "").lower() != "github.com":
+            return ""
+        pm = URL_GITHUB_PATH_RE.match(parsed.path or "")
+        return f"{pm.group(1)}/{pm.group(2)}".lower() if pm else ""
+    sm = SCP_GITHUB_RE.match(u)
+    return f"{sm.group(1)}/{sm.group(2)}".lower() if sm else ""
+
+
+def git_repo_root(path_str: str) -> str:
+    """path_str が有効な Git 作業ツリーまたは .git ディレクトリ内の場合のみ正規化ルートを返し、Git 外なら空文字を返す。"""
+    try:
+        p = os.path.realpath(os.path.expanduser(path_str))
+        if not os.path.isdir(p):
+            return ""
+        r = subprocess.run(
+            ["git", "-C", p, "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        top = (r.stdout or "").strip()
+        if r.returncode == 0 and top:
+            return os.path.realpath(top)
+        rb = subprocess.run(
+            ["git", "-C", p, "rev-parse", "--is-inside-git-dir"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        if rb.returncode == 0 and (rb.stdout or "").strip() == "true":
+            return os.path.dirname(p) if os.path.basename(p) == ".git" else p
+        return ""
+    except Exception:
+        return ""
+
+
 def origin_slug_of_dir(path_str: str) -> str:
     try:
         p = os.path.realpath(os.path.expanduser(path_str))
@@ -77,21 +131,100 @@ def origin_slug_of_dir(path_str: str) -> str:
         u = (r.stdout or "").strip()
     except Exception:
         return ""
-    m = re.search(r"github\.com[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", u)
-    return f"{m.group(1)}/{m.group(2)}".lower() if m else ""
+    return parse_github_origin_slug(u)
+
+
+def _valid_single_ref(ref_str: str) -> bool:
+    if not ref_str or ref_str == "-" or ref_str.startswith("-") or ref_str == "FETCH_HEAD":
+        return False
+    if re.search(r"[\s\x00-\x1f\x7f]", ref_str):
+        return False
+    if ref_str in SPECIAL_MERGE_REFS or HEX_OID_RE.fullmatch(ref_str):
+        return True
+    try:
+        r = subprocess.run(
+            ["git", "check-ref-format", "--branch", ref_str],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        if r.returncode == 0:
+            return True
+        r2 = subprocess.run(
+            ["git", "check-ref-format", "--allow-onelevel", ref_str],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        return r2.returncode == 0
+    except Exception:
+        return False
+
+
+def encode_git_merge_key(kind: str, repo_id: str, ref_id: str) -> str:
+    return "git-merge-v1:" + json.dumps([kind, repo_id, ref_id], ensure_ascii=False, separators=(",", ":"))
+
+
+def parse_git_merge_target(raw: str, allow_ambiguous_check: bool = False) -> Optional[Tuple[str, str, str, str]]:
+    """ローカル git merge 用の公開指定 <owner/repo>@<ref> または <repo_dir>@<ref> を解析する。
+    内部プレフィックス（git-merge-v1: 等）は公開入力としては受理しない。
+    戻り値: (kind["slug"|"dir"], canonical_repo, exact_ref, raw_repo_part) または None。
+    """
+    s = (raw or "").strip()
+    if not s or SCHEME_RE.match(s) or s.startswith(("git-merge-v1:", "git-merge:")):
+        return None
+    if "@" not in s:
+        return None
+
+    if s.startswith(("/", ".", "~")):
+        matches: List[Tuple[str, str, str]] = []
+        for idx, ch in enumerate(s):
+            if ch != "@":
+                continue
+            cand_dir = s[:idx]
+            cand_ref = s[idx + 1 :]
+            if cand_dir and _valid_single_ref(cand_ref) and os.path.isdir(os.path.expanduser(cand_dir)):
+                canon = git_repo_root(cand_dir)
+                if canon:
+                    matches.append((cand_dir, canon, cand_ref))
+        if len(matches) > 1:
+            unique_pairs = {(m[1], m[2]) for m in matches}
+            if len(unique_pairs) > 1:
+                if allow_ambiguous_check:
+                    sys.exit(f"ローカル git merge のパスとブランチの '@' 区切りが曖昧です: {raw}")
+                return None
+        if len(matches) >= 1:
+            best_dir, best_canon, best_ref = matches[0]
+            return ("dir", best_canon, best_ref, best_dir)
+        cand_dir, _, cand_ref = s.rpartition("@")
+        if not cand_dir or not _valid_single_ref(cand_ref):
+            return None
+        return ("dir", "", cand_ref, cand_dir)
+
+    cand_slug, _, cand_ref = s.partition("@")
+    if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", cand_slug) and _valid_single_ref(cand_ref):
+        return ("slug", cand_slug.lower(), cand_ref, cand_slug)
+    return None
 
 
 def normalize_targets(raw: str) -> Set[str]:
     s = (raw or "").strip()
     if not s:
         return set()
-    out: Set[str] = {s.lower()}
 
-    for pm in PR_URL_RE.finditer(s):
+    # git-merge-v1: 構造化キー（stop-gate-check.py がローカル git merge でのみ渡す）は
+    # JSON タプルで一意表現し、パスや ref 内の '@' 衝突および gh pr merge 引数との交差を排除する
+    if s.startswith("git-merge-v1:") or s.startswith("git-merge:"):
+        return {s}
+
+    out: Set[str] = {s.lower()}
+    s_no_slash = s.rstrip("/")
+
+    for pm in PR_URL_RE.finditer(s_no_slash):
         o, r, n = pm.groups()
         out.add(f"https://github.com/{o}/{r}/pull/{n}".lower())
         out.add(f"{o}/{r}#{n}".lower())
-    for im in ISSUE_URL_RE.finditer(s):
+    for im in ISSUE_URL_RE.finditer(s_no_slash):
         o, r, n = im.groups()
         out.add(f"https://github.com/{o}/{r}/issues/{n}".lower())
         out.add(f"{o}/{r}#{n}".lower())
@@ -140,15 +273,16 @@ def purge_expired(adir: str, now_ts: float) -> None:
             pass
 
 
-def extract_item_scopes(item: dict, doc_id: str) -> tuple[Set[str], Set[str]]:
+def extract_item_scopes(item: dict, doc_id: str) -> Tuple[Set[str], Set[str]]:
     """(関連スコープ集合, merge 照合用の主対象 PR slug#N 集合) を返す。"""
     scopes: Set[str] = set()
     primary_pr_refs: Set[str] = set()
 
-    primary_url = str(item.get("url") or "").strip()
+    primary_url = str(item.get("url") or "").strip().rstrip("/")
     for pm in PR_URL_RE.finditer(primary_url):
         o, r, n = pm.groups()
         primary_pr_refs.add(f"{o}/{r}#{n}".lower())
+    had_url_pr = bool(primary_pr_refs)
 
     texts = [primary_url, str(item.get("work") or "")]
     for lk in item.get("links") or []:
@@ -182,17 +316,30 @@ def extract_item_scopes(item: dict, doc_id: str) -> tuple[Set[str], Set[str]]:
         for cm in CHATWORK_URL_RE.finditer(t):
             scopes.add(cm.group(1).lower())
 
-    m_pr = BOARD_PR_ID_RE.match(doc_id)
+    explicit_repo = str(item.get("repo") or "").strip()
+    if SLUG_ONLY_RE.fullmatch(explicit_repo):
+        slug_exp = explicit_repo.lower()
+        scopes.add(slug_exp)
+        scopes.add(f"gh-release:{slug_exp}")
+        if doc_id.startswith("pr-") and not had_url_pr:
+            tail_num = doc_id.rsplit("-", 1)[-1]
+            if tail_num.isdigit():
+                primary_pr_refs.add(f"{slug_exp}#{tail_num}")
+                scopes |= normalize_targets(f"{slug_exp}#{tail_num}")
+                had_url_pr = True
+
+    m_pr = UNAMBIGUOUS_BOARD_PR_ID_RE.match(doc_id)
     if m_pr:
         o, r, n = m_pr.groups()
         slug = f"{o}/{r}".lower()
-        if doc_id.startswith("pr-"):
+        if doc_id.startswith("pr-") and not had_url_pr:
             primary_pr_refs.add(f"{slug}#{n}")
-        scopes |= normalize_targets(f"{slug}#{n}")
-        scopes.add(slug)
-        scopes.add(f"gh-release:{slug}")
+        if not had_url_pr:
+            scopes |= normalize_targets(f"{slug}#{n}")
+            scopes.add(slug)
+            scopes.add(f"gh-release:{slug}")
 
-    if doc_id.lower().startswith("issue-") and not m_pr:
+    if doc_id.lower().startswith("issue-") and not m_pr and not AMBIGUOUS_BOARD_PR_ID_RE.match(doc_id):
         scopes.add(doc_id[6:].lower())
 
     sm_doc = SLACK_DOC_RE.match(doc_id)
@@ -212,11 +359,11 @@ def extract_item_scopes(item: dict, doc_id: str) -> tuple[Set[str], Set[str]]:
     return scopes, primary_pr_refs
 
 
-def requested_scopes(raw_target: str, requested_norm: Set[str]) -> tuple[Set[str], Set[str], bool]:
+def requested_scopes(raw_target: str, requested_norm: Set[str]) -> Tuple[Set[str], Set[str], bool]:
     """要求された --target から (照合用スコープ, slug#N 集合, ローカルディレクトリ指定か) を返す。"""
     req_scopes = set(requested_norm)
     req_numbered: Set[str] = set()
-    s = raw_target.strip()
+    s = raw_target.strip().rstrip("/")
     for pm in PR_URL_RE.finditer(s):
         o, r, n = pm.groups()
         req_numbered.add(f"{o}/{r}#{n}".lower())
@@ -229,7 +376,13 @@ def requested_scopes(raw_target: str, requested_norm: Set[str]) -> tuple[Set[str
         req_numbered.add(f"{o}/{r}#{n}".lower())
 
     cand_dir = ""
-    if not SCHEME_RE.match(s):
+    gm = parse_git_merge_target(raw_target)
+    if gm:
+        if gm[0] == "dir":
+            cand_dir = gm[3]
+        else:
+            req_scopes.add(gm[1])
+    elif not SCHEME_RE.match(s):
         tm = TOOL_PREFIX_RE.match(s)
         if tm and tm.group(2).startswith(("/", ".", "~")):
             cand_dir = tm.group(2)
@@ -243,6 +396,32 @@ def requested_scopes(raw_target: str, requested_norm: Set[str]) -> tuple[Set[str
         if slug:
             req_scopes.add(slug)
     return req_scopes, req_numbered, is_local_dir
+
+
+def validate_merge_target(raw_target: str) -> Set[str]:
+    """action == 'merge' の --target を検証し、発行トークンに格納する厳密な正規化集合を返す。"""
+    s = (raw_target or "").strip()
+    pm = PR_URL_RE.fullmatch(s.rstrip("/"))
+    if pm:
+        o, r, n = pm.groups()
+        return {f"{o}/{r}#{n}".lower(), f"https://github.com/{o}/{r}/pull/{n}".lower()}
+    sm = SLUG_NUM_RE.fullmatch(s)
+    if sm:
+        o, r, n = sm.groups()
+        return {f"{o}/{r}#{n}".lower(), f"https://github.com/{o}/{r}/pull/{n}".lower()}
+    gm = parse_git_merge_target(s, allow_ambiguous_check=True)
+    if gm:
+        kind, repo_id, ref_id, raw_repo = gm
+        if kind == "dir":
+            if not os.path.isdir(os.path.expanduser(raw_repo)):
+                sys.exit(f"ローカル git merge の対象ディレクトリが存在しません: {raw_repo}")
+            if not repo_id:
+                sys.exit(f"ローカル git merge の対象ディレクトリは Git リポジトリではありません: {raw_repo}")
+        return {encode_git_merge_key(kind, repo_id, ref_id)}
+    sys.exit(
+        "merge の --target には PR（owner/repo#番号 または PR URL）またはリポジトリ束縛付きの有効なブランチ"
+        f"（owner/repo@ブランチ または /path/to/repo@ブランチ）を指定してください: {raw_target}"
+    )
 
 
 def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, requested_norm: Set[str]) -> Dict[str, str]:
@@ -282,19 +461,32 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
     explicit_id = str(item.get("id") or raw.get("doc_id") or "").strip()
     doc_id = explicit_id or os.path.splitext(os.path.basename(item_path))[0]
     item_scopes, item_numbered = extract_item_scopes(item, doc_id)
-    req_scopes, req_numbered, is_local_dir = requested_scopes(raw_target, requested_norm)
-
-    # 番号付き PR の merge 承認では、一致する PR 番号指定（owner/repo#N または PR URL）またはローカルクローンパスのみ許可し、
-    # リポジトリ名単体（owner/repo）による別 PR マージ流用を拒否する
-    if action == "merge" and item_numbered:
-        if req_numbered:
-            if not (item_numbered & req_numbered):
-                sys.exit(f"ボード項目の PR 番号と --target の PR 番号が一致しません: {sorted(item_numbered)} vs {sorted(req_numbered)}")
-        elif not is_local_dir:
-            sys.exit(f"PR の merge 承認では PR 番号（owner/repo#番号 または URL）またはローカルクローンを指定してください: {raw_target}")
-
-    # チャット直接発・メモ発以外の外部ソース紐づき項目では、スコープ交差を必須にする
+    if AMBIGUOUS_BOARD_PR_ID_RE.match(doc_id) and not item_numbered and not item_scopes:
+        sys.exit(f"主 URL のないハイフン入りボード項目 ID からは owner/repo を一意に特定できません: {doc_id}")
+    req_scopes, req_numbered, _is_local_dir = requested_scopes(raw_target, requested_norm)
     is_local_origin_doc = doc_id.startswith(("chat-", "note-"))
+
+    if action == "merge":
+        gm = parse_git_merge_target(raw_target)
+        if req_numbered:
+            if item_numbered and not (item_numbered & req_numbered):
+                sys.exit(f"ボード項目の PR 番号と --target の PR 番号が一致しません: {sorted(item_numbered)} vs {sorted(req_numbered)}")
+        elif gm:
+            target_slug = gm[1] if gm[0] == "slug" else origin_slug_of_dir(gm[3])
+            item_branch = str(item.get("headRefName") or item.get("branch") or "").strip()
+            if item_branch and gm[2] != item_branch:
+                sys.exit(f"ボード項目のブランチ（{item_branch}）と --target のブランチ（{gm[2]}）が一致しません")
+            if item_numbered:
+                primary_slugs = {r.split("#", 1)[0] for r in item_numbered}
+                if not target_slug or target_slug not in primary_slugs:
+                    sys.exit(
+                        f"PR 項目の主対象リポジトリとローカル merge のリポジトリが一致しません: {sorted(primary_slugs)} vs {target_slug or '(origin なし)'}"
+                    )
+            elif item_scopes and not is_local_origin_doc and (not target_slug or target_slug not in item_scopes):
+                sys.exit(f"ボード項目のスコープとローカル merge のリポジトリが一致しません: {sorted(item_scopes)} vs {target_slug or '(origin なし)'}")
+        else:
+            sys.exit(f"PR の merge 承認では PR 番号またはリポジトリ束縛付きブランチを指定してください: {raw_target}")
+
     if item_scopes and not is_local_origin_doc and not (item_scopes & req_scopes):
         sys.exit(f"ボード項目のスコープと --target が一致しません: {sorted(item_scopes)} vs {sorted(req_scopes)}")
 
@@ -327,7 +519,7 @@ def cmd_grant(args: argparse.Namespace) -> int:
     now_ts = time.time()
     purge_expired(adir, now_ts)
 
-    requested_norm = normalize_targets(args.target)
+    requested_norm = validate_merge_target(args.target) if args.action == "merge" else normalize_targets(args.target)
     if not requested_norm:
         sys.exit("--target を正規化できません")
 
@@ -341,7 +533,6 @@ def cmd_grant(args: argparse.Namespace) -> int:
     else:
         sys.exit("--from-board または --chat-approved のいずれかを指定してください")
 
-    # 発行トークンには要求された --target の正規化値のみを格納し、同リポジトリ内の別 PR への流用を防ぐ
     norm = sorted(requested_norm)
     token_seed = f"{args.action}\0{args.target}\0{now_ts}\0{os.getpid()}"
     token_id = hashlib.sha256(token_seed.encode("utf-8")).hexdigest()[:20]
@@ -382,7 +573,18 @@ def cmd_consume(args: argparse.Namespace) -> int:
 
     wanted: Set[str] = set()
     for t in args.target or []:
-        wanted |= normalize_targets(t)
+        ts = (t or "").strip()
+        if not ts:
+            continue
+        if args.action == "merge":
+            if ts.startswith(("git-merge-v1:", "git-merge:", "gh-pr-merge-")):
+                wanted.add(ts)
+                continue
+            gm = parse_git_merge_target(ts)
+            if gm and (gm[0] == "slug" or gm[1]):
+                wanted.add(encode_git_merge_key(gm[0], gm[1], gm[2]))
+                continue
+        wanted |= normalize_targets(ts)
     if not wanted:
         return 1
 
@@ -400,7 +602,10 @@ def cmd_consume(args: argparse.Namespace) -> int:
             continue
         if float(rec.get("expiresAt") or 0) < now_ts:
             continue
-        rec_targets = {str(x).lower() for x in (rec.get("normalizedTargets") or [])}
+        rec_targets = {
+            str(x) if str(x).startswith(("git-merge-v1:", "git-merge:")) else str(x).lower()
+            for x in (rec.get("normalizedTargets") or [])
+        }
         if rec_targets & wanted:
             candidates.append((float(rec.get("createdAt") or 0), p, rec))
 

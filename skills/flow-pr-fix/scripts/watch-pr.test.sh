@@ -3,9 +3,12 @@
 # watch-pr.sh のテスト。gh を偽物に差し替え、人・bot・削除済みアカウント（user: null）のレビュー検知を確かめる。
 #   bash skills/flow-pr-fix/scripts/watch-pr.test.sh
 set -u
+unset CDPATH
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/watch-pr.sh"
-WORK="$(cd "$(mktemp -d)" && pwd -P)"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 FAILED=0
 check() {
@@ -51,5 +54,11 @@ check "bot のレビューに bot を付ける" "$out" "review bot coderabbitai[
 check "user が null のレビューでも落ちずに ghost として出す" "$out" "review 人 ghost COMMENTED https://h/r2" yes
 check "人のレビューに 人 を付ける" "$out" "review 人 bob APPROVED https://h/r3" yes
 check "開始前からあったレビューは出さない" "$out" "https://h/r0" no
+
+if [ "${YT_CDPATH_SUBTEST:-0}" != "1" ]; then
+  REPO_ROOT="$(cd "$(dirname "$SCRIPT")/../../.." && pwd)"
+  cdpath_rc="$(cd "$REPO_ROOT" && CDPATH=. YT_CDPATH_SUBTEST=1 "${TEST_BASH:-bash}" "skills/flow-pr-fix/scripts/watch-pr.test.sh" >/dev/null 2>&1; echo "rc=$?")"
+  check "CDPATH=. が設定された状態での相対パス実行でも通る" "$cdpath_rc" "rc=0" yes
+fi
 
 exit "$FAILED"

@@ -3,9 +3,12 @@
 # metrics.py のテスト。セッションの記録を一時フォルダに置いて、物差しの数え方を確かめる。
 #   bash skills/flow-retro/scripts/metrics.test.sh
 set -u
+unset CDPATH
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/metrics.py"
-WORK="$(cd "$(mktemp -d)" && pwd -P)"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 FAILED=0
 check() {
@@ -89,5 +92,11 @@ out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/q" --until 2026-12-0
 check "時刻の順でない記録も、境界より前の応答は読む" "$out" '| s4 | 1 |' yes
 out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/q" --until 2026-12-01T23:10:01.000Z)"
 check "--until は日時として比べる（小数の秒を含む境界）" "$out" '| s3 | 2 |' yes
+
+if [ "${YT_CDPATH_SUBTEST:-0}" != "1" ]; then
+  REPO_ROOT="$(cd "$(dirname "$SCRIPT")/../../.." && pwd)"
+  cdpath_rc="$(cd "$REPO_ROOT" && CDPATH=. YT_CDPATH_SUBTEST=1 "${TEST_BASH:-bash}" "skills/flow-retro/scripts/metrics.test.sh" >/dev/null 2>&1; echo "rc=$?")"
+  check "CDPATH=. が設定された状態での相対パス実行でも通る" "$cdpath_rc" "rc=0" yes
+fi
 
 exit "$FAILED"

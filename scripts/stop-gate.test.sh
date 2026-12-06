@@ -3,6 +3,7 @@
 # W4: stop-gate.sh と approval.py（停止ルールの決定的ゲートと一回限り承認レコード）のテスト。
 #   bash scripts/stop-gate.test.sh
 set -u
+unset CDPATH
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GATE="$ROOT/hooks/stop-gate.sh"
@@ -170,17 +171,92 @@ check "gh pr review -a 42 でブールフラグ -a が番号 42 を飲み込ま�
   "$(run_bash_gate "gh pr review -a 42 -R acme/app")" "allow"
 
 cat >"$WORK/pr-acme-app-51.json" <<'EOF'
-{"url":"https://github.com/acme/app/pull/51","links":[{"label":"dep","url":"https://github.com/acme/app/pull/40"}],"choices":["ローカルマージする"],"reply":"ローカルマージする","repliedAt":"2026-12-06T06:03:00Z","handledAt":""}
+{"url":"https://github.com/acme/app/pull/51","links":[{"label":"dep","url":"https://github.com/acme/app/pull/40"},{"label":"ext","url":"https://github.com/other/dep/pull/9"}],"choices":["ローカルマージする"],"reply":"ローカルマージする","repliedAt":"2026-12-06T06:03:00Z","handledAt":""}
 EOF
+mkdir -p "$WORK/evil_repo/sub" "$WORK/repo_clone2" "$WORK/repo/sub"
+git -C "$WORK/evil_repo" init -q --template=""
+git -C "$WORK/evil_repo" remote add origin "https://github.com/evil/prod.git"
+git -C "$WORK/repo_clone2" init -q --template=""
+git -C "$WORK/repo_clone2" remote add origin "https://github.com/acme/app.git"
+
+python3 "$APPR" grant --action merge --target "feat/51" --chat-approved --source "branch only" >/dev/null 2>&1
+check "ブランチ名単体（feat/51）での merge 承認発行は別リポジトリ流用防止のため拒否する" "$?" "1"
 python3 "$APPR" grant --action merge --target "acme/app" --from-board "$WORK/pr-acme-app-51.json" >/dev/null 2>&1
 check "PR 項目からリポジトリ名単体（acme/app）での merge 承認発行は別 PR 流用防止のため拒否する" "$?" "1"
+python3 "$APPR" grant --action merge --target "$WORK/repo" --from-board "$WORK/pr-acme-app-51.json" >/dev/null 2>&1
+check "ブランチ指定のないリポジトリパス単体（\$WORK/repo）での merge 承認発行も拒否する" "$?" "1"
 python3 "$APPR" grant --action merge --target "acme/app#40" --from-board "$WORK/pr-acme-app-51.json" >/dev/null 2>&1
 check "links 内の別 PR（acme/app#40）に対する merge 承認発行も拒否する" "$?" "1"
-python3 "$APPR" grant --action merge --target "$WORK/repo" --from-board "$WORK/pr-acme-app-51.json" >/dev/null
-check "ローカルクローンの merge トークンでは番号省略の gh pr merge は通らない（deny）" \
-  "$(run_bash_gate "gh pr merge --squash")" "deny"
-check "PR ボード承認項目からローカルクローン（origin が acme/app）への git merge が 1 回通る" \
-  "$(run_bash_gate "git merge feat/51")" "allow"
+python3 "$APPR" grant --action merge --target "other/dep@feat/51" --from-board "$WORK/pr-acme-app-51.json" >/dev/null 2>&1
+check "links 内の別リポジトリ（other/dep@feat/51）に対するローカル merge 承認発行も拒否する" "$?" "1"
+python3 "$APPR" grant --action merge --target "$WORK/evil_repo@feat/51" --from-board "$WORK/pr-acme-app-51.json" >/dev/null 2>&1
+check "origin が異なる別クローン（\$WORK/evil_repo@feat/51）に対する merge 承認発行も拒否する" "$?" "1"
+
+python3 "$APPR" grant --action merge --target "acme/app@feat/51" --from-board "$WORK/pr-acme-app-51.json" >/dev/null
+check "acme/app@feat/51 のトークンでは別リポジトリ（evil/prod）での同名ブランチ git merge は通らない（cwd / cd / cd||exit / { cd; } / if-then cd / builtin cd / chdir / 2引数cd / pipe cd / コメント引用符 / redir cd / eval cd / export GIT_DIR / CDPATH cd / env -C / -C / GIT_DIR+WT すべて deny）" \
+  "$(run_bash_gate "git merge feat/51" "$WORK/evil_repo")-$(run_bash_gate "cd \"$WORK/evil_repo\" && git merge feat/51" "$WORK/repo")-$(run_bash_gate "cd \"$WORK/evil_repo\" || exit 1; git merge feat/51" "$WORK/repo")-$(run_bash_gate "{ cd \"$WORK/evil_repo\" && git merge feat/51; }" "$WORK/repo")-$(run_bash_gate "if true; then cd \"$WORK/evil_repo\" && git merge feat/51; fi" "$WORK/repo")-$(run_bash_gate "builtin cd \"$WORK/evil_repo\" && git merge feat/51" "$WORK/repo")-$(run_bash_gate "chdir \"$WORK/evil_repo\"; git merge feat/51" "$WORK/repo")-$(run_bash_gate "cd \"$WORK/repo\" \"$WORK/evil_repo\" && git merge feat/51" "$WORK/repo")-$(run_bash_gate "true | cd \"$WORK/evil_repo\"; git merge feat/51" "$WORK/repo")-$(run_bash_gate $'true # it\'s\ncd "'"$WORK/evil_repo"$'"\ntrue # \'\ngit merge feat/51' "$WORK/repo")-$(run_bash_gate ">/dev/null cd \"$WORK/evil_repo\" && git merge feat/51" "$WORK/repo")-$(run_bash_gate "eval cd \"$WORK/evil_repo\"; git merge feat/51" "$WORK/repo")-$(run_bash_gate "export GIT_DIR=\"$WORK/evil_repo/.git\" && git merge feat/51" "$WORK/repo")-$(run_bash_gate "CDPATH=\"$WORK/evil_repo\" cd sub && git merge feat/51" "$WORK/repo")-$(run_bash_gate "CDPATH=\"$WORK/evil_repo\" FOO=1 && cd sub && git merge feat/51" "$WORK/repo")-$(run_bash_gate "env -C\"$WORK/evil_repo\" git merge feat/51" "$WORK/repo")-$(run_bash_gate "GIT_DIR=.git git -C \"$WORK/evil_repo\" merge feat/51" "$WORK/repo")-$(run_bash_gate "GIT_DIR=\"$WORK/evil_repo/.git\" GIT_WORK_TREE=\"$WORK/repo\" git merge feat/51" "$WORK/repo")-$(run_bash_gate "(cd \"$WORK/repo\" && true); git merge feat/51" "$WORK/evil_repo")-$(run_bash_gate "false && cd \"$WORK/repo\"; git merge feat/51" "$WORK/evil_repo")-$(run_bash_gate "git -C \"$WORK/evil_repo\" merge feat/51" "$WORK/repo")-$(run_bash_gate "git -C\"$WORK/evil_repo\" merge feat/51" "$WORK/repo")-$(run_bash_gate "GIT_DIR=\"$WORK/evil_repo/.git\" GIT_WORK_TREE=\"$WORK/evil_repo\" git merge feat/51" "$WORK/repo")" \
+  "deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny"
+check "acme/app@feat/51 のトークンでは別大文字小文字（Feat/51）・省略 merge・git merge -・複数 ref・!alias・gh pr merge は通らない（deny）" \
+  "$(run_bash_gate "git merge Feat/51")-$(run_bash_gate "git merge")-$(run_bash_gate "git merge -")-$(run_bash_gate "git merge feat/51 -")-$(run_bash_gate "git merge feat/51 feat/99")-$(run_bash_gate "git -c alias.m='!git merge feat/99' m")-$(run_bash_gate "gh pr merge --squash")-$(run_bash_gate "gh pr merge acme/app@feat/51")" \
+  "deny-deny-deny-deny-deny-deny-deny-deny"
+check "git merge -m --abort feat/99 および git merge -qm --abort feat/99 は --abort 中断扱いにならず deny される" \
+  "$(run_bash_gate "git merge -m --abort feat/99")-$(run_bash_gate "git merge -qm --abort feat/99")" "deny-deny"
+check "PR ボード承認項目から発行した acme/app@feat/51 トークンで cd <repo> || exit 1 後の > 付きメッセージ git merge が 1 回だけ通る" \
+  "$(run_bash_gate "cd \"$WORK/repo/sub\" || exit 1; git -C '' merge -qm '>Merge 51' feat/51" "$WORK")-$(run_bash_gate "git merge feat/51" "$WORK/repo/sub")" "allow-deny"
+
+mkdir -p "$WORK/not_a_git_dir"
+python3 "$APPR" grant --action merge --target "$WORK/not_a_git_dir@feat/51" --chat-approved --source "not git" >/dev/null 2>&1
+check "Git リポジトリ外のディレクトリ（\$WORK/not_a_git_dir@feat/51）への merge 承認発行を拒否する" "$?" "1"
+
+cat >"$WORK/pr-nourl-acme-app-60.json" <<'EOF'
+{"id":"pr-acme-app-60","choices":["送信"],"reply":"送信","repliedAt":"2026-12-06T06:05:00Z","handledAt":""}
+EOF
+python3 "$APPR" grant --action external_post --target "C0EVIL" --from-board "$WORK/pr-nourl-acme-app-60.json" >/dev/null 2>&1
+check "url の無い pr-* 項目でも doc_id スコープ照合が働き無関係ターゲット（C0EVIL）を拒否する" "$?" "1"
+
+python3 "$APPR" grant --action force_push --target "$WORK/repo" --chat-approved --source "fp ok" >/dev/null
+check "force_push トークンで変数を含む未解決 -C（git -C \"\$E\" push --force）は通らない（deny）" \
+  "$(run_bash_gate 'E='"$WORK/evil_repo"'; git -C "$E" push --force origin feat/x' "$WORK/repo")" "deny"
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+
+cat >"$WORK/pr-acme-web-app-12.json" <<'EOF'
+{"id":"pr-acme-web-app-12","url":"https://github.com/acme/web-app/pull/12/","choices":["マージ"],"reply":"マージ","repliedAt":"2026-12-06T06:04:00Z","handledAt":""}
+EOF
+python3 "$APPR" grant --action merge --target "acme-web/app@feat/12" --from-board "$WORK/pr-acme-web-app-12.json" >/dev/null 2>&1
+check "ハイフン入りリポジトリ（acme/web-app）の PR 項目で acme-web/app への誤一致発行を拒否する" "$?" "1"
+python3 "$APPR" grant --action merge --target "https://github.com/acme/web-app/pull/12/" --from-board "$WORK/pr-acme-web-app-12.json" >/dev/null
+check "末尾スラッシュ付き PR URL での merge 承認発行も 1 回通る" \
+  "$(run_bash_gate "gh pr merge 12 -R acme/web-app")" "allow"
+
+python3 "$APPR" grant --action merge --target "$WORK/repo@feat/52" --chat-approved --source "local repo path merge ok" >/dev/null
+check "リポジトリ実パス束縛（\$WORK/repo@feat/52）では同じ origin を持つ別クローン（\$WORK/repo_clone2）での git merge は通らない（deny）" \
+  "$(run_bash_gate "git merge feat/52" "$WORK/repo_clone2")" "deny"
+check "リポジトリ実パス束縛（\$WORK/repo@feat/52）で指定クローンのサブディレクトリからの git merge が 1 回だけ通る" \
+  "$(run_bash_gate "git merge feat/52" "$WORK/repo/sub")-$(run_bash_gate "git merge feat/52" "$WORK/repo")" "allow-deny"
+
+# R3 回帰テスト（パイプ cd &&・継承 CDPATH・子シェル GIT_DIR・--git-dir 単独作業ツリー不一致・組み込み alias 優先・非引用 heredoc 置換・FETCH_HEAD・ハイフン入り URL 無し ID・省略長オプション・関数定義・終了済み if・merge -h・内部キー直指定・公開形式 consume・2>&1 リダイレクト）
+python3 "$APPR" grant --action merge --target "acme/app@FETCH_HEAD" --chat-approved --source "octopus" >/dev/null 2>&1
+check "複数マージ元になり得る FETCH_HEAD への merge 承認発行を拒否する" "$?" "1"
+python3 "$APPR" grant --action merge --target 'git-merge-v1:["slug","bad slug","   "]' --chat-approved --source "internal" >/dev/null 2>&1
+check "内部キー形式（git-merge-v1:）の直接 grant 指定を拒否する" "$?" "1"
+cat >"$WORK/pr-nourl-hyphen-12.json" <<'EOF'
+{"id":"pr-acme-web-app-12","choices":["マージ"],"reply":"マージ","repliedAt":"2026-12-06T06:06:00Z","handledAt":""}
+EOF
+python3 "$APPR" grant --action merge --target "acme-web/app@feat/12" --from-board "$WORK/pr-nourl-hyphen-12.json" >/dev/null 2>&1
+check "主 URL のないハイフン入り ID（pr-acme-web-app-12）からの曖昧な owner/repo 復元を拒否する" "$?" "1"
+
+python3 "$APPR" grant --action merge --target "acme/app@feat/53" --chat-approved --source "r3 bypasses" >/dev/null
+check "git merge -h feat/53 や git merge -qh feat/53 はヘルプ表示のためトークンを消費せず allow する" \
+  "$(run_bash_gate "git merge -h feat/53" "$WORK/repo")-$(run_bash_gate "git merge -qh feat/53" "$WORK/repo")" "allow-allow"
+check "R3 バイパス群（pipe cd && / 継承 CDPATH / GIT_DIR bash -c / --git-dir 単独 / alias.merge=status / 非引用 heredoc 置換 / 省略 --mess --into / 関数定義 / FETCH_HEAD）をすべて deny する" \
+  "$(run_bash_gate "true | cd \"$WORK/repo\" && git merge feat/53" "$WORK/evil_repo")-$(CDPATH="$WORK/evil_repo" run_bash_gate "cd sub && git merge feat/53" "$WORK/repo")-$(run_bash_gate "GIT_DIR=\"$WORK/evil_repo/.git\" bash -c 'git merge feat/53'" "$WORK/repo")-$(run_bash_gate "git --git-dir=\"$WORK/repo/.git\" merge feat/53" "$WORK/evil_repo")-$(run_bash_gate "git -c alias.merge=status merge feat/99" "$WORK/repo")-$(run_bash_gate $'cat <<EOF\n$(gh pr merge 99 -R acme/app)\nEOF' "$WORK/repo")-$(run_bash_gate "git merge --mess feat/53" "$WORK/repo")-$(run_bash_gate "git merge --into feat/53" "$WORK/repo")-$(run_bash_gate "f() { cd \"$WORK/repo\" && true; }; git merge feat/53" "$WORK/evil_repo")-$(run_bash_gate "git() { command git -C \"$WORK/evil_repo\" \"\$@\"; }; git merge feat/53" "$WORK/repo")-$(run_bash_gate "git merge FETCH_HEAD" "$WORK/repo")" \
+  "deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny"
+check "終了した if ブロック後や 2>&1 / &>/dev/null 付き cd からの正当な git merge は 1 回通る" \
+  "$(run_bash_gate "if true; then :; fi; cd \"$WORK/repo\" 2>&1 && git merge feat/53" "$WORK")-$(run_bash_gate "cd \"$WORK/repo\" &>/dev/null && git merge feat/53" "$WORK")" "allow-deny"
+
+python3 "$APPR" grant --action merge --target "acme/app@Feat/54" --chat-approved --source "cli consume" >/dev/null
+python3 "$APPR" consume --action merge --target "acme/app@Feat/54" >/dev/null
+check "grant と consume の両方に公開形式（acme/app@Feat/54）を直接渡しても 1 回消費できる" "$?" "0"
 
 # 5. approval.py grant と危険コマンドを同一 Bash 呼び出しに含めるバイパス（クォート分割含む）を拒否すること
 check "approval.py gr\"ant\" と git merge の同一コマンド連結バイパスも deny する" \
