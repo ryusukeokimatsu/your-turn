@@ -3,11 +3,9 @@
   <img src="images/logo-en-light.svg" alt="YOUR TURN!!!" width="760">
 </picture></h1>
 
-<p align="center"><strong>朝、ボードを開くと「自分が決めること」だけが根拠と選択肢つきで並んでいる。</strong>（<a href="README.en.md">English</a>）</p>
+<p align="center"><strong>朝、ボードを開くと「自分が決めること」だけが根拠と選択肢つきで並んでいる。</strong><br><a href="README.en.md">English</a></p>
 
-手元の連携ツール（GitHub・Linear・Slack など）と並列の作業セッションから、人の判断待ちだけをブラウザ上の 1 枚のボードに集める Claude Code プラグインです。ボードで選択肢を選んで保存し、チャットで「答えた」と伝えると、承認した操作や作業セッションが進みます。
-
-収集と実行は常時監視ではなく、チャットで声をかけた回ごとに進むラウンド制です。止まる条件の規則は安全の下限であり、個人設定からは緩められません。同梱フックは誤操作を防ぐガードレールであり、セキュリティのサンドボックスではありません。版番号は変更ごとに上がり、互換性の約束はまだありません。
+GitHub・Linear・Slack などの手元の連携ツールと並列の作業セッションから、人の判断待ちだけをブラウザ上の 1 枚のボードに集める Claude Code プラグインです。ボードで選択肢を選んで保存し、チャットで「答えた」と伝えると、承認した操作や作業セッションが進みます。
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! のボード画面"></p>
 
@@ -20,13 +18,20 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-インストール後は Claude Code で `/your-turn:setup` を実行します（詳細は [INSTALL.md](INSTALL.md)）。
+インストール後は Claude Code で `/your-turn:setup` を実行します。
 
 ## 文書
 
-- [docs/daily-guide.md](docs/daily-guide.md) — 日常操作
-- [INSTALL.md](INSTALL.md) — 設定・運用
+- [docs/daily-guide.md](docs/daily-guide.md) — 一枚ガイド：日常操作
+- [docs/configuration.md](docs/configuration.md) — 参照ガイド：設定
+- [docs/troubleshooting.md](docs/troubleshooting.md) — 参照ガイド：トラブル対処
+- [docs/team-rollout.md](docs/team-rollout.md) — 参照ガイド：チーム配布
+- [docs/uninstall.md](docs/uninstall.md) — 参照ガイド：更新・持ち出し・外し方
+- [docs/internals.md](docs/internals.md) — 詳細ガイド：仕組みの内訳
+- [docs/output-formats.md](docs/output-formats.md) — 詳細ガイド：出力形式
+- [docs/lifecycle.md](docs/lifecycle.md) — 詳細ガイド：1 件のライフサイクル
+- [docs/skills.md](docs/skills.md) — スキル一覧：同梱スキルと役割
 
 ## ライセンス
 
-[MIT License](LICENSE)。原則の一部は [pstack](https://github.com/cursor/plugins)（MIT License）をもとに構成しています（[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
+[MIT License](LICENSE)。[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) が取り込み元である [pstack](https://github.com/cursor/plugins) の著作権とライセンス表示を記載しています。

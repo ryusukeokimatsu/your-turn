@@ -3,11 +3,9 @@
   <img src="images/logo-en-light.svg" alt="YOUR TURN!!!" width="760">
 </picture></h1>
 
-<p align="center"><strong>Open your board in the morning to find only the decisions waiting on you — each with sources and options ready to pick.</strong> (<a href="README.md">日本語</a>)</p>
+<p align="center"><strong>Open your board in the morning to find only the decisions waiting on you — each with sources and options ready to pick.</strong><br><a href="README.md">日本語</a></p>
 
-YOUR TURN!!! is a Claude Code plugin that gathers pending human decisions from your connected tools (such as GitHub, Linear, and Slack) and parallel worker sessions onto one browser board. You pick an option on the board, save your reply, and tell the chat "Replied" to run approved actions or dispatch worker sessions.
-
-Collection and execution run in explicit chat rounds rather than background polling. Stop rules form a safety floor that personal settings cannot relax. Bundled hooks act as guardrails against accidental execution, not a security sandbox. Version numbers advance on every change with no backward-compatibility guarantee yet.
+YOUR TURN!!! is a Claude Code plugin that gathers pending human decisions from connected tools such as GitHub, Linear, and Slack and parallel worker sessions onto one browser board. You pick an option on the board, save your reply, and tell the chat "Replied" to run approved actions or dispatch worker sessions.
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! board view"></p>
 
@@ -20,13 +18,20 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-Run `/your-turn:setup` in Claude Code after installing (details in [INSTALL.en.md](INSTALL.en.md)).
+Run `/your-turn:setup` in Claude Code after installing.
 
 ## Docs
 
-- [docs/daily-guide.en.md](docs/daily-guide.en.md) — Daily use
-- [INSTALL.en.md](INSTALL.en.md) — Setup & operations
+- [docs/daily-guide.en.md](docs/daily-guide.en.md) — One-Page Guide: Daily use
+- [docs/configuration.en.md](docs/configuration.en.md) — Reference Guide: Configuration
+- [docs/troubleshooting.en.md](docs/troubleshooting.en.md) — Reference Guide: Troubleshooting
+- [docs/team-rollout.en.md](docs/team-rollout.en.md) — Reference Guide: Team rollout
+- [docs/uninstall.en.md](docs/uninstall.en.md) — Reference Guide: Update, export & uninstall
+- [docs/internals.en.md](docs/internals.en.md) — Detail Guide: Internals
+- [docs/output-formats.en.md](docs/output-formats.en.md) — Detail Guide: Output formats
+- [docs/lifecycle.en.md](docs/lifecycle.en.md) — Detail Guide: Item lifecycle
+- [docs/skills.en.md](docs/skills.en.md) — Skills: Bundled skills & roles
 
 ## License
 
-[MIT License](LICENSE). Selected principles are adapted from [pstack](https://github.com/cursor/plugins) (MIT License; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+[MIT License](LICENSE). [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists copyright and license notices for adapted [pstack](https://github.com/cursor/plugins) material.
