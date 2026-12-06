@@ -2,6 +2,12 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [2.8.1] - 2026-12-06
+
+### 変更・修正
+- **ローカル `git merge` の承認トークンをリポジトリ＋単一ブランチ/ref に束縛**（`skills/flow-board/scripts/approval.py`・`skills/flow-board/scripts/stop-gate-check.py`・`hooks/stop-gate.sh`・`skills/flow-board/playbooks/answer.md`）: 従来ブランチ名単体でも消費でき別リポジトリの同名ブランチに流用され得たローカル `git merge` の一回限り承認レコードを、`<owner/repo>@<単一ref>` または `<Git作業ツリーパス>@<単一ref>` の組に束縛し、ブランチ単体・リポジトリ単体・非 Git ディレクトリ・複数マージ元になり得る `FETCH_HEAD`・未解決の作業ディレクトリ変更や省略長オプションをフェイルクローズ（`deny`）する形に改めました（更新前に発行済み・未消費の旧形式ローカル merge トークンは再承認が必要です）。
+- **文書群の読者 2 層分離と重複削除・`writing` 読み手試験の拡張・デモ GIF の遷移速度修正**（`README`・`docs/daily-guide`・`INSTALL`・`docs/architecture-and-formats.md`・`skills/writing/SKILL.md`・`demos/render_demos.py`・`images/demo-*.gif`）: 人間が通読する文書を `README` と `docs/daily-guide` の 2 本に絞り、`INSTALL` と `docs/architecture-and-formats.md` を参照資料と明記してクイックスタートと信頼モデル注記の重複を正本へ集約しました。あわせて `writing` の読み手試験に「10 秒読んで何の道具か 1 文で言えるか」を追加し、高速すぎたデモ GIF を 1 コマ 4.8〜5.5 秒表示・無限ループに修正しました。
+
 ## [2.8.0] - 2026-12-06
 
 ### 追加・変更
