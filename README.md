@@ -5,84 +5,95 @@
   </picture>
 </h1>
 
-<p align="center">人は判断だけ。あとは AI が進める 1 枚のボード。</p>
-
-<p align="center">
-  <a href="#入れる"><strong>入れる</strong></a> ·
-  <a href="#使い方">使い方</a> ·
-  <a href="INSTALL.md#カスタマイズ拡張差し替え">カスタマイズ</a> ·
-  <a href="INSTALL.md">前提・更新・外し方</a> ·
-  <a href="CONTRIBUTING.md">貢献する</a> ·
-  <a href="CHANGELOG.md">変更履歴</a> ·
-  <a href="https://zenn.dev/ryskokmt/articles/db91969413acf9">解説記事 (Zenn)</a> ·
-  <a href="README.en.md">English</a>
-</p>
+<p align="center">GitHub・Linear・Slack と作業セッションから「人が決めること」だけを 1 枚のボードに集め、任せ方を育てて配る Claude Code Plugin（<a href="README.en.md">English</a>）。</p>
 
 <p align="center">
   <img src="images/hero.png" width="100%" alt="YOUR TURN!!! のデスクトップ画面（ライト）とスマホ画面（ダーク）">
 </p>
 
-**YOUR TURN!!!** は、GitHub（PR・Issues）・Linear・Slack / Chatwork 等や動いているセッションから「人が判断すべきこと」だけを集めて並べる、自分専用の 1 枚のボード（claude.ai アーティファクト）と Claude Code Plugin（Agent Skills 11 本＋ガードレールフック）です。
+<a id="特徴"></a>
+## 誰の何が変わるか
 
-使っていると、任せ方そのものが育ちます。同じ訂正を繰り返すと仕組みに変わり、任せた判断は種類ごとに数えられ、効いていないルールは計測日が来たら外す対象になります。残るのは「どこまで任せてよいか」の較正で、それが次の判断を速くします。
+- **個人開発者・IC**: 複数セッションや外部ツールに散らばる確認待ちが、根拠・選択肢・推奨つきの 1 枚のボードに集まり、選ぶだけで別セッションが作業を進める。
+- **チームリード**: リポジトリの `.your-turn/` にチームの停止条件（安全の下限）と設計・実装の原則を置いて `git` で配り、メンバーの運用で育ったルールを計測値つきの PR で回収できる。
+- **管理職（エンジニアによる初期設定補助つき）**: 初期設定さえ済めば、日常はブラウザまたはスマホでボードの選択肢に答えてチャットで「答えた」と伝えるだけで承認と状況確認が回り、ターミナル操作を日常に要求しない。
 
-## 特徴
+<a id="入れる"></a>
+## 最短の始め方（3 手順）
 
-- **判断を 1 か所に集約** — セッションごとに散らばる確認を TODO に集約。おすすめ・根拠・選択肢が揃って並ぶので選ぶだけ。
-- **着脱が軽く、既存設定を汚さない** — Plugin として入れるだけ。`~/.claude/CLAUDE.md` や `settings.json` の手編集は不要で、`/plugin disable your-turn` 1 つでいつでも一時停止できる。
-- **初回キッティングで自分の環境に合わせる** — `/your-turn:setup` で課題管理・連絡ツール（読む範囲の調整含む）・予定・既存スキルや設計原則との共存（拡張 `extend`・差し替え `replace`）を対話設定でき、任意で会話の口調（標準のまま・明るい技術好きギャル口調・好みの口調）も選べる（[カスタマイズ詳細](INSTALL.md#カスタマイズ拡張差し替え)）。
-- **止まる条件は 4 つだけ** — 不可逆な操作・外部への操作・方針決定・合意範囲外だけ止まり、draft PR 作成や push、bot レビュー対応は聞かずに進める。
-- **並列作業＆肥大化しない自己改善** — 窓口セッションが Issue ごとに作業セッションを起動する。繰り返した訂正は `/your-turn:flow-retro` で仕組み化し、計測日に数字で効果が出ていなければ外すのを既定にする。
-- **任せ方の較正が溜まる** — 任せた判断は種類ごとに採用率と撤回を数えられ（`flow-retro`）、繰り返しの訂正は仕組みになる。効いていない仕組みは計測して外す。
-- **較正済みのルールを配れる** — 止まる条件（`stop-rules.md`）と原則（`principles`）はファイルとして持ち出せてチームの初期値にできる。個人の違いは `~/.config/your-turn/` の上書きとして重なる。
+**前提**: **Claude Code**（デスクトップアプリ推奨。別セッション起動と claude.ai Artifact を使用）および `jq`・`perl`・`shasum`・`python3`。外部ツール連携（`gh`、Linear / Slack / Calendar MCP）はすべて任意です。
 
-## 入れる
+1. **Plugin を入れる**:
+   ```bash
+   claude plugin marketplace add ryusukeokimatsu/your-turn
+   claude plugin install your-turn@your-turn
+   ```
+2. **初期設定と自己点検を完了する**: 新しいセッションで **`/your-turn:setup`** を実行し、自動検出された既定値のまま進めて自己点検に `[NG]` が無いことを確認する（ボード利用時は全項目 `[OK]`、Artifact を使わない会話出力モードでは `boardUrl` のみ `[WARN]`）。
+3. **集めて答える**: チャットで **「さあやるぞ」** と伝えて判断待ちを集め、ボードで選択肢を選んで **`Save reply`** を押し、チャットで **「答えた」** と伝える（補足なしの `Won't do` / `Already done` は押すだけで完了）。
 
-Claude Code Plugin として 2 コマンドで入ります。
+**詳細への案内**: [INSTALL.md](INSTALL.md)（導入・自己点検対処・個人設定・チーム配布手順） · [CONTRIBUTING.md](CONTRIBUTING.md)（貢献・ルールの卒業） · [CHANGELOG.md](CHANGELOG.md)（変更履歴） · [実測記事 (Zenn)](https://zenn.dev/ryskokmt/articles/db91969413acf9)
 
-```bash
-claude plugin marketplace add ryusukeokimatsu/your-turn
-claude plugin install your-turn@your-turn
-```
+## Before / After
 
-入れたら、新しいセッションで **`/your-turn:setup`**（または **「さあやるぞ」**）を実行すると、使うツールと自分専用ボードの初期設定が行われます。
+| 場面 | 導入前 | 導入後（YOUR TURN!!!） |
+|---|---|---|
+| **判断待ちの把握** | GitHub PR・Issue・Slack・複数の Claude Code セッションを開き直して自分の番を探す | 1 枚のボードの `TODO` に、推奨・検証済みの原典リンク・選択肢が揃って並ぶ |
+| **AI への委譲境界** | 毎回どこまで任せるかをプロンプトで書き直すか、確認が多すぎて手が止まる | 止まる条件（不可逆・外部露出・方針決定・範囲外＋チーム／個人の追加条件）だけ止まり、draft PR 作成や bot 指摘修正は自動で進む |
+| **訂正の蓄積と剪定** | 同じ注意を繰り返すか、`CLAUDE.md` に文を足し続けて肥大化する | 繰り返す訂正を `/your-turn:flow-retro` で仕組みに変え、採用率・撤回率を数えて効果のないルールは計測日に外す |
+| **チームへの展開** | 個人のプロンプト資産が属人化し、配っても安全の下限を揃えられない | `.your-turn/stop-rules.md`（追加の停止下限）と `.your-turn/principles/` をリポジトリで共有し、個人設定はその上に重ねる |
 
-連携ツールはすべて任意で、GitHub だけでも連携なしでも動きます。Codex CLI・Antigravity 等での利用方法や、前提（Claude Code・`jq` 等）・更新・アンインストール手順は [INSTALL.md](INSTALL.md) を参照してください。
+## 育つループ
 
-## 使い方
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/loop-ja-dark.svg">
+    <img src="images/loop-ja-light.svg" width="100%" alt="集める → 判断する → 実行する → 測って仕組みが残る の循環図">
+  </picture>
+</p>
 
-決まったコマンドを覚えなくても、普段のチャットで話しかけるだけで回せます（迷ったら `/your-turn:help` でいつでも確認できます）。
+実運用での採用率やコンテキスト計測の実測値は [解説記事 (Zenn)](https://zenn.dev/ryskokmt/articles/db91969413acf9) で公開しています。
+
+## 導入前の確認事項（データの置き場・制約・出口）
+
+- **データはどこに置かれるか**: ボードの項目・返信履歴・アーカイブは利用者本人の **`claude.ai` Artifact DB** 内に保存されます（共有ボードではなく個人専用）。設定と個人ルールは手元の `~/.config/your-turn/`（`config.json`・`profile.md`）、チーム初期値はリポジトリの `.your-turn/` にプレーンな JSON / Markdown として置かれ、課題や PR の正本は GitHub・Linear・Slack 等の元の発生源にあります。
+- **Claude 専用か**: はい。ボード画面（claude.ai Artifact）、並列セッション起動、Plugin フックは **Claude Code 専用**の設計です（Agent Skills 単体を Codex CLI や Antigravity から参照する手順のみ [INSTALL.md](INSTALL.md) に記載しています）。
+- **やめるときに何が残るか**: `/plugin disable your-turn` 1 つでいつでも一時停止できます。アンインストールしても、育てたルールと設定（`~/.config/your-turn/profile.md` やリポジトリの `.your-turn/`）は通常の Markdown ファイルとして手元に残り、`claude.ai` 上の個人ボード Artifact は利用者が `claude.ai` 上で削除するまで保持されます。GitHub・Linear・Slack 等の外部ツール側には Plugin 固有の設定や常駐状態を残しません（運用中に作成した PR・コメント・Issue 更新などの通常の作業成果物はそのまま元の発生源に残ります。手順は [INSTALL.md](INSTALL.md#一時停止アンインストール)）。
+
+<a id="使い方"></a>
+## 日常の使い方
+
+コマンドを覚えなくてもチャットでの声かけだけで回せます（現在の設定確認やヘルプ表示は `/your-turn:help`）。
 
 | 声かけ | 外部ツール巡回（収集） | ボード項目の更新 | 前日以前 DONE 退避・完了子セッション整理 | いつ使うか |
 |---|---|---|---|---|
-| **「さあやるぞ」 / 「更新して」** | ○ する | ○ する | ○ する | 朝一番や、最新状況を集めて片付けもまとめて行いたいとき |
-| **「今どうなってる？」** | ○ する（読み取りのみ） | × しない | × しない | ボードもセッションも一切書き換えず、今の確認待ち・待ち状況だけ知りたいとき |
-| **「整理して」** | × しない | × しない（退避のみ） | ○ する | 外部ツールの巡回は省き、終わった DONE 項目と完了子セッション（アーカイブから復元可）だけ片付けたいとき |
+| **「さあやるぞ」 / 「更新して」** | ○ する | ○ する | ○ する | 朝一番や、最新状況の収集と片付けをまとめて行うとき |
+| **「今どうなってる？」** | ○ する（読み取りのみ） | × しない | × しない | ボードもセッションも書き換えず、確認待ち・待ち状況だけ知りたいとき |
+| **「整理して」** | × しない | × しない（退避のみ） | ○ する | 外部巡回は省き、終わった DONE 項目と完了子セッション（復元可）だけ片付けるとき |
 
-- **リンクや頼まれごとをそのまま貼る**: チャットにスレッドや記事・PR の URL を貼って「確認して」「メモに残して」と話しかければ、判断が要るものはボードへ、記録は Issue やメモへ振り分ける。
-- **ボードで答えて「答えた」**: 選択肢を選んで `Save reply` → 窓口で「答えた」と伝える（補足なしの `Won't do` / `Already done` はボタンを押すだけで完了。保留にしたい項目は `Put on hold` で退避可能）。
-- **スマホから回す**: スマホのブラウザ（`claude.ai`）や Claude アプリからボードを開いて回答できる。Mac 側で Remote Control（作業セッションの起動・確認までスマホで行うなら `claude rc` またはデスクトップアプリのリモート設定、窓口 1 つだけ繋ぐなら `claude --rc`）を有効にしておけば、外出先でもスマホから回せる。
-- **設定を変える / 拡張・差し替えする / 止める / 振り返る**: 連携ツール・口調・スキル共存の変更は `/your-turn:setup`（既存の個人拡張を消さずに差分更新。手動設定の書き方は [INSTALL.md のカスタマイズ節](INSTALL.md#カスタマイズ拡張差し替え)）、一時停止は `/plugin disable your-turn`、訂正履歴からの改善案作成と計測日の効果測定は `/your-turn:flow-retro`。
+- **URL や頼まれごとを貼る**: スレッド・PR・記事の URL を貼って「確認して」「メモに残して」と伝えれば、判断が要るものはボードへ、記録は Issue やメモへ振り分ける。
+- **スマホから回す**: スマホの `claude.ai` や Claude アプリからボードに回答でき、Mac 側で Remote Control（`claude rc` / `claude --rc`）を有効にすれば外出先からも進められる。
+- **振り返りと設定変更**: 訂正履歴からの改善案作成と計測日の効果測定は `/your-turn:flow-retro`、設定の差分変更は `/your-turn:setup`。
 
-## スキル一覧
+<a id="スキル一覧"></a>
+## 同梱スキル（11 本）
 
 | スキル | 用途 |
 |---|---|
-| `setup` | 初回キッティングと連携ツール・読む範囲・既存スキル共存の設定 |
-| `help` | 使える声かけ・コマンド一覧と現在の設定状況を日本語／英語で表示する |
+| `setup` | 既定値つきの初回キッティング・差分更新と自己点検（`self-check.sh`） |
+| `help` | 日常の声かけ・コマンド一覧と現在の設定状況（日・英）を表示する |
 | `flow-board` | 判断待ちをボードに集約し、返事を受けて作業セッションを起動する |
 | `flow-build` | 作るものが決まった Issue を、実装から draft PR・bot 対応まで進める |
 | `flow-decide` | 決める・確かめる Issue の裏取りから選択肢提示・記録まで進める |
 | `flow-pr-fix` | 自分の PR の bot レビューと CI を待ち、修正・返信する |
 | `flow-pr-review` | レビュー依頼された PR を読み、指摘を絞って下書きを作る |
-| `flow-retro` | 繰り返した訂正から改善案を作り、計測日が来た仕組みの効果を測る |
-| `pair` | 自分と別のモデル（Codex・Gemini・別 Claude モデル等）で設計・実装・レビューを分担する |
-| `principles` | 要求・設計・実装の前に、場面に当たる原則だけを選んで読む |
+| `flow-retro` | 繰り返した訂正から改善案を作り、採用率・撤回率と計測日の効果を測る |
+| `pair` | 自分と別のモデル（Codex・Gemini・別 Claude モデル）で設計・実装・レビューを分担する |
+| `principles` | 要求・設計・実装の前に、場面に当たる原則（同梱＋`.your-turn/principles/`）だけを選んで読む |
 | `writing` | 文書・PR 本文・コメントを、読む人の判断に要ることだけで書く |
 
 ## 開発と貢献
 
-直すところも、自分の環境で育ったルールも、PR を歓迎します。育ったルールをデフォルトへ上げる PR には、測った数字（種類・件数と期間・採用率と撤回）を添えてください。出し方は [CONTRIBUTING.md](CONTRIBUTING.md) にあります。
+不具合修正も、運用で育ったルール（チーム `.your-turn/` を経て公開デフォルトへ還元する提案）も PR を歓迎します。手順と添える計測値は [CONTRIBUTING.md](CONTRIBUTING.md) を参照してください。
 
 ## ライセンス
 

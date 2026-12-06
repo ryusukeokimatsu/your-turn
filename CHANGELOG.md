@@ -2,6 +2,17 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [2.7.0] - 2026-12-06
+
+### 変更（移行上の注意）
+- **停止条件の積み上げ規則の統一**（`hooks/session-start.sh`・`flow-board/references/stop-rules.md`・`setup`）: 従来は `profile.md` の `優先する規則` を同梱 `stop-rules.md` の差し替えとも解釈できる文面でしたが、本版から止まる条件は「同梱の 4 条件 ⊆ チームの `.your-turn/stop-rules.md` ⊆ 個人の `委任の強さ`・`優先する規則`」の単調増加の積み上げに統一しました（どの層も下位の停止条件を緩めない扱いになります。チームが追加した停止条件を見直す場合は計測値を添えて `.your-turn/` へ PR を出します）。
+
+### 追加・変更
+- **リポジトリ内のチーム初期値（`.your-turn/`）対応**（`hooks/session-start.sh`・`skills/writing/scripts/skill-nudge.sh`・`flow-board`・`flow-build`・`flow-decide`・`flow-pr-fix`・`pair`・`principles`・`help`・`INSTALL`・`CONTRIBUTING`）: リポジトリの `.your-turn/stop-rules.md` と `.your-turn/principles/`（`.your-turn/` 内の実ファイルのみ対象）をセッション開始時および対象リポジトリのファイル編集前フックで自動検出・促すようにし、3 層（個人／チーム `.your-turn/`／公開デフォルト）の配布・卒業手順を `INSTALL` と `CONTRIBUTING` に明記しました。
+- **`setup` の全項目既定値化・単一ノブ・既定値移行スクリプト `migrate-defaults.py`・自己点検 `self-check.sh` の追加**（`setup`・`flow-board`・`help`・`INSTALL`）: 初回キッティングで全項目に既定値を与えて必須確認 1 回（止まる条件と単一ノブ `委任の強さ: 標準 / 慎重 / 最小委任`。子セッション依頼文へも転記）で最初のボードまで到達できるようにしました。更新時は世代マーカー（`<!-- your-turn-defaults: 2 -->`）を読んで未変更の旧既定値だけを新既定値へ置換し利用者の選択・symlink・権限を保持して報告する `skills/setup/scripts/migrate-defaults.py` と、前提コマンド・設定構文・フック配線と `session-start.sh` 単体出力・ボード URL 形式を検査する `skills/setup/scripts/self-check.sh`（およびセッション内での `read_db` 到達確認）を実行します。
+- **`README`・`INSTALL` の再構成と「育つループ」図の追加**（`README`・`INSTALL`・`images/loop-*.svg`）: ペルソナ別の変化・3 手順の導入・Before/After・4 段階の循環図（ライト／ダーク対応 SVG）・データの置き場と出口の説明を最初の画面で確認できる構成に改め、文書間の役割分担と旧見出しアンカー互換を整備しました。
+- **設計・実装・検証原則の拡充と第三者ライセンス表記の整備**（`principles`・`flow-build`・`flow-decide`・`flow-board`・`THIRD_PARTY_NOTICES.md`）: 根本原因修正と納品単位の順序証明（`flow-build`）、振る舞いテストの 2 編集判定（`test-first.md`）、冪等性の差分適用と再実行検証（`contracts-at-boundaries.md`）、呼び出し側一括移行と PR 境界の規律（`plan-the-change.md`）、感触判断での条件付き試作比較（`flow-decide`）、評価試行の完走・再現性確認（`choose-by-numbers.md`）を追加し、`pstack v0.15.51` の出典バージョン併記を揃えました。
+
 ## [2.6.0] - 2026-12-06
 
 ### 変更・追加
