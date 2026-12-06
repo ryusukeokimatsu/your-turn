@@ -228,7 +228,6 @@ doc_files = [
     "docs/daily-guide.md",
     "docs/daily-guide.en.md",
     "docs/architecture-and-formats.md",
-    "demos/morning-walkthrough.md",
 ]
 missing = []
 for fn in doc_files:
@@ -254,7 +253,7 @@ for fn in doc_files:
 print(",".join(missing) if missing else "none")
 PY
 )"
-check "README・INSTALL・CONTRIBUTING・docs・demos のローカルファイル参照と #アンカーがすべて実在する" "$missing_doc_refs" "none"
+check "README・INSTALL・CONTRIBUTING・docs のローカルファイル参照と #アンカーがすべて実在する" "$missing_doc_refs" "none"
 
 arch_ptrs="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
@@ -286,20 +285,6 @@ print(",".join(bad) if bad else "ok")
 PY
 )"
 check "非エンジニア向け 1 枚案内（日・英）に内部用語・専門用語が含まれない" "$daily_jargon" "ok"
-
-legacy_anchors="$(python3 - "$ROOT" <<'PY'
-import os, re, sys
-root = sys.argv[1]
-def ids_in(fn):
-    with open(os.path.join(root, fn), encoding="utf-8") as f:
-        return set(re.findall(r'<a\s+[^>]*id="([^"]+)"', f.read()))
-ja = ids_in("README.md")
-en = ids_in("README.en.md")
-ok = {"特徴", "入れる", "使い方", "スキル一覧"}.issubset(ja) and {"highlights", "install", "usage", "included-skills"}.issubset(en)
-print("ok" if ok else f"missing(ja={sorted(ja)},en={sorted(en)})")
-PY
-)"
-check "README.md / README.en.md に旧セクションアンカー互換タグが残っている" "$legacy_anchors" "ok"
 
 svg_check="$(python3 - "$ROOT" <<'PY'
 import os, sys, unicodedata, xml.etree.ElementTree as ET
@@ -356,89 +341,34 @@ PY
 )"
 check "images/loop-*.svg と images/lifecycle-*.svg が妥当な XML でありテキスト幅が枠内に収まる" "$svg_check" "ok"
 
-demo_check="$(python3 - "$ROOT" <<'PY'
-import json, os, struct, subprocess, sys, tempfile
+hero_and_no_synth="$(python3 - "$ROOT" <<'PY'
+import glob, os, sys
 
 root_dir = sys.argv[1]
 errs = []
-expected = {
-    "demo-morning.gif": 5,
-    "demo-morning-full.gif": 8,
-    "demo-retro.gif": 4,
-}
-for fn, min_frames in expected.items():
-    p = os.path.join(root_dir, "images", fn)
-    if not os.path.isfile(p):
-        errs.append(f"{fn}:missing")
-        continue
-    data = open(p, "rb").read()
-    if data[:6] not in (b"GIF89a", b"GIF87a") or data[-1:] != b";":
-        errs.append(f"{fn}:bad-header")
-        continue
-    w, h = struct.unpack("<HH", data[6:10])
-    # Count GIF image descriptors (0x2C) preceded by Graphic Control Extensions (0x21 0xF9 0x04)
-    gce_delays = []
-    pos = 0
-    while True:
-        idx = data.find(b"\x21\xf9\x04", pos)
-        if idx < 0 or idx + 7 > len(data):
-            break
-        _packed, delay_cs, _trans = struct.unpack("<BHB", data[idx + 3 : idx + 7])
-        gce_delays.append(delay_cs)
-        pos = idx + 7
-    gce_count = len(gce_delays)
-    if w != 880 or h < 400 or gce_count < min_frames:
-        errs.append(f"{fn}:meta({w}x{h},frames={gce_count})")
-    elif min(gce_delays) < 400:
-        errs.append(f"{fn}:too-fast(min_delay_cs={min(gce_delays)})")
-    if b"NETSCAPE2.0" not in data:
-        errs.append(f"{fn}:no-loop-ext")
-
-fix_path = os.path.join(root_dir, "demos", "fixtures", "morning-board.json")
-fix = json.load(open(fix_path, encoding="utf-8"))
-bdir = tempfile.mkdtemp(prefix="yt-fix-test-")
-try:
-    writes = []
-    for doc_id, doc_obj in fix["items"].items():
-        with open(os.path.join(bdir, f"{doc_id}.json"), "w", encoding="utf-8") as f:
-            json.dump(doc_obj, f, ensure_ascii=False)
-        writes.append({"op": "set", "collection": "items", "doc_id": doc_id, "data": doc_obj})
-        if doc_id != "_receipt" and doc_obj.get("column") not in ("you", "waiting", "done"):
-            errs.append(f"bad-column:{doc_id}:{doc_obj.get('column')}")
-    r = subprocess.run(
-        [sys.executable, os.path.join(root_dir, "skills/flow-board/scripts/board.py"), "pending", "--board", bdir],
-        capture_output=True, text=True,
-    )
-    if r.returncode != 0:
-        errs.append("fixture-board-pending-fail")
-    guard_in = json.dumps({
-        "session_id": "demo_fix",
-        "tool_name": "Artifact",
-        "tool_input": {"action": "write_db", "url": "https://claude.ai/code/artifact/demo1", "db_op": "batch", "writes": writes},
-    }, ensure_ascii=False)
-    env = dict(os.environ, BOARD_GUARD_BOARD_ID="demo1", BOARD_GUARD_STATE_DIR=bdir)
-    rg = subprocess.run(
-        ["/bin/bash", os.path.join(root_dir, "skills/flow-board/scripts/board-guard.sh"), "write"],
-        input=guard_in, capture_output=True, text=True, env=env,
-    )
-    if rg.returncode != 0 or '"deny"' in (rg.stdout or ""):
-        errs.append(f"fixture-guard-denied:{(rg.stdout or '').strip()[:80]}")
-finally:
-    import shutil
-    shutil.rmtree(bdir, ignore_errors=True)
-
+hero = os.path.join(root_dir, "images", "hero.png")
+if not os.path.isfile(hero):
+    errs.append("hero.png:missing")
+for fn in ("README.md", "README.en.md"):
+    txt = open(os.path.join(root_dir, fn), encoding="utf-8").read()
+    if "images/hero.png" not in txt:
+        errs.append(f"{fn}:missing-hero-ref")
+if os.path.exists(os.path.join(root_dir, "demos", "render_demos.py")):
+    errs.append("demos/render_demos.py:present")
+for g in sorted(glob.glob(os.path.join(root_dir, "images", "demo-*.gif"))):
+    errs.append(f"{os.path.basename(g)}:present")
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "デモ GIF 3 本（フレーム遅延・ループ拡張含む）と合成フィクスチャが有効スキーマである" "$demo_check" "ok"
+check "README 日英が images/hero.png を参照し合成デモ GIF 群と render_demos.py が廃止されている" "$hero_and_no_synth" "ok"
 
 doc_cap_check="$(python3 - "$ROOT" <<'PY'
 import os, sys
 root_dir = sys.argv[1]
 errs = []
 doc_caps = {
-    "README.md": 82,
-    "README.en.md": 82,
+    "README.md": 41,
+    "README.en.md": 41,
     "docs/daily-guide.md": 38,
     "docs/daily-guide.en.md": 38,
 }
@@ -449,7 +379,7 @@ for fn, max_lines in doc_caps.items():
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "人間向け文書（README・daily-guide）が行数上限内に収まる" "$doc_cap_check" "ok"
+check "人間向け文書（README 41行以下・daily-guide 38行以下）が行数上限内に収まる" "$doc_cap_check" "ok"
 
 # --- 全シェルスクリプトの CDPATH 解除検査（最初の cd より前に unset CDPATH があること）と相対パス実行
 missing_cdpath="$(python3 - "$ROOT" <<'PY'
