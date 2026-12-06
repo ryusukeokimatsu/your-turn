@@ -50,12 +50,31 @@ BOT_REVIEW = re.compile(
 )
 LINEAR_ID = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
 GH_ISSUE_ID = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#\d+(?![A-Za-z0-9])")
+RETRO_WAIT = re.compile(r"flow-retro|(?:^|[^A-Za-z])retro(?:[^A-Za-z]|$)|数える|計測日|効果測定", re.I)
+
+
+def canonical_source_key(name):
+    s = re.sub(r"\s+", " ", str(name or "").strip().lower())
+    if s in ("github", "gh") or s.startswith("github "):
+        return "github"
+    if s in ("google calendar", "gcal", "calendar", "カレンダー"):
+        return "calendar"
+    if s.startswith("linear"):
+        return "linear"
+    if s.startswith("slack"):
+        return "slack"
+    if s.startswith("chatwork"):
+        return "chatwork"
+    return s
 
 
 def load_board(folder):
-    """{項目の ID: (項目, 項目を文字列にしたもの)}"""
+    """{項目の ID: (項目, 項目を文字列にしたもの)}（_receipt 等の内部メタ文書は除く）"""
     items = {}
     for path in glob.glob(os.path.join(folder, "**", "*.json"), recursive=True):
+        doc_id = os.path.splitext(os.path.basename(path))[0]
+        if doc_id.startswith("_"):
+            continue
         try:
             with open(path, encoding="utf-8") as f:
                 item = json.load(f)
@@ -64,8 +83,22 @@ def load_board(folder):
         if isinstance(item, dict) and isinstance(item.get("data"), dict):
             item = item["data"]
         if isinstance(item, dict):
-            items[os.path.splitext(os.path.basename(path))[0]] = (item, json.dumps(item, ensure_ascii=False))
+            items[doc_id] = (item, json.dumps(item, ensure_ascii=False))
     return items
+
+
+def load_receipt(folder):
+    """収集レシート（_receipt.json）があれば辞書で返す。無ければ None。"""
+    for path in glob.glob(os.path.join(folder, "**", "_receipt.json"), recursive=True):
+        try:
+            with open(path, encoding="utf-8") as f:
+                item = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if isinstance(item, dict) and isinstance(item.get("data"), dict):
+            item = item["data"]
+        return item if isinstance(item, dict) else None
+    return None
 
 
 def gh(args):
@@ -174,6 +207,66 @@ def missing(args):
     for path, n, text in unchecked_notes(args.notes or []):
         if not note_on_board(board, path, text):
             found.append(f"- メモ: {path}:{n} {text}")
+
+    # W2: 収集レシート（_receipt.json）の未確認発生源・古い確認時刻・期待発生源の欠落を missing として浮上させる
+    receipt_doc = load_receipt(args.board)
+    seen_sources = {}
+    now_dt = parse_time(args.now) if getattr(args, "now", "") else datetime.datetime.now(datetime.timezone.utc)
+    max_age_h = float(getattr(args, "max_receipt_age_hours", 0) or 0)
+    if isinstance(receipt_doc, dict) and isinstance(receipt_doc.get("sources"), list):
+        for s in receipt_doc["sources"]:
+            if not isinstance(s, dict):
+                continue
+            sname = str(s.get("name") or "").strip()
+            if not sname:
+                continue
+            seen_sources[sname.lower()] = s
+            seen_sources[canonical_source_key(sname)] = s
+            if s.get("status") == "unverified":
+                reason = str(s.get("reason") or "連携切れ・取得失敗").strip()
+                msg = f"未確認の発生源: {sname}（{reason}）"
+                found.append(f"- {msg}")
+                failed.append(msg)
+            elif max_age_h > 0 and now_dt is not None:
+                chk_dt = parse_time(s.get("checkedAt") or receipt_doc.get("updatedAt") or "")
+                if chk_dt is None or (now_dt - chk_dt).total_seconds() > max_age_h * 3600:
+                    msg = f"未確認の発生源: {sname}（確認時刻が {int(max_age_h)} 時間以上前または不明）"
+                    found.append(f"- {msg}")
+                    failed.append(msg)
+
+    expected = [x.strip() for x in (args.expected_sources or "").split(",") if x.strip()]
+    for exp in expected:
+        if exp.lower() not in seen_sources and canonical_source_key(exp) not in seen_sources:
+            msg = f"未確認の発生源: {exp}（収集レシートに記録なし）"
+            found.append(f"- {msg}")
+            failed.append(msg)
+
+    # W3: 計測日が到来したのに flow-retro 未実施の項目を missing に混ぜる
+    today_str = args.today or datetime.date.today().isoformat()
+    latest_digest_end = ""
+    if args.digest and os.path.isfile(os.path.expanduser(args.digest)):
+        try:
+            with open(os.path.expanduser(args.digest), encoding="utf-8") as f:
+                dg = json.load(f)
+            for p in (dg.get("periods") or []) if isinstance(dg, dict) else []:
+                if isinstance(p, dict) and ".." in str(p.get("period") or ""):
+                    end_d = str(p["period"]).split("..", 1)[1][:10]
+                    if end_d > latest_digest_end:
+                        latest_digest_end = end_d
+        except (OSError, ValueError):
+            pass
+
+    for item_id, (item, _) in sorted(board.items()):
+        col = item.get("column") or "you"
+        if col == "done":
+            continue
+        wait_for = str(item.get("waitFor") or "")
+        ask_detail = f"{item.get('ask', '')} {item.get('detail', '')} {wait_for}"
+        dates = DATE.findall(wait_for)
+        if dates and max(dates) <= today_str and RETRO_WAIT.search(ask_detail):
+            due_d = max(dates)
+            if not latest_digest_end or latest_digest_end < due_d:
+                found.append(f"- 計測日到来（retro 未実施）: {item_id} ({due_d} / {wait_for})")
 
     print("## ボードに無い対象")
     print("\n".join(found) if found else "なし")
@@ -324,6 +417,11 @@ def main():
     m.add_argument("--issues")
     m.add_argument("--linear")
     m.add_argument("--notes", action="append")
+    m.add_argument("--expected-sources", default="")
+    m.add_argument("--max-receipt-age-hours", type=float, default=0)
+    m.add_argument("--now", default="")
+    m.add_argument("--today", default="")
+    m.add_argument("--digest", default="")
     w = sub.add_parser("woken")
     w.add_argument("--board", required=True)
     d = sub.add_parser("done")

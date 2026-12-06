@@ -5,7 +5,9 @@
 set -u
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/board.py"
-WORK="$(cd "$(mktemp -d)" && pwd -P)"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 FAILED=0
 check() {
@@ -112,5 +114,25 @@ check "repliedAt の無い項目に handled を付けると止まる" "$(python3
 
 mkdir -p "$WORK/broken" && cp "$B"/*.json "$WORK/broken/" && echo '{"title":' >"$WORK/broken/pr-a-1.json"
 check "読めない項目があれば、書き込みを作らずに止まる" "$(python3 "$SCRIPT" writes --board "$WORK/broken" --changes "$WORK/changes.json" 2>&1; echo "exit=$?")" 'exit=1' yes
+
+# W2 + P8: receipt サブコマンドと _receipt の除外
+cat >"$WORK/sources.json" <<'J'
+[{"name": "GitHub PRs", "status": "ok", "found": 2, "placed": 2},
+ {"name": "Slack", "status": "unverified", "found": 0, "placed": 0, "reason": "MCP disconnected"}]
+J
+cat >"$WORK/learn.json" <<'J'
+[{"status": "Rejected", "skill": "flow-board", "summary": "毎回全件再取得", "reason": "API レート制限に当たるため"}]
+J
+rc_out="$(python3 "$SCRIPT" receipt --board "$B" --sources "$WORK/sources.json" --learning "$WORK/learn.json" --now 2026-12-06T01:00:00Z)"
+check "receipt が _receipt 文書（sources と learningCandidates）を出力する" "$(jq -c '.[0] | {op, doc_id, n: (.data.sources | length), l: (.data.learningCandidates | length)}' <<<"$rc_out")" '{"op":"set","doc_id":"_receipt","n":2,"l":1}' yes
+jq '.[0].data' <<<"$rc_out" >"$B/_receipt.json"
+check "_receipt があっても waiting や pending に混ざらない" "$(python3 "$SCRIPT" waiting --board "$B")" "_receipt" no
+rc_out2="$(python3 "$SCRIPT" receipt --board "$B" --sources "$WORK/sources.json" --now 2026-12-06T02:00:00Z)"
+check "次回以降の receipt 更新でも既存の learningCandidates が消えずに保持される" "$(jq -c '.[0] | {op, l: (.data.learningCandidates | length)}' <<<"$rc_out2")" '{"op":"update","l":1}' yes
+
+cat >"$WORK/bad-learn.json" <<'J'
+[{"status": "Rejected", "skill": "flow-board", "summary": "理由なし却下"}]
+J
+check "Rejected の学び候補に reason が無ければ止まる" "$(python3 "$SCRIPT" receipt --board "$B" --sources "$WORK/sources.json" --learning "$WORK/bad-learn.json" 2>&1; echo "exit=$?")" 'exit=1' yes
 
 exit "$FAILED"
