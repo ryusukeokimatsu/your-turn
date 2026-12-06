@@ -9,11 +9,11 @@ Prerequisites, files created during setup, personal customization options, and a
 ### Environment Prerequisites
 
 - **Claude Code**: Desktop app recommended for spawning worker sessions and Artifact tools. Environments without Artifact support fall back to chat Markdown output
-- **Required commands**: `jq`, `perl`, `shasum`, `python3`
-- **Optional connectors**:
-  - **GitHub CLI**: Authenticated `gh` via `gh auth login` when reading PRs or GitHub Issues
-  - **MCP servers**: Linear, Slack, Chatwork, Google Calendar, and other tools configured in `profile.md`
-  - **External model CLIs**: Codex CLI or Antigravity CLI `agy` only when `pair` is enabled. Disabled by default and blockable via `permissions.deny` in `~/.claude/settings.json`
+- **Required tools**: `jq`, `perl`, `shasum`, `python3`, and `gh` authenticated via `gh auth login`
+- **Per-connector prerequisites**: Checked only for connectors enabled in `profile.md`; unused connectors are not required
+  - **MCP servers**: Server connection and user sign-in only for enabled connectors among `Linear`, `Jira`, `Notion`, `Slack`, `Chatwork`, `Discord`, `Teams`, `Google Calendar`, and `Outlook`
+  - **External model CLIs**: `codex` or `agy` and user sign-in only when `外部モデル（pair）` in `profile.md` is set to `使う`. Disabled by default and blockable via `permissions.deny` in `~/.claude/settings.json`
+  - **Local folders**: Accessible directories for `Notes folder` and `Retrospectives folder` only when set to a path other than `none` in `profile.md`
 
 ### Created Resources
 

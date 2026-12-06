@@ -578,12 +578,14 @@ print(",".join(bad) if bad else "none")
 PY
 )"
 check "リポジトリ内の全シェルスクリプトで最初の cd より前に unset CDPATH がある" "$missing_cdpath" "none"
-mkdir -p "$WORK/sc-cfg" "$WORK/sc-proj/.your-turn"
+mkdir -p "$WORK/sc-cfg" "$WORK/sc-proj/.your-turn" "$WORK/sc-bin"
+printf '#!/bin/sh\nexit 0\n' >"$WORK/sc-bin/gh"
+chmod +x "$WORK/sc-bin/gh"
 printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"}\n' >"$WORK/sc-cfg/config.json"
 printf '# profile\n- 課題の置き場: GitHub Issues\n' >"$WORK/sc-cfg/profile.md"
 git -C "$WORK/sc-proj" init -q --template=""
 printf '# team stop rules\n' >"$WORK/sc-proj/.your-turn/stop-rules.md"
-sc_out="$(cd "$WORK" && YOUR_TURN_CONFIG_DIR="$WORK/sc-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" CDPATH=. "${TEST_BASH:-bash}" "$ROOT/skills/setup/scripts/self-check.sh" --project sc-proj 2>&1)"
+sc_out="$(cd "$WORK" && PATH="$WORK/sc-bin:$PATH" YOUR_TURN_CONFIG_DIR="$WORK/sc-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" CDPATH=. "${TEST_BASH:-bash}" "$ROOT/skills/setup/scripts/self-check.sh" --project sc-proj 2>&1)"
 sc_rc=$?
 check "CDPATH=. 環境での相対パス実行（check-skills.sh・check-third-party-notices.test.sh・self-check.sh --project）が通る" \
   "$( (cd "$ROOT" && CDPATH=. "${TEST_BASH:-bash}" scripts/check-skills.sh >/dev/null 2>&1 && CDPATH=. "${TEST_BASH:-bash}" scripts/check-third-party-notices.test.sh >/dev/null 2>&1) && [ "$sc_rc" = "0" ] && grep -qF ".your-turn/stop-rules.md" <<<"$sc_out" && echo ok || echo "ng(rc=$sc_rc)" )" "ok"
