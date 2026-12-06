@@ -27,6 +27,7 @@ Run `/your-turn:setup` in Claude Code after installing.
 - [docs/troubleshooting.en.md](docs/troubleshooting.en.md) — Reference Guide: Troubleshooting
 - [docs/team-rollout.en.md](docs/team-rollout.en.md) — Reference Guide: Team rollout
 - [docs/uninstall.en.md](docs/uninstall.en.md) — Reference Guide: Update, export & uninstall
+- [docs/faq.en.md](docs/faq.en.md) — Reference Guide: FAQ
 - [docs/internals.en.md](docs/internals.en.md) — Detail Guide: Internals
 - [docs/output-formats.en.md](docs/output-formats.en.md) — Detail Guide: Output formats
 - [docs/lifecycle.en.md](docs/lifecycle.en.md) — Detail Guide: Item lifecycle

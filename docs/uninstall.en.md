@@ -16,7 +16,7 @@ Pulls new releases when `version` in `plugin.json` advances. If `skills/flow-boa
 
 Effective rules and adoption or reversal trends are never locked inside the `claude.ai` Artifact and can be exported locally at any time.
 
-- **Rule-bundle snapshot and restore**: Saves and restores `~/.config/your-turn/`, personal skill overrides, and repository `.your-turn/` files with an integrity SHA-256 manifest. This rule bundle excludes raw reply histories; pass `--redact-url` when saving into a public dotfiles repository.
+- **Rule-bundle snapshot and restore**: Saves and restores `~/.config/your-turn/`, referenced personal skill overrides, and repository `.your-turn/` files with an integrity SHA-256 manifest. Personal hooks under `~/.claude/hooks/`, `hooks` entries in `settings.json`, and raw reply histories are not included; pass `--redact-url` when saving into a public dotfiles repository.
   ```bash
   python3 <path-to-your-turn>/skills/flow-retro/scripts/calibration.py snapshot --out ~/dotfiles/your-turn-bundle
   python3 <path-to-your-turn>/skills/flow-retro/scripts/calibration.py restore --bundle ~/dotfiles/your-turn-bundle

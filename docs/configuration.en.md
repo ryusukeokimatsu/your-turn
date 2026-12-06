@@ -20,7 +20,7 @@ Prerequisites, files created during setup, personal customization options, and a
 | Location | Details |
 |---|---|
 | Claude Code Plugin | 11 skills and 4 guardrail hooks: `session-start.sh`, `stop-gate.sh`, `board-guard.sh`, `skill-nudge.sh` |
-| `~/.config/your-turn/` | `/your-turn:setup` writes `config.json` and `profile.md` |
+| `~/.config/your-turn/` | `/your-turn:setup` writes `config.json` and `profile.md`. `calibration.py snapshot` exports this directory, personal skill overrides referenced from `requiredSkills`, and repository `.your-turn/` files; personal hooks such as `~/.claude/hooks/` are not included |
 | `claude.ai` | Private board Artifact. All items, reply histories, and archives live in your own `claude.ai` Artifact DB and restore from the same `boardUrl` across machines |
 
 ## Customizing Personal Settings
