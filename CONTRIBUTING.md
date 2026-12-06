@@ -63,7 +63,7 @@ CI で初めて失敗することがないよう、`scripts/check-skills.sh`・`
 - **Plugin 構成・マニフェスト**（`scripts/plugin.test.sh`）:
   - `.claude-plugin/plugin.json`（`name: "your-turn"`、`author.name` 非空、`license: "MIT"`）と `.claude-plugin/marketplace.json`（`plugins[0].source: "./"`）の `version`、および `CHANGELOG.md` の `## [X.Y.Z]` 見出しがすべて一致していること。
   - `hooks/hooks.json` の `SessionStart` matcher が `startup|resume|clear|compact` であり、参照するスクリプトがすべて実在し、`assets/icon.png` が 512〜2048px の正方形 PNG であること。
-  - `images/` および `assets/` の全ファイルが現行文書・マニフェスト・スキル（GitHub リポジトリ設定のソーシャルプレビュー原版である `images/ogp.png` を含む）のいずれかから参照されており、未参照の孤児アセットが存在しないこと。
+  - `images/` および `assets/` の全ファイルが現行文書・マニフェスト・スキル（GitHub リポジトリ設定のソーシャルプレビュー原版である `images/ogp.png`、および [2026-12-03 公開の Zenn 記事](https://zenn.dev/ryskokmt/articles/db91969413acf9) から raw URL で外部参照されている `images/decision-queue.png`・`images/acceptance-rate.png`・`images/morning.png` を含む）のいずれかから参照されており、未参照の孤児アセットが存在しないこと。
 - **必須ファイルとディレクトリ構造**（`scripts/check-skills.sh`）:
   - `skills/flow-board/references/stop-rules.md`、`skills/setup/SKILL.md`、`skills/help/SKILL.md` の 3 ファイルが存在すること。
   - `skills/` 直下のサブフォルダにはすべて `SKILL.md` が存在すること（補助ファイルは各スキル内のサブフォルダに置く）。
