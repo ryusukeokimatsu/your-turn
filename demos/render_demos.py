@@ -119,18 +119,18 @@ function run(argv) {
 
   const fileProps = $.NSDictionary.dictionaryWithObjectForKey(
     $.NSDictionary.dictionaryWithObjectForKey($.NSNumber.numberWithInt(0), $('LoopCount')),
-    $('GIF')
+    $('{GIF}')
   );
   $.CGImageDestinationSetProperties(dest, fileProps);
 
   for (let i = 0; i < spec.frames.length; i++) {
     const fr = spec.frames[i];
     const rep = renderFrame(fr, w, h);
-    const delay = fr.delay || 3.2;
+    const delay = fr.delay || 4.8;
     const gifDict = $.NSMutableDictionary.alloc.init;
     gifDict.setObjectForKey($.NSNumber.numberWithDouble(delay), $('DelayTime'));
     gifDict.setObjectForKey($.NSNumber.numberWithDouble(delay), $('UnclampedDelayTime'));
-    const frameProps = $.NSDictionary.dictionaryWithObjectForKey(gifDict, $('GIF'));
+    const frameProps = $.NSDictionary.dictionaryWithObjectForKey(gifDict, $('{GIF}'));
     $.CGImageDestinationAddImage(dest, rep.CGImage, frameProps);
   }
   if (!$.CGImageDestinationFinalize(dest)) {
@@ -146,7 +146,7 @@ def morning_frames(full: bool) -> list[dict]:
         "stepBadge": "STEP 1",
         "stepBg": "#0969da",
         "stepTitle": "「さあやるぞ」で GitHub・Linear・Slack の判断待ちを 1 枚に集約",
-        "delay": 3.2,
+        "delay": 4.8,
         "ops": [
             # Left terminal pane
             {"kind": "box", "x": 16, "y": 56, "w": 284, "h": 404, "fill": "#0d1117", "stroke": "#30363d"},
@@ -184,7 +184,7 @@ def morning_frames(full: bool) -> list[dict]:
         "stepBadge": "CHECK",
         "stepBg": "#cf222e",
         "stepTitle": "連携切れの発生源は「0 件」にせず unverified（未確認）として可視化",
-        "delay": 3.2,
+        "delay": 5.0,
         "ops": [
             {"kind": "box", "x": 16, "y": 56, "w": 848, "h": 404, "fill": "#ffffff", "stroke": "#d8dee4"},
             {"kind": "text", "x": 34, "y": 70, "text": "YOUR TURN!!! — 収集の証跡（_receipt）と board-check.py missing", "size": 13, "color": "#1f2328", "bold": True},
@@ -206,7 +206,7 @@ def morning_frames(full: bool) -> list[dict]:
         "stepBadge": "STEP 2",
         "stepBg": "#bc4c00",
         "stepTitle": "項目を開くと、元のツールを開き直さずその場だけで判断できる材料が揃う",
-        "delay": 3.4,
+        "delay": 5.2,
         "ops": [
             {"kind": "box", "x": 16, "y": 56, "w": 848, "h": 404, "fill": "#ffffff", "stroke": "#d8dee4"},
             {"kind": "box", "x": 32, "y": 68, "w": 816, "h": 376, "fill": "#ffe8d1", "stroke": "#bc4c00", "lw": 1.5},
@@ -233,7 +233,7 @@ def morning_frames(full: bool) -> list[dict]:
         "stepBadge": "DRAFT",
         "stepBg": "#bc4c00",
         "stepTitle": "外部投稿の承認項目には送信文面そのものが入り、文面欠落はフックが遮断",
-        "delay": 3.2,
+        "delay": 5.0,
         "ops": [
             {"kind": "box", "x": 16, "y": 56, "w": 848, "h": 404, "fill": "#ffffff", "stroke": "#d8dee4"},
             {"kind": "box", "x": 32, "y": 68, "w": 816, "h": 376, "fill": "#ffe8d1", "stroke": "#bc4c00", "lw": 1.5},
@@ -257,7 +257,7 @@ def morning_frames(full: bool) -> list[dict]:
         "stepBadge": "STEP 3",
         "stepBg": "#bc4c00",
         "stepTitle": "選択肢を選んで Save reply を押し、チャットに「答えた」と 1 回伝える",
-        "delay": 3.0,
+        "delay": 4.8,
         "ops": [
             {"kind": "box", "x": 16, "y": 56, "w": 544, "h": 404, "fill": "#ffffff", "stroke": "#d8dee4"},
             {"kind": "text", "x": 32, "y": 72, "text": "YOUR TURN!!! — 回答保存済み（2 件）", "size": 13, "color": "#1f2328", "bold": True},
@@ -288,7 +288,7 @@ def morning_frames(full: bool) -> list[dict]:
         "stepBadge": "GATE",
         "stepBg": "#cf222e",
         "stepTitle": "承認のない merge / force push / 外部投稿は stop-gate.sh が再試行でも遮断",
-        "delay": 3.4,
+        "delay": 5.2,
         "ops": [
             {"kind": "box", "x": 16, "y": 56, "w": 848, "h": 404, "fill": "#0d1117", "stroke": "#30363d"},
             {"kind": "text", "x": 36, "y": 74, "text": "PreToolUse: hooks/stop-gate.sh (deterministic gate)", "size": 13, "color": "#e6edf3", "bold": True},
@@ -310,7 +310,7 @@ def morning_frames(full: bool) -> list[dict]:
         "stepBadge": "STEP 4",
         "stepBg": "#1a7f37",
         "stepTitle": "一回限り承認トークンを消費して実行し、別セッションが PAY-108 の実装を開始",
-        "delay": 3.2,
+        "delay": 5.0,
         "ops": [
             {"kind": "box", "x": 16, "y": 56, "w": 848, "h": 404, "fill": "#0d1117", "stroke": "#30363d"},
             {"kind": "text", "x": 36, "y": 76, "text": "Coordinator Execution Log", "size": 13, "color": "#e6edf3", "bold": True},
@@ -331,7 +331,7 @@ def morning_frames(full: bool) -> list[dict]:
         "stepBadge": "STEP 5",
         "stepBg": "#1a7f37",
         "stepTitle": "結果は GitHub・Linear に残り、ボードの TODO は空になって自分の作業へ戻れる",
-        "delay": 3.6,
+        "delay": 5.5,
         "ops": [
             {"kind": "box", "x": 16, "y": 56, "w": 848, "h": 404, "fill": "#ffffff", "stroke": "#d8dee4"},
             {"kind": "text", "x": 36, "y": 72, "text": "YOUR TURN!!!", "size": 14, "color": "#1f2328", "bold": True},
@@ -362,7 +362,7 @@ def retro_frames() -> list[dict]:
             "stepBadge": "RETRO 1/4",
             "stepBg": "#0969da",
             "stepTitle": "計測日が来た仕組み変更を検出し、reversals.py で採用率と撤回率を集計",
-            "delay": 3.4,
+            "delay": 5.0,
             "ops": [
                 {"kind": "box", "x": 16, "y": 56, "w": 848, "h": 388, "fill": "#0d1117", "stroke": "#30363d"},
                 {"kind": "text", "x": 36, "y": 74, "text": "> /your-turn:flow-retro", "size": 14, "color": "#e6edf3", "bold": True},
@@ -382,7 +382,7 @@ def retro_frames() -> list[dict]:
             "stepBadge": "RETRO 2/4",
             "stepBg": "#cf222e",
             "stepTitle": "数字で効果が出ていない散文ルールは、肥大化を防ぐため既定で「外す」",
-            "delay": 3.5,
+            "delay": 5.2,
             "ops": [
                 {"kind": "box", "x": 16, "y": 56, "w": 848, "h": 388, "fill": "#ffffff", "stroke": "#d8dee4"},
                 {"kind": "text", "x": 36, "y": 74, "text": "計測日レビュー — 効果比較と散文コスト監査 (--prose-audit)", "size": 14, "color": "#1f2328", "bold": True},
@@ -402,7 +402,7 @@ def retro_frames() -> list[dict]:
             "stepBadge": "RETRO 3/4",
             "stepBg": "#1a7f37",
             "stepTitle": "効いている強制（コード・原則）だけを残し、無駄な散文を剪定",
-            "delay": 3.2,
+            "delay": 5.0,
             "ops": [
                 {"kind": "box", "x": 16, "y": 56, "w": 848, "h": 388, "fill": "#0d1117", "stroke": "#30363d"},
                 {"kind": "text", "x": 36, "y": 74, "text": "profile.md diff — 足すだけでなく「引く」ことで精度と軽さを維持", "size": 13, "color": "#e6edf3", "bold": True},
@@ -422,7 +422,7 @@ def retro_frames() -> list[dict]:
             "stepBadge": "RETRO 4/4",
             "stepBg": "#1a7f37",
             "stepTitle": "較正ダイジェストとルール束をローカル保存（Artifact なしでも復元可能）",
-            "delay": 3.6,
+            "delay": 5.5,
             "ops": [
                 {"kind": "box", "x": 16, "y": 56, "w": 848, "h": 388, "fill": "#ffffff", "stroke": "#d8dee4"},
                 {"kind": "text", "x": 36, "y": 74, "text": "Artifact の外に残る較正資産（W1: スナップショット＋ダイジェスト）", "size": 14, "color": "#1f2328", "bold": True},

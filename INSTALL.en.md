@@ -1,20 +1,11 @@
-# Installing, Configuring, Rolling Out, and Uninstalling YOUR TURN!!!
+# YOUR TURN!!! Reference Guide (Configuration, Troubleshooting, Team Rollout & Uninstall)
 
-This guide covers installation, self-check troubleshooting, personal customization, team rollout, updating, and uninstalling (see [README.en.md](README.en.md) for the overview, [CONTRIBUTING.md](CONTRIBUTING.md) for contributing rules, and `/your-turn:help` for in-session reference. 日本語: [INSTALL.md](INSTALL.md)).
+> **Reference document (not required to start)**: Reference material for YOUR TURN!!! (the plugin that gathers pending human decisions onto one board) — **not needed for normal installation or daily use** (for the 3-step Quick Start see **[README.en.md#install](README.en.md#install)**; if you get stuck in daily use see **[docs/daily-guide.en.md](docs/daily-guide.en.md)**; for in-session prompts run `/your-turn:help`. 日本語: [INSTALL.md](INSTALL.md)).
 
 <a id="install-claude-code-plugin--recommended"></a>
-## Quick Start to Your First Board (3 Steps)
+## Loading from a Local Development Clone
 
-1. **Install the Plugin**:
-   ```bash
-   claude plugin marketplace add ryusukeokimatsu/your-turn
-   claude plugin install your-turn@your-turn
-   ```
-   To load directly from a local clone (e.g., `~/sandbox/your-turn`), pass the local path to `marketplace add` so `git pull` updates take effect in place without cache copies.
-2. **Run `/your-turn:setup` in a new session**:
-   Connected tools and any repository `.your-turn/` defaults are detected automatically. Confirm the defaults as-is to write `~/.config/your-turn/`, publish your private board Artifact, and verify there are `0` `[NG]` items in the built-in self-check.
-3. **Say "Let's start" ("さあやるぞ")**:
-   Pending decisions appear in `TODO` on your board. Pick an option, click `Save reply`, and tell the chat **"Replied"** (**"答えた"**) (`Won't do` and `Already done` without a note complete immediately on click).
+For normal installation, see **[README.en.md#install](README.en.md#install)**. Only when loading directly from a local repository clone (e.g., `~/sandbox/your-turn`) so `git pull` updates apply in place without cache copies, run `claude plugin marketplace add <local-path>`.
 
 ## Prerequisites Checklist & What Gets Created
 
@@ -25,7 +16,7 @@ This guide covers installation, self-check troubleshooting, personal customizati
 - **External connectors (all optional)**:
   - **GitHub CLI (`gh`)**: Authenticated via `gh auth login` when fetching PRs or GitHub Issues
   - **MCPs**: Linear, Slack, Chatwork, Google Calendar, etc. (auto-detected or configured in `profile.md`)
-  - **External model CLIs (only when enabling `pair`)**: Codex CLI, Antigravity CLI (`agy`). Disabled by default (no automatic external code transmission); can also be blocked via `permissions.deny` in `settings.json`
+  - **External model CLIs (only when enabling `pair`)**: Codex CLI, Antigravity CLI (`agy`). Disabled by default (no automatic external code transmission); can also be blocked via `permissions.deny` in `~/.claude/settings.json`
 
 <a id="what-gets-created"></a>
 ### What Gets Created
@@ -57,10 +48,10 @@ This guide covers installation, self-check troubleshooting, personal customizati
 
 ### Mechanical Gates vs. Prose Boundary
 
-Hooks and approval tokens are **guardrails against accidental unapproved execution and blind retries, not a security sandbox against a malicious agent**. Unexpected hook errors fail open so your session never deadlocks, and are caught by `self-check.sh` (see [docs/architecture-and-formats.md](docs/architecture-and-formats.md) for the full pointer table):
+Hooks and `.your-turn/` rules are guardrails against accidental execution rather than a security sandbox (unexpected hook errors fail open and are caught by `self-check.sh`; `--chat-approved` is self-attested; use `.your-turn/` in trusted repositories). For the canonical specification and full pointer table, see **[docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表](docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表)** (Japanese).
 
 - **Mechanical (deterministic `deny` on enumerated patterns, non-bypassable on retry)**:
-  - **`hooks/stop-gate.sh` + `stop-gate-check.py` + `approval.py`**: Intercepts enumerated `Bash` and MCP patterns (`git merge` / `gh pr merge` / `gh api pulls/*/merge`, force pushes [`-f`, `-uf`, `--force`, `--force-with-lease`, `+refspec`], major deploy CLIs, PR reviews/comments, Issue closes, Slack/Chatwork/Gmail sends, attendee Calendar invites — unwrapping common shell wrappers and command substitutions while excluding `_draft` tools), denying every attempt unless a valid one-time local approval token (`~/.local/state/your-turn/approvals/`) can be atomically consumed (`--chat-approved` is self-attested by the agent and does not prevent deliberate multi-turn self-minting).
+  - **`hooks/stop-gate.sh` + `stop-gate-check.py` + `approval.py`**: Intercepts enumerated `Bash` and MCP patterns (`git merge` / `gh pr merge` / `gh api pulls/*/merge`, force pushes [`-f`, `-uf`, `--force`, `--force-with-lease`, `+refspec`], major deploy CLIs, PR reviews/comments, Issue closes, Slack/Chatwork/Gmail sends, attendee Calendar invites — unwrapping common shell wrappers and command substitutions while excluding `_draft` tools), denying every attempt unless a valid one-time local approval token (`~/.local/state/your-turn/approvals/`) can be atomically consumed.
   - **`skills/flow-board/scripts/board-guard.sh`**: Denies AI writes to user reply fields (`reply`, `repliedAt`, `replies`), future timestamps, ungrounded `Recommended:` lines, and external-post approval items missing the full message draft — on retries as well (only formatting checks such as missing `handledAt` or `waitFor` target shape allow retry pass-through).
 - **Prose (enforced by prompt instructions)**:
   - Custom internal CLIs outside the enumerated patterns, good-faith use of `--chat-approved`, and semantic judgments (whether an edit changes product policy, exceeds agreed scope, or relaxes a team stop condition) remain governed by [stop-rules.md](skills/flow-board/references/stop-rules.md), `.your-turn/stop-rules.md`, and `profile.md`.
@@ -141,10 +132,10 @@ Teams share **baseline stop rules and engineering principles**, never a shared b
    - **`.your-turn/principles/`** (optional): Team engineering principles as `.md` files (either flat `.md` files or with an index `SKILL.md`).
 2. **Precedence and monotonic safety floors**:
    - Overall precedence for principles and preferences is **Personal (`~/.config/your-turn/profile.md`) > Team (`.your-turn/`) > Bundled defaults**.
-   - **Stop rules stack monotonically by policy (Bundled 4 conditions ⊆ Team `.your-turn/stop-rules.md` ⊆ Personal additions)**: repository `.your-turn/stop-rules.md` files are treated as additive above the 4 bundled stop conditions, and personal `profile.md` settings are treated as additive above team stop conditions (like repository `CLAUDE.md`, `.your-turn/` files are prompt-level instructions loaded into the agent rather than a sandbox boundary — use in trusted repositories).
+   - **Stop rules stack monotonically by policy (Bundled 4 conditions ⊆ Team `.your-turn/stop-rules.md` ⊆ Personal additions)**: repository `.your-turn/stop-rules.md` files are treated as additive above the 4 bundled stop conditions, and personal `profile.md` settings are treated as additive above team stop conditions (see [docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表](docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表) for the canonical enforcement boundary and trust model).
    - `session-start.sh` automatically injects `.your-turn/` rules at session start, and `skill-nudge.sh` prompts agents to read `.your-turn/stop-rules.md` and `.your-turn/principles/` before editing files in that repository.
 3. **Onboarding team members**:
-   - Members follow the 3-step Quick Start above. `/your-turn:setup` detects `.your-turn/` automatically and skips team-rule prompts.
+   - Members follow **[README.en.md#install](README.en.md#install)**. `/your-turn:setup` detects `.your-turn/` automatically and skips team-rule prompts.
 4. **Graduating proven rules back to the team**:
    - When a rule tested in a member's `profile.md` proves effective — or when the team wants to revise a team-added stop condition based on measured adoption & reversal rates — open a PR to `.your-turn/` with `/your-turn:flow-retro` metrics (see [CONTRIBUTING.md](CONTRIBUTING.md#2-育ったルールの寄稿形式チーム初期値公開デフォルトへの卒業) for graduating rules).
 5. <a id="non-engineer-onboarding"></a>**Onboarding non-engineer managers & teammates (engineer-assisted setup)**:

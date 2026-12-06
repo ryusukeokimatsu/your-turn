@@ -7,7 +7,7 @@
 
 <p align="center">
   <img src="images/demo-morning.gif" width="100%" alt="朝のひと回しデモ: 判断待ちが 1 枚に集まり、選択肢で答えると実行される"><br>
-  <sub><a href="demos/morning-walkthrough.md">長尺ウォークスルー</a> · <a href="docs/architecture-and-formats.md#3-判断アイテム-1-件のライフサイクル">1 件の追跡と仕組みの内訳</a> · <a href="images/hero.png">静止画</a></sub>
+  <sub><a href="demos/morning-walkthrough.md">長尺ウォークスルー</a> · <a href="docs/architecture-and-formats.md#3-判断アイテム-1-件のライフサイクル">1 件の追跡と仕様内訳（参照用）</a> · <a href="images/hero.png">静止画</a></sub>
 </p>
 
 <a id="特徴"></a>
@@ -15,12 +15,12 @@
 
 - **個人開発者・IC**: 外部ツールと複数セッションの確認待ちが 1 枚に集まり、選ぶだけで別セッションが実装や対応を進める。
 - **チームリード**: `.your-turn/` で停止条件の下限と原則を共有し、育ったルールを計測値つきの PR で回収できる。
-- **管理職**: 初期設定の補助があれば、日常はボードとチャットだけで回る。ターミナルは要らない（[導入条件](INSTALL.md#非エンジニアへの導入) · [1 枚案内](docs/daily-guide.md)）。
+- **管理職**: 初期設定の補助があれば、日常はボードとチャットだけで回る。ターミナルは要らない（補助側の参照手順: [INSTALL.md](INSTALL.md#非エンジニアへの導入)）。
 
 <a id="入れる"></a>
 ## 最短の始め方（3 手順）
 
-**前提**: macOS / Linux の **Claude Code**（デスクトップアプリ推奨、`claude.ai` ログイン使用）および `jq`・`perl`・`shasum`・`python3`。外部連携（`gh`、Linear / Slack / Calendar MCP）はすべて任意（[詳細](INSTALL.md)）。
+**前提**: macOS / Linux の **Claude Code**（デスクトップアプリ推奨、`claude.ai` ログイン使用）および `jq`・`perl`・`shasum`・`python3`。外部連携（`gh`、Linear / Slack / Calendar MCP）はすべて任意。
 
 1. **Plugin を入れる**:
    ```bash
@@ -28,16 +28,16 @@
    claude plugin install your-turn@your-turn
    ```
 2. **初期設定する**: 新しいセッションで **`/your-turn:setup`** を実行し、既定値のまま進めて自己点検に `[NG]` が無いことを確認する。
-3. **集めて答える**: チャットで **「さあやるぞ」** と伝え、ボードで選択肢を選んで **`Save reply`** を押し、チャットで **「答えた」** と伝える。
+3. **集めて答える**: チャットで **「さあやるぞ」** と伝え、ブラウザのボードで選択肢を選んで **`Save reply`** を押し、チャットで **「答えた」** と伝える。
 
-**案内**: [INSTALL.md](INSTALL.md)（導入・設定・チーム配布） · [仕組みの内訳・出力形式](docs/architecture-and-formats.md) · [1 枚案内](docs/daily-guide.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md)
+**日常利用で困ったらこれ 1 枚**: [docs/daily-guide.md](docs/daily-guide.md) ／ **参照資料（導入・日常利用では不要）**: [INSTALL.md](INSTALL.md) · [docs/architecture-and-formats.md](docs/architecture-and-formats.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md)
 
 ## Before / After
 
 | 場面 | 導入前 | 導入後（YOUR TURN!!!） |
 |---|---|---|
 | **判断待ちの把握** | ツールとセッションのタブを巡回して自分の番を探す | `TODO` を見るだけで、原典リンクつきの判断材料が揃う |
-| **AI への委譲境界** | 毎回どこまで任せるか指示し直すか、確認が多すぎて手が止まる | マージ・外部送信・方針変更だけ止まり、通常作業は別セッションで進む（[境界](INSTALL.md#機械で守る範囲と-prose手順の線引き)） |
+| **AI への委譲境界** | 毎回どこまで任せるか指示し直すか、確認が多すぎて手が止まる | マージ・外部送信・方針変更だけ止まり、通常作業は別セッションで進む（[境界仕様](docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表)） |
 | **訂正の蓄積と剪定** | 同じ注意を繰り返すか、`CLAUDE.md` に文を足し続けて肥大化する | `/your-turn:flow-retro` で採用率・撤回率を数え、効かないルールは外す |
 | **チームへの展開** | 個人のプロンプトが属人化し、安全の下限を揃えられない | リポジトリの初期値に個人の追加ルールを安全に重ねられる |
 
@@ -52,9 +52,9 @@
 
 ## 導入前の確認事項
 
-- **データの置き場**: ボードのデータは利用者本人の `claude.ai` Artifact 内、設定とルールは手元の Markdown / JSON に置かれる（[詳細](INSTALL.md#入れると作られるもの)）。
-- **Claude 専用**: ボード画面・並列セッション起動・フックは Claude Code 専用（他 CLI でのスキル参照手順は [INSTALL.md](INSTALL.md)）。
-- **やめるとき**: いつでも無効化でき、書き出したルール束と集計ダイジェストは Markdown / JSON として手元に残る（[手順](INSTALL.md#一時停止アンインストール)）。
+- **データの置き場**: ボードのデータは利用者本人の `claude.ai` Artifact 内、設定とルールは手元の Markdown / JSON に置かれる（[INSTALL.md](INSTALL.md#入れると作られるもの)）。
+- **Claude 専用**: ボード画面・並列セッション起動・フックは Claude Code 専用（他のエージェントでのスキル単体利用: [INSTALL.md](INSTALL.md)）。
+- **やめるとき**: いつでも無効化でき、書き出したルール束と集計ダイジェストは Markdown / JSON として手元に残る（[INSTALL.md](INSTALL.md#一時停止アンインストール)）。
 
 <a id="使い方"></a>
 ## 日常の使い方

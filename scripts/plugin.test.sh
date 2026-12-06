@@ -376,9 +376,22 @@ for fn, min_frames in expected.items():
         continue
     w, h = struct.unpack("<HH", data[6:10])
     # Count GIF image descriptors (0x2C) preceded by Graphic Control Extensions (0x21 0xF9 0x04)
-    gce_count = data.count(b"\x21\xf9\x04")
+    gce_delays = []
+    pos = 0
+    while True:
+        idx = data.find(b"\x21\xf9\x04", pos)
+        if idx < 0 or idx + 7 > len(data):
+            break
+        _packed, delay_cs, _trans = struct.unpack("<BHB", data[idx + 3 : idx + 7])
+        gce_delays.append(delay_cs)
+        pos = idx + 7
+    gce_count = len(gce_delays)
     if w != 880 or h < 400 or gce_count < min_frames:
         errs.append(f"{fn}:meta({w}x{h},frames={gce_count})")
+    elif min(gce_delays) < 400:
+        errs.append(f"{fn}:too-fast(min_delay_cs={min(gce_delays)})")
+    if b"NETSCAPE2.0" not in data:
+        errs.append(f"{fn}:no-loop-ext")
 
 fix_path = os.path.join(root_dir, "demos", "fixtures", "morning-board.json")
 fix = json.load(open(fix_path, encoding="utf-8"))
@@ -413,15 +426,29 @@ finally:
     import shutil
     shutil.rmtree(bdir, ignore_errors=True)
 
-for fn in ("README.md", "README.en.md"):
-    lc = sum(1 for _ in open(os.path.join(root_dir, fn), encoding="utf-8"))
-    if lc > 85:
-        errs.append(f"{fn}:too-long({lc})")
-
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "デモ GIF 3 本と合成フィクスチャが妥当な複数フレーム GIF89a・有効スキーマである" "$demo_check" "ok"
+check "デモ GIF 3 本（フレーム遅延・ループ拡張含む）と合成フィクスチャが有効スキーマである" "$demo_check" "ok"
+
+doc_cap_check="$(python3 - "$ROOT" <<'PY'
+import os, sys
+root_dir = sys.argv[1]
+errs = []
+doc_caps = {
+    "README.md": 82,
+    "README.en.md": 82,
+    "docs/daily-guide.md": 38,
+    "docs/daily-guide.en.md": 38,
+}
+for fn, max_lines in doc_caps.items():
+    lc = sum(1 for _ in open(os.path.join(root_dir, fn), encoding="utf-8"))
+    if lc > max_lines:
+        errs.append(f"{fn}:too-long({lc}>{max_lines})")
+print(",".join(errs) if errs else "ok")
+PY
+)"
+check "人間向け文書（README・daily-guide）が行数上限内に収まる" "$doc_cap_check" "ok"
 
 # --- スキル整合性検査
 check "check-skills.sh が通る" "$(bash "$ROOT/scripts/check-skills.sh" >/dev/null 2>&1 && echo ok || echo ng)" "ok"
