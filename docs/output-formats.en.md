@@ -2,7 +2,7 @@
 
 [日本語](output-formats.md)
 
-Markdown report schema produced by `reversals.py` and JSON schema for `calibration-digest.json`. Production adoption and context-consumption measurements from the author's setup are published in the [metrics article](https://zenn.dev/ryskokmt/articles/db91969413acf9).
+Markdown report schema produced by `reversals.py` and JSON schemas for `calibration-digest.json` and `decision-outcomes.json` / `decision-outcomes.md`. Production adoption and context-consumption measurements from the author's setup are published in the [metrics article](https://zenn.dev/ryskokmt/articles/db91969413acf9).
 
 ## `reversals.py` Markdown Output
 
@@ -51,6 +51,44 @@ Stores only per-period aggregate rates and pruned mechanism names with `contains
       "byCategory": {},
       "byProofStep": {},
       "prunedMechanisms": []
+    }
+  ]
+}
+```
+
+## `outcomes.py` Summary Table and `decision-outcomes.json` Schema
+
+Written to the retrospective directory with `containsRawReplies` set to `false`, omitting raw reply notes and individual repository slugs. `overall` and `byCategory` entries share the same bucket structure as `calibration-digest.json`. Reversals retain the label "撤回" because they include changed assumptions or circumstances; "扱った文脈の数" and "まとめ答えの規模" are reported explicitly as proxy indicators; and the table footnote states that difficult decision counts are summed mechanically by category classification.
+
+```markdown
+# 判断の仕事の成果表
+
+| 期間 | 判断件数 | 推奨採用数（採用率） | 撤回件数（撤回率） | 難しい判断の件数（方針・好み / 不可逆・対外） | 扱った文脈の数（代理指標） | まとめ答えの規模（代理指標） |
+|---|---|---|---|---|---|---|
+| YYYY-MM-DD..YYYY-MM-DD | <N> | <A> / <M> (<RATE>%) | <R> / <MAT> (<REV_RATE>%) | <D>（<POL> / <IRR>） | 発生源 <S> / プロジェクト <P> / リポジトリ <REPO> | <AVG> 件/回（収集 <C> 回） |
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "containsRawReplies": false,
+  "periods": [
+    {
+      "period": "YYYY-MM-DD..YYYY-MM-DD",
+      "recordedAt": "YYYY-MM-DDTHH:MM:SSZ",
+      "windowDays": 7,
+      "overall": {},
+      "byCategory": {},
+      "difficultDecisions": {
+        "total": 0,
+        "policyPreference": 0,
+        "irreversibleExternal": 0,
+        "policyPreferenceCategories": ["issue", "note"],
+        "irreversibleExternalCategories": ["merge", "review", "post"],
+        "classificationBasis": "mechanical_by_category"
+      },
+      "contexts": { "systems": 0, "projects": 0, "repositories": 0 },
+      "batchScale": { "averageDecisions": 0.0, "collectRounds": 0, "replyBatches": 0, "basis": "collect_messages" }
     }
   ]
 }

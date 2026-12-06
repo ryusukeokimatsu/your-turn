@@ -450,8 +450,8 @@ doc_caps = {
     "docs/faq.en.md": 65,
     "docs/internals.md": 40,
     "docs/internals.en.md": 40,
-    "docs/output-formats.md": 65,
-    "docs/output-formats.en.md": 65,
+    "docs/output-formats.md": 100,
+    "docs/output-formats.en.md": 100,
     "docs/lifecycle.md": 30,
     "docs/lifecycle.en.md": 30,
     "docs/skills.md": 28,
@@ -552,6 +552,27 @@ print(",".join(errs) if errs else "ok")
 PY
 )"
 check "保護レベル可視化・setup 棚卸し・snapshot 個人フック除外・FAQ 10 問（日・英）が揃っている" "$visibility_and_faq_check" "ok"
+
+outcomes_contract_check="$(python3 - "$ROOT" <<'PY'
+import os, sys
+root_dir = sys.argv[1]
+errs = []
+retro_txt = open(os.path.join(root_dir, "skills", "flow-retro", "SKILL.md"), encoding="utf-8").read()
+if not ("scripts/outcomes.py" in retro_txt and "decision-outcomes.json" in retro_txt and "decision-outcomes.md" in retro_txt):
+    errs.append("flow-retro:missing-outcomes-step")
+for rel in ("skills/flow-retro/scripts/outcomes.py", "skills/flow-retro/scripts/outcomes.test.sh"):
+    if not os.path.isfile(os.path.join(root_dir, rel)):
+        errs.append(f"{rel}:missing")
+for fn in ("docs/output-formats.md", "docs/output-formats.en.md"):
+    txt = open(os.path.join(root_dir, fn), encoding="utf-8").read()
+    if "decision-outcomes.json" not in txt or "判断の仕事の成果表" not in txt:
+        errs.append(f"{fn}:missing-outcomes-doc")
+    if "ミス" in txt or "コンテキストスイッチ" in txt or "context-switch" in txt.lower():
+        errs.append(f"{fn}:forbidden-term")
+print(",".join(errs) if errs else "ok")
+PY
+)"
+check "判断の仕事の成果表（outcomes.py・テスト・flow-retro 手順・出力形式日英）が揃っている" "$outcomes_contract_check" "ok"
 
 # --- 全シェルスクリプトの CDPATH 解除検査（最初の cd より前に unset CDPATH があること）と相対パス実行
 missing_cdpath="$(python3 - "$ROOT" <<'PY'
