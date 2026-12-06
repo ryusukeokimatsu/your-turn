@@ -51,7 +51,7 @@
 ガードレールとしての前提・信頼モデルおよび全主張と強制ファイルの対応表は **[docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表](docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表)** を参照してください。
 
 - **機械（列挙パターンの決定的 `deny`・再試行でも通過しない）**:
-  - **`hooks/stop-gate.sh` + `stop-gate-check.py` + `approval.py`**: 列挙された `Bash` および MCP パターン（`git merge` / `gh pr merge` / `gh api pulls/*/merge`、force push［`-f` / `-uf` / `--force` / `--force-with-lease` / `+refspec`］、主要デプロイ CLI、PR レビュー・コメント投稿、Issue クローズ、Slack/Chatwork/Gmail 送信・参加者付き予定作成等。シェルラッパやコマンド置換内部も検査し、`_draft` 系は除外）を検出し、有効な一回限り承認レコード（`~/.local/state/your-turn/approvals/`）が無ければ再試行でも毎回 `deny` します。
+  - **`hooks/stop-gate.sh` + `stop-gate-check.py` + `approval.py`**: 列挙された `Bash` および MCP パターン（`git merge` / `gh pr merge` / `gh api pulls/*/merge`［PR マージは発行時に承認済み head SHA を記録し、消費時に `--match-head-commit` / `sha` 指定および現在の PR head SHA との一致を検証］、force push［`-f` / `-uf` / `--force` / `--force-with-lease` / `+refspec`］、主要デプロイ CLI、PR レビュー・コメント投稿、Issue クローズ、Slack/Chatwork/Gmail 送信・参加者付き予定作成等。シェルラッパやコマンド置換内部も検査し、`_draft` 系は除外）を検出し、有効な一回限り承認レコード（`~/.local/state/your-turn/approvals/`）が無ければ再試行でも毎回 `deny` します。
   - **`skills/flow-board/scripts/board-guard.sh`**: ボードへの返事欄（`reply` / `repliedAt` / `replies`）の AI 書き込み、未来時刻、原典リンクの無い `おすすめ:`、投稿文面そのものを含まない外部投稿承認項目を再試行でも毎回 `deny` します（`handledAt` 欠落や `waitFor` 対象形式などの形式検査のみ 1 回目 `deny`・再試行通過）。
 - **prose（プロンプト手順で守る領域）**:
   - 列挙パターン外の独自スクリプト・社内 CLI による変更、`--chat-approved` の誠実な運用、および「要件・方針を変える選択か」「合わせた範囲を超えるか」「チーム初期値の停止条件を緩めていないか」といった意味的な判断は、[stop-rules.md](skills/flow-board/references/stop-rules.md)・`.your-turn/stop-rules.md`・`profile.md` の手順指示が担います。

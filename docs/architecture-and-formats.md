@@ -10,7 +10,7 @@
 
 各ルールと、それを強制しているファイルへのポインタ一覧です。
 
-- **信頼モデル（正本）**: フック・承認レコード・リポジトリ内 `.your-turn/` は **承認確認漏れや単純再試行による誤操作を防ぐガードレールおよびプロンプト指示であり、悪意あるエージェントに対するセキュリティサンドボックス境界ではありません**。`approval.py --chat-approved` は自己申告であり、コマンド検査は列挙パターンを対象とします。`.your-turn/` は `CLAUDE.md` と同じく信頼できるリポジトリで利用してください。フックの想定外エラーは作業不能を防ぐため fail-open とし、`self-check.sh` で検出します。
+- **信頼モデル（正本）**: フック・承認レコード・リポジトリ内 `.your-turn/` は **承認確認漏れや単純再試行による誤操作を防ぐガードレールおよびプロンプト指示であり、悪意あるエージェントに対するセキュリティサンドボックス境界ではありません**。`approval.py --chat-approved` は自己申告であり、コマンド検査は列挙パターンを対象とします。`.your-turn/` は `CLAUDE.md` と同じく信頼できるリポジトリで利用してください。フックの想定外エラーは作業不能を防ぐため fail-open とします（`self-check.sh` が検査するのは前提コマンド・設定構文・`hooks.json` の配線と `session-start.sh` の単体出力までであり、実行時の fail-open は検知しません）。
 
 | 主張・ルール | 強制の層 | コード・検査の強制手段 | prose（プロンプト手順）の境界 |
 |---|---|---|---|
@@ -97,5 +97,5 @@
 |---|---|
 | **1. 収集と証跡記録** | `board.py receipt` が `items/_receipt` に確認時刻・件数（例: `name: "GitHub PRs", status: "ok", found: 1, placed: 1`、未接続なら `unverified`）を記録し、`board.py writes` が `items/pr-acme-payments-42`（`column: "you"`, `state: "<headRefOid>"`）を作成する |
 | **2. 根拠と回答保存** | `detail` に `おすすめ: マージする`・`読んだもの: https://github.com/acme/payments/pull/42`・`証明の階段: 4`・`リスク: 低` を格納し、`board-guard.sh` が必須欄を検査する。利用者が `board.html` で `Save reply` を押すと `reply`・`repliedAt`・`replies[]` が保存される |
-| **3. トークン検証と実行** | 「答えた」で `approval.py grant --from-board` が未処理 `repliedAt` と対象一致を検証して `~/.local/state/your-turn/approvals/` に一回限りトークンを発行し、`stop-gate.sh`（`stop-gate-check.py`）がそれを消費して `gh pr merge 42 --match-head-commit <sha>` を 1 回だけ通過させる |
+| **3. トークン検証と実行** | 「答えた」で `approval.py grant --from-board` が未処理 `repliedAt`・対象一致・承認済み `headSha`（現在 PR head との一致含む）を検証して `~/.local/state/your-turn/approvals/` に head SHA 束縛つきの一回限りトークンを発行し、`stop-gate.sh`（`stop-gate-check.py`）が `--match-head-commit <sha>` の指定と現在の PR head SHA の一致を検証して 1 回だけ通過させる |
 | **4. 発生源反映と較正集計** | GitHub にマージコミットが残り、ボード項目は `handledAt = repliedAt`・`column: "done"` に更新される。7 日経過後、`reversals.py` が revert の有無を照合し、`calibration.py digest` が `calibration-digest.json` を更新する |
