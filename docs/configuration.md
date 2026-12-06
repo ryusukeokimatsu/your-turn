@@ -1,0 +1,97 @@
+# YOUR TURN!!! 参照ガイド：設定
+
+[English](configuration.en.md)
+
+前提環境、初期設定で作られるファイル、個人設定のカスタマイズ、および別環境での読み込み手順です。
+
+## 前提と作られるもの
+
+### 前提環境
+
+- **Claude Code**: 別セッション起動と Artifact ツールを使うためデスクトップアプリを推奨。Artifact 非対応環境では会話への Markdown 出力で動作する
+- **必須コマンド**: `jq`, `perl`, `shasum`, `python3`
+- **任意の外部連携**:
+  - **GitHub CLI**: PR や GitHub Issues を読む場合に `gh auth login` 済みの `gh` を使う
+  - **MCP 連携**: Linear、Slack、Chatwork、Google Calendar などを接続状態または `profile.md` に従って読む
+  - **外部モデル CLI**: `pair` を有効化した場合のみ Codex CLI や Antigravity CLI `agy` を呼ぶ。既定では無効であり、`~/.claude/settings.json` の `permissions.deny` でも遮断できる
+
+### 作られるもの
+
+| 場所 | 内容 |
+|---|---|
+| Claude Code Plugin | 11 本のスキルとガードレール用フック 4 本 `session-start.sh`・`stop-gate.sh`・`board-guard.sh`・`skill-nudge.sh` |
+| `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json` と `profile.md` を作成 |
+| `claude.ai` | 自分専用のボード用 Artifact を作成。全項目・返事履歴・アーカイブは本人の `claude.ai` Artifact DB に保存され、再導入や別端末でも同じ `boardUrl` から復元される |
+
+## 個人設定のカスタマイズ
+
+プラグイン本体のファイルは更新時に上書きされるため直接編集せず、`~/.config/your-turn/config.json` と `~/.config/your-turn/profile.md` に個人設定を重ねます。`/your-turn:setup` で差分更新するか、直接ファイルを編集します。
+
+| 対象 | 書く場所 | 既定値 | 設定の書き方 |
+|---|---|---|---|
+| **連携ツールと読む範囲** | `profile.md` | 接続済みツールから自動選択 | `課題の置き場`・`連絡ツール`・`予定ツール`・`メモの置き場`・`振り返りの置き場` を箇条書きで指定し、使わない項目は `なし` と書く |
+| **会話の口調** | `profile.md` の `- 会話の口調:` | 標準文体で注入なし | `ギャル口調` や好みの口調を記載する。未記入・`標準`・`なし` では口調を注入しない。コード・PR・Issue・文書は常に標準文体になる |
+| **止まる条件と委任の強さ** | `profile.md` の `- 委任の強さ:` と `- 優先する規則:` | [stop-rules.md](../skills/flow-board/references/stop-rules.md) と `.your-turn/stop-rules.md` を下限とし、`委任の強さ` は `標準` | `委任の強さ` は `標準`・`慎重`・`最小委任` から選ぶ。`慎重` は PR の draft 解除と Issue 状態変更でも確認し、`最小委任` は push・draft PR 作成・bot 返信でも確認する。`優先する規則` には自分のルールファイルと節名を追加制約として指定する |
+| **スキルの基準** | `config.json` の `requiredSkills` と `profile.md` | 同梱の `writing`・`principles`・`pair` と `.your-turn/principles/` を読ませる | 併用は `["your-turn:writing", "my-plugin:style"]` のように実在スキル名を並べて追加フォルダを `profile.md` に書く。差し替えは自前スキル名のみを指定し、`[]` でナッジを止める。外部 CLI を禁止する環境では `pair` を空配列にしない |
+| **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | Codex や `agy` を呼ぶ場合は `使う` と書き、`agy --settings` に渡す許可 JSON パスがあれば併記する |
+| **撤回判定ウィンドウ** | `profile.md` の `- 撤回判定ウィンドウ:` | `7日` | 採用した推奨への撤回チェック期間を `14日` のように日数で指定する |
+
+### 設定ファイルの最小例
+
+`~/.config/your-turn/config.json`:
+
+```json
+{
+  "boardUrl": "https://claude.ai/code/artifact/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+  "requiredSkills": {
+    "writing": ["your-turn:writing", "natural-japanese:natural-japanese"]
+  }
+}
+```
+
+`~/.config/your-turn/profile.md`:
+
+```markdown
+# YOUR TURN!!! 運用プロフィール
+<!-- your-turn-defaults: 2 -->
+
+## 使うツールと読む範囲
+- ボード: `config.json` の `boardUrl`
+- 課題の置き場: Linear、GitHub Issues
+- 連絡ツール: Slack
+- 予定ツール: Google Calendar
+- メモの置き場: `~/notes`
+- 振り返りの置き場: `~/notes/retro`
+
+## スキルの拡張・優先する規則
+- 委任の強さ: 標準
+- 会話の口調: 標準
+- 優先する規則: `~/.claude/CLAUDE.md` の「範囲と承認」を `stop-rules.md` に重ねる
+- スキルの拡張・差し替え: `writing` で `~/dotfiles/writing-guidelines/` もあわせて読む
+- 外部モデル（pair）: 使わない
+```
+
+## 別形態での導入と旧版からの移行
+
+### ローカル開発クローンからの読み込み
+
+リポジトリのローカルクローンをキャッシュコピーなしで直接読ませ、`git pull` をそのまま反映させる開発運用では `claude plugin marketplace add <ローカルパス>` を実行します。
+
+### Codex CLI・Antigravity・Agent Skills 単体利用
+
+1. リポジトリをクローンして `skills/*` を既存のスキルと混ざらないようスキル単位でリンクするか、`gh skill install` で導入します。
+   - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、`~/.codex/AGENTS.md` から [stop-rules.md](../skills/flow-board/references/stop-rules.md) と `.your-turn/stop-rules.md` を参照させる
+   - **Antigravity**: `~/.gemini/config/skills/` に `your-turn/skills/*` をリンクし、`~/.gemini/config/AGENTS.md` から同じ停止ルールを参照させる
+   - **`gh skill` 個別導入**: 既存の同名スキルがないことを確認したうえで次を実行する
+     ```bash
+     for s in setup help flow-board flow-build flow-decide flow-pr-fix flow-pr-review flow-retro pair writing principles; do
+       gh skill install ryusukeokimatsu/your-turn "$s" --agent claude-code --scope user
+     done
+     ```
+2. 新しいセッションで `setup` スキルを実行して `~/.config/your-turn/config.json` と `profile.md` を作成します。単体導入ではフックは自動実行されません。
+
+### 旧手動登録版からの移行
+
+1. `~/.claude/settings.json` の `hooks` から旧版の `board-guard.sh` と `skill-nudge.sh` を削除する。
+2. `~/.claude/skills/` から旧版の `ryusukeokimatsu/your-turn` 由来スキルフォルダを削除する。
+3. `~/.claude/CLAUDE.md` に旧見本から転記した不要な節を削除する。既存の `boardUrl` とクラウド上のデータはそのまま引き継がれます。

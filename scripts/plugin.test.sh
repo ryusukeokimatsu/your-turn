@@ -222,12 +222,25 @@ def anchors_in(md_path):
 doc_files = [
     "README.md",
     "README.en.md",
-    "INSTALL.md",
-    "INSTALL.en.md",
     "CONTRIBUTING.md",
     "docs/daily-guide.md",
     "docs/daily-guide.en.md",
-    "docs/architecture-and-formats.md",
+    "docs/configuration.md",
+    "docs/configuration.en.md",
+    "docs/troubleshooting.md",
+    "docs/troubleshooting.en.md",
+    "docs/team-rollout.md",
+    "docs/team-rollout.en.md",
+    "docs/uninstall.md",
+    "docs/uninstall.en.md",
+    "docs/internals.md",
+    "docs/internals.en.md",
+    "docs/output-formats.md",
+    "docs/output-formats.en.md",
+    "docs/lifecycle.md",
+    "docs/lifecycle.en.md",
+    "docs/skills.md",
+    "docs/skills.en.md",
 ]
 missing = []
 for fn in doc_files:
@@ -253,32 +266,33 @@ for fn in doc_files:
 print(",".join(missing) if missing else "none")
 PY
 )"
-check "README・INSTALL・CONTRIBUTING・docs のローカルファイル参照と #アンカーがすべて実在する" "$missing_doc_refs" "none"
+check "README・CONTRIBUTING・docs 全文書のローカルファイル参照と #アンカーがすべて実在する" "$missing_doc_refs" "none"
 
 arch_ptrs="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
 root = sys.argv[1]
-p = os.path.join(root, "docs", "architecture-and-formats.md")
-with open(p, encoding="utf-8") as f:
-    s = f.read()
-sec1 = s.split("## 2.")[0]
 bad = []
-for tok in sorted(set(re.findall(r"\x60((?:hooks|skills|scripts)/[^\x60]+)\x60", sec1))):
-    if not os.path.exists(os.path.join(root, tok)):
-        bad.append(tok)
+for fn in ("docs/internals.md", "docs/internals.en.md"):
+    p = os.path.join(root, fn)
+    with open(p, encoding="utf-8") as f:
+        s = f.read()
+    for tok in sorted(set(re.findall(r"\x60((?:hooks|skills|scripts)/[^\x60]+)\x60", s))):
+        if not os.path.exists(os.path.join(root, tok)):
+            bad.append(f"{fn}:{tok}")
 print(",".join(bad) if bad else "ok")
 PY
 )"
-check "docs/architecture-and-formats.md の強制手段ポインタがすべて実在する" "$arch_ptrs" "ok"
+check "docs/internals.md / docs/internals.en.md の強制手段ポインタがすべて実在する" "$arch_ptrs" "ok"
 
 failopen_claim="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
 root = sys.argv[1]
 bad = []
 for fn, pat in (
-    ("docs/architecture-and-formats.md", r"fail-open\s*とし[、,]\s*\x60?self-check"),
-    ("INSTALL.en.md", r"fail\s*open\s+and\s+are\s+caught\s+by\s+\x60?self-check"),
-    ("INSTALL.md", r"fail-open\s*とし[、,]\s*\x60?self-check"),
+    ("docs/internals.md", r"fail-open\s*とし[、,]\s*\x60?self-check"),
+    ("docs/internals.en.md", r"fail\s*open\s+and\s+are\s+caught\s+by\s+\x60?self-check"),
+    ("docs/troubleshooting.md", r"fail-open\s*とし[、,]\s*\x60?self-check"),
+    ("docs/troubleshooting.en.md", r"fail\s*open\s+and\s+are\s+caught\s+by\s+\x60?self-check"),
 ):
     txt = open(os.path.join(root, fn), encoding="utf-8").read()
     if re.search(pat, txt, re.I):
@@ -309,7 +323,6 @@ import os, sys, unicodedata, xml.etree.ElementTree as ET
 root_dir = sys.argv[1]
 problems = []
 svg_names = (
-    "loop-ja-light.svg", "loop-ja-dark.svg", "loop-en-light.svg", "loop-en-dark.svg",
     "lifecycle-ja-light.svg", "lifecycle-ja-dark.svg", "lifecycle-en-light.svg", "lifecycle-en-dark.svg",
 )
 for fn in svg_names:
@@ -356,31 +369,69 @@ for fn in svg_names:
 print(",".join(problems) if problems else "ok")
 PY
 )"
-check "images/loop-*.svg と images/lifecycle-*.svg が妥当な XML でありテキスト幅が枠内に収まる" "$svg_check" "ok"
+check "images/lifecycle-*.svg（日・英）が妥当な XML でありテキスト幅が枠内に収まる" "$svg_check" "ok"
 
-hero_and_no_synth="$(python3 - "$ROOT" <<'PY'
-import glob, os, sys
+assets_and_index_check="$(python3 - "$ROOT" <<'PY'
+import glob, os, re, sys
 
 root_dir = sys.argv[1]
 errs = []
-hero = os.path.join(root_dir, "images", "hero.png")
-if not os.path.isfile(hero):
-    errs.append("hero.png:missing")
+# ogp.png は GitHub リポジトリ設定のソーシャルプレビュー（usesCustomOpenGraphImage: true）の原版として保持する
+for req in ("hero.png", "ogp.png", "logo-en-dark.svg", "logo-en-light.svg"):
+    if not os.path.isfile(os.path.join(root_dir, "images", req)):
+        errs.append(f"images/{req}:missing")
 for fn in ("README.md", "README.en.md"):
     txt = open(os.path.join(root_dir, fn), encoding="utf-8").read()
     if "images/hero.png" not in txt:
         errs.append(f"{fn}:missing-hero-ref")
-if os.path.exists(os.path.join(root_dir, "demos", "render_demos.py")):
-    errs.append("demos/render_demos.py:present")
-for g in sorted(glob.glob(os.path.join(root_dir, "images", "demo-*.gif"))):
-    errs.append(f"{os.path.basename(g)}:present")
+for lc_fn, svg_prefix in (("docs/lifecycle.md", "lifecycle-ja-"), ("docs/lifecycle.en.md", "lifecycle-en-")):
+    ltxt = open(os.path.join(root_dir, lc_fn), encoding="utf-8").read()
+    for variant in ("dark.svg", "light.svg"):
+        if f"../images/{svg_prefix}{variant}" not in ltxt:
+            errs.append(f"{lc_fn}:missing-{svg_prefix}{variant}")
+for gone in (
+    "INSTALL.md",
+    "INSTALL.en.md",
+    "docs/architecture-and-formats.md",
+    "demos/render_demos.py",
+    "images/acceptance-rate.png",
+    "images/decision-queue.png",
+    "images/morning.png",
+):
+    if os.path.exists(os.path.join(root_dir, gone)):
+        errs.append(f"{gone}:present")
+for pat in ("demo-*.gif", "loop-*.svg"):
+    for g in sorted(glob.glob(os.path.join(root_dir, "images", pat))):
+        errs.append(f"images/{os.path.basename(g)}:present")
+
+# images/ および assets/ の全ファイルが現行文書・マニフェスト・スキル・フック（CHANGELOG やテスト自身を除く）のどこかから参照されていること（孤児アセット禁止）
+ref_sources = []
+for fixed in ("README.md", "README.en.md", "CONTRIBUTING.md", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"):
+    fp = os.path.join(root_dir, fixed)
+    if os.path.isfile(fp):
+        ref_sources.append(fp)
+for pat in ("docs/*.md", "skills/**/*", "hooks/**/*"):
+    for fp in sorted(glob.glob(os.path.join(root_dir, pat), recursive=True)):
+        if os.path.isfile(fp) and not fp.endswith(".test.sh"):
+            ref_sources.append(fp)
+combined_refs = "\n".join(open(fp, encoding="utf-8", errors="ignore").read() for fp in ref_sources)
+for asset_dir in ("images", "assets"):
+    ad = os.path.join(root_dir, asset_dir)
+    if not os.path.isdir(ad):
+        continue
+    for fp in sorted(glob.glob(os.path.join(ad, "**", "*"), recursive=True)):
+        if not os.path.isfile(fp):
+            continue
+        rel_asset = os.path.relpath(fp, root_dir).replace(os.sep, "/")
+        if not re.search(rf"(?:^|[^A-Za-z0-9_-]){re.escape(rel_asset)}(?![A-Za-z0-9_.-])", combined_refs):
+            errs.append(f"orphan-asset:{rel_asset}")
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "README 日英が images/hero.png を参照し合成デモ GIF 群と render_demos.py が廃止されている" "$hero_and_no_synth" "ok"
+check "README・lifecycle 画像参照が揃い孤児アセットや廃止済み文書・合成デモが存在しない" "$assets_and_index_check" "ok"
 
 doc_cap_check="$(python3 - "$ROOT" <<'PY'
-import os, sys
+import glob, os, re, sys
 root_dir = sys.argv[1]
 errs = []
 doc_caps = {
@@ -388,15 +439,57 @@ doc_caps = {
     "README.en.md": 41,
     "docs/daily-guide.md": 38,
     "docs/daily-guide.en.md": 38,
+    "docs/configuration.md": 110,
+    "docs/configuration.en.md": 110,
+    "docs/troubleshooting.md": 25,
+    "docs/troubleshooting.en.md": 25,
+    "docs/team-rollout.md": 35,
+    "docs/team-rollout.en.md": 35,
+    "docs/uninstall.md": 45,
+    "docs/uninstall.en.md": 45,
+    "docs/internals.md": 40,
+    "docs/internals.en.md": 40,
+    "docs/output-formats.md": 65,
+    "docs/output-formats.en.md": 65,
+    "docs/lifecycle.md": 30,
+    "docs/lifecycle.en.md": 30,
+    "docs/skills.md": 28,
+    "docs/skills.en.md": 28,
 }
+actual_docs = sorted(os.path.relpath(p, root_dir) for p in glob.glob(os.path.join(root_dir, "docs", "*.md")))
+for fn in actual_docs:
+    if fn not in doc_caps:
+        errs.append(f"{fn}:uncapped")
+readme_ja = open(os.path.join(root_dir, "README.md"), encoding="utf-8").read()
+readme_en = open(os.path.join(root_dir, "README.en.md"), encoding="utf-8").read()
 for fn, max_lines in doc_caps.items():
-    lc = sum(1 for _ in open(os.path.join(root_dir, fn), encoding="utf-8"))
-    if lc > max_lines:
-        errs.append(f"{fn}:too-long({lc}>{max_lines})")
+    p = os.path.join(root_dir, fn)
+    if not os.path.isfile(p):
+        errs.append(f"{fn}:missing")
+        continue
+    lines = open(p, encoding="utf-8").read().splitlines()
+    if len(lines) > max_lines:
+        errs.append(f"{fn}:too-long({len(lines)}>{max_lines})")
+    if fn.startswith("docs/"):
+        idx_txt = readme_en if fn.endswith(".en.md") else readme_ja
+        if f"({fn})" not in idx_txt:
+            errs.append(f"{fn}:unindexed-in-readme")
+    fence = False
+    for ln_no, raw_ln in enumerate(lines, 1):
+        if re.match(r"^(\x60{3}|~~~)", raw_ln.strip()):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        stripped = re.sub(r"\x60[^\x60]*\x60", "", raw_ln)
+        stripped = re.sub(r"\]\([^)]*\)", "]", stripped)
+        stripped = re.sub(r'media="\([^"]*\)"', "", stripped)
+        if re.search(r"[（）()]", stripped):
+            errs.append(f"{fn}:L{ln_no}:paren")
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "人間向け文書（README 41行以下・daily-guide 38行以下）が行数上限内に収まる" "$doc_cap_check" "ok"
+check "README と docs/ 全 18 文書が索引掲載・文書単位の行数上限内・括弧補足なしで統一されている" "$doc_cap_check" "ok"
 
 # --- 全シェルスクリプトの CDPATH 解除検査（最初の cd より前に unset CDPATH があること）と相対パス実行
 missing_cdpath="$(python3 - "$ROOT" <<'PY'

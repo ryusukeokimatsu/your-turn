@@ -1,6 +1,6 @@
 # Contributing to YOUR TURN!!!
 
-この文書は、不具合修正・ドキュメント改善・運用で育ったルールの寄稿（卒業）のための案内です（概要は [README.md](README.md)、導入・個人設定・チーム配布の手順は [INSTALL.md](INSTALL.md) を参照）。
+この文書は、不具合修正・ドキュメント改善・運用で育ったルールの寄稿（卒業）のための案内です（索引は [README.md](README.md)、個人設定は [docs/configuration.md](docs/configuration.md)、チーム配布は [docs/team-rollout.md](docs/team-rollout.md) を参照）。
 
 ## 1. PR の出し方
 
@@ -18,8 +18,8 @@ YOUR TURN!!! では、個人の運用で試して効果が出たルールを、�
 
 | 区分 | 置く場所 | 当たるもの |
 |---|---|---|
-| **1. 個人固有の設定** | 手元の `~/.config/your-turn/`（`profile.md`・`config.json`）または個人の `CLAUDE.md` | 使う連携ツールと読む範囲、メモ・振り返りの置き場、会話の口調、まだ個人で試している段階の追加停止条件・原則（[INSTALL.md の個人設定節](INSTALL.md#個人設定のカスタマイズ拡張差し替え)） |
-| **2. チーム・リポジトリ固有の初期値（自リポジトリへの PR）** | 各プロジェクトリポジトリ内の `.your-turn/stop-rules.md`・`.your-turn/principles/` | 自社・自チームの承認下限（本番反映・特定モジュールの境界・リリース手順）やドメイン固有の設計・実装原則。メンバーの `profile.md` で試して効果が出たルールや、チームの停止条件を見直す変更は、下の計測値を添えて **自リポジトリの `.your-turn/` へ PR** を出す（[INSTALL.md のチーム配布節](INSTALL.md#チームで配るリード向け手順)） |
+| **1. 個人固有の設定** | 手元の `~/.config/your-turn/`（`profile.md`・`config.json`）または個人の `CLAUDE.md` | 使う連携ツールと読む範囲、メモ・振り返りの置き場、会話の口調、まだ個人で試している段階の追加停止条件・原則（[docs/configuration.md](docs/configuration.md)） |
+| **2. チーム・リポジトリ固有の初期値（自リポジトリへの PR）** | 各プロジェクトリポジトリ内の `.your-turn/stop-rules.md`・`.your-turn/principles/` | 自社・自チームの承認下限（本番反映・特定モジュールの境界・リリース手順）やドメイン固有の設計・実装原則。メンバーの `profile.md` で試して効果が出たルールや、チームの停止条件を見直す変更は、下の計測値を添えて **自リポジトリの `.your-turn/` へ PR** を出す（[docs/team-rollout.md](docs/team-rollout.md)） |
 | **3. 公開デフォルト（このリポジトリへの PR）** | このリポジトリの `skills/`・`hooks/` | 特定の自社・個人環境に依存せず（GitHub・Linear・Slack 等の公開ツールに対する汎用的な作法を含む）、多くの利用者の判断コストや手戻りを減らせる止まる条件（`stop-rules.md`）、設計・実装の原則（`principles`）、スキルの手順・汎用ガードレール |
 
 ### チーム初期値・公開デフォルトへ提案するときに添える数字
@@ -63,6 +63,7 @@ CI で初めて失敗することがないよう、`scripts/check-skills.sh`・`
 - **Plugin 構成・マニフェスト**（`scripts/plugin.test.sh`）:
   - `.claude-plugin/plugin.json`（`name: "your-turn"`、`author.name` 非空、`license: "MIT"`）と `.claude-plugin/marketplace.json`（`plugins[0].source: "./"`）の `version`、および `CHANGELOG.md` の `## [X.Y.Z]` 見出しがすべて一致していること。
   - `hooks/hooks.json` の `SessionStart` matcher が `startup|resume|clear|compact` であり、参照するスクリプトがすべて実在し、`assets/icon.png` が 512〜2048px の正方形 PNG であること。
+  - `images/` および `assets/` の全ファイルが現行文書・マニフェスト・スキル（GitHub リポジトリ設定のソーシャルプレビュー原版である `images/ogp.png` を含む）のいずれかから参照されており、未参照の孤児アセットが存在しないこと。
 - **必須ファイルとディレクトリ構造**（`scripts/check-skills.sh`）:
   - `skills/flow-board/references/stop-rules.md`、`skills/setup/SKILL.md`、`skills/help/SKILL.md` の 3 ファイルが存在すること。
   - `skills/` 直下のサブフォルダにはすべて `SKILL.md` が存在すること（補助ファイルは各スキル内のサブフォルダに置く）。

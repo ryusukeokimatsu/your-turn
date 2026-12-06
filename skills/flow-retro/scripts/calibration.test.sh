@@ -49,12 +49,12 @@ python3 "$SCRIPT" snapshot --out "$WORK/bundle" --config-dir "$WORK/src-cfg" --p
 check "snapshot が manifest.json・個人設定・個人スキル差分・チーム初期値を束として保存し .. トラバーサルや .jsonl 生履歴を含まない" \
   "$(jq -r '"\(.containsRawReplies)-\(.files | length)"' "$WORK/bundle/manifest.json")-$([ -f "$WORK/bundle/personal-skills/my-style/SKILL.md" ] && echo yes || echo no)-$([ -f "$WORK/bundle/team-defaults/stop-rules.md" ] && echo yes || echo no)-$(grep -rn 'raw-transcript' "$WORK/bundle" | wc -l | tr -d ' ')" "false-5-yes-yes-0"
 
-# 2. INSTALL 記載どおり（--bundle 単体・既定 HOME 宛て）で空環境へ復元でき、2 回目が変更 0（冪等）であること
+# 2. docs/uninstall.md 記載どおり（--bundle 単体・既定 HOME 宛て）で空環境へ復元でき、2 回目が変更 0（冪等）であること
 mkdir -p "$WORK/fake-home" "$WORK/dst-repo"
 HOME="$WORK/fake-home" python3 "$SCRIPT" restore --bundle "$WORK/bundle" --project "$WORK/dst-repo" >"$WORK/r1.txt"
 HOME="$WORK/fake-home" python3 "$SCRIPT" restore --bundle "$WORK/bundle" --project "$WORK/dst-repo" >"$WORK/r2.txt"
 perm_restored="$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$WORK/fake-home/.config/your-turn/profile.md")"
-check "INSTALL 記載引数（--bundle のみ＋任意 --project）で空環境へ個人設定・個人スキル・チーム初期値と権限（0600）を復元でき 2 回目は冪等" \
+check "docs/uninstall.md 記載引数（--bundle のみ＋任意 --project）で空環境へ個人設定・個人スキル・チーム初期値と権限（0600）を復元でき 2 回目は冪等" \
   "$(grep -c '更新 5 ファイル' "$WORK/r1.txt")-$(grep -c '更新 0 ファイル' "$WORK/r2.txt")-${perm_restored}-$([ -f "$WORK/fake-home/.claude/skills/my-style/SKILL.md" ] && echo yes || echo no)-$([ -f "$WORK/dst-repo/.your-turn/stop-rules.md" ] && echo yes || echo no)" "1-1-0o600-yes-yes"
 
 # 破損した bundle は SHA-256 不一致で restore が拒否し、ルート自体は dotfiles symlink でも通しつつ配下の外部 symlink は事前検証で拒否すること
