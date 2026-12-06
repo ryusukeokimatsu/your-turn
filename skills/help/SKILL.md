@@ -35,6 +35,7 @@ license: MIT
   - `/your-turn:help`（`/your-turn:help en` で英語表示）— このヘルプを表示する
   - `/plugin disable your-turn` — 設定やボードデータを残したまま一時停止する（再開は `/plugin enable your-turn`）
 - **いまの設定状況**
+  - **保護レベル（停止ゲート・フック）**: 現在の実行環境（Claude Code Plugin として有効／`/plugin disable` で一時停止中／Codex・Antigravity・単体スキル環境）で停止ゲート（`stop-gate.sh`）とフック（`board-guard.sh`・`skill-nudge.sh`・`session-start.sh`）が実際に効いているかを最初に明示し、同じ項目の中で **Codex・Antigravity 単体ではフック不在であること** と **実行時 fail-open の検知は `self-check` の範囲外であること** も述べる（未セットアップ時でも保護レベルは表示する）。
   - `config.json` と `profile.md` があれば、ボード URL（`config.json` の `boardUrl`。空なら `profile.md` の記載または「なし（会話に出力）」）・課題の置き場・連絡ツール・予定ツール・メモと振り返りの置き場（設定がある場合）・リポジトリ内のチーム初期値（`.your-turn/` がある場合）・委任の強さ（記載が無ければ「標準」）・会話の口調（`profile.md` に記載が無ければ「標準（変更なし）」）を、この返信だけで現在の動作状態が判断できるよう事実の重複なく箇条書きで簡潔に要約する（読み取れない状態は推測せず `unknown` と明記し、文字数の都合で必要な項目を削らない）。無ければ「未設定です。`/your-turn:setup` または『さあやるぞ』で初期設定できます」と案内する。
 
 ### 英語で出す内容 (When outputting in English)
@@ -52,6 +53,7 @@ license: MIT
   - `/your-turn:help` (`/your-turn:help ja` for Japanese) — Show this guide
   - `/plugin disable your-turn` — Pause skills and hooks while keeping your board and config (`/plugin enable your-turn` to resume)
 - **Current Configuration**
+  - **Protection level (stop gate & hooks)**: Always state first whether the stop gate (`stop-gate.sh`) and guardrail hooks (`board-guard.sh`, `skill-nudge.sh`, `session-start.sh`) are actually active in the current runtime environment (active as a Claude Code Plugin, paused via `/plugin disable`, or absent in standalone skill / Codex / Antigravity sessions), and in the same item state that **hooks are absent in standalone Codex or Antigravity** and that **runtime fail-open detection is outside `self-check`'s scope** (include this protection level even when not yet configured).
   - Summarize board URL (from `config.json`'s `boardUrl`, falling back to `profile.md` or "none (chat output)" if empty), issue tracker, chat tool, calendar, notes/retrospectives folders (when configured), repository team defaults (`.your-turn/` when present), delegation level (defaulting to "standard" if omitted), and conversation tone (defaulting to "standard (unchanged)" if omitted in `profile.md`) concisely without duplicate facts so the user can judge the active setup from this reply alone (write `unknown` for unreadable state rather than guessing, and do not drop items to fit a word count), or prompt to run `/your-turn:setup` if not yet configured.
 
 出典: 状態要約の提示基準は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/ketchup/SKILL.md` を参考にした。

@@ -20,7 +20,7 @@
 | 場所 | 内容 |
 |---|---|
 | Claude Code Plugin | 11 本のスキルとガードレール用フック 4 本 `session-start.sh`・`stop-gate.sh`・`board-guard.sh`・`skill-nudge.sh` |
-| `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json` と `profile.md` を作成 |
+| `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json` と `profile.md` を作成。`calibration.py snapshot` で持ち出せる対象はこのフォルダ・`requiredSkills` から参照されている個人スキル差分・リポジトリの `.your-turn/` であり、`~/.claude/hooks/` などの個人フックは含まれない |
 | `claude.ai` | 自分専用のボード用 Artifact を作成。全項目・返事履歴・アーカイブは本人の `claude.ai` Artifact DB に保存され、再導入や別端末でも同じ `boardUrl` から復元される |
 
 ## 個人設定のカスタマイズ

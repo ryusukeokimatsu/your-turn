@@ -233,6 +233,8 @@ doc_files = [
     "docs/team-rollout.en.md",
     "docs/uninstall.md",
     "docs/uninstall.en.md",
+    "docs/faq.md",
+    "docs/faq.en.md",
     "docs/internals.md",
     "docs/internals.en.md",
     "docs/output-formats.md",
@@ -447,6 +449,8 @@ doc_caps = {
     "docs/team-rollout.en.md": 35,
     "docs/uninstall.md": 45,
     "docs/uninstall.en.md": 45,
+    "docs/faq.md": 65,
+    "docs/faq.en.md": 65,
     "docs/internals.md": 40,
     "docs/internals.en.md": 40,
     "docs/output-formats.md": 65,
@@ -489,7 +493,56 @@ for fn, max_lines in doc_caps.items():
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "README と docs/ 全 18 文書が索引掲載・文書単位の行数上限内・括弧補足なしで統一されている" "$doc_cap_check" "ok"
+check "README と docs/ 全 20 文書が索引掲載・文書単位の行数上限内・括弧補足なしで統一されている" "$doc_cap_check" "ok"
+
+visibility_and_faq_check="$(python3 - "$ROOT" <<'PY'
+import os, re, sys
+root_dir = sys.argv[1]
+errs = []
+
+setup_txt = open(os.path.join(root_dir, "skills", "setup", "SKILL.md"), encoding="utf-8").read()
+help_txt = open(os.path.join(root_dir, "skills", "help", "SKILL.md"), encoding="utf-8").read()
+
+# A-1: setup / help の保護レベル可視化（停止ゲート・フック実効状態、Codex・Antigravity 単体フック不在、実行時 fail-open 範囲外）
+for name, txt in (("setup", setup_txt), ("help", help_txt)):
+    if not ("停止ゲート" in txt and "Codex" in txt and "Antigravity" in txt and "fail-open" in txt and "self-check" in txt):
+        errs.append(f"{name}:missing-protection-level-ja")
+if not ("stop gate" in help_txt.lower() and "codex" in help_txt.lower() and "antigravity" in help_txt.lower() and "fail-open" in help_txt.lower() and "self-check" in help_txt.lower()):
+    errs.append("help:missing-protection-level-en")
+
+# A-2: setup 手順 1 の既存フック一覧・干渉候補（deny・承認系）指摘と既存スキルの散文棚卸し TODO 1 件提案（自動実行なし）
+if not ("既存フック" in setup_txt and "deny" in setup_txt and "--prose-audit" in setup_txt and "TODO" in setup_txt and "自動実行" in setup_txt):
+    errs.append("setup:missing-hook-or-prose-inventory")
+
+# A-3: snapshot に個人フックが含まれないことの明記
+for fn, kw in (
+    ("docs/configuration.md", "個人フック"),
+    ("docs/uninstall.md", "個人フック"),
+):
+    txt = open(os.path.join(root_dir, fn), encoding="utf-8").read()
+    if kw not in txt:
+        errs.append(f"{fn}:missing-hook-exclusion")
+for fn in ("docs/configuration.en.md", "docs/uninstall.en.md"):
+    txt = open(os.path.join(root_dir, fn), encoding="utf-8").read().lower()
+    if "personal hook" not in txt:
+        errs.append(f"{fn}:missing-hook-exclusion")
+
+# A-4: FAQ 文書（3 節・10 問）
+for fn in ("docs/faq.md", "docs/faq.en.md"):
+    fp = os.path.join(root_dir, fn)
+    if not os.path.isfile(fp):
+        errs.append(f"{fn}:missing")
+        continue
+    ftxt = open(fp, encoding="utf-8").read()
+    h2s = re.findall(r"^##\s+.+$", ftxt, flags=re.M)
+    qs = re.findall(r"^###\s+Q\.\s+.+$", ftxt, flags=re.M)
+    if len(h2s) != 3 or len(qs) != 10:
+        errs.append(f"{fn}:structure(h2={len(h2s)},q={len(qs)})")
+
+print(",".join(errs) if errs else "ok")
+PY
+)"
+check "保護レベル可視化・setup 棚卸し・snapshot 個人フック除外・FAQ 10 問（日・英）が揃っている" "$visibility_and_faq_check" "ok"
 
 # --- 全シェルスクリプトの CDPATH 解除検査（最初の cd より前に unset CDPATH があること）と相対パス実行
 missing_cdpath="$(python3 - "$ROOT" <<'PY'

@@ -106,6 +106,8 @@ check "正常設定（boardUrl あり）では NG 0 件・WARN 0 件・rc=0 に�
   "$(grep -c '^\[NG\]' <<<"$out_good")-$(grep -c '^\[WARN\]' <<<"$out_good")-$(tail -n 1 <<<"$out_good")" "0-0-rc=0"
 check "正常設定でフック登録と単体実行 OK が出る" \
   "$(grep -c '^\[OK\][[:space:]]*フック登録と単体実行:' <<<"$out_good")" "1"
+check "正常設定の出力に Codex・Antigravity 単体でのフック不在と実行時 fail-open 範囲外が明示される" \
+  "$(grep -c 'Codex・Antigravity' <<<"$out_good")-$(grep -c 'fail-open' <<<"$out_good")" "1-1"
 
 # 5. boardUrl が空文字のとき（会話出力モード、および旧 profile.md フォールバック）
 mkdir -p "$WORK/chat-cfg"
@@ -124,7 +126,9 @@ check "boardUrl 空でも profile.md に旧 URL があれば旧 URL の WARN を
 mkdir -p "$WORK/standalone-root/skills/setup/scripts"
 out_standalone="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/standalone-root")"
 check "Agent Skills 単体導入（plugin.json 無し）ではフック不在を WARN にし rc=0 で通す" \
-  "$(grep -c '^\[WARN\].*単体導入モード' <<<"$out_standalone")-$(tail -n 1 <<<"$out_standalone")" "1-rc=0"
+  "$(grep -c '^\[WARN\].*単体導入モード' <<<"$out_standalone")-$(grep -c 'Codex・Antigravity' <<<"$out_standalone")-$(grep -c 'fail-open' <<<"$out_standalone")-$(tail -n 1 <<<"$out_standalone")" "1-1-1-rc=0"
+check "未セットアップ時もフック未動作・Codex/Antigravity フック不在・fail-open 範囲外が WARN に明示される" \
+  "$(grep -c 'Codex・Antigravity' <<<"$out_missing")-$(grep -c 'fail-open' <<<"$out_missing")" "1-1"
 
 mkdir -p "$WORK/broken-plugin/.claude-plugin"
 printf '{"name":"your-turn"}\n' >"$WORK/broken-plugin/.claude-plugin/plugin.json"
