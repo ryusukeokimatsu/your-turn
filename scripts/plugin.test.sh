@@ -524,7 +524,9 @@ for fn in ("docs/configuration.en.md", "docs/uninstall.en.md"):
     if "personal hook" not in txt:
         errs.append(f"{fn}:missing-hook-exclusion")
 
-# A-4: FAQ 文書（3 節・10 問）
+# A-4: FAQ 文書（3 節・10 問、較正の初出定義、共存範囲の正確な記述）と help の .your-turn 非失敗確認
+if not ("終了コード" in help_txt and "failed" in help_txt and "non-failing" in help_txt):
+    errs.append("help:missing-non-failing-team-check")
 for fn in ("docs/faq.md", "docs/faq.en.md"):
     fp = os.path.join(root_dir, fn)
     if not os.path.isfile(fp):
@@ -535,6 +537,16 @@ for fn in ("docs/faq.md", "docs/faq.en.md"):
     qs = re.findall(r"^###\s+Q\.\s+.+$", ftxt, flags=re.M)
     if len(h2s) != 3 or len(qs) != 10:
         errs.append(f"{fn}:structure(h2={len(h2s)},q={len(qs)})")
+faq_ja = open(os.path.join(root_dir, "docs/faq.md"), encoding="utf-8").read()
+faq_en = open(os.path.join(root_dir, "docs/faq.en.md"), encoding="utf-8").read()
+if "ぶつかりません。" in faq_ja or not ("壊すことはありません" in faq_ja and "棚卸し" in faq_ja):
+    errs.append("docs/faq.md:inaccurate-conflict-answer")
+if "較正の資産" in faq_ja or "見直す仕組みである「較正」" not in faq_ja:
+    errs.append("docs/faq.md:undefined-calibration")
+if "\nNo. Plugin hooks" in faq_en or not ("will not overwrite or break" in faq_en and "inventory" in faq_en):
+    errs.append("docs/faq.en.md:inaccurate-conflict-answer")
+if "calibration assets" in faq_en.lower() or "calibration — the process that revises" not in faq_en.lower():
+    errs.append("docs/faq.en.md:undefined-calibration")
 
 print(",".join(errs) if errs else "ok")
 PY
