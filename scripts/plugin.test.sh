@@ -378,8 +378,8 @@ import glob, os, re, sys
 
 root_dir = sys.argv[1]
 errs = []
-# ogp.png は GitHub リポジトリ設定のソーシャルプレビュー（usesCustomOpenGraphImage: true）の原版として保持する
-for req in ("hero.png", "ogp.png", "logo-en-dark.svg", "logo-en-light.svg"):
+# ogp.png（GitHub ソーシャルプレビュー原版）と decision-queue.png・acceptance-rate.png・morning.png（2026-12-03 Zenn 記事の raw URL 参照先）を保持する
+for req in ("hero.png", "ogp.png", "decision-queue.png", "acceptance-rate.png", "morning.png", "logo-en-dark.svg", "logo-en-light.svg"):
     if not os.path.isfile(os.path.join(root_dir, "images", req)):
         errs.append(f"images/{req}:missing")
 for fn in ("README.md", "README.en.md"):
@@ -396,9 +396,6 @@ for gone in (
     "INSTALL.en.md",
     "docs/architecture-and-formats.md",
     "demos/render_demos.py",
-    "images/acceptance-rate.png",
-    "images/decision-queue.png",
-    "images/morning.png",
 ):
     if os.path.exists(os.path.join(root_dir, gone)):
         errs.append(f"{gone}:present")
