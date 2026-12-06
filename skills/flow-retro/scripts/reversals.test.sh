@@ -1,0 +1,89 @@
+#!/bin/bash
+#
+# W3 + P4 + P7: reversals.py（採用率・撤回率の自動計算、曖昧候補の分離、期間未満除外、散文棚卸し監査）のテスト。
+#   bash skills/flow-retro/scripts/reversals.test.sh
+set -u
+
+DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT="$DIR/reversals.py"
+SKILLS_ROOT="$(cd "$DIR/../.." && pwd)"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
+trap 'rm -rf "$WORK"' EXIT
+FAILED=0
+
+check() {
+  if [ "$2" = "$3" ]; then
+    echo "ok   $1"
+  else
+    printf 'FAIL %s\n  want: %s\n  got:  %s\n' "$1" "$3" "$2"
+    FAILED=1
+  fi
+}
+
+# 1. サンプル git リポジトリ（revert コミット 1 件、番号前方一致罠 #100 の revert 1 件、曖昧な fix コミット 1 件）を作成
+git init -q --template="" "$WORK/repo"
+git -C "$WORK/repo" remote add origin "https://github.com/acme/app.git"
+git -C "$WORK/repo" config user.email "test@example.com"
+git -C "$WORK/repo" config user.name "Tester"
+printf 'a\n' >"$WORK/repo/a.txt"
+git -C "$WORK/repo" add a.txt
+GIT_AUTHOR_DATE="2026-11-20T10:00:00Z" GIT_COMMITTER_DATE="2026-11-20T10:00:00Z" git -C "$WORK/repo" commit -q --no-gpg-sign -m "feat: merge #10"
+printf 'b\n' >"$WORK/repo/a.txt"
+git -C "$WORK/repo" add a.txt
+GIT_AUTHOR_DATE="2026-11-22T10:00:00Z" GIT_COMMITTER_DATE="2026-11-22T10:00:00Z" git -C "$WORK/repo" commit -q --no-gpg-sign -m "Revert \"feat: merge #10\""
+printf 'b2\n' >"$WORK/repo/a.txt"
+git -C "$WORK/repo" add a.txt
+GIT_AUTHOR_DATE="2026-11-22T12:00:00Z" GIT_COMMITTER_DATE="2026-11-22T12:00:00Z" git -C "$WORK/repo" commit -q --no-gpg-sign -m "Revert \"feat: merge https://github.com/acme/app/pull/100\""
+printf 'c\n' >"$WORK/repo/a.txt"
+git -C "$WORK/repo" add a.txt
+GIT_AUTHOR_DATE="2026-11-23T10:00:00Z" GIT_COMMITTER_DATE="2026-11-23T10:00:00Z" git -C "$WORK/repo" commit -q --no-gpg-sign -m "fix: follow-up adjustment for PAY-200"
+printf 'd\n' >"$WORK/repo/a.txt"
+git -C "$WORK/repo" add a.txt
+GIT_AUTHOR_DATE="2026-11-24T10:00:00Z" GIT_COMMITTER_DATE="2026-11-24T10:00:00Z" git -C "$WORK/repo" commit -q --no-gpg-sign -m "Revert \"bad change\" (#50)"
+
+# 2. replies.jsonl（PR #1 は #10/#100 の revert に誤爆しないこと、Revert PR #50 自身のマージは自己撤回にならないこと）
+cat >"$WORK/replies.jsonl" <<'EOF'
+{"id":"pr-acme-app-10","repliedAt":"2026-11-20T09:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://github.com/acme/app/pull/10","work":"","title":"PR #10","detail":"おすすめ: マージする\n証明の階段: 2"}
+{"id":"pr-acme-app-1","repliedAt":"2026-11-20T09:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://github.com/acme/app/pull/1","work":"","title":"PR #1（#10/#100 誤一致防止確認）","detail":"おすすめ: マージする\n証明の階段: 4"}
+{"id":"pr-acme-app-50","repliedAt":"2026-11-24T09:58:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://github.com/acme/app/pull/50","work":"","title":"Revert \"bad change\"","detail":"おすすめ: マージする\n証明の階段: 4"}
+{"id":"issue-PAY-200","repliedAt":"2026-11-21T09:00:00Z","reply":"A案で進める","recommended":"A案で進める","adopted":true,"url":"","work":"PAY-200","title":"PAY-200 実装","detail":"おすすめ: A案で進める\n証明の階段: 4"}
+{"id":"slack-C01-123","repliedAt":"2026-11-21T12:00:00Z","reply":"投稿する","recommended":"投稿する","adopted":true,"url":"https://example.com/slack/1","work":"","title":"マージ完了報告","detail":"おすすめ: 投稿する\n証明の階段: 4"}
+{"id":"pr-acme-app-12","repliedAt":"2026-11-21T15:00:00Z","reply":"差し戻す","recommended":"マージする","adopted":false,"url":"https://github.com/acme/app/pull/12","work":"","title":"PR #12","detail":"おすすめ: マージする"}
+{"id":"pr-acme-app-99","repliedAt":"2026-12-04T09:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://github.com/acme/app/pull/99","work":"","title":"PR #99（7日未満）","detail":"おすすめ: マージする"}
+not-valid-json-line
+EOF
+
+cat >"$WORK/digest.json" <<'EOF'
+{"schemaVersion":1,"containsRawReplies":false,"periods":[{"period":"2026-11-01..2026-11-14","overall":{"adoptionRate":0.75,"reversalRate":0.0}}]}
+EOF
+
+md_out="$(python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --today 2026-12-06 --digest "$WORK/digest.json" --json "$WORK/rev.json")"
+check "推奨採用率・7日未満除外・番号前方一致の非誤爆・Revert PR の自己非撤回・Slack 項目の post 分類・破損行耐性が正確" \
+  "$(jq -r '"\(.overall.withRecommendation)-\(.overall.adopted)-\(.overall.maturedAdopted)-\(.immatureAdoptedExcluded)-\(.overall.reversed)-\(.ambiguousCandidates | length)-\(.byCategory.post.adopted)"' "$WORK/rev.json")" "7-6-5-1-1-1-1"
+
+check "証明の階段別（step-2 / step-4）の内訳も自動集計される" \
+  "$(jq -r '"\(.byProofStep["step-2"].reversed)-\(.byProofStep["step-4"].reversed)"' "$WORK/rev.json")" "1-0"
+
+# --repo も --prs-json も無い場合は撤回率を 0% に偽装せず unknown (reversalVerified=false) を返すこと
+no_repo_md="$(python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --today 2026-12-06 --json "$WORK/norepo.json")"
+check "--repo / --prs-json 未指定時は撤回率を 0% とせず unknown（reversalVerified=false）にする" \
+  "$(jq -r '"\(.reversalVerified)-\(.overall.reversalRate)"' "$WORK/norepo.json")-$(grep -c 'unknown' <<<"$no_repo_md" | awk '{print ($1>=2)?"ok":"ng"}')" "false-null-ok"
+
+# 3. profile.md の撤回判定ウィンドウ（例: 14日）を読むこと
+printf '# profile\n- 撤回判定ウィンドウ: 14日\n' >"$WORK/profile.md"
+python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --profile "$WORK/profile.md" --today 2026-12-04 --json "$WORK/rev14.json" >/dev/null
+check "profile.md の撤回判定ウィンドウ（14日）を読み、14日未満の返事を分母除外する" \
+  "$(jq -r '"\(.windowDays)-\(.overall.maturedAdopted)-\(.immatureAdoptedExcluded)"' "$WORK/rev14.json")" "14-2-4"
+
+# 4. P4: --prose-audit モードで Read tool_use のみを数え、存在しない --skills はエラー終了すること
+mkdir -p "$WORK/projects/proj1"
+printf '{"message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/x/skills/principles/references/test-first.md"}},{"type":"text","text":"mention /x/skills/principles/references/test-first.md in prose"}]}}\n' >"$WORK/projects/proj1/s1.jsonl"
+python3 "$SCRIPT" --prose-audit --skills "$SKILLS_ROOT" --projects "$WORK/projects" --json "$WORK/audit.json" >/dev/null
+python3 "$SCRIPT" --prose-audit --skills "$WORK/nonexistent" >/dev/null 2>&1
+rc_bad_skills=$?
+check "--prose-audit が実際の Read tool_use のみを数え、存在しない --skills は rc=2 で拒否する" \
+  "$(jq -r '[.files[] | select(.file == "principles/references/test-first.md") | .transcriptReads][0]' "$WORK/audit.json")-${rc_bad_skills}" "1-2"
+
+exit "$FAILED"

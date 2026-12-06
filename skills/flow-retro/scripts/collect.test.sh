@@ -5,7 +5,9 @@
 set -u
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/collect.py"
-WORK="$(cd "$(mktemp -d)" && pwd -P)"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 FAILED=0
 check() {
