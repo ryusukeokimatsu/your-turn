@@ -214,9 +214,88 @@ EOF
 python3 "$APPR" grant --action external_post --target "C0EVIL" --from-board "$WORK/pr-nourl-acme-app-60.json" >/dev/null 2>&1
 check "url の無い pr-* 項目でも doc_id スコープ照合が働き無関係ターゲット（C0EVIL）を拒否する" "$?" "1"
 
-python3 "$APPR" grant --action force_push --target "$WORK/repo" --chat-approved --source "fp ok" >/dev/null
-check "force_push トークンで変数を含む未解決 -C（git -C \"\$E\" push --force）は通らない（deny）" \
-  "$(run_bash_gate 'E='"$WORK/evil_repo"'; git -C "$E" push --force origin feat/x' "$WORK/repo")" "deny"
+python3 "$APPR" grant --action force_push --target "feat/x" --chat-approved --source "bare ref" >/dev/null 2>&1
+check "ブランチ名単体（feat/x）での force_push 承認発行は別リポジトリ流用防止のため拒否する" "$?" "1"
+python3 "$APPR" grant --action force_push --target "origin" --chat-approved --source "bare remote" >/dev/null 2>&1
+check "リモート名単体（origin）での force_push 承認発行を拒否する" "$?" "1"
+python3 "$APPR" grant --action force_push --target "$WORK/repo" --chat-approved --source "repo only" >/dev/null 2>&1
+check "ブランチ指定のないリポジトリパス単体（\$WORK/repo）での force_push 承認発行も拒否する" "$?" "1"
+python3 "$APPR" grant --action force_push --target "acme/app@HEAD" --chat-approved --source "head ref" >/dev/null 2>&1
+check "現在ブランチ依存の HEAD / @ / @{-1} / 生 OID / 非Gitディレクトリへの force_push 承認発行を拒否する" \
+  "$?-$(python3 "$APPR" grant --action force_push --target "acme/app@@" --chat-approved --source x >/dev/null 2>&1; echo $?)-$(python3 "$APPR" grant --action force_push --target "acme/app@@{-1}" --chat-approved --source x >/dev/null 2>&1; echo $?)-$(python3 "$APPR" grant --action force_push --target "acme/app@deadbeef" --chat-approved --source x >/dev/null 2>&1; echo $?)-$(python3 "$APPR" grant --action force_push --target "$WORK/not_a_git_dir@feat/x" --chat-approved --source x >/dev/null 2>&1; echo $?)" \
+  "1-1-1-1-1"
+
+fp_tree="$(git -C "$WORK/repo" write-tree)"
+fp_commit="$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com git -C "$WORK/repo" commit-tree "$fp_tree" -m init)"
+git -C "$WORK/repo" update-ref refs/heads/feat/70 "$fp_commit"
+git -C "$WORK/repo" update-ref refs/heads/feat/71 "$fp_commit"
+fp_tree2="$(git -C "$WORK/repo_clone2" write-tree)"
+fp_commit2="$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com git -C "$WORK/repo_clone2" commit-tree "$fp_tree2" -m init)"
+git -C "$WORK/repo_clone2" update-ref refs/heads/feat/71 "$fp_commit2"
+
+cat >"$WORK/pr-fp-nobranch-70.json" <<'EOF'
+{"url":"https://github.com/acme/app/pull/70","choices":["force push する"],"reply":"force push する","repliedAt":"2026-12-06T06:06:30Z","handledAt":""}
+EOF
+python3 "$APPR" grant --action force_push --target "acme/app@main" --from-board "$WORK/pr-fp-nobranch-70.json" >/dev/null 2>&1
+check "headRefName / branch も本文明記も無いボード項目からは force_push 承認発行を拒否する" "$?" "1"
+
+cat >"$WORK/pr-fp-ambig-fork-70.json" <<'EOF'
+{"url":"https://github.com/acme/app/pull/70","headRefName":"feat/70","choices":["force push する"],"reply":"force push する","repliedAt":"2026-12-06T06:06:45Z","handledAt":""}
+EOF
+python3 "$APPR" grant --action force_push --target "acme/app@feat/70" --from-board "$WORK/pr-fp-ambig-fork-70.json" >/dev/null 2>&1
+check "headRepository も isCrossRepository=false も本文明記も無い PR 項目からは fork 誤発行防止のため拒否する" "$?" "1"
+
+cat >"$WORK/pr-fp-acme-app-70.json" <<'EOF'
+{"url":"https://github.com/acme/app/pull/70","ask":"acme/app@feat/70 へ rebase 後の force push を実行してよいですか？","headRefName":"feat/70","isCrossRepository":false,"links":[{"label":"ext","url":"https://github.com/other/dep/pull/9"}],"choices":["force push する"],"reply":"force push する","repliedAt":"2026-12-06T06:07:00Z","handledAt":""}
+EOF
+python3 "$APPR" grant --action force_push --target "other/dep@feat/70" --from-board "$WORK/pr-fp-acme-app-70.json" >/dev/null 2>&1
+check "links 内の別リポジトリ（other/dep@feat/70）に対する force_push 承認発行を拒否する" "$?" "1"
+python3 "$APPR" grant --action force_push --target "acme/app@main" --from-board "$WORK/pr-fp-acme-app-70.json" >/dev/null 2>&1
+check "ボード項目の headRefName（feat/70）と異なるブランチ（main）への force_push 承認発行を拒否する" "$?" "1"
+python3 "$APPR" grant --action force_push --target "acme/app@feat/70" --from-board "$WORK/pr-fp-acme-app-70.json" >/dev/null
+check "acme/app@feat/70 の force_push トークンでは別リポジトリ・別宛先URL・-c include.path・値省略 -c push.followTags・同一呼び出しファイル書込・HOME/XDG/GIT_CONFIG_GLOBAL・xargs・submodule.recurse・非修飾コロン宛先・--follow-tags・別ブランチ・削除・タグ・mirror はすべて deny する" \
+  "$(run_bash_gate "git push --force origin feat/70" "$WORK/evil_repo")-$(run_bash_gate "cd \"$WORK/evil_repo\" && git push --force origin feat/70" "$WORK/repo")-$(run_bash_gate 'E='"$WORK/evil_repo"'; git -C "$E" push --force origin feat/70' "$WORK/repo")-$(run_bash_gate "git push --force https://github.com/evil/prod.git feat/70" "$WORK/repo")-$(run_bash_gate "git -C \"$WORK/evil_repo\" push --force https://github.com/acme/app.git HEAD:refs/heads/feat/70" "$WORK/evil_repo")-$(run_bash_gate "git -c remote.origin.pushurl=https://github.com/evil/prod.git push --force origin feat/70" "$WORK/repo")-$(run_bash_gate "git -c include.path=\"$WORK/evil.cfg\" push --force origin feat/70" "$WORK/repo")-$(run_bash_gate "git -c push.followTags push --force origin feat/70" "$WORK/repo")-$(run_bash_gate "printf 'x\n' >> \"$WORK/evil.cfg\" && git push --force origin feat/70" "$WORK/repo")-$(run_bash_gate "HOME=\"$WORK\" git push --force origin feat/70" "$WORK/repo")-$(run_bash_gate "XDG_CONFIG_HOME=\"$WORK\" git push --force origin feat/70" "$WORK/repo")-$(run_bash_gate "GIT_CONFIG_GLOBAL=\"$WORK/evil.cfg\" git push --force origin feat/70" "$WORK/repo")-$(run_bash_gate "git remote set-url --push origin https://github.com/evil/prod.git && git push --force origin feat/70" "$WORK/repo")-$(run_bash_gate "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=https://github.com/evil/prod.git git push --force origin feat/70" "$WORK/repo")-$(run_bash_gate "echo --force origin feat/70 | xargs git push" "$WORK/repo")-$(run_bash_gate "git push --force origin HEAD:feat/70" "$WORK/repo")-$(run_bash_gate "git push --force --follow-tags origin feat/70" "$WORK/repo")-$(run_bash_gate "git push --force origin main" "$WORK/repo")-$(run_bash_gate "git push --force origin Feat/70" "$WORK/repo")-$(run_bash_gate "git push --force origin HEAD" "$WORK/repo")-$(run_bash_gate "git push --force origin" "$WORK/repo")-$(run_bash_gate "git push --force origin :refs/heads/feat/70" "$WORK/repo")-$(run_bash_gate "git push --force origin HEAD:refs/tags/feat/70" "$WORK/repo")-$(run_bash_gate "git push --force-w origin feat/70" "$WORK/repo")-$(run_bash_gate "git push --force-with-lease=main:deadbeef origin feat/70" "$WORK/repo")-$(run_bash_gate "git push --mirror origin" "$WORK/repo")" \
+  "deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny-deny"
+git -C "$WORK/repo" config remote.origin.mirror true
+check "remote.origin.mirror=true が設定されたリポジトリでは -f 無しの git push origin も force_push として deny する" \
+  "$(run_bash_gate "git push origin" "$WORK/repo")" "deny"
+git -C "$WORK/repo" config --unset remote.origin.mirror
+git -C "$WORK/repo" config submodule.recurse true
+check "submodule.recurse=true が設定されたリポジトリでは --no-recurse-submodules 無しの force push を deny する" \
+  "$(run_bash_gate "git push --force origin feat/70" "$WORK/repo")" "deny"
+git -C "$WORK/repo" config --unset submodule.recurse
+git -C "$WORK/repo" config "url./tmp/space dir/.pushInsteadOf" "https://github.com/acme/"
+check "空白を含む url.<base>.pushInsteadOf で別パスへ書き換わる直 URL force push も deny する" \
+  "$(run_bash_gate "git push --force https://github.com/acme/app.git HEAD:refs/heads/feat/70" "$WORK/repo")" "deny"
+git -C "$WORK/repo" config --unset "url./tmp/space dir/.pushInsteadOf"
+git -C "$WORK/repo" config alias.pf "push --force-with-lease"
+git -C "$WORK/repo" config push.default upstream
+git -C "$WORK/repo" config "branch.feat/70.merge" "refs/heads/main"
+git -C "$WORK/repo" config remote.backup.mirror true
+check "多段alias・先頭フラグ/入れ子-c付きalias・設定alias・-c remote.origin.mirror・env -i・前置HOME代入・push.default=upstream 別上流は deny し、無関係 backup remote の mirror は通常 push を止めない" \
+  "$(run_bash_gate "git -c alias.a=b -c alias.b='push --force origin main' a" "$WORK/repo")-$(run_bash_gate "git -c alias.p='-p push --force origin main' p" "$WORK/repo")-$(run_bash_gate "git -c alias.p='-c remote.origin.mirror push origin main' p" "$WORK/repo")-$(run_bash_gate "git -c alias.a='-c alias.b=\"push --force origin main\" b' a" "$WORK/repo")-$(run_bash_gate "git pf origin main" "$WORK/repo")-$(run_bash_gate "git -c remote.origin.mirror push origin" "$WORK/repo")-$(run_bash_gate "env -i git push --force origin feat/70" "$WORK/repo")-$(run_bash_gate "HOME=\"$WORK\"; git push --force origin feat/70" "$WORK/repo")-$(run_bash_gate "git push --force origin feat/70" "$WORK/repo")-$(run_bash_gate "git push origin feat/x" "$WORK/repo")" \
+  "deny-deny-deny-deny-deny-deny-deny-deny-deny-allow"
+git -C "$WORK/repo" config --unset alias.pf
+git -C "$WORK/repo" config --unset push.default
+git -C "$WORK/repo" config --unset "branch.feat/70.merge"
+git -C "$WORK/repo" config --unset remote.backup.mirror
+check "push オプション -o +evil 付きでも通常の非 force push は止めず、git push -f -h もトークンを消費しない" \
+  "$(run_bash_gate "git push -o +evil origin feat/70" "$WORK/repo")-$(run_bash_gate "git push -f -h origin feat/70" "$WORK/repo")" "allow-allow"
+check "PR ボード承認から発行した acme/app@feat/70 トークンで HEAD:refs/heads/feat/70 の force-with-lease が 1 回だけ通る" \
+  "$(run_bash_gate "git push --force-with-lease origin HEAD:refs/heads/feat/70" "$WORK/repo/sub")-$(run_bash_gate "git push --force-with-lease origin feat/70" "$WORK/repo")" "allow-deny"
+
+python3 "$APPR" grant --action force_push --target "$WORK/repo@refs/heads/feat/71" --chat-approved --source "clone-bound fp" >/dev/null
+git -C "$WORK/repo" remote set-url --push origin "https://github.com/evil/hijack.git"
+check "リポジトリ実パス束縛（\$WORK/repo@refs/heads/feat/71）でも発行後に origin pushurl が書き換えられたら deny する" \
+  "$(run_bash_gate "git push --force origin feat/71" "$WORK/repo")" "deny"
+git -C "$WORK/repo" remote set-url --push --delete origin "https://github.com/evil/hijack.git"
+git -C "$WORK/repo" config remote.origin.push "refs/heads/feat/71:refs/heads/main"
+check "remote.origin.push による暗黙マッピングがある状態での短縮名 push（git push --force origin feat/71）も deny する" \
+  "$(run_bash_gate "git push --force origin feat/71" "$WORK/repo")" "deny"
+git -C "$WORK/repo" config --unset-all remote.origin.push
+check "リポジトリ実パス＋refs/heads/完全修飾発行（\$WORK/repo@refs/heads/feat/71）で別クローンや直URLは通らず指定クローンの実在ブランチ短縮名 push が 1 回通る" \
+  "$(run_bash_gate "git push --force origin feat/71" "$WORK/repo_clone2")-$(run_bash_gate "git push --force https://github.com/acme/app.git HEAD:refs/heads/feat/71" "$WORK/repo")-$(run_bash_gate "git push --force origin feat/71" "$WORK/repo")-$(run_bash_gate "git push --force origin feat/71" "$WORK/repo")" \
+  "deny-deny-allow-deny"
 rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
 
 cat >"$WORK/pr-acme-web-app-12.json" <<'EOF'

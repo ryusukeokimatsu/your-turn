@@ -3,6 +3,7 @@
 # check-third-party-notices.py のテスト。仮のリポジトリを作り、出典とライセンスの記載の抜けで止まるかを確かめる。
 #   bash scripts/check-third-party-notices.test.sh
 set -u
+unset CDPATH
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$DIR/check-third-party-notices.py"
@@ -19,7 +20,9 @@ expect() {
   ok "$1"
 }
 
-WORK="$(mktemp -d)"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 # 通る形のリポジトリを $1 に作る
 fixture() {

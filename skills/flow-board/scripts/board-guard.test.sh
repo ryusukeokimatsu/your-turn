@@ -5,6 +5,7 @@
 #   LC_ALL=en_US.UTF-8 TEST_BASH=/bin/bash /bin/bash board-guard.test.sh   # macOS 標準の bash 3.2 で
 #   SETTINGS=~/.claude/settings.json bash board-guard.test.sh             # settings.json の配線も確かめる
 set -u
+unset CDPATH
 
 HOOK="$(cd "$(dirname "$0")" && pwd)/board-guard.sh"
 raw_work="$(mktemp -d)" || exit 1

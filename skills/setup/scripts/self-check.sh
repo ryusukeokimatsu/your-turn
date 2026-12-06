@@ -5,6 +5,7 @@
 # [OK] / [WARN] / [NG] を一覧表示する。[NG] が 1 件でもあれば終了コード 1 を返す。
 #   bash skills/setup/scripts/self-check.sh [--project <ディレクトリ>]
 set -u
+unset CDPATH
 
 PROJECT_DIR=""
 while [ "$#" -gt 0 ]; do

@@ -3,6 +3,7 @@
 # board.py のテスト。書き出したボードのフォルダを一時フォルダに置いて、出力を確かめる。
 #   bash board.test.sh
 set -u
+unset CDPATH
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/board.py"
 raw_work="$(mktemp -d)" || exit 1

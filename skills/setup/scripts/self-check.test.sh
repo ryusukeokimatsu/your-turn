@@ -3,6 +3,7 @@
 # setup の自己点検スクリプト（self-check.sh）のテスト。
 #   bash skills/setup/scripts/self-check.test.sh
 set -u
+unset CDPATH
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$DIR/self-check.sh"

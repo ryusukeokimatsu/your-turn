@@ -3,6 +3,7 @@
 # setup の既定値移行スクリプト（migrate-defaults.py）のテスト。
 #   bash skills/setup/scripts/migrate-defaults.test.sh
 set -u
+unset CDPATH
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$DIR/migrate-defaults.py"

@@ -8,7 +8,9 @@
       ボードの未処理承認返事（repliedAt > handledAt、選択肢選択済み、拒否・保留語でない、スコープ一致）
       または会話での明示承認に基づき、ローカルに一回限りの承認レコードを作成する。
       merge の --target は PR（owner/repo#番号 または PR URL）またはリポジトリ束縛付きブランチ
-      （owner/repo@ブランチ または /path/to/repo@ブランチ）のみ受け付け、ブランチ名単体やリポジトリ単体は拒否する。
+      （owner/repo@ブランチ または /path/to/repo@ブランチ）、force_push の --target はリポジトリ束縛付き
+      宛先ブランチ/ref（owner/repo@ブランチ または /path/to/repo@ブランチ）のみ受け付け、ブランチ名単体や
+      リポジトリ単体は拒否する。
       ボード項目からの発行時は項目内容に基づく識別子で二重発行も防ぐ。
   approval.py consume --action <merge|force_push|deploy|external_post> [--target <候補> ...]
       hooks/stop-gate.sh から呼ばれ、有効期限内かつ対象が一致する承認レコードがあれば 1 件だけ原子的に
@@ -134,6 +136,48 @@ def origin_slug_of_dir(path_str: str) -> str:
     return parse_github_origin_slug(u)
 
 
+def _normalize_push_url(raw_url: str, base_dir: str) -> str:
+    u = (raw_url or "").strip()
+    if not u:
+        return ""
+    if u.startswith("file://"):
+        try:
+            p = urlparse(u).path or ""
+            return "file://" + os.path.realpath(p) if p else u
+        except ValueError:
+            return u
+    if u.startswith(("/", "./", "../", "~")) or ("://" not in u and ":" not in u):
+        exp = os.path.expanduser(u)
+        return os.path.realpath(exp if os.path.isabs(exp) else os.path.join(base_dir, exp))
+    return u
+
+
+def origin_push_url_of_dir(path_str: str) -> str:
+    try:
+        p = os.path.realpath(os.path.expanduser(path_str))
+        if not os.path.isdir(p):
+            return ""
+        r = subprocess.run(
+            ["git", "-C", p, "remote", "get-url", "--push", "--all", "--", "origin"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        if r.returncode != 0:
+            return ""
+        urls = list(dict.fromkeys(_normalize_push_url(ln, p) for ln in (r.stdout or "").splitlines() if ln.strip()))
+        if len(urls) != 1:
+            return ""
+        return urls[0]
+    except Exception:
+        return ""
+
+
+def origin_push_slug_of_dir(path_str: str) -> str:
+    pu = origin_push_url_of_dir(path_str)
+    return parse_github_origin_slug(pu) if pu else ""
+
+
 def _valid_single_ref(ref_str: str) -> bool:
     if not ref_str or ref_str == "-" or ref_str.startswith("-") or ref_str == "FETCH_HEAD":
         return False
@@ -161,17 +205,65 @@ def _valid_single_ref(ref_str: str) -> bool:
         return False
 
 
+def _valid_force_push_ref(ref_str: str) -> bool:
+    if (
+        not ref_str
+        or ref_str in ("-", "HEAD", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD", "AUTO_MERGE")
+        or ref_str.startswith(("-", "@"))
+        or ref_str.endswith("_HEAD")
+        or HEX_OID_RE.fullmatch(ref_str)
+    ):
+        return False
+    if re.search(r"[\s\x00-\x1f\x7f*?:\[]", ref_str):
+        return False
+    try:
+        if ref_str.startswith("refs/"):
+            if not (ref_str.startswith("refs/heads/") and len(ref_str) > 11) and not (
+                ref_str.startswith("refs/tags/") and len(ref_str) > 10
+            ):
+                return False
+            r = subprocess.run(
+                ["git", "check-ref-format", ref_str],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            return r.returncode == 0
+        r = subprocess.run(
+            ["git", "check-ref-format", "--branch", ref_str],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def canonical_force_push_ref(ref_str: str) -> str:
+    if ref_str.startswith(("refs/heads/", "refs/tags/")):
+        return ref_str
+    return f"refs/heads/{ref_str}"
+
+
 def encode_git_merge_key(kind: str, repo_id: str, ref_id: str) -> str:
     return "git-merge-v1:" + json.dumps([kind, repo_id, ref_id], ensure_ascii=False, separators=(",", ":"))
 
 
-def parse_git_merge_target(raw: str, allow_ambiguous_check: bool = False) -> Optional[Tuple[str, str, str, str]]:
-    """ローカル git merge 用の公開指定 <owner/repo>@<ref> または <repo_dir>@<ref> を解析する。
-    内部プレフィックス（git-merge-v1: 等）は公開入力としては受理しない。
-    戻り値: (kind["slug"|"dir"], canonical_repo, exact_ref, raw_repo_part) または None。
-    """
+def encode_git_force_push_key(kind: str, repo_id: str, ref_id: str, push_url: str = "") -> str:
+    canon_ref = canonical_force_push_ref(ref_id)
+    arr = [kind, repo_id, canon_ref, push_url] if kind == "dir" else [kind, repo_id, canon_ref]
+    return "git-force-push-v1:" + json.dumps(arr, ensure_ascii=False, separators=(",", ":"))
+
+
+def _parse_repo_ref_target(
+    raw: str,
+    ref_validator,
+    action_label: str,
+    allow_ambiguous_check: bool = False,
+) -> Optional[Tuple[str, str, str, str]]:
     s = (raw or "").strip()
-    if not s or SCHEME_RE.match(s) or s.startswith(("git-merge-v1:", "git-merge:")):
+    if not s or SCHEME_RE.match(s) or s.startswith(("git-merge-v1:", "git-merge:", "git-force-push-v1:", "git-force-push:")):
         return None
     if "@" not in s:
         return None
@@ -183,7 +275,7 @@ def parse_git_merge_target(raw: str, allow_ambiguous_check: bool = False) -> Opt
                 continue
             cand_dir = s[:idx]
             cand_ref = s[idx + 1 :]
-            if cand_dir and _valid_single_ref(cand_ref) and os.path.isdir(os.path.expanduser(cand_dir)):
+            if cand_dir and ref_validator(cand_ref) and os.path.isdir(os.path.expanduser(cand_dir)):
                 canon = git_repo_root(cand_dir)
                 if canon:
                     matches.append((cand_dir, canon, cand_ref))
@@ -191,20 +283,30 @@ def parse_git_merge_target(raw: str, allow_ambiguous_check: bool = False) -> Opt
             unique_pairs = {(m[1], m[2]) for m in matches}
             if len(unique_pairs) > 1:
                 if allow_ambiguous_check:
-                    sys.exit(f"ローカル git merge のパスとブランチの '@' 区切りが曖昧です: {raw}")
+                    sys.exit(f"{action_label} のパスとブランチの '@' 区切りが曖昧です: {raw}")
                 return None
         if len(matches) >= 1:
             best_dir, best_canon, best_ref = matches[0]
             return ("dir", best_canon, best_ref, best_dir)
         cand_dir, _, cand_ref = s.rpartition("@")
-        if not cand_dir or not _valid_single_ref(cand_ref):
+        if not cand_dir or not ref_validator(cand_ref):
             return None
         return ("dir", "", cand_ref, cand_dir)
 
     cand_slug, _, cand_ref = s.partition("@")
-    if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", cand_slug) and _valid_single_ref(cand_ref):
+    if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", cand_slug) and ref_validator(cand_ref):
         return ("slug", cand_slug.lower(), cand_ref, cand_slug)
     return None
+
+
+def parse_git_merge_target(raw: str, allow_ambiguous_check: bool = False) -> Optional[Tuple[str, str, str, str]]:
+    """ローカル git merge 用の公開指定 <owner/repo>@<ref> または <repo_dir>@<ref> を解析する。"""
+    return _parse_repo_ref_target(raw, _valid_single_ref, "ローカル git merge", allow_ambiguous_check)
+
+
+def parse_git_force_push_target(raw: str, allow_ambiguous_check: bool = False) -> Optional[Tuple[str, str, str, str]]:
+    """git push --force 用の公開指定 <owner/repo>@<ref> または <repo_dir>@<ref> を解析する。"""
+    return _parse_repo_ref_target(raw, _valid_force_push_ref, "git push --force", allow_ambiguous_check)
 
 
 def normalize_targets(raw: str) -> Set[str]:
@@ -212,9 +314,9 @@ def normalize_targets(raw: str) -> Set[str]:
     if not s:
         return set()
 
-    # git-merge-v1: 構造化キー（stop-gate-check.py がローカル git merge でのみ渡す）は
-    # JSON タプルで一意表現し、パスや ref 内の '@' 衝突および gh pr merge 引数との交差を排除する
-    if s.startswith("git-merge-v1:") or s.startswith("git-merge:"):
+    # git-merge-v1: / git-force-push-v1: 構造化キーは JSON タプルで一意表現し、
+    # パスや ref 内の '@' 衝突および他コマンド引数との交差を排除する
+    if s.startswith(("git-merge-v1:", "git-merge:", "git-force-push-v1:", "git-force-push:")):
         return {s}
 
     out: Set[str] = {s.lower()}
@@ -359,7 +461,7 @@ def extract_item_scopes(item: dict, doc_id: str) -> Tuple[Set[str], Set[str]]:
     return scopes, primary_pr_refs
 
 
-def requested_scopes(raw_target: str, requested_norm: Set[str]) -> Tuple[Set[str], Set[str], bool]:
+def requested_scopes(raw_target: str, requested_norm: Set[str], action: str = "") -> Tuple[Set[str], Set[str], bool]:
     """要求された --target から (照合用スコープ, slug#N 集合, ローカルディレクトリ指定か) を返す。"""
     req_scopes = set(requested_norm)
     req_numbered: Set[str] = set()
@@ -376,7 +478,7 @@ def requested_scopes(raw_target: str, requested_norm: Set[str]) -> Tuple[Set[str
         req_numbered.add(f"{o}/{r}#{n}".lower())
 
     cand_dir = ""
-    gm = parse_git_merge_target(raw_target)
+    gm = parse_git_force_push_target(raw_target) if action == "force_push" else parse_git_merge_target(raw_target)
     if gm:
         if gm[0] == "dir":
             cand_dir = gm[3]
@@ -392,9 +494,14 @@ def requested_scopes(raw_target: str, requested_norm: Set[str]) -> Tuple[Set[str
     is_local_dir = False
     if cand_dir:
         is_local_dir = os.path.isdir(os.path.expanduser(cand_dir))
-        slug = origin_slug_of_dir(cand_dir)
-        if slug:
-            req_scopes.add(slug)
+        if action == "force_push":
+            pslug = origin_push_slug_of_dir(cand_dir)
+            if pslug:
+                req_scopes.add(pslug)
+        else:
+            slug = origin_slug_of_dir(cand_dir)
+            if slug:
+                req_scopes.add(slug)
     return req_scopes, req_numbered, is_local_dir
 
 
@@ -420,6 +527,28 @@ def validate_merge_target(raw_target: str) -> Set[str]:
         return {encode_git_merge_key(kind, repo_id, ref_id)}
     sys.exit(
         "merge の --target には PR（owner/repo#番号 または PR URL）またはリポジトリ束縛付きの有効なブランチ"
+        f"（owner/repo@ブランチ または /path/to/repo@ブランチ）を指定してください: {raw_target}"
+    )
+
+
+def validate_force_push_target(raw_target: str) -> Set[str]:
+    """action == 'force_push' の --target を検証し、発行トークンに格納する厳密な正規化集合を返す。"""
+    s = (raw_target or "").strip()
+    fp = parse_git_force_push_target(s, allow_ambiguous_check=True)
+    if fp:
+        kind, repo_id, ref_id, raw_repo = fp
+        push_url = ""
+        if kind == "dir":
+            if not os.path.isdir(os.path.expanduser(raw_repo)):
+                sys.exit(f"force_push の対象ディレクトリが存在しません: {raw_repo}")
+            if not repo_id:
+                sys.exit(f"force_push の対象ディレクトリは Git リポジトリではありません: {raw_repo}")
+            push_url = origin_push_url_of_dir(repo_id)
+            if not push_url:
+                sys.exit(f"force_push の対象リポジトリに単一の origin push URL が設定されていません: {raw_repo}")
+        return {encode_git_force_push_key(kind, repo_id, ref_id, push_url)}
+    sys.exit(
+        "force_push の --target にはリポジトリ束縛付きの有効な宛先ブランチ/ref"
         f"（owner/repo@ブランチ または /path/to/repo@ブランチ）を指定してください: {raw_target}"
     )
 
@@ -463,7 +592,7 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
     item_scopes, item_numbered = extract_item_scopes(item, doc_id)
     if AMBIGUOUS_BOARD_PR_ID_RE.match(doc_id) and not item_numbered and not item_scopes:
         sys.exit(f"主 URL のないハイフン入りボード項目 ID からは owner/repo を一意に特定できません: {doc_id}")
-    req_scopes, req_numbered, _is_local_dir = requested_scopes(raw_target, requested_norm)
+    req_scopes, req_numbered, _is_local_dir = requested_scopes(raw_target, requested_norm, action=action)
     is_local_origin_doc = doc_id.startswith(("chat-", "note-"))
 
     if action == "merge":
@@ -486,6 +615,76 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
                 sys.exit(f"ボード項目のスコープとローカル merge のリポジトリが一致しません: {sorted(item_scopes)} vs {target_slug or '(origin なし)'}")
         else:
             sys.exit(f"PR の merge 承認では PR 番号またはリポジトリ束縛付きブランチを指定してください: {raw_target}")
+    elif action == "force_push":
+        fp = parse_git_force_push_target(raw_target)
+        if not fp:
+            sys.exit(f"force_push の承認ではリポジトリ束縛付きブランチを指定してください: {raw_target}")
+        target_slug = fp[1] if fp[0] == "slug" else origin_push_slug_of_dir(fp[3])
+        prompt_text = "\n".join([str(item.get("ask") or ""), str(item.get("detail") or ""), str(item.get("title") or "")])
+        short_fp_ref = fp[2][11:] if fp[2].startswith("refs/heads/") else fp[2]
+        explicit_tokens = []
+        if target_slug:
+            explicit_tokens.extend([f"{target_slug}@{fp[2]}", f"{target_slug}@{short_fp_ref}"])
+        if is_local_origin_doc and fp[0] == "dir":
+            explicit_tokens.extend([raw_target.strip(), f"{fp[1]}@{fp[2]}", f"{fp[1]}@{short_fp_ref}"])
+        has_prompt_repo_ref = any(
+            re.search(
+                r"(?<![A-Za-z0-9_./@-])" + re.escape(tok.split("@", 1)[0]) + r"@" + re.escape(tok.split("@", 1)[1]) + r"(?![A-Za-z0-9_./-])",
+                prompt_text,
+            )
+            or (
+                target_slug
+                and tok.split("@", 1)[0] == target_slug
+                and any(
+                    m.group(1).lower() == target_slug and m.group(2) == tok.split("@", 1)[1]
+                    for m in re.finditer(r"(?<![A-Za-z0-9_./@-])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([^\s\"'`<>()]+)", prompt_text)
+                )
+            )
+            for tok in explicit_tokens
+            if "@" in tok
+        )
+
+        item_branch = str(item.get("headRefName") or item.get("branch") or "").strip()
+        if item_branch:
+            if not _valid_force_push_ref(item_branch) or canonical_force_push_ref(fp[2]) != canonical_force_push_ref(item_branch):
+                sys.exit(f"ボード項目のブランチ（{item_branch}）と --target のブランチ（{fp[2]}）が一致しません")
+        elif not has_prompt_repo_ref:
+            sys.exit("force_push のボード項目からの発行には項目に headRefName / branch または本文内の <repo>@<branch> 明記が必要です")
+
+        raw_head_repo = item.get("headRepository") or item.get("headRepo") or ""
+        head_repo_slug = ""
+        if isinstance(raw_head_repo, dict):
+            head_repo_slug = str(raw_head_repo.get("nameWithOwner") or "").strip().lower()
+        elif isinstance(raw_head_repo, str) and SLUG_ONLY_RE.fullmatch(raw_head_repo.strip()):
+            head_repo_slug = raw_head_repo.strip().lower()
+        head_owner_raw = item.get("headRepositoryOwner")
+        head_owner = (
+            str(head_owner_raw.get("login") or "").strip().lower()
+            if isinstance(head_owner_raw, dict)
+            else str(head_owner_raw or "").strip().lower()
+        )
+        if head_repo_slug:
+            if not target_slug or target_slug != head_repo_slug:
+                sys.exit(f"PR の head リポジトリ（{head_repo_slug}）と force_push のリポジトリが一致しません: {target_slug or '(push origin なし)'}")
+            req_scopes.update(item_scopes)
+        elif bool(item.get("isCrossRepository")):
+            sys.exit("fork PR に対する force_push 承認には headRepository（nameWithOwner）の記載が必要です")
+        elif head_owner and (not target_slug or target_slug.split("/", 1)[0] != head_owner):
+            sys.exit(f"PR の head 所有者（{head_owner}）と force_push のリポジトリが一致しません: {target_slug or '(push origin なし)'}")
+        elif item_numbered or doc_id.startswith("pr-"):
+            primary_slugs = {r.split("#", 1)[0] for r in item_numbered}
+            if item.get("isCrossRepository") is False:
+                if not target_slug or (primary_slugs and target_slug not in primary_slugs):
+                    sys.exit(
+                        f"PR 項目の主対象リポジトリと force_push のリポジトリが一致しません: {sorted(primary_slugs)} vs {target_slug or '(push origin なし)'}"
+                    )
+            elif has_prompt_repo_ref:
+                if not target_slug or (item_scopes and target_slug not in item_scopes):
+                    sys.exit(f"ボード項目のスコープと force_push のリポジトリが一致しません: {sorted(item_scopes)} vs {target_slug or '(push origin なし)'}")
+            else:
+                sys.exit("PR 項目からの force_push 承認発行には headRepository・isCrossRepository=false・または本文内の <owner/repo>@<branch> 明記が必要です")
+        elif item_scopes and not is_local_origin_doc and (not target_slug or target_slug not in item_scopes):
+            sys.exit(f"ボード項目のスコープと force_push のリポジトリが一致しません: {sorted(item_scopes)} vs {target_slug or '(push origin なし)'}")
 
     if item_scopes and not is_local_origin_doc and not (item_scopes & req_scopes):
         sys.exit(f"ボード項目のスコープと --target が一致しません: {sorted(item_scopes)} vs {sorted(req_scopes)}")
@@ -519,7 +718,12 @@ def cmd_grant(args: argparse.Namespace) -> int:
     now_ts = time.time()
     purge_expired(adir, now_ts)
 
-    requested_norm = validate_merge_target(args.target) if args.action == "merge" else normalize_targets(args.target)
+    if args.action == "merge":
+        requested_norm = validate_merge_target(args.target)
+    elif args.action == "force_push":
+        requested_norm = validate_force_push_target(args.target)
+    else:
+        requested_norm = normalize_targets(args.target)
     if not requested_norm:
         sys.exit("--target を正規化できません")
 
@@ -584,6 +788,16 @@ def cmd_consume(args: argparse.Namespace) -> int:
             if gm and (gm[0] == "slug" or gm[1]):
                 wanted.add(encode_git_merge_key(gm[0], gm[1], gm[2]))
                 continue
+        elif args.action == "force_push":
+            if ts.startswith(("git-force-push-v1:", "git-force-push:")):
+                wanted.add(ts)
+                continue
+            fp = parse_git_force_push_target(ts)
+            if fp and (fp[0] == "slug" or fp[1]):
+                pu = origin_push_url_of_dir(fp[1]) if fp[0] == "dir" else ""
+                if fp[0] == "slug" or pu:
+                    wanted.add(encode_git_force_push_key(fp[0], fp[1], fp[2], pu))
+                continue
         wanted |= normalize_targets(ts)
     if not wanted:
         return 1
@@ -603,7 +817,7 @@ def cmd_consume(args: argparse.Namespace) -> int:
         if float(rec.get("expiresAt") or 0) < now_ts:
             continue
         rec_targets = {
-            str(x) if str(x).startswith(("git-merge-v1:", "git-merge:")) else str(x).lower()
+            str(x) if str(x).startswith(("git-merge-v1:", "git-merge:", "git-force-push-v1:", "git-force-push:")) else str(x).lower()
             for x in (rec.get("normalizedTargets") or [])
         }
         if rec_targets & wanted:
