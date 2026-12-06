@@ -5,7 +5,7 @@
 
 <p align="center"><strong>Open your board in the morning to find only the decisions waiting on you — each with sources and options ready to pick.</strong><br><a href="README.md">日本語</a></p>
 
-YOUR TURN!!! is a Claude Code plugin that gathers pending human decisions from connected tools such as GitHub, Linear, and Slack and parallel worker sessions onto one browser board. You pick an option on the board, save your reply, and tell the chat "Replied" to run approved actions or dispatch worker sessions. Design notes and production measurements for this decision-aggregation layer are recorded in the [2026-12-03 write-up](https://zenn.dev/ryskokmt/articles/db91969413acf9).
+YOUR TURN!!! is a Claude Code plugin that gathers pending human decisions from parallel worker sessions and connected tools such as GitHub, Linear, and Slack onto one browser board. You pick an option on the board, save your reply, and tell the chat "Replied" to run approved actions or dispatch worker sessions. Production measurements on the impact of "decision aggregation" are summarized in the [2026-12-03 write-up](https://zenn.dev/ryskokmt/articles/db91969413acf9).
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! board view"></p>
 
@@ -34,4 +34,4 @@ Run `/your-turn:setup` in Claude Code after installing.
 
 ## License
 
-[MIT License](LICENSE). [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists copyright and license notices for adapted [pstack](https://github.com/cursor/plugins) material.
+Licensed under the [MIT License](LICENSE). Copyright and license notices for adapted [pstack](https://github.com/cursor/plugins) material are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
