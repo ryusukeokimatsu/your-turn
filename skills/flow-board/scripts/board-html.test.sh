@@ -156,6 +156,7 @@ Object.defineProperty(__El.prototype, "textContent", {
 });
 __El.prototype.appendChild = function(c){ this.children.push(c); return c; };
 __El.prototype.setAttribute = function(k, v){ this.attrs[k] = String(v); };
+__El.prototype.removeAttribute = function(k){ delete this.attrs[k]; };
 __El.prototype.getAttribute = function(k){ return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; };
 __El.prototype.addEventListener = function(ev, fn){ (this.listeners[ev] = this.listeners[ev] || []).push(fn); };
 __El.prototype.trigger = function(ev, arg){
@@ -196,6 +197,7 @@ var __DROPS = [
   __mk("ul", "col-hold", {className: "drop", "data-hold": "1"})
 ];
 __mk("span", "status");
+__mk("div", "receipt", {"hidden": ""});
 __mk("span", "n-you");
 __mk("span", "n-hold");
 __mk("div", "hold-sep");
@@ -342,9 +344,20 @@ __DOCS = {
     title: "過去完了",
     column: "done",
     updatedAt: "2020-01-01T00:00:00Z"
+  },
+  "_receipt": {
+    sources: [
+      {name: "GitHub PRs", status: "ok", found: 3, placed: 3},
+      {name: "Slack", status: "unverified", found: 0, placed: 0, reason: "token expired"}
+    ],
+    updatedAt: nowIso
   }
 };
 __emitSnap();
+
+__assert("収集レシート _receipt は TODO 件数に混ざらずヘッダ下に表示され未確認ソースを強調する",
+  __BY_ID["n-you"].textContent + "|" + (__BY_ID["receipt"].textContent.indexOf("GitHub PRs 3->3") >= 0) + "|" + (__BY_ID["receipt"].textContent.indexOf("Slack: unverified (token expired)") >= 0),
+  "1|true|true");
 
 __assert("TODO 件数は未回答かつ非保留のみ数える", __BY_ID["n-you"].textContent, "1");
 __assert("ON HOLD 件数を分離して数える", __BY_ID["n-hold"].textContent, "1");

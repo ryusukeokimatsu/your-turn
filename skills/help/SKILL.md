@@ -27,6 +27,7 @@ license: MIT
   - **「今どうなってる？」**（読み取り専用）: ボードもセッションも一切書き換えず、今の確認待ち・待ち状況だけを報告する
   - **「整理して」**（整理のみ・再収集なし）: 外部ツールの再巡回は省き、前日以前の DONE 項目の退避と完了済み子セッションのアーカイブ（いつでも復元可）だけを行う
   - **リンクや頼まれごとをそのまま貼る**: スレッドや記事の URL を貼って「確認して」「メモに残して」と伝えれば、裏取りして判断が要るものはボードへ、記録は Issue やメモへ振り分ける
+  - **スマホから回す**: スマホの `claude.ai` や Claude アプリからボードに回答でき、Mac 側で Remote Control（`claude rc` / `claude --rc`）を有効にすれば外出先からも進められる
   - **「答えた」**: ボードで選んで `Save reply` した回答をまとめて進める（補足なしの `Won't do` / `Already done` はボタンを押すだけで完了）
 - **コマンド**
   - `/your-turn:setup` — 使うツール・読む範囲・既存スキルとの組み合わせを設定・変更する
@@ -34,7 +35,7 @@ license: MIT
   - `/your-turn:help`（`/your-turn:help en` で英語表示）— このヘルプを表示する
   - `/plugin disable your-turn` — 設定やボードデータを残したまま一時停止する（再開は `/plugin enable your-turn`）
 - **いまの設定状況**
-  - `config.json` と `profile.md` があれば、ボード URL（`config.json` の `boardUrl`。空なら `profile.md` の記載または「なし（会話に出力）」）・課題の置き場・連絡ツール・予定ツール・メモと振り返りの置き場（設定がある場合）・リポジトリ内のチーム初期値（`.your-turn/` がある場合）・委任の強さ（記載が無ければ「標準」）・会話の口調（`profile.md` に記載が無ければ「標準（変更なし）」）を箇条書きで簡潔に要約する。無ければ「未設定です。`/your-turn:setup` または『さあやるぞ』で初期設定できます」と案内する。
+  - `config.json` と `profile.md` があれば、ボード URL（`config.json` の `boardUrl`。空なら `profile.md` の記載または「なし（会話に出力）」）・課題の置き場・連絡ツール・予定ツール・メモと振り返りの置き場（設定がある場合）・リポジトリ内のチーム初期値（`.your-turn/` がある場合）・委任の強さ（記載が無ければ「標準」）・会話の口調（`profile.md` に記載が無ければ「標準（変更なし）」）を、この返信だけで現在の動作状態が判断できるよう事実の重複なく箇条書きで簡潔に要約する（読み取れない状態は推測せず `unknown` と明記し、文字数の都合で必要な項目を削らない）。無ければ「未設定です。`/your-turn:setup` または『さあやるぞ』で初期設定できます」と案内する。
 
 ### 英語で出す内容 (When outputting in English)
 
@@ -43,6 +44,7 @@ license: MIT
   - **"What's the status?"** (read-only): Report pending items and blockers without modifying the board or archiving sessions
   - **"Clean up board"** (clean up only, no re-fetch): Skip external scanning and only archive prior-day DONE items and completed worker sessions (restorable anytime)
   - **Paste any link or note in chat**: Share a thread, PR, or article URL ("check this", "save this to notes") — AI investigates it, routes decisions to the board, and proposes where to record notes or follow-ups
+  - **Drive from mobile**: Open and answer the board from `claude.ai` or the Claude app on your phone, paired with Remote Control (`claude rc` / `claude --rc`) on your Mac
   - **"Replied"**: Execute all saved replies from the board (`Won't do` / `Already done` without a note complete immediately on click)
 - **Commands**
   - `/your-turn:setup` — Configure or update connectors, reading scopes, and skill coexistence
@@ -50,4 +52,6 @@ license: MIT
   - `/your-turn:help` (`/your-turn:help ja` for Japanese) — Show this guide
   - `/plugin disable your-turn` — Pause skills and hooks while keeping your board and config (`/plugin enable your-turn` to resume)
 - **Current Configuration**
-  - Summarize board URL (from `config.json`'s `boardUrl`, falling back to `profile.md` or "none (chat output)" if empty), issue tracker, chat tool, calendar, notes/retrospectives folders (when configured), repository team defaults (`.your-turn/` when present), delegation level (defaulting to "standard" if omitted), and conversation tone (defaulting to "standard (unchanged)" if omitted in `profile.md`) concisely, or prompt to run `/your-turn:setup` if not yet configured.
+  - Summarize board URL (from `config.json`'s `boardUrl`, falling back to `profile.md` or "none (chat output)" if empty), issue tracker, chat tool, calendar, notes/retrospectives folders (when configured), repository team defaults (`.your-turn/` when present), delegation level (defaulting to "standard" if omitted), and conversation tone (defaulting to "standard (unchanged)" if omitted in `profile.md`) concisely without duplicate facts so the user can judge the active setup from this reply alone (write `unknown` for unreadable state rather than guessing, and do not drop items to fit a word count), or prompt to run `/your-turn:setup` if not yet configured.
+
+出典: 状態要約の提示基準は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/ketchup/SKILL.md` を参考にした。

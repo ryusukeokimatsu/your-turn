@@ -5,7 +5,9 @@
 set -u
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/board-check.py"
-WORK="$(cd "$(mktemp -d)" && pwd -P)"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 FAILED=0
 check() {
@@ -195,5 +197,30 @@ check "済んだ待ち: マージせずに閉じた PR の待ちを挙げる" "$
 check "済んだ待ち: 開いている PR の待ちは挙げない" "$out" "pr-o-r-9" no
 check "済んだ待ち: 待ちでない項目は見ない" "$out" "pr-o-r-10" no
 check "済んだ待ち: 読めない PR は取得できなかったものに出す" "$out" "pr-o-r-11 の $U/11" yes
+
+# W2 + W3: 収集レシートの未確認発生源と、計測日到来・retro 未実施の検出
+mkdir -p "$WORK/board3/items"
+cat >"$WORK/board3/items/_receipt.json" <<'EOF'
+{"sources":[{"name":"GitHub PRs","status":"ok","found":1,"placed":1},{"name":"Slack","status":"unverified","found":0,"placed":0,"reason":"認証切れ"}]}
+EOF
+cat >"$WORK/board3/items/wait-retro-due.json" <<'EOF'
+{"column":"waiting","ask":"新ナッジの効果測定","waitFor":"2026-12-01 に flow-retro で効果を数える"}
+EOF
+cat >"$WORK/board3/items/wait-retro-future.json" <<'EOF'
+{"column":"waiting","ask":"将来の計測","waitFor":"2026-12-20 に flow-retro で効果を数える"}
+EOF
+cat >"$WORK/board3/items/wait-normal-mtg.json" <<'EOF'
+{"column":"waiting","ask":"認証の仕組みを相談する MTG","waitFor":"2026-12-01 の定例 MTG"}
+EOF
+echo '[]' >"$WORK/fx/search_prs_--author=@me_--state=open_-L_100_--json_url,title.json"
+echo '[]' >"$WORK/fx/search_prs_--review-requested=@me_--state=open_-L_100_--json_url,title.json"
+: >"$WORK/empty-issues.txt"
+out_w23="$(python3 "$SCRIPT" missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github,Slack,Linear" --today 2026-12-06)"
+check "エイリアス正規化で github が GitHub PRs レシートと一致する" "$out_w23" "未確認の発生源: github" no
+check "未確認の発生源（Slack 認証切れ）を missing と取得失敗に浮上させる" "$out_w23" "未確認の発生源: Slack（認証切れ）" yes
+check "期待発生源でレシート未記録のもの（Linear）を未確認として浮上させる" "$out_w23" "未確認の発生源: Linear（収集レシートに記録なし）" yes
+check "計測日到来の retro 未実施項目を missing に混ぜる" "$out_w23" "計測日到来（retro 未実施）: wait-retro-due (2026-12-01" yes
+check "通常の『仕組み』を含む会議待ちを retro 未実施と誤判定しない" "$out_w23" "wait-normal-mtg" no
+check "まだ計測日が来ていない項目は missing に出さない" "$out_w23" "wait-retro-future" no
 
 exit "$FAILED"

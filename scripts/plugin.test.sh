@@ -5,7 +5,9 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="$(cd "$(mktemp -d)" && pwd -P)"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 FAILED=0
 
@@ -191,6 +193,7 @@ def gh_slug(heading):
 
 anchors_cache = {}
 def anchors_in(md_path):
+    md_path = os.path.normpath(md_path)
     if md_path in anchors_cache:
         return anchors_cache[md_path]
     res = set()
@@ -215,9 +218,24 @@ def anchors_in(md_path):
     anchors_cache[md_path] = res
     return res
 
+doc_files = [
+    "README.md",
+    "README.en.md",
+    "INSTALL.md",
+    "INSTALL.en.md",
+    "CONTRIBUTING.md",
+    "docs/daily-guide.md",
+    "docs/daily-guide.en.md",
+    "docs/architecture-and-formats.md",
+    "demos/morning-walkthrough.md",
+]
 missing = []
-for fn in ("README.md", "README.en.md", "INSTALL.md", "INSTALL.en.md", "CONTRIBUTING.md"):
+for fn in doc_files:
     p = os.path.join(root, fn)
+    if not os.path.isfile(p):
+        missing.append(f"{fn}:missing-doc")
+        continue
+    base_dir = os.path.dirname(p)
     with open(p, encoding="utf-8") as f:
         s = f.read()
     raw_refs = re.findall(r'(?:src|srcset|href)="([^"?]+)"', s) + re.findall(r'\]\(([^)?\s]+)\)', s)
@@ -225,7 +243,7 @@ for fn in ("README.md", "README.en.md", "INSTALL.md", "INSTALL.en.md", "CONTRIBU
         if raw.startswith(("http://", "https://", "mailto:")) or raw in ("path", "./path", "/path"):
             continue
         file_part, sep, frag = raw.partition("#")
-        target = os.path.join(root, file_part) if file_part else p
+        target = os.path.normpath(os.path.join(base_dir, file_part)) if file_part else p
         if not os.path.exists(target):
             missing.append(f"{fn}:{raw}(missing-file)")
             continue
@@ -235,7 +253,38 @@ for fn in ("README.md", "README.en.md", "INSTALL.md", "INSTALL.en.md", "CONTRIBU
 print(",".join(missing) if missing else "none")
 PY
 )"
-check "README・INSTALL・CONTRIBUTING のローカルファイル参照と #アンカーがすべて実在する" "$missing_doc_refs" "none"
+check "README・INSTALL・CONTRIBUTING・docs・demos のローカルファイル参照と #アンカーがすべて実在する" "$missing_doc_refs" "none"
+
+arch_ptrs="$(python3 - "$ROOT" <<'PY'
+import os, re, sys
+root = sys.argv[1]
+p = os.path.join(root, "docs", "architecture-and-formats.md")
+with open(p, encoding="utf-8") as f:
+    s = f.read()
+sec1 = s.split("## 2.")[0]
+bad = []
+for tok in sorted(set(re.findall(r"\x60((?:hooks|skills|scripts)/[^\x60]+)\x60", sec1))):
+    if not os.path.exists(os.path.join(root, tok)):
+        bad.append(tok)
+print(",".join(bad) if bad else "ok")
+PY
+)"
+check "docs/architecture-and-formats.md の強制手段ポインタがすべて実在する" "$arch_ptrs" "ok"
+
+daily_jargon="$(python3 - "$ROOT" <<'PY'
+import os, re, sys
+root = sys.argv[1]
+bad = []
+for fn in ("docs/daily-guide.md", "docs/daily-guide.en.md"):
+    with open(os.path.join(root, fn), encoding="utf-8") as f:
+        txt = f.read()
+    for pat in (r"\bArtifact\b", r"\bMCP\b", r"\bJSON\b", r"\bworktree\b", r"\bCLI\b", r"\bPreToolUse\b", r"ボード", r"\b[Bb]oard\b"):
+        if re.search(pat, txt):
+            bad.append(f"{fn}:{pat}")
+print(",".join(bad) if bad else "ok")
+PY
+)"
+check "非エンジニア向け 1 枚案内（日・英）に内部用語・専門用語が含まれない" "$daily_jargon" "ok"
 
 legacy_anchors="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
@@ -256,7 +305,11 @@ import os, sys, unicodedata, xml.etree.ElementTree as ET
 
 root_dir = sys.argv[1]
 problems = []
-for fn in ("loop-ja-light.svg", "loop-ja-dark.svg", "loop-en-light.svg", "loop-en-dark.svg"):
+svg_names = (
+    "loop-ja-light.svg", "loop-ja-dark.svg", "loop-en-light.svg", "loop-en-dark.svg",
+    "lifecycle-ja-light.svg", "lifecycle-ja-dark.svg", "lifecycle-en-light.svg", "lifecycle-en-dark.svg",
+)
+for fn in svg_names:
     p = os.path.join(root_dir, "images", fn)
     if not os.path.isfile(p):
         problems.append(f"{fn}:missing")
@@ -300,7 +353,75 @@ for fn in ("loop-ja-light.svg", "loop-ja-dark.svg", "loop-en-light.svg", "loop-e
 print(",".join(problems) if problems else "ok")
 PY
 )"
-check "images/loop-*.svg が妥当な XML でありテキスト幅が枠内に収まる" "$svg_check" "ok"
+check "images/loop-*.svg と images/lifecycle-*.svg が妥当な XML でありテキスト幅が枠内に収まる" "$svg_check" "ok"
+
+demo_check="$(python3 - "$ROOT" <<'PY'
+import json, os, struct, subprocess, sys, tempfile
+
+root_dir = sys.argv[1]
+errs = []
+expected = {
+    "demo-morning.gif": 5,
+    "demo-morning-full.gif": 8,
+    "demo-retro.gif": 4,
+}
+for fn, min_frames in expected.items():
+    p = os.path.join(root_dir, "images", fn)
+    if not os.path.isfile(p):
+        errs.append(f"{fn}:missing")
+        continue
+    data = open(p, "rb").read()
+    if data[:6] not in (b"GIF89a", b"GIF87a") or data[-1:] != b";":
+        errs.append(f"{fn}:bad-header")
+        continue
+    w, h = struct.unpack("<HH", data[6:10])
+    # Count GIF image descriptors (0x2C) preceded by Graphic Control Extensions (0x21 0xF9 0x04)
+    gce_count = data.count(b"\x21\xf9\x04")
+    if w != 880 or h < 400 or gce_count < min_frames:
+        errs.append(f"{fn}:meta({w}x{h},frames={gce_count})")
+
+fix_path = os.path.join(root_dir, "demos", "fixtures", "morning-board.json")
+fix = json.load(open(fix_path, encoding="utf-8"))
+bdir = tempfile.mkdtemp(prefix="yt-fix-test-")
+try:
+    writes = []
+    for doc_id, doc_obj in fix["items"].items():
+        with open(os.path.join(bdir, f"{doc_id}.json"), "w", encoding="utf-8") as f:
+            json.dump(doc_obj, f, ensure_ascii=False)
+        writes.append({"op": "set", "collection": "items", "doc_id": doc_id, "data": doc_obj})
+        if doc_id != "_receipt" and doc_obj.get("column") not in ("you", "waiting", "done"):
+            errs.append(f"bad-column:{doc_id}:{doc_obj.get('column')}")
+    r = subprocess.run(
+        [sys.executable, os.path.join(root_dir, "skills/flow-board/scripts/board.py"), "pending", "--board", bdir],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        errs.append("fixture-board-pending-fail")
+    guard_in = json.dumps({
+        "session_id": "demo_fix",
+        "tool_name": "Artifact",
+        "tool_input": {"action": "write_db", "url": "https://claude.ai/code/artifact/demo1", "db_op": "batch", "writes": writes},
+    }, ensure_ascii=False)
+    env = dict(os.environ, BOARD_GUARD_BOARD_ID="demo1", BOARD_GUARD_STATE_DIR=bdir)
+    rg = subprocess.run(
+        ["/bin/bash", os.path.join(root_dir, "skills/flow-board/scripts/board-guard.sh"), "write"],
+        input=guard_in, capture_output=True, text=True, env=env,
+    )
+    if rg.returncode != 0 or '"deny"' in (rg.stdout or ""):
+        errs.append(f"fixture-guard-denied:{(rg.stdout or '').strip()[:80]}")
+finally:
+    import shutil
+    shutil.rmtree(bdir, ignore_errors=True)
+
+for fn in ("README.md", "README.en.md"):
+    lc = sum(1 for _ in open(os.path.join(root_dir, fn), encoding="utf-8"))
+    if lc > 85:
+        errs.append(f"{fn}:too-long({lc})")
+
+print(",".join(errs) if errs else "ok")
+PY
+)"
+check "デモ GIF 3 本と合成フィクスチャが妥当な複数フレーム GIF89a・有効スキーマである" "$demo_check" "ok"
 
 # --- スキル整合性検査
 check "check-skills.sh が通る" "$(bash "$ROOT/scripts/check-skills.sh" >/dev/null 2>&1 && echo ok || echo ng)" "ok"

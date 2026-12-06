@@ -7,7 +7,9 @@
 set -u
 
 HOOK="$(cd "$(dirname "$0")" && pwd)/board-guard.sh"
-WORK="$(cd "$(mktemp -d)" && pwd -P)"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 export BOARD_GUARD_STATE_DIR="$WORK/state"
 unset BOARD_GUARD_BOARD_ID
@@ -52,6 +54,7 @@ check "ほかの collection は見ない" "$(decision "$(run "$(call s1 "$T_ARCH
 check "ask を変えて handledAt が無ければ止める" "$(decision "$(run "$(call s2 "$T_ASK")")")" deny
 check "同じ書き込みの 2 回目は通す" "$(decision "$(run "$(call s2 "$T_ASK")")")" none
 check "先の updatedAt を止める" "$(decision "$(run "$(call s3 "$(one update "$D_FUT_UPD")")")")" deny
+check "先の updatedAt は再送しても止め続ける" "$(decision "$(run "$(call s3 "$(one update "$D_FUT_UPD")")")")" deny
 check "先の handledAt を止める" "$(decision "$(run "$(call s3 "$(one update "$D_FUT_HND")")")")" deny
 
 batch="$(jq -nc --arg u "$BOARD" '{action: "write_db", url: $u, db_op: "batch", writes: [
@@ -116,6 +119,26 @@ D_REC_BAD_LNK='{"handledAt":"","detail":"おすすめ: マージする","links":
 D_REC_EN_OK='{"handledAt":"","detail":"Recommended: Merge now\nSources: PR #3"}'
 D_REC_WAIT='{"column":"waiting","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: マージする"}'
 check "おすすめ: 原典も links も無い TODO を止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_NG")")")")" deny
+check "おすすめ: 原典の無い TODO は再送しても止め続ける" "$(decision "$(run "$(call s14 "$(one update "$D_REC_NG")")")")" deny
+D_POST_NOPATH='{"column":"you","handledAt":"","ask":"PR にレビューを投稿してよいか","detail":"/tmp/draft.md"}'
+D_POST_FULL='{"column":"you","handledAt":"","ask":"PR にレビューを投稿してよいか","detail":"LGTM です！CI 通過を確認しました。"}'
+check "投稿承認項目で detail がファイルパスだけなら止める" "$(decision "$(run "$(call s14 "$(one update "$D_POST_NOPATH")")")")" deny
+check "投稿承認項目で detail がファイルパスだけなら再送しても止め続ける" "$(decision "$(run "$(call s14 "$(one update "$D_POST_NOPATH")")")")" deny
+D_POST_NODETAIL='{"column":"you","handledAt":"","ask":"PR にレビューを投稿してよいか"}'
+D_POST_LBLPATH='{"column":"you","handledAt":"","ask":"Slack に送信してよいか","detail":"下書きファイル: /tmp/draft.md"}'
+D_BOT_OK='{"column":"you","handledAt":"","ask":"bot のコメントに対応してよいか"}'
+D_REC_EMPTY_WAIT='{"column":"you","waitFor":"","handledAt":"","detail":"おすすめ: マージする"}'
+D_FUT_OFFSET='{"detail":"d","updatedAt":"2999-01-01T00:00:00+09:00"}'
+check "投稿承認項目で detail キー自体を省略しても止める" "$(decision "$(run "$(call s14 "$(one set "$D_POST_NODETAIL")")")")" deny
+check "投稿承認項目でラベル付きパスのみの detail も止める" "$(decision "$(run "$(call s14 "$(one set "$D_POST_LBLPATH")")")")" deny
+check "bot のコメント対応確認（外部投稿承認ではない）は detail 無しでも止めない" "$(decision "$(run "$(call s14 "$(one update "$D_BOT_OK")")")")" none
+check "waitFor 空文字付きの TODO でも原典なきおすすめを止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_EMPTY_WAIT")")")")" deny
+check "+09:00 オフセット付きの未来時刻もクラッシュせず止める" "$(decision "$(run "$(call s14 "$(one update "$D_FUT_OFFSET")")")")" deny
+batch_offset="$(jq -nc --arg u "$BOARD" '{action: "write_db", url: $u, db_op: "batch", writes: [
+  {op: "update", collection: "items", doc_id: "tz", data: {detail: "ok", updatedAt: "2020-01-01T09:00:00+09:00"}},
+  {op: "update", collection: "items", doc_id: "badrec", data: {column: "you", handledAt: "", detail: "おすすめ: 進める"}}]}')"
+check "batch 内に +09:00 日時があっても他項目の原典なきおすすめを止められる" "$(decision "$(run "$(call s14 "$batch_offset")")")" deny
+check "投稿承認項目で detail に投稿文面があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_POST_FULL")")")")" none
 check "おすすめ: detail に読んだものがあれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_SRC")")")")" none
 check "おすすめ: links があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK")")")")" none
 check "おすすめ: 英語見出しで本文の resource には誤一致せず止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_NG")")")")" deny

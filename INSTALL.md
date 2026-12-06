@@ -14,7 +14,7 @@
 2. **新しいセッションで `/your-turn:setup` を実行する**:
    接続済みツールやリポジトリ内の `.your-turn/` から既定値が自動設定されます。「このまま進める」と答えるだけで、`~/.config/your-turn/` の作成、自分専用のボード Artifact 公開、および最後の自己点検まで完了します（`[NG]` が 0 件であることを確認します）。
 3. **「さあやるぞ」と話しかける**:
-   判断待ちがボードの `TODO` に集まります。選択肢を選んで `Save reply` し、チャットで「答えた」と伝えると作業が進みます。
+   判断待ちがボードの `TODO` に集まります。選択肢を選んで `Save reply` し、チャットで「答えた」と伝えると作業が進みます（補足なしの `Won't do` / `Already done` はボタンを押すだけで完了します）。
 
 ## 前提チェックリストと作られるもの
 
@@ -32,9 +32,38 @@
 
 | 場所 | 内容 |
 |---|---|
-| Claude Code Plugin | 11 本のスキル（`your-turn:<スキル>`）とガードレール用フック 3 本（`session-start.sh` / `board-guard.sh` / `skill-nudge.sh`。未キッティング時は無動作、想定外エラー時も作業を止めない fail-open 設計で、セキュリティ境界ではなく誤操作防止用） |
+| Claude Code Plugin | 11 本のスキル（`your-turn:<スキル>`）とガードレール用フック 4 本（`session-start.sh` / `stop-gate.sh` / `board-guard.sh` / `skill-nudge.sh`） |
 | `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json`（フック用: `boardUrl` と任意の `requiredSkills` のみ）と `profile.md`（連携ツール・読む範囲・個人ルール）を作成 |
-| `claude.ai` | 自分専用のボード用 Artifact を作成。**全項目・返信履歴・アーカイブは本人の `claude.ai` Artifact DB に保存され、入れ直しや別端末でも同じ `boardUrl` で復元される** |
+| `claude.ai` | 自分専用のボード用 Artifact を作成。**全項目・返信履歴・アーカイブは本人の `claude.ai` Artifact DB に保存され、入れ直しや別端末でも同じ `boardUrl` で復元される**（有効なルール一式と集計推移はローカルへ持ち出し可能。下の「やめるとき」を参照） |
+
+<details>
+<summary>同梱スキル 11 本の一覧（クリックで展開）</summary>
+
+| スキル | 用途 |
+|---|---|
+| `setup` | 既定値つきの初回キッティング・差分更新と自己点検（`self-check.sh`） |
+| `help` | 日常の声かけ・コマンド一覧と現在の設定状況（日・英）を表示する |
+| `flow-board` | 判断待ちをボードに集約し、返事を受けて作業セッションを起動する |
+| `flow-build` | 作るものが決まった Issue を、実装から draft PR・bot 対応まで進める |
+| `flow-decide` | 決める・確かめる Issue の裏取りから選択肢提示・記録まで進める |
+| `flow-pr-fix` | 自分の PR の bot レビューと CI を待ち、修正・返信する |
+| `flow-pr-review` | レビュー依頼された PR を読み、指摘を絞って下書きを作る |
+| `flow-retro` | 繰り返した訂正から改善案を作り、採用率・撤回率と計測日の効果を測る |
+| `pair` | 自分と別のモデル（Codex・Gemini・別 Claude モデル）で設計・実装・レビューを分担する |
+| `principles` | 要求・設計・実装の前に、場面に当たる原則（同梱＋`.your-turn/principles/`）だけを選んで読む |
+| `writing` | 文書・PR 本文・コメントを、読む人の判断に要ることだけで書く |
+
+</details>
+
+### 機械で守る範囲と prose（手順）の線引き
+
+フックと承認レコードは **承認確認漏れや単純再試行による誤操作を防ぐガードレールであり、悪意あるエージェントに対するセキュリティ境界ではありません**。フックの想定外エラー（未設定や設定破損など）は作業不能を防ぐため fail-open とし、`self-check.sh` で検出します（全主張と強制ファイルの対応表は [docs/architecture-and-formats.md](docs/architecture-and-formats.md) を参照）。
+
+- **機械（列挙パターンの決定的 `deny`・再試行でも通過しない）**:
+  - **`hooks/stop-gate.sh` + `stop-gate-check.py` + `approval.py`**: 列挙された `Bash` および MCP パターン（`git merge` / `gh pr merge` / `gh api pulls/*/merge`、force push［`-f` / `-uf` / `--force` / `--force-with-lease` / `+refspec`］、主要デプロイ CLI、PR レビュー・コメント投稿、Issue クローズ、Slack/Chatwork/Gmail 送信・参加者付き予定作成等。シェルラッパやコマンド置換内部も検査し、`_draft` 系は除外）を検出し、有効な一回限り承認レコード（`~/.local/state/your-turn/approvals/`）が無ければ再試行でも毎回 `deny` します（ただし `--chat-approved` はエージェント自身の自己申告であり、別呼び出しで自己発行する悪意ある回避を防ぐものではありません）。
+  - **`skills/flow-board/scripts/board-guard.sh`**: ボードへの返事欄（`reply` / `repliedAt` / `replies`）の AI 書き込み、未来時刻、原典リンクの無い `おすすめ:`、投稿文面そのものを含まない外部投稿承認項目を再試行でも毎回 `deny` します（`handledAt` 欠落や `waitFor` 対象形式などの形式検査のみ 1 回目 `deny`・再試行通過）。
+- **prose（プロンプト手順で守る領域）**:
+  - 列挙パターン外の独自スクリプト・社内 CLI による変更、`--chat-approved` の誠実な運用、および「要件・方針を変える選択か」「合わせた範囲を超えるか」「チーム初期値の停止条件を緩めていないか」といった意味的な判断は、[stop-rules.md](skills/flow-board/references/stop-rules.md)・`.your-turn/stop-rules.md`・`profile.md` の手順指示が担います。
 
 ## 自己点検の読み方と詰まる場所の対処
 
@@ -118,6 +147,9 @@ Plugin 本体のファイルは編集せず（更新時に上書きされます�
    - メンバーは上の「最短で最初のボードまで」の 3 手順を実行するだけです。`/your-turn:setup` が `.your-turn/` を自動検出するため、チーム初期値の選択に迷わず既定値のまま完了します。
 4. **メンバーの環境で育ったルールをチーム・公開デフォルトへ戻す**:
    - メンバー個人の `profile.md` で試して効果が出たルールや、チームが追加した停止条件を見直す提案は、`/your-turn:flow-retro` で測った採用率・撤回率を添えてリポジトリの `.your-turn/` へ Pull Request を出します（寄稿形式と公開デフォルトへの卒業手順は [CONTRIBUTING.md](CONTRIBUTING.md#2-育ったルールの寄稿形式チーム初期値公開デフォルトへの卒業) を参照）。
+5. <a id="非エンジニアへの導入"></a>**非エンジニアの管理職・メンバーに導入する（エンジニア補助前提）**:
+   - 非エンジニア本人が単独でターミナル初期設定を行う形は対象外とし、**初期設定（Plugin 導入・Slack / Chatwork / Linear / Google Calendar の接続・`/your-turn:setup`）のみエンジニアが隣で補助** します。
+   - `/your-turn:setup` の最後に `self-check.sh` が `[NG]` 0 件で通り、ブラウザでボード画面が開くことを確認すれば準備完了です。以降の日常運用でターミナルを開く必要はなく、本人には専門用語を除いた 1 枚案内 **[docs/daily-guide.md](docs/daily-guide.md)** を渡します。
 
 <details>
 <summary>旧バージョン（gh skill + settings.json 手動登録）から移行する場合（クリックで展開）</summary>
@@ -154,11 +186,22 @@ claude plugin update your-turn@your-turn
 
 リリースごとに `plugin.json` のバージョンが上がった分を取り込みます。`skills/flow-board/assets/board.html` に画面更新があった場合は、窓口セッションでボードの再公開を行うと新しい画面が反映されます。v2.5.0 / v2.5.1 から更新した場合、`profile.md` で口調が未指定または `既定` 単体の環境は更新直後から標準文体に戻り（`既定（ギャル口調）` や追加条件を書いている環境は維持）、更新後に `/your-turn:setup` を実行すると既存の既定口調利用者へ一度だけ継続か標準文体かを確認します。
 
-## 一時停止・アンインストール
+<a id="一時停止アンインストール"></a>
+## やめるとき（較正の持ち出し・一時停止・アンインストール）
 
+較正の資産（育ったルール一式と、採用率・撤回率の推移）は `claude.ai` の Artifact に閉じ込められず、いつでもローカルファイルとして手元に持ち出せます。
+
+- **較正の結果を手元に書き出す・復元する**:
+  - **有効なルール一式のスナップショット**: `~/.config/your-turn/`・個人スキル差分・リポジトリの `.your-turn/` を 1 つの束（Markdown / JSON＋破損検知用 SHA-256 マニフェスト）として任意の場所（個人の dotfiles リポジトリ等）に保存します（生の返事履歴は書き出しません。公開リポジトリに置く場合は `--redact-url` で `boardUrl` を空にします）。Claude Code セッションで「ルール束を `~/dotfiles/your-turn-bundle` に書き出して／復元して」と伝えるか、クローン先（または Plugin 展開先）のスクリプトを直接実行します。
+    ```bash
+    python3 <your-turnのパス>/skills/flow-retro/scripts/calibration.py snapshot --out ~/dotfiles/your-turn-bundle
+    # Artifact が使えなくなった環境や別端末での復元（既定で ~/.config/your-turn と ~/.claude/skills へ展開）:
+    python3 <your-turnのパス>/skills/flow-retro/scripts/calibration.py restore --bundle ~/dotfiles/your-turn-bundle
+    ```
+  - **較正ダイジェスト**: `/your-turn:flow-retro` を回すたびに、種類別・証明の階段別の採用率と撤回率の推移だけを記録した小さなファイル（`calibration-digest.json` / `calibration-digest.md`）が手元の振り返り置き場に残ります。
 - **一時停止（設定とボードを残したままスキル・フックを止める）**:
   Claude Code 内で `/plugin disable your-turn`（再開は `/plugin enable your-turn`）
 - **完全アンインストール**:
-  1. クラウド上のボードも削除したい場合は、先に `~/.config/your-turn/config.json` の `boardUrl` を開いて `claude.ai` 上で削除する（残しておけば再導入時にそのまま復元できます）
+  1. クラウド上のボードも削除したい場合は、先に `~/.config/your-turn/config.json` の `boardUrl` を開いて `claude.ai` 上で削除する（残しておけば再導入時に復元でき、削除してもスナップショットと `calibration-digest.*` は手元に残ります）
   2. `claude plugin uninstall your-turn@your-turn`（必要に応じて `claude plugin marketplace remove your-turn`）
-  3. 手元の設定ファイルを残す場合は `~/.config/your-turn/profile.md` がそのまま Markdown のルール控えとして残り、すべて消す場合は `rm -rf ~/.config/your-turn ~/.local/state/your-turn ~/.local/state/board-guard ~/.local/state/skill-nudge` を実行します（外部ツールに Plugin 固有の設定や常駐状態は残りません。運用中に作成した PR・コメント・Issue 更新などの通常の作業成果物はそのまま元の発生源に残ります）
+  3. 手元の設定ファイルを残す場合は `~/.config/your-turn/profile.md` と書き出した束・ダイジェストがそのまま Markdown / JSON として手元に残り、ローカル状態もすべて消す場合は `rm -rf ~/.config/your-turn ~/.local/state/your-turn ~/.local/state/board-guard ~/.local/state/skill-nudge` を実行します。**GitHub・Linear・Slack 等の発生源には Plugin 固有の設定や常駐状態は何も残りません**（運用中に承認して作成した通常の PR・コメント・Issue 更新だけが発生源に残ります）。

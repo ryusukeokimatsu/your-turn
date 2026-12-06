@@ -14,15 +14,15 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
    - 既存の設定（`~/.config/your-turn/config.json` と `profile.md`）があるかを読む。
    - 作業中のリポジトリにチーム初期値（`.your-turn/stop-rules.md`・`.your-turn/principles/`）があるかを確かめる。
    - ユーザー個人の `~/.claude/CLAUDE.md`（または `~/.codex/AGENTS.md`・`~/.gemini/config/AGENTS.md`）があれば、既存のボード URL（「YOUR TURN!!!: <URL>」等）、課題・メモ・振り返りの置き場、自前の承認ルール節（「範囲と承認」「止まる所」等）、既存の会話の口調指定があるかを読む（共有リポジトリ内のファイルからはボード URL を探さない）。
-   - 接続済みの MCP（Linear、Slack、Chatwork、Google Calendar 等）と `gh auth status`、既存のスキル・Plugin（`~/.claude/skills/`、`~/.agents/skills/`、`~/.claude/settings.json` の `enabledPlugins` と `hooks`）を確かめ、次の既定値を組み立てる。
+   - 接続済みの MCP（Linear、Slack、Chatwork、Google Calendar、Outlook 等）と `gh auth status`、既存のスキル・Plugin（`~/.claude/skills/`、`~/.agents/skills/`、`~/.claude/settings.json` の `enabledPlugins` と `hooks`）を確かめる。初回作成時は `python3 <このスキルのフォルダ>/scripts/estimate-profile.py --project "$PWD"`（[scripts/estimate-profile.py](scripts/estimate-profile.py)）も実行し、同一ワークスペース内の履歴で 2 スライス以上に現れた連携パターンがあれば既定値候補に反映して、次の既定値を組み立てる（コードの PR / Issue を使わない管理職・非エンジニア環境でも、Slack・Chatwork・Linear・カレンダーを標準の収集対象としてそのまま選べる）。
 
    | 項目 | 既定値 | 後から変える場所（今決めなくてよいもの） |
    |---|---|---|
    | **止まる条件と委任の強さ（必須確認）** | 同梱の `stop-rules.md`（4 条件）とリポジトリの `.your-turn/stop-rules.md` を安全の下限とし、委任の強さは単一ノブで **`標準`**（4 条件＋チーム下限で止まり、draft PR や bot 対応は自動で進める。厳しくしたい場合は `慎重`［draft 解除・Issue 状態変更も確認］または `最小委任`［push・draft PR 作成等の外部書き込みもすべて確認］を選べる） | `profile.md` の `- 委任の強さ:` と `- 優先する規則:`（同梱およびチームの止まる条件は緩めない） |
-   | **課題の置き場** | Linear MCP が使えれば `Linear`、`gh auth status` が成功すれば `GitHub Issues`、どちらも無ければ `なし` | 今決めなくてよい（`profile.md` の `- 課題の置き場:`） |
-   | **連絡ツールと読む範囲** | 接続済みの MCP（`Slack` / `Chatwork` 等）があれば自動選択（読む範囲は既定の 4 範囲: ①自分宛てメンション、②DM、③自分が発言・開始したスレッド、④担当 Issue・PR にリンクされたスレッド）、無ければ `なし` | 今決めなくてよい（`profile.md` の `- 連絡ツール:` と `読む範囲:`） |
-   | **予定ツール** | 接続済みのカレンダー MCP があれば自動選択、無ければ `なし` | 今決めなくてよい（`profile.md` の `- 予定ツール:`） |
-   | **メモ・振り返りの置き場** | 個人 `CLAUDE.md` に記載があれば引き継ぎ、無ければ `なし` | 今決めなくてよい（`profile.md` の `- メモの置き場:` / `- 振り返りの置き場:`） |
+   | **課題・承認の置き場（標準収集対象）** | Linear MCP が使えれば `Linear`、`gh auth status` が成功すれば `GitHub Issues`（両方あれば併用可）、どちらも無ければ `なし`（連絡・予定ツールのみで運用可） | 今決めなくてよい（`profile.md` の `- 課題の置き場:`） |
+   | **連絡ツールと読む範囲（標準収集対象）** | 接続済みの MCP（`Slack` / `Chatwork` 等）があれば自動選択（読む範囲は既定の 4 範囲: ①自分宛てメンション、②DM、③自分が発言・開始したスレッド、④担当 Issue・PR にリンクされたスレッド）、無ければ `なし` | 今決めなくてよい（`profile.md` の `- 連絡ツール:` と `読む範囲:`） |
+   | **予定ツール（標準収集対象）** | 接続済みのカレンダー MCP（`Google Calendar` / `Outlook` 等）があれば自動選択、無ければ `なし` | 今決めなくてよい（`profile.md` の `- 予定ツール:`） |
+   | **メモ・振り返り・ルール束の置き場** | 個人 `CLAUDE.md` に記載があれば引き継ぎ、無ければメモ・振り返りは `なし`、較正ルール束の書き出し先は `~/.config/your-turn/bundle` | 今決めなくてよい（`profile.md` の `- メモの置き場:` / `- 振り返りの置き場:` / `- ルール束の書き出し先:`） |
    | **原則・スキル基準** | リポジトリに `.your-turn/principles/` があれば同梱 `principles` と併用、それ以外は同梱の既定スキル | 今決めなくてよい（`config.json` の `requiredSkills` と `profile.md` の `- スキルの拡張・差し替え:`） |
    | **外部モデル（`pair`）** | `使わない`（会話で明示指定したときを除き別会社の CLI に自動送信しない安全側既定） | 今決めなくてよい（`profile.md` の `- 外部モデル（pair）:`） |
    | **会話の口調** | 自前 `CLAUDE.md` に口調指定があれば `なし（CLAUDE.md に従う）`、無ければ `標準`（注入なし） | 今決めなくてよい（完了後の任意 1 問、または `profile.md` の `- 会話の口調:`） |
@@ -62,6 +62,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
      - 予定ツール: <Google Calendar / Outlook / なし>
      - メモの置き場: <フォルダパス（複数可） または なし>
      - 振り返りの置き場: <フォルダパス または なし>
+     - ルール束の書き出し先: <フォルダパス（既定は ~/.config/your-turn/bundle）>
 
      ## スキルの拡張・優先する規則
      - 委任の強さ: <標準（4 条件＋チーム下限で止まり、draft PR や bot 対応は自動で進める） / 慎重 / 最小委任>
@@ -75,10 +76,10 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
      1. `bash <このスキルのフォルダ>/scripts/self-check.sh`（[scripts/self-check.sh](scripts/self-check.sh)）を実行し、前提コマンド・`config.json`・`profile.md`・フック登録と `session-start.sh` 単体実行・チーム初期値・ボード URL の点検結果を取得する。
      2. ボード URL（`config.json` の `boardUrl`、または旧 `profile.md` から引き継いだ URL）を使う環境では、その URL に対して Artifact ツールの `read_db`（`db_op: "list"`, `collection: "items"`）を 1 回実行し、ボード DB に実際に到達できるかも確かめる。
      3. 点検結果（`[NG]` が無いか。ボード利用時は全項目 `[OK]`、会話出力モードや単体スキル導入時は該当項目のみ `[WARN]`）とボード到達確認の結果をそのままユーザーに表示する。`[NG]` があれば原因をその場で案内・修正してから完了とする。
-   - 後から変えたい項目は `~/.config/your-turn/profile.md` の該当行の編集または `/your-turn:setup` の再実行でいつでも変えられること、一時停止は `/plugin disable your-turn` で行えることを伝えて基本設定を完了する。
+   - **日常運用のターミナル不要確認**: 完了案内では、以降の日常運用は **ボード画面（ブラウザまたはスマホアプリ）で選択肢に答えてチャットで「さあやるぞ」「答えた」と伝えるだけで完結し、ターミナル操作を日常に要求しない** こと（非エンジニア利用者には `docs/daily-guide.md` の 1 枚案内を渡せること）、後から変えたい項目は `~/.config/your-turn/profile.md` の該当行の編集または `/your-turn:setup` の再実行でいつでも変えられること、一時停止は `/plugin disable your-turn` で行えることを伝えて基本設定を完了する。
 
 5. **最後に会話の口調を任意の 1 問として案内する（setup の完了は妨げない）。**
    - 新規作成時および（手順 2 で口調を変更しなかった）更新時の最後に、手順 4 の完了案内に添えて、任意の 1 問として会話の口調（`標準` / `ギャル口調`［IQ が高くて明るい技術好きギャル。日本語ではタメ口・一人称「うち」、英語でも明るくフランクで結論ファーストにし絵文字を使う。コード・PR・Issue・連絡ツール・文書・他エージェント依頼文は標準文体］ / `カスタム（好みの口調）`）を提示する。
    - 無回答のまま別の作業に移った場合は現在保存されている値（新規作成時は手順 4 で書き出した `標準` または `なし（CLAUDE.md に従う）`、更新時は既存の値）をそのまま保って完了とし、回答で別の口調が選ばれたときだけ `profile.md` の既存の口調行（`- 会話の口調:` または `- Conversation tone:`。行が無ければ新規追加）をその場で更新する。
 
-出典: 世代マーカーによる既定値移行と単一ノブの考え方は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/setup-pstack/SKILL.md` を参考にした。
+出典: 世代マーカーによる既定値移行・単一ノブ・ワークスペース履歴からの推定条件は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/setup-pstack/SKILL.md` と `skills/automate-me/SKILL.md` を参考にした。

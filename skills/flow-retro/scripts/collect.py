@@ -108,6 +108,9 @@ def exported_replies(folder):
     """read_db の out_dir で書き出したフォルダの、項目の返事。ファイル名を項目の ID とする。"""
     out = []
     for path in sorted(glob.glob(os.path.join(folder, "**", "*.json"), recursive=True)):
+        doc_id = os.path.splitext(os.path.basename(path))[0]
+        if doc_id.startswith("_"):
+            continue
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
@@ -115,7 +118,7 @@ def exported_replies(folder):
             continue
         if isinstance(data, dict):
             data = data.get("data") if isinstance(data.get("data"), dict) else data
-            out += doc_replies(os.path.splitext(os.path.basename(path))[0], data)
+            out += doc_replies(doc_id, data)
     return out
 
 
@@ -136,6 +139,9 @@ def board_replies(content, result):
                     pass
     out = []
     for doc in docs:
+        doc_id = str(doc.get("id") or "")
+        if doc_id.startswith("_"):
+            continue
         data = doc.get("data") if isinstance(doc.get("data"), dict) else {}
         out += doc_replies(doc.get("id"), data)
     return out
@@ -160,7 +166,8 @@ def count_skill_commits(skills_dir, since):
     if not repo:
         return None
     rel = os.path.relpath(real, os.path.realpath(repo))
-    cmd = ["git", "-C", repo, "log", "--since", since, "--oneline"]
+    since_arg = f"{since}T00:00:00Z" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(since)) else since
+    cmd = ["git", "-C", repo, "log", "--since", since_arg, "--oneline"]
     if rel != ".":
         cmd += ["--", rel]
     log = subprocess.run(cmd, capture_output=True, text=True)
@@ -175,6 +182,8 @@ def main():
     p.add_argument("--skills", default=DEFAULT_SKILLS)
     p.add_argument("--board", action="append", default=[],
                    help="read_db の out_dir で書き出したボードのフォルダ（items、archive）。複数を渡せる")
+    p.add_argument("--digest", default="",
+                   help="calibration-digest.json から過去期間の推移も読み戻す場合に指定")
     a = p.parse_args()
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.since):
         sys.exit("--since は YYYY-MM-DD で書く")
@@ -286,6 +295,21 @@ def main():
     table("スキルの呼び出し（Skill ツール）", skill_calls, "")
     table("依頼文に名前を書いたスキル（create_session・start_session・send_message・Agent）", delegated, "")
     table("スキルのファイルの読み込み（Read ツールと Bash）", skill_reads, "")
+    if a.digest and os.path.isfile(os.path.expanduser(a.digest)):
+        try:
+            with open(os.path.expanduser(a.digest), encoding="utf-8") as df:
+                dg = json.load(df)
+            periods = dg.get("periods") if isinstance(dg, dict) else None
+            if isinstance(periods, list) and periods:
+                print("\n## 較正ダイジェストの過去推移\n\n| 期間 | 採用率 | 撤回率 | 外した仕組み |\n|---|---|---|---|")
+                for per in periods:
+                    ov = per.get("overall") or {}
+                    ar = f"{ov['adoptionRate']:.1%}" if ov.get("adoptionRate") is not None else "-"
+                    rr = "unknown" if ov.get("reversalVerified") is False else (f"{ov['reversalRate']:.1%}" if ov.get("reversalRate") is not None else "-")
+                    pruned = "、".join(per.get("prunedMechanisms") or []) or "なし"
+                    print(f"| {per.get('period')} | {ar} | {rr} | {pruned} |")
+        except (OSError, ValueError):
+            pass
 
 
 if __name__ == "__main__":

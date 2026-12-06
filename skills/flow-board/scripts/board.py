@@ -23,6 +23,10 @@
       handledAt に入れる。文字列なら、その値を handledAt に入れる。無ければ、書き出したときの
       handledAt（新しい項目は空の文字列）を入れる（board-guard が handledAt の無い書き込みを止めるため）。進めた返事を読んだのと同じ書き出しを
       --board に渡す（あとから書き出し直すと、そのあいだに届いた返事を、進めたものと取り違える）。
+  board.py receipt --board <フォルダ> --sources <ファイル> [--learning <ファイル>] [--clear-learning] [--now <ISO 8601>]
+      収集の証跡（レシート: どの発生源をいつ確認し、何件見つけ、何件載せたか、未確認の理由は何か）および
+      任意の学び候補（Accepted / Rejected / Backlog）を、ボードの _receipt 文書として書き出す JSON を出力する。
+      既存の _receipt にある learningCandidates は（--clear-learning を付けない限り）保持して追記統合する。
 
 <フォルダ> は、Artifact の read_db（collection items）に out_dir を付けて書き出したフォルダである。
 中の .json を 1 件 1 項目として読み、ファイル名を項目の ID とする。
@@ -73,6 +77,8 @@ def unhandled(item):
 def pending(args):
     rows = []
     for item_id, item in load_board(args.board).items():
+        if item_id.startswith("_"):
+            continue
         for h in unhandled(item):
             rows.append((str(h.get("repliedAt")), item_id, h))
     for at, item_id, h in sorted(rows):
@@ -83,7 +89,7 @@ def pending(args):
 
 def waiting(args):
     rows = [(str(item.get("updatedAt") or ""), item_id, item) for item_id, item in load_board(args.board).items()
-            if item.get("column") == "waiting"]
+            if not item_id.startswith("_") and item.get("column") == "waiting"]
     for _, item_id, item in sorted(rows, reverse=True):
         print("\t".join([item_id, one_line(item.get("ask")), one_line(item.get("waitFor"))]))
     if not rows:
@@ -141,6 +147,84 @@ def writes(args):
     print()
 
 
+def receipt(args):
+    board = load_board(args.board)
+    try:
+        with open(args.sources, encoding="utf-8") as f:
+            sources = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"レシートのファイルを読めない: {e}")
+    if not isinstance(sources, list):
+        sys.exit("レシートの sources は配列で書く")
+    now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    norm_sources = []
+    for s in sources:
+        if not isinstance(s, dict) or not str(s.get("name") or "").strip():
+            sys.exit("レシートの各要素には空でない name が必要")
+        st = str(s.get("status") or "ok")
+        if st not in ("ok", "unverified", "skipped"):
+            sys.exit(f"レシートの status が不正: {st}（ok / unverified / skipped のみ）")
+        found = int(s.get("found") or 0)
+        placed = int(s.get("placed") or 0)
+        if found < 0 or placed < 0:
+            sys.exit("found / placed は 0 以上の整数で書く")
+        norm_sources.append({
+            "name": str(s["name"]).strip(),
+            "status": st,
+            "checkedAt": str(s.get("checkedAt") or now),
+            "found": found,
+            "placed": placed,
+            "reason": str(s.get("reason") or "").strip(),
+        })
+    learning = []
+    if args.learning:
+        try:
+            with open(args.learning, encoding="utf-8") as f:
+                raw_learn = json.load(f)
+        except (OSError, ValueError) as e:
+            sys.exit(f"学び候補のファイルを読めない: {e}")
+        if not isinstance(raw_learn, list):
+            sys.exit("学び候補は配列で書く")
+        for item in raw_learn:
+            if not isinstance(item, dict):
+                sys.exit("学び候補の各要素はオブジェクトで書く")
+            lst = str(item.get("status") or "")
+            if lst not in ("Accepted", "Rejected", "Backlog"):
+                sys.exit(f"学び候補の status は Accepted / Rejected / Backlog のみ: {lst}")
+            reason = str(item.get("reason") or "").strip()
+            if lst == "Rejected" and not reason:
+                sys.exit("Rejected の学び候補には再出防止のため reason が必須")
+            learning.append({
+                "status": lst,
+                "skill": str(item.get("skill") or "").strip(),
+                "summary": str(item.get("summary") or "").strip(),
+                "reason": reason,
+                "recordedAt": str(item.get("recordedAt") or now),
+            })
+    prev_doc = board.get("_receipt") if isinstance(board.get("_receipt"), dict) else {}
+    merged_learning = []
+    seen_keys = set()
+    if not getattr(args, "clear_learning", False):
+        for prev in (prev_doc.get("learningCandidates") or []):
+            if isinstance(prev, dict):
+                k = (str(prev.get("status") or ""), str(prev.get("skill") or ""), str(prev.get("summary") or ""))
+                if k not in seen_keys:
+                    seen_keys.add(k)
+                    merged_learning.append(prev)
+    for item in learning:
+        k = (item["status"], item["skill"], item["summary"])
+        if k not in seen_keys:
+            seen_keys.add(k)
+            merged_learning.append(item)
+
+    data = {"sources": norm_sources, "updatedAt": now}
+    if merged_learning or getattr(args, "clear_learning", False):
+        data["learningCandidates"] = merged_learning
+    op = "update" if "_receipt" in board else "set"
+    json.dump([{"op": op, "collection": "items", "doc_id": "_receipt", "data": data}], sys.stdout, ensure_ascii=False, indent=1)
+    print()
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -150,8 +234,14 @@ def main():
     w.add_argument("--board", required=True)
     w.add_argument("--changes", required=True)
     w.add_argument("--now", default="")
+    rc = sub.add_parser("receipt")
+    rc.add_argument("--board", required=True)
+    rc.add_argument("--sources", required=True)
+    rc.add_argument("--learning", default="")
+    rc.add_argument("--clear-learning", action="store_true")
+    rc.add_argument("--now", default="")
     a = p.parse_args()
-    {"pending": pending, "waiting": waiting, "writes": writes}[a.cmd](a)
+    {"pending": pending, "waiting": waiting, "writes": writes, "receipt": receipt}[a.cmd](a)
 
 
 if __name__ == "__main__":
