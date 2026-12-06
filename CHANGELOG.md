@@ -2,6 +2,11 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [2.8.6] - 2026-12-07
+
+### 変更・追加
+- **`README` 導入手順の実行先明記と `daily-guide` へのスマホ操作 Tips 追加**（`README.md`・`README.en.md`・`docs/daily-guide.md`・`docs/daily-guide.en.md`）: 日英の `README` 導入手順で `/your-turn:setup` の実行先および判断待ちのボード・並列作業セッションの稼働先が Claude Code のデスクトップアプリであることを明記しました。あわせて日英の `daily-guide` 末尾に、遠隔再接続できるターミナル（Rex 推奨）で `claude rc --permission-mode auto` を実行してスマホから操作する Tips と、`--permission-mode auto` 下でもプラグインの停止ゲート用フックが優先して遮断する範囲および停止ゲートの対象外となる範囲を追記しました。
+
 ## [2.8.5] - 2026-12-07
 
 ### 追加・変更・修正
