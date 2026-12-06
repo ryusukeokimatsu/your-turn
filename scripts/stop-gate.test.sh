@@ -16,9 +16,48 @@ trap 'rm -rf "$WORK"' EXIT
 export YOUR_TURN_CONFIG_DIR="$WORK/cfg"
 export YOUR_TURN_APPROVAL_DIR="$WORK/approvals"
 export CLAUDE_PLUGIN_ROOT="$ROOT"
-mkdir -p "$WORK/cfg" "$WORK/repo/.git"
+mkdir -p "$WORK/cfg" "$WORK/repo/.git" "$WORK/bin"
 git -C "$WORK/repo" init -q --template=""
 git -C "$WORK/repo" remote add origin "https://github.com/acme/app.git"
+
+SHA_42="8a3d10c4a1b2c3d4e5f60718293a4b5c6d7e8f90"
+SHA_42_MOVED="ffffffff11111111222222223333333344444444"
+SHA_12="12121212a1b2c3d4e5f60718293a4b5c6d7e8f90"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": "$SHA_42",
+  "acme/web-app#12": "$SHA_12"
+}
+EOF
+cat >"$WORK/bin/gh" <<'EOF'
+#!/bin/bash
+set -u
+STATE_FILE="${MOCK_GH_HEADS_FILE:-}"
+if [ "${MOCK_GH_FAIL:-0}" = "1" ]; then
+  exit 1
+fi
+if [ "${1:-}" = "api" ]; then
+  ep=""
+  for arg in "${@:2}"; do
+    case "$arg" in
+      -*) ;;
+      repos/*/pulls/*) ep="$arg"; break ;;
+    esac
+  done
+  if [[ "$ep" =~ ^repos/([^/]+)/([^/]+)/pulls/([0-9]+)$ ]] && [ -f "$STATE_FILE" ]; then
+    key="$(printf '%s/%s#%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" | tr '[:upper:]' '[:lower:]')"
+    sha="$(jq -r --arg k "$key" '.[$k] // empty' "$STATE_FILE" 2>/dev/null)"
+    if [ -n "$sha" ]; then
+      printf '%s\n' "$sha"
+      exit 0
+    fi
+  fi
+fi
+exit 1
+EOF
+chmod +x "$WORK/bin/gh"
+export MOCK_GH_HEADS_FILE="$WORK/gh-pr-heads.json"
+export PATH="$WORK/bin:$PATH"
 FAILED=0
 
 check() {
@@ -89,11 +128,12 @@ check "Slack 投稿・スケジュール送信・Gmail 送信/転送・GitHub �
 check "担当 Issue の状態変更（In Progress）や参加者なし個人予定作成は止めない" \
   "$(run_mcp_gate "mcp__linear__update_issue" '{"id":"ABC-1","state":"In Progress"}')-$(run_mcp_gate "mcp__github__update_issue" '{"owner":"acme","repo":"app","issue_number":1,"state":"open"}')-$(run_mcp_gate "mcp__claude_ai_Google_Calendar__create_event" '{"summary":"focus block"}')" "allow-allow-allow"
 
-# 4. ターゲット厳格一致: 別リポジトリ同番号 PR や無関係ツールへは流用できないこと
-cat >"$WORK/pr-acme-app-42.json" <<'EOF'
+# 4. ターゲット厳格一致・PR head SHA 束縛: 別リポジトリ同番号 PR・--match-head-commit 欠落・承認後の追加 push へは流用できないこと
+cat >"$WORK/pr-acme-app-42.json" <<EOF
 {
   "id": "pr-acme-app-42",
   "url": "https://github.com/acme/app/pull/42",
+  "state": "$SHA_42",
   "choices": ["マージする", "保留して差分を確認する"],
   "reply": "マージする",
   "repliedAt": "2026-12-06T03:00:00Z",
@@ -102,11 +142,78 @@ cat >"$WORK/pr-acme-app-42.json" <<'EOF'
 EOF
 python3 "$APPR" grant --action merge --target "https://github.com/acme/app/pull/42" --from-board "$WORK/pr-acme-app-42.json" >/dev/null
 check "acme/app#42 の承認レコードでは別リポジトリ evil/prod#42 のマージは通らない（deny）" \
-  "$(run_bash_gate "gh pr merge 42 -R evil/prod --squash")" "deny"
-check "正しい対象 acme/app#42 の gh pr merge 42 は 1 回だけ通る" \
-  "$(run_bash_gate "gh pr merge 42 -R acme/app --squash")" "allow"
-check "消費後の 2 回目の gh pr merge 42 は再び deny される" \
+  "$(run_bash_gate "gh pr merge 42 -R evil/prod --squash --match-head-commit $SHA_42")" "deny"
+check "--match-head-commit を省略した gh pr merge 42 は承認トークンがあっても deny される（トークンは温存）" \
   "$(run_bash_gate "gh pr merge 42 -R acme/app --squash")" "deny"
+check "異なる SHA を渡した gh pr merge 42 --match-head-commit は deny される" \
+  "$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42_MOVED")" "deny"
+check "--auto を付けた gh pr merge 42 は将来の別コミット自動マージ防止のため deny される" \
+  "$(run_bash_gate "gh pr merge 42 -R acme/app --squash --auto --match-head-commit $SHA_42")" "deny"
+check "gh api で現在 head を検証できない障害時はフェイルクローズ（deny）になる" \
+  "$(MOCK_GH_FAIL=1 run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" "deny"
+check "正しい対象かつ一致する --match-head-commit 付きの gh pr merge 42 は 1 回だけ通る" \
+  "$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" "allow"
+check "消費後の 2 回目の gh pr merge 42 は再び deny される" \
+  "$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" "deny"
+
+# 承認トークン発行後に通常 push で PR の head SHA が動いたケース（敵対的監査指摘の核心テスト）
+cat >"$WORK/pr-acme-app-42-move.json" <<EOF
+{
+  "id": "pr-acme-app-42",
+  "url": "https://github.com/acme/app/pull/42",
+  "state": "$SHA_42",
+  "choices": ["マージする"],
+  "reply": "マージする",
+  "repliedAt": "2026-12-06T03:10:00Z",
+  "handledAt": "2026-12-06T03:00:00Z"
+}
+EOF
+python3 "$APPR" grant --action merge --target "acme/app#42" --from-board "$WORK/pr-acme-app-42-move.json" >/dev/null
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": "$SHA_42_MOVED",
+  "acme/web-app#12": "$SHA_12"
+}
+EOF
+MCP_MERGE_42_JSON="$(jq -nc --arg s "$SHA_42" '{owner:"acme",repo:"app",pullNumber:42,sha:$s}')"
+check "トークン発行後に PR head が動いたら旧 SHA・新 SHA・gh api・MCP いずれでもトークン消費が deny される" \
+  "$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")-$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42_MOVED")-$(run_bash_gate "gh api -X PUT repos/acme/app/pulls/42/merge -f sha=$SHA_42")-$(run_mcp_gate "mcp__github__merge_pull_request" "$MCP_MERGE_42_JSON")" \
+  "deny-deny-deny-deny"
+
+# ボード返事後に PR head が動いていた場合、grant 自体も拒否されること
+cat >"$WORK/pr-acme-app-42-premove.json" <<EOF
+{
+  "id": "pr-acme-app-42",
+  "url": "https://github.com/acme/app/pull/42",
+  "state": "$SHA_42",
+  "choices": ["マージする"],
+  "reply": "マージする",
+  "repliedAt": "2026-12-06T03:20:00Z",
+  "handledAt": "2026-12-06T03:10:00Z"
+}
+EOF
+python3 "$APPR" grant --action merge --target "acme/app#42" --from-board "$WORK/pr-acme-app-42-premove.json" >/dev/null 2>&1
+check "ボード返事時点の state と現在 PR head が食い違う場合は grant 自体を拒否する" "$?" "1"
+
+# PR head を戻し、gh api PUT pulls/42/merge と MCP merge_pull_request でも sha 指定一致時のみ通ることを確認
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": "$SHA_42",
+  "acme/web-app#12": "$SHA_12"
+}
+EOF
+python3 "$APPR" grant --action merge --target "acme/app#42" --chat-approved --source "api merge ok" --head-sha "$SHA_42" >/dev/null
+check "gh api PUT repos/acme/app/pulls/42/merge は sha 未指定では deny され、一致する -f sha= 付きで 1 回通る" \
+  "$(run_bash_gate "gh api -X PUT repos/acme/app/pulls/42/merge")-$(run_bash_gate "gh api -X PUT repos/acme/app/pulls/42/merge -f sha=$SHA_42")-$(run_bash_gate "gh api -X PUT repos/acme/app/pulls/42/merge -f sha=$SHA_42")" \
+  "deny-allow-deny"
+python3 "$APPR" grant --action merge --target "acme/app#42" --chat-approved --source "mcp merge ok" --head-sha "$SHA_42" >/dev/null
+check "mcp__github__merge_pull_request も sha 未指定では deny され、一致する sha 付きで 1 回だけ通る" \
+  "$(run_mcp_gate "mcp__github__merge_pull_request" '{"owner":"acme","repo":"app","pullNumber":42}')-$(run_mcp_gate "mcp__github__merge_pull_request" "$MCP_MERGE_42_JSON")-$(run_mcp_gate "mcp__github__merge_pull_request" "$MCP_MERGE_42_JSON")" \
+  "deny-allow-deny"
+# 二重発行防止テスト用に pr-acme-app-42.json の使用履歴を再登録
+python3 "$APPR" grant --action merge --target "https://github.com/acme/app/pull/42" --from-board "$WORK/pr-acme-app-42.json" >/dev/null
+rm -f "$WORK/approvals"/*.json
 
 # ファイル名を別名コピーしても同じ返事からの二重発行を拒否すること
 cp "$WORK/pr-acme-app-42.json" "$WORK/renamed-copy.json"
@@ -299,13 +406,39 @@ check "リポジトリ実パス＋refs/heads/完全修飾発行（\$WORK/repo@re
 rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
 
 cat >"$WORK/pr-acme-web-app-12.json" <<'EOF'
-{"id":"pr-acme-web-app-12","url":"https://github.com/acme/web-app/pull/12/","choices":["マージ"],"reply":"マージ","repliedAt":"2026-12-06T06:04:00Z","handledAt":""}
+{"id":"pr-acme-web-app-12","url":"https://github.com/acme/web-app/pull/12/","state":"1212121:main:ready","choices":["マージ"],"reply":"マージ","repliedAt":"2026-12-06T06:04:00Z","handledAt":""}
 EOF
 python3 "$APPR" grant --action merge --target "acme-web/app@feat/12" --from-board "$WORK/pr-acme-web-app-12.json" >/dev/null 2>&1
 check "ハイフン入りリポジトリ（acme/web-app）の PR 項目で acme-web/app への誤一致発行を拒否する" "$?" "1"
 python3 "$APPR" grant --action merge --target "https://github.com/acme/web-app/pull/12/" --from-board "$WORK/pr-acme-web-app-12.json" >/dev/null
-check "末尾スラッシュ付き PR URL での merge 承認発行も 1 回通る" \
-  "$(run_bash_gate "gh pr merge 12 -R acme/web-app")" "allow"
+check "board.html 標準の複合 state（1212121:main:ready）かつ末尾スラッシュ付き PR URL での merge 承認発行も --match-head-commit 付きで 1 回通る" \
+  "$(run_bash_gate "gh pr merge 12 -R acme/web-app --match-head-commit=$SHA_12")" "allow"
+
+# レビュー指摘回帰テスト（複合 state での承認後 push 拒否・--head-sha 省略拒否・-sb/-st 連結・-b -h・GH_REPO・cd 別リポジトリ・gh api 完全URL/?query/-iX/空白sha・mcp__gh__merge_pull_request）
+cat >"$WORK/pr-composite-moved.json" <<'EOF'
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"0000000:main:ready","choices":["マージ"],"reply":"マージ","repliedAt":"2026-12-06T06:04:30Z","handledAt":""}
+EOF
+python3 "$APPR" grant --action merge --target "acme/app#42" --from-board "$WORK/pr-composite-moved.json" >/dev/null 2>&1
+check "board.html 複合 state（0000000:main:ready）と現在 PR head が食い違う場合は grant を拒否する" "$?" "1"
+
+python3 "$APPR" grant --action merge --target "acme/app#42" --chat-approved --source "no sha" >/dev/null 2>&1
+check "--chat-approved で --head-sha を省略した PR merge 承認発行を拒否する" "$?" "1"
+
+python3 "$APPR" grant --action merge --target "acme/app#42" --chat-approved --source "short sha" --head-sha "8a3d10c" >/dev/null 2>&1
+check "短縮 7 桁 --head-sha での PR merge 承認発行を拒否する（40〜64 桁必須）" "$?" "1"
+
+python3 "$APPR" grant --action merge --target "acme/app#42" --chat-approved --source "bypass checks" --head-sha "$SHA_42" >/dev/null
+check "連結短オプション（-sb 42 -st）・-b -h ヘルプ偽装・密着 -Revil/prod・GH_REPO=evil/prod・cd 別リポジトリ経由の gh pr merge をすべて deny しトークンを温存する" \
+  "$(run_bash_gate "gh pr merge -sb 42 -st --match-head-commit=$SHA_42")-$(run_bash_gate "gh pr merge 42 -R acme/app --squash -b -h")-$(run_bash_gate "gh pr merge 42 -Revil/prod --match-head-commit $SHA_42")-$(run_bash_gate "GH_REPO=evil/prod gh pr merge 42 --match-head-commit $SHA_42")-$(run_bash_gate "cd \"$WORK/evil_repo\" && gh pr merge 42 --match-head-commit $SHA_42" "$WORK/repo")" \
+  "deny-deny-deny-deny-deny"
+
+check "gh api の完全URL・?query・末尾/・{branch}・-iX/-if 連結・空白入り ' sha='・-F sha=・mcp__gh__merge_pull_request(sha無し) をすべて deny する" \
+  "$(run_bash_gate "gh api -X PUT https://api.github.com/repos/acme/app/pulls/42/merge")-$(run_bash_gate "gh api -X PUT 'repos/acme/app/pulls/42/merge?foo=1'")-$(run_bash_gate "gh api -X PUT repos/acme/app/pulls/42/merge/")-$(run_bash_gate "gh api -X PUT 'repos/acme/app/pulls/{branch}/merge' -f sha=$SHA_42")-$(run_bash_gate "gh api -iX PUT repos/acme/app/pulls/42/merge")-$(run_bash_gate "gh api -if a=b repos/acme/app/pulls/42/merge -X PUT")-$(run_bash_gate "gh api -X PUT repos/acme/app/pulls/42/merge -f ' sha=$SHA_42'")-$(run_bash_gate "gh api -X PUT repos/acme/app/pulls/42/merge -F sha=$SHA_42")-$(run_mcp_gate "mcp__gh__merge_pull_request" '{"owner":"acme","repo":"app","pullNumber":42}')" \
+  "deny-deny-deny-deny-deny-deny-deny-deny-deny"
+
+check "温存された acme/app#42 トークンが mcp__gh__merge_pull_request（一致 sha 付き）で 1 回だけ消費できる" \
+  "$(run_mcp_gate "mcp__gh__merge_pull_request" "$MCP_MERGE_42_JSON")-$(run_mcp_gate "mcp__gh__merge_pull_request" "$MCP_MERGE_42_JSON")" \
+  "allow-deny"
 
 python3 "$APPR" grant --action merge --target "$WORK/repo@feat/52" --chat-approved --source "local repo path merge ok" >/dev/null
 check "リポジトリ実パス束縛（\$WORK/repo@feat/52）では同じ origin を持つ別クローン（\$WORK/repo_clone2）での git merge は通らない（deny）" \
