@@ -2,6 +2,11 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [2.8.2] - 2026-12-06
+
+### 変更・修正
+- **`git push --force` の承認トークンをリポジトリ＋単一宛先ブランチ/ref に束縛し、全シェルスクリプトに `unset CDPATH` を横展開**（`skills/flow-board/scripts/approval.py`・`skills/flow-board/scripts/stop-gate-check.py`・`skills/flow-board/playbooks/answer.md`・全 `.sh`）: 従来リポジトリパス単体や素の ref 名にも一致し得て別リポジトリ・別ブランチへ流用され得た `force_push` の一回限り承認レコードを、`<owner/repo>@<宛先ref>` または `<Git作業ツリーパス>@<宛先ref>`（発行時の `origin` 実効 push URL 込み）に束縛し、単体名・現在ブランチ依存指定・多段/設定 `alias`・`-c` 設定・`remote.*.mirror`/`+push`・`submodule.recurse`・`:` 付き非完全修飾宛先・fork PR 誤発行等をフェイルクローズ（`deny`）する形に改めました（更新前に発行済み・未消費の旧形式 `force_push` トークンは再承認が必要です）。あわせて全シェルスクリプト（計 23 本）に `unset CDPATH` と `mktemp -d` 失敗ガードを揃えました。
+
 ## [2.8.1] - 2026-12-06
 
 ### 変更・修正
