@@ -1,6 +1,6 @@
 # One-Page Daily Guide — What Arrives and How to Reply
 
-> **Who this guide is for**: Managers and team members whose initial setup was assisted by an engineer. Day-to-day use requires **zero command-line work** — everything runs in your **Decision Page** (in your browser or mobile app) and **Claude Code chat** (Desktop app or `claude.ai/code`; 日本語: [daily-guide.md](daily-guide.md)).
+> **What YOUR TURN!!! does**: Gathers **only the items waiting on your decision** from your messages, tasks, and calendar onto one **Decision Page** (opened and bookmarked in your browser during setup) so you can review and answer with a click. Day-to-day use requires **zero command-line work** — everything runs in your Decision Page and **Claude Code chat** (Desktop app or `claude.ai/code`; 日本語: [daily-guide.md](daily-guide.md)).
 
 ## 1. Starting Your Day (One Chat Phrase)
 
@@ -8,7 +8,7 @@ Open your Claude Code chat and type:
 
 - **"Let's start"** (or **"Update"** / **"さあやるぞ"**)
 
-Claude checks your configured messages (Slack / Chatwork), tasks (Linear, etc.), and calendar, and gathers **only the items waiting on your decision** onto your Decision Page.
+Claude scans your connected tools and refreshes your Decision Page with the latest items waiting on you.
 
 ## 2. What Arrives on Your Decision Page
 
@@ -27,7 +27,7 @@ Click any item in the top section to see everything needed to decide without ope
    - Leave the note box empty and press **`Won't do`** or **`Already done`** — the item closes immediately without needing a chat message.
 3. **Defer for later**:
    - Press **`Put on hold`** to move the item out of your active list until you are ready.
-4. **Execute your saved replies**:
+4. **When you have saved one or more replies**:
    - Return to Claude Code chat and send **"Replied"** (**"答えた"**) once. Outbound messages to people and merges/deployments run only when you have approved them, and Claude reports back what was completed.
 
 ## 4. Common Chat Phrases

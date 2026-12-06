@@ -1,20 +1,11 @@
-# YOUR TURN!!! の導入・設定・チーム配布・外し方
+# YOUR TURN!!! 参照ガイド（設定・トラブル対処・チーム配布・外し方）
 
-この文書は、導入から自己点検・個人設定・チーム配布・更新・アンインストールまでの手順書です（概要は [README.md](README.md)、貢献とルールの還元は [CONTRIBUTING.md](CONTRIBUTING.md)、日常のコマンド確認は `/your-turn:help` を参照。English: [INSTALL.en.md](INSTALL.en.md)）。
+> **位置づけ（参照資料）**: 判断待ちを 1 枚のボードに集めて進める YOUR TURN!!! の参照資料であり、**通常の導入や日常利用で通読する必要はありません**（3 手順の導入は **[README.md#入れる](README.md#入れる)**、日常利用で困ったときは **[docs/daily-guide.md](docs/daily-guide.md)**、日常コマンドの確認は `/your-turn:help` を参照。English: [INSTALL.en.md](INSTALL.en.md)）。
 
 <a id="入れるclaude-code-plugin推奨"></a>
-## 最短で最初のボードまで（3 手順）
+## ローカル開発クローンからの読み込み
 
-1. **Plugin をインストールする**:
-   ```bash
-   claude plugin marketplace add ryusukeokimatsu/your-turn
-   claude plugin install your-turn@your-turn
-   ```
-   ローカルクローン（例: `~/sandbox/your-turn`）を直接読ませる場合は、`marketplace add` の引数にローカルパスを渡すとキャッシュコピーなしで作業ツリーがそのまま読まれ、以降の `git pull` もそのまま反映されます。
-2. **新しいセッションで `/your-turn:setup` を実行する**:
-   接続済みツールやリポジトリ内の `.your-turn/` から既定値が自動設定されます。「このまま進める」と答えるだけで、`~/.config/your-turn/` の作成、自分専用のボード Artifact 公開、および最後の自己点検まで完了します（`[NG]` が 0 件であることを確認します）。
-3. **「さあやるぞ」と話しかける**:
-   判断待ちがボードの `TODO` に集まります。選択肢を選んで `Save reply` し、チャットで「答えた」と伝えると作業が進みます（補足なしの `Won't do` / `Already done` はボタンを押すだけで完了します）。
+通常の導入は **[README.md#入れる](README.md#入れる)** を参照してください。リポジトリのローカルクローン（例: `~/sandbox/your-turn`）をキャッシュコピーなしで直接読ませ、`git pull` をそのまま反映させる開発運用の場合のみ、`claude plugin marketplace add <ローカルパス>` を使用します。
 
 ## 前提チェックリストと作られるもの
 
@@ -25,7 +16,7 @@
 - **外部連携（すべて任意）**:
   - **GitHub CLI (`gh`)**: PR・GitHub Issues を取得する場合は `gh auth login` 済みであること
   - **MCP**: Linear・Slack・Chatwork・Google Calendar 等（使うものだけ自動検出または `profile.md` で指定）
-  - **別モデル CLI（`pair` 利用時のみ）**: Codex CLI、Antigravity CLI（`agy`）。既定は `使わない`（自動送信なし）であり、社内規定等で実行自体も遮断する場合は `settings.json` の `permissions.deny` を併用可能
+  - **別モデル CLI（`pair` 利用時のみ）**: Codex CLI、Antigravity CLI（`agy`）。既定は `使わない`（自動送信なし）であり、社内規定等で実行自体も遮断する場合は `~/.claude/settings.json` の `permissions.deny` を併用可能
 
 <a id="入れると作られるもの"></a>
 ### 作られるもの
@@ -57,10 +48,10 @@
 
 ### 機械で守る範囲と prose（手順）の線引き
 
-フックと承認レコードは **承認確認漏れや単純再試行による誤操作を防ぐガードレールであり、悪意あるエージェントに対するセキュリティ境界ではありません**。フックの想定外エラー（未設定や設定破損など）は作業不能を防ぐため fail-open とし、`self-check.sh` で検出します（全主張と強制ファイルの対応表は [docs/architecture-and-formats.md](docs/architecture-and-formats.md) を参照）。
+ガードレールとしての前提・信頼モデルおよび全主張と強制ファイルの対応表は **[docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表](docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表)** を参照してください。
 
 - **機械（列挙パターンの決定的 `deny`・再試行でも通過しない）**:
-  - **`hooks/stop-gate.sh` + `stop-gate-check.py` + `approval.py`**: 列挙された `Bash` および MCP パターン（`git merge` / `gh pr merge` / `gh api pulls/*/merge`、force push［`-f` / `-uf` / `--force` / `--force-with-lease` / `+refspec`］、主要デプロイ CLI、PR レビュー・コメント投稿、Issue クローズ、Slack/Chatwork/Gmail 送信・参加者付き予定作成等。シェルラッパやコマンド置換内部も検査し、`_draft` 系は除外）を検出し、有効な一回限り承認レコード（`~/.local/state/your-turn/approvals/`）が無ければ再試行でも毎回 `deny` します（ただし `--chat-approved` はエージェント自身の自己申告であり、別呼び出しで自己発行する悪意ある回避を防ぐものではありません）。
+  - **`hooks/stop-gate.sh` + `stop-gate-check.py` + `approval.py`**: 列挙された `Bash` および MCP パターン（`git merge` / `gh pr merge` / `gh api pulls/*/merge`、force push［`-f` / `-uf` / `--force` / `--force-with-lease` / `+refspec`］、主要デプロイ CLI、PR レビュー・コメント投稿、Issue クローズ、Slack/Chatwork/Gmail 送信・参加者付き予定作成等。シェルラッパやコマンド置換内部も検査し、`_draft` 系は除外）を検出し、有効な一回限り承認レコード（`~/.local/state/your-turn/approvals/`）が無ければ再試行でも毎回 `deny` します。
   - **`skills/flow-board/scripts/board-guard.sh`**: ボードへの返事欄（`reply` / `repliedAt` / `replies`）の AI 書き込み、未来時刻、原典リンクの無い `おすすめ:`、投稿文面そのものを含まない外部投稿承認項目を再試行でも毎回 `deny` します（`handledAt` 欠落や `waitFor` 対象形式などの形式検査のみ 1 回目 `deny`・再試行通過）。
 - **prose（プロンプト手順で守る領域）**:
   - 列挙パターン外の独自スクリプト・社内 CLI による変更、`--chat-approved` の誠実な運用、および「要件・方針を変える選択か」「合わせた範囲を超えるか」「チーム初期値の停止条件を緩めていないか」といった意味的な判断は、[stop-rules.md](skills/flow-board/references/stop-rules.md)・`.your-turn/stop-rules.md`・`profile.md` の手順指示が担います。
@@ -141,10 +132,10 @@ Plugin 本体のファイルは編集せず（更新時に上書きされます�
    - **`.your-turn/principles/`**（任意）: チームの設計・実装原則を 1 テーマ 1 ファイル（`.md`）で置く（索引 `SKILL.md` を併置しても、個別 `.md` だけを置いても動作します）。
 2. **優先順位と「安全の下限」の積み上げ**:
    - 原則・設定の優先順位は **個人設定（`~/.config/your-turn/profile.md`） ＞ チーム初期値（`.your-turn/`） ＞ 同梱デフォルト** です。
-   - **止まる条件は単調増加の下限（同梱の 4 条件 ⊆ チームの `.your-turn/stop-rules.md` ⊆ 個人の追加条件）** として積み上げる規約になっています。リポジトリの `.your-turn/stop-rules.md` が同梱の 4 条件（不可逆・外部露出・方針決定・範囲外）を緩めたり、メンバー個人の `profile.md` がチームが追加した停止条件を緩めたりしない扱いとします（`.your-turn/` のファイルはリポジトリの `CLAUDE.md` と同じ信頼モデルでエージェントに読ませるプロンプト指示であり、実行環境のサンドボックス境界ではありません。信頼できるリポジトリで利用してください）。
+   - **止まる条件は単調増加の下限（同梱の 4 条件 ⊆ チームの `.your-turn/stop-rules.md` ⊆ 個人の追加条件）** として積み上げる規約になっています。リポジトリの `.your-turn/stop-rules.md` が同梱の 4 条件（不可逆・外部露出・方針決定・範囲外）を緩めたり、メンバー個人の `profile.md` がチームが追加した停止条件を緩めたりしない扱いとします（信頼モデルと強制境界の正本は [docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表](docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表) を参照）。
    - Plugin の `session-start.sh` がリポジトリの `.your-turn/` を自動注入し、`skill-nudge.sh` がファイル編集前に `.your-turn/stop-rules.md` と `.your-turn/principles/` の該当ファイルを読むよう促します。
 3. **メンバーへの案内**:
-   - メンバーは上の「最短で最初のボードまで」の 3 手順を実行するだけです。`/your-turn:setup` が `.your-turn/` を自動検出するため、チーム初期値の選択に迷わず既定値のまま完了します。
+   - メンバーは **[README.md#入れる](README.md#入れる)** の 3 手順を実行するだけです。`/your-turn:setup` が `.your-turn/` を自動検出するため、チーム初期値の選択に迷わず既定値のまま完了します。
 4. **メンバーの環境で育ったルールをチーム・公開デフォルトへ戻す**:
    - メンバー個人の `profile.md` で試して効果が出たルールや、チームが追加した停止条件を見直す提案は、`/your-turn:flow-retro` で測った採用率・撤回率を添えてリポジトリの `.your-turn/` へ Pull Request を出します（寄稿形式と公開デフォルトへの卒業手順は [CONTRIBUTING.md](CONTRIBUTING.md#2-育ったルールの寄稿形式チーム初期値公開デフォルトへの卒業) を参照）。
 5. <a id="非エンジニアへの導入"></a>**非エンジニアの管理職・メンバーに導入する（エンジニア補助前提）**:
