@@ -8,9 +8,17 @@ This repository includes content adapted from the following third-party project:
 - **Copyright:** Copyright (c) 2026 Lauren Tan
 - **License:** MIT License
 - **Applicable files:** (each file states its source in its `出典:` line)
+  - `skills/flow-board/SKILL.md`
+  - `skills/flow-board/playbooks/collect.md`
   - `skills/flow-board/references/stop-rules.md`
+  - `skills/flow-board/worker.md`
   - `skills/flow-build/SKILL.md`
   - `skills/flow-decide/SKILL.md`
+  - `skills/flow-pr-review/SKILL.md`
+  - `skills/flow-retro/SKILL.md`
+  - `skills/flow-retro/scripts/reversals.py`
+  - `skills/help/SKILL.md`
+  - `skills/pair/SKILL.md`
   - `skills/principles/references/attack-the-premise.md`
   - `skills/principles/references/build-the-lever.md`
   - `skills/principles/references/choose-by-numbers.md`
@@ -23,6 +31,7 @@ This repository includes content adapted from the following third-party project:
   - `skills/principles/references/subtract-before-you-add.md`
   - `skills/principles/references/test-first.md`
   - `skills/setup/SKILL.md`
+  - `skills/setup/scripts/estimate-profile.py`
   - `skills/setup/scripts/migrate-defaults.py`
 
 The full license text is included at [skills/principles/references/pstack-LICENSE.txt](skills/principles/references/pstack-LICENSE.txt).

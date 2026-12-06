@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="196" viewBox="0 0 880 196" role="img" xml:lang="ja" aria-label="判断アイテム 1 件のライフサイクル（acme/payments#42）">
+  <title>判断アイテム 1 件のライフサイクル（acme/payments#42）</title>
+  <rect width="880" height="196" fill="#0d1117"/>
+  <defs>
+    <marker id="lc-arr-ja-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#8b949e"/>
+    </marker>
+  </defs>
+  <rect x="20" y="22" width="186" height="152" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="32" y="48" fill="#e6edf3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="13" font-weight="700">1. 届き、証跡が残る</text>
+  <text x="32" y="78" fill="#58a6ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">GitHub PR #42</text>
+  <text x="32" y="101" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">_receipt: PRs 1→1 (ok)</text>
+  <text x="32" y="124" fill="#e6edf3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">TODO に項目作成</text>
+  <text x="32" y="147" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">未確認ソースは赤字表示</text>
+  <line x1="210" y1="98" x2="232" y2="98" stroke="#8b949e" stroke-width="1.5" marker-end="url(#lc-arr-ja-dark)"/>
+  <rect x="238" y="22" width="186" height="152" fill="#33210f" stroke="#f0883e" stroke-width="1.5"/>
+  <text x="250" y="48" fill="#f0883e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="13" font-weight="700">2. その場で確認し選ぶ</text>
+  <text x="250" y="78" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">おすすめ: マージする</text>
+  <text x="250" y="101" fill="#e6edf3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">証明の階段: 4 (結合試験)</text>
+  <text x="250" y="124" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">リスク: 低 / 原典URL付</text>
+  <text x="250" y="147" fill="#e6edf3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">[✓ マージする] Save</text>
+  <line x1="428" y1="98" x2="450" y2="98" stroke="#8b949e" stroke-width="1.5" marker-end="url(#lc-arr-ja-dark)"/>
+  <rect x="456" y="22" width="186" height="152" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="468" y="48" fill="#e6edf3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="13" font-weight="700">3. トークン検証と実行</text>
+  <text x="468" y="78" fill="#e6edf3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">チャット「答えた」</text>
+  <text x="468" y="101" fill="#58a6ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">approval.py 1回券発行</text>
+  <text x="468" y="124" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">stop-gate.sh 検証通過</text>
+  <text x="468" y="147" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">承認なき実行は毎回遮断</text>
+  <line x1="646" y1="98" x2="668" y2="98" stroke="#8b949e" stroke-width="1.5" marker-end="url(#lc-arr-ja-dark)"/>
+  <rect x="674" y="22" width="186" height="152" fill="#161b22" stroke="#3fb950" stroke-width="1.5"/>
+  <text x="686" y="48" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="13" font-weight="700">4. 発生源と較正に残る</text>
+  <text x="686" y="78" fill="#3fb950" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">GitHub に merge 反映</text>
+  <text x="686" y="101" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">ボード項目は DONE へ</text>
+  <text x="686" y="124" fill="#e6edf3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">7日後に撤回率を集計</text>
+  <text x="686" y="147" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">digest・束を手元保存</text>
+</svg>

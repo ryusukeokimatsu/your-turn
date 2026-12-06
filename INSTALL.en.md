@@ -14,7 +14,7 @@ This guide covers installation, self-check troubleshooting, personal customizati
 2. **Run `/your-turn:setup` in a new session**:
    Connected tools and any repository `.your-turn/` defaults are detected automatically. Confirm the defaults as-is to write `~/.config/your-turn/`, publish your private board Artifact, and verify there are `0` `[NG]` items in the built-in self-check.
 3. **Say "Let's start" ("さあやるぞ")**:
-   Pending decisions appear in `TODO` on your board. Pick an option, click `Save reply`, and tell the chat **"Replied"** (**"答えた"**).
+   Pending decisions appear in `TODO` on your board. Pick an option, click `Save reply`, and tell the chat **"Replied"** (**"答えた"**) (`Won't do` and `Already done` without a note complete immediately on click).
 
 ## Prerequisites Checklist & What Gets Created
 
@@ -27,13 +27,43 @@ This guide covers installation, self-check troubleshooting, personal customizati
   - **MCPs**: Linear, Slack, Chatwork, Google Calendar, etc. (auto-detected or configured in `profile.md`)
   - **External model CLIs (only when enabling `pair`)**: Codex CLI, Antigravity CLI (`agy`). Disabled by default (no automatic external code transmission); can also be blocked via `permissions.deny` in `settings.json`
 
+<a id="what-gets-created"></a>
 ### What Gets Created
 
 | Location | Details |
 |---|---|
-| Claude Code Plugin | 11 skills (`your-turn:<skill>`) and 3 guardrail hooks (`session-start.sh`, `board-guard.sh`, `skill-nudge.sh`; inert until setup and fail-open on unexpected errors so they never block your session, designed to catch accidental AI mistakes rather than act as a security boundary) |
+| Claude Code Plugin | 11 skills (`your-turn:<skill>`) and 4 guardrail hooks (`session-start.sh`, `stop-gate.sh`, `board-guard.sh`, `skill-nudge.sh`) |
 | `~/.config/your-turn/` | `/your-turn:setup` writes `config.json` (hook settings: `boardUrl` and optional `requiredSkills` only) and `profile.md` (connectors, reading scopes, personal rules) |
-| `claude.ai` | Creates a private board Artifact. **All items, reply histories, and archives live in your own `claude.ai` Artifact DB — reinstalling or switching machines restores everything from the same `boardUrl`** |
+| `claude.ai` | Creates a private board Artifact. **All items, reply histories, and archives live in your own `claude.ai` Artifact DB — reinstalling or switching machines restores everything from the same `boardUrl`** (effective rules and calibration digests can be exported locally anytime; see "When You Stop" below) |
+
+<details>
+<summary>All 11 included skills (click to expand)</summary>
+
+| Skill | Purpose |
+|---|---|
+| `setup` | Default-driven onboarding, in-place config updates, and `self-check.sh` verification |
+| `help` | Everyday chat prompts, commands, and current config summary in English or Japanese |
+| `flow-board` | Collect pending decisions onto the board, process replies, and spawn worker sessions |
+| `flow-build` | Drive a well-defined Issue from implementation to draft PR and bot review fixes |
+| `flow-decide` | Investigate a decision Issue, present options with a recommendation, and record the outcome |
+| `flow-pr-fix` | Wait for CI and bot reviews on your PR, fix issues, and reply to threads |
+| `flow-pr-review` | Review someone else's PR and draft focused comments |
+| `flow-retro` | Tally repeated corrections, evaluate adoption/reversals, and prune ineffective mechanisms |
+| `pair` | Split design, implementation, and review across models (Codex, Gemini, separate Claude models) |
+| `principles` | Load relevant engineering principles (bundled + `.your-turn/principles/`) before design or coding |
+| `writing` | Keep docs, PR descriptions, and comments concise and decision-focused |
+
+</details>
+
+### Mechanical Gates vs. Prose Boundary
+
+Hooks and approval tokens are **guardrails against accidental unapproved execution and blind retries, not a security sandbox against a malicious agent**. Unexpected hook errors fail open so your session never deadlocks, and are caught by `self-check.sh` (see [docs/architecture-and-formats.md](docs/architecture-and-formats.md) for the full pointer table):
+
+- **Mechanical (deterministic `deny` on enumerated patterns, non-bypassable on retry)**:
+  - **`hooks/stop-gate.sh` + `stop-gate-check.py` + `approval.py`**: Intercepts enumerated `Bash` and MCP patterns (`git merge` / `gh pr merge` / `gh api pulls/*/merge`, force pushes [`-f`, `-uf`, `--force`, `--force-with-lease`, `+refspec`], major deploy CLIs, PR reviews/comments, Issue closes, Slack/Chatwork/Gmail sends, attendee Calendar invites — unwrapping common shell wrappers and command substitutions while excluding `_draft` tools), denying every attempt unless a valid one-time local approval token (`~/.local/state/your-turn/approvals/`) can be atomically consumed (`--chat-approved` is self-attested by the agent and does not prevent deliberate multi-turn self-minting).
+  - **`skills/flow-board/scripts/board-guard.sh`**: Denies AI writes to user reply fields (`reply`, `repliedAt`, `replies`), future timestamps, ungrounded `Recommended:` lines, and external-post approval items missing the full message draft — on retries as well (only formatting checks such as missing `handledAt` or `waitFor` target shape allow retry pass-through).
+- **Prose (enforced by prompt instructions)**:
+  - Custom internal CLIs outside the enumerated patterns, good-faith use of `--chat-approved`, and semantic judgments (whether an edit changes product policy, exceeds agreed scope, or relaxes a team stop condition) remain governed by [stop-rules.md](skills/flow-board/references/stop-rules.md), `.your-turn/stop-rules.md`, and `profile.md`.
 
 ## Reading Self-Check Results & Troubleshooting
 
@@ -117,6 +147,9 @@ Teams share **baseline stop rules and engineering principles**, never a shared b
    - Members follow the 3-step Quick Start above. `/your-turn:setup` detects `.your-turn/` automatically and skips team-rule prompts.
 4. **Graduating proven rules back to the team**:
    - When a rule tested in a member's `profile.md` proves effective — or when the team wants to revise a team-added stop condition based on measured adoption & reversal rates — open a PR to `.your-turn/` with `/your-turn:flow-retro` metrics (see [CONTRIBUTING.md](CONTRIBUTING.md#2-育ったルールの寄稿形式チーム初期値公開デフォルトへの卒業) for graduating rules).
+5. <a id="non-engineer-onboarding"></a>**Onboarding non-engineer managers & teammates (engineer-assisted setup)**:
+   - Unassisted terminal setup by non-engineers is intentionally out of scope: **an engineer assists the one-time setup** (installing the Plugin, connecting Slack / Chatwork / Linear / Google Calendar MCPs, and running `/your-turn:setup`).
+   - Once `self-check.sh` reports `0` `[NG]` items and the board opens in the browser, daily operation requires **zero terminal commands**. Share the jargon-free one-page guide **[docs/daily-guide.en.md](docs/daily-guide.en.md)** (日本語: **[docs/daily-guide.md](docs/daily-guide.md)**).
 
 <details>
 <summary>Migrating from v1 (gh skill + manual settings.json hooks) (click to expand)</summary>
@@ -153,11 +186,22 @@ claude plugin update your-turn@your-turn
 
 Pulls new releases when `version` in `plugin.json` advances. If `skills/flow-board/assets/board.html` was updated, ask your coordinator session to republish the board Artifact to pick up UI changes. When updating from v2.5.0 or v2.5.1, setups with no tone set or bare `default` return to standard prose immediately (while explicit `default (gal tone)` or custom adjustments are preserved), and running `/your-turn:setup` prompts existing default-tone users once whether to keep the gal tone or switch to standard prose.
 
-## Pause or Uninstall
+<a id="pause-or-uninstall"></a>
+## When You Stop (Exporting Calibration, Pausing & Uninstalling)
 
+Your calibration assets (effective rules and adoption/reversal rate trends) are not locked inside the `claude.ai` Artifact — you can export and restore them locally at any time.
+
+- **Export or restore your calibration bundle**:
+  - **Effective rule-bundle snapshot**: Copies `~/.config/your-turn/`, personal skill overrides/diffs, and repository `.your-turn/` files into a portable directory with an integrity SHA-256 manifest (never exports raw reply histories; pass `--redact-url` when committing into a public dotfiles repo). Ask your Claude session to export/restore the bundle, or run the script directly:
+    ```bash
+    python3 <path-to-your-turn>/skills/flow-retro/scripts/calibration.py snapshot --out ~/dotfiles/your-turn-bundle
+    # Restore into a fresh machine (defaults to ~/.config/your-turn and ~/.claude/skills):
+    python3 <path-to-your-turn>/skills/flow-retro/scripts/calibration.py restore --bundle ~/dotfiles/your-turn-bundle
+    ```
+  - **Calibration digest**: Each `/your-turn:flow-retro` run updates a compact plain file (`calibration-digest.json` / `calibration-digest.md`) in your retrospectives folder containing only category- and proof-step-level adoption and reversal rates over time.
 - **Pause temporarily (keeps config and board)**:
   Run `/plugin disable your-turn` inside Claude Code (re-enable anytime with `/plugin enable your-turn`).
 - **Full uninstall**:
-  1. If you also want to delete the cloud board Artifact, open `boardUrl` from `~/.config/your-turn/config.json` on `claude.ai` and delete it first.
+  1. If you also want to delete the cloud board Artifact, open `boardUrl` from `~/.config/your-turn/config.json` on `claude.ai` and delete it first (your exported rule bundle and `calibration-digest.*` remain intact as local Markdown / JSON files).
   2. `claude plugin uninstall your-turn@your-turn` (and optionally `claude plugin marketplace remove your-turn`).
-  3. Keep `~/.config/your-turn/profile.md` if you want your Markdown rules for reference, or remove all local state with `rm -rf ~/.config/your-turn ~/.local/state/your-turn ~/.local/state/board-guard ~/.local/state/skill-nudge` (no Plugin-specific config or persistent bot state is left in external tools; normal work artifacts created during use, such as PRs, review replies, or Issue updates, remain in GitHub/Linear as usual).
+  3. Keep `~/.config/your-turn/profile.md`, your exported bundle, and digests as plain files if desired, or remove all local state with `rm -rf ~/.config/your-turn ~/.local/state/your-turn ~/.local/state/board-guard ~/.local/state/skill-nudge`. **Nothing Plugin-specific remains in GitHub, Linear, Slack, or other upstream tools** (normal work artifacts you approved during use — PRs, comments, Issue updates — stay in their respective tools as usual).

@@ -2,6 +2,15 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [2.8.0] - 2026-12-06
+
+### 追加・変更
+- **停止ルールの決定的ゲート `stop-gate.sh` と一回限り承認トークン `approval.py`・`board-guard.sh` の再試行遮断**（`hooks/stop-gate.sh`・`skills/flow-board/scripts/stop-gate-check.py`・`hooks/hooks.json`・`skills/flow-board/scripts/approval.py`・`skills/flow-board/scripts/board-guard.sh`・`INSTALL`）: `PreToolUse` で列挙された `git merge` / `gh pr merge`、force push、主要デプロイ CLI、外部投稿（PR レビュー・コメント投稿、Issue クローズ、Slack/Chatwork/Gmail 送信等。シェルラッパ・コマンド置換内部も検査し `_draft` 系は除外）を検出し、ボードの未処理承認返事から発行した一回限りのローカル承認レコード（`~/.local/state/your-turn/approvals/`）が無ければ再試行でも毎回 `deny` する誤操作防止ガードレールを追加しました。あわせて `board-guard.sh` でも返事欄の AI 書き込み・未来時刻・原典なき推奨・文面なき外部投稿承認を再試行込みで遮断し、機械と prose の境界を `INSTALL` と `docs/architecture-and-formats.md` に明記しました。
+- **較正資産の持ち出しスナップショットと較正ダイジェスト `calibration.py`・出口手順の整備**（`skills/flow-retro/scripts/calibration.py`・`skills/flow-retro/scripts/collect.py`・`flow-retro`・`INSTALL`・`README`）: 有効なルール束（`~/.config/your-turn/`・個人スキル差分・`.your-turn/`）を破損検知用 SHA-256 マニフェスト付きで書き出し・復元する `snapshot` / `restore` と、生履歴を含めず種類別・証明の階段別の採用率と撤回率推移だけを保存・読み戻す `calibration-digest.json` / `.md` を追加しました。
+- **集約の証跡（`_receipt`）と未確認発生源・計測日超過の検出**（`skills/flow-board/scripts/board.py`・`skills/flow-board/scripts/board-check.py`・`skills/flow-board/assets/board.html`・`flow-board`）: 収集時刻・発生源別の検出／配置件数・3 値学び候補（`Accepted` / 理由付き `Rejected` / `Backlog`、次回以降も追記保持）を記録する `board.py receipt` とボード上部の `#receipt` 表示を追加し、連携切れ等の `unverified` 発生源および計測日到来の `flow-retro` 未実施項目を `board-check.py missing` で浮上させるようにしました。
+- **撤回率計算・散文監査スクリプト `reversals.py` と振り返り・提示・証明規格の拡充**（`skills/flow-retro/scripts/reversals.py`・`flow-retro`・`flow-board`・`flow-pr-review`・`pair`・`help`・`principles/references/choose-by-numbers.md`・`flow-decide`）: 返事スナップショットと git 履歴から推奨採用率・確定撤回率（revert。未検証時は `unknown`）・期間未満除外・人間確定用の曖昧候補および散文バイト数監査（`--prose-audit`）を出力する `reversals.py`、盲検アブレーション棚卸しモード、強さの 4 階層と例外期限、ボード項目の「その場だけで決められる」提示規格、戻しにくい変更での 5 段階「証明の階段」（`1`〜`5` / `unproven`＋`確認済み`）、子セッションで承認を水増ししない規約（`worker.md`）、測定妥当性 7 問を追加しました。
+- **非エンジニア導入路と 1 枚案内・設定推定・再現可能デモ・`README` の役割別圧縮**（`setup`・`skills/setup/scripts/estimate-profile.py`・`docs/daily-guide*.md`・`docs/architecture-and-formats.md`・`demos/`・`images/demo-*.gif`・`images/lifecycle-*.svg`・`README`・`INSTALL`・`help`）: Slack / Chatwork・Linear・Google Calendar を標準収集対象として選べる導線と専門用語を除いた 1 枚案内（日・英）、同一ワークスペース内 2 セッション以上の `tool_use` 履歴から設定案を推定する `estimate-profile.py`、仕組みの内訳表と出力スキーマ仕様書、合成データから再生成できる朝のひと回し／`flow-retro` デモ GIF と 1 件ライフサイクル図を追加し、`README`（日・英）を初見の窓口として圧縮して運用詳細を `INSTALL` と `help` に集約しました。
+
 ## [2.7.0] - 2026-12-06
 
 ### 変更（移行上の注意）
