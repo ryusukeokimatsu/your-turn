@@ -2,6 +2,7 @@
   <source media="(prefers-color-scheme: dark)" srcset="images/logo-en-dark.svg">
   <img src="images/logo-en-light.svg" alt="YOUR TURN!!!" width="760">
 </picture></h1>
+<p align="center"><img src="https://img.shields.io/badge/%E2%9C%93-macOS-brightgreen" alt="macOS"> <a href="https://github.com/ryusukeokimatsu/your-turn/releases/latest"><img src="https://img.shields.io/github/v/release/ryusukeokimatsu/your-turn" alt="Release"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a></p>
 
 <p align="center"><strong>朝、ボードを開くと「自分が決めること」だけが根拠と選択肢つきで並んでいる。</strong><br><a href="README.en.md">English</a></p>
 

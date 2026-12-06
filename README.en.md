@@ -2,6 +2,7 @@
   <source media="(prefers-color-scheme: dark)" srcset="images/logo-en-dark.svg">
   <img src="images/logo-en-light.svg" alt="YOUR TURN!!!" width="760">
 </picture></h1>
+<p align="center"><img src="https://img.shields.io/badge/%E2%9C%93-macOS-brightgreen" alt="macOS"> <a href="https://github.com/ryusukeokimatsu/your-turn/releases/latest"><img src="https://img.shields.io/github/v/release/ryusukeokimatsu/your-turn" alt="Release"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a></p>
 
 <p align="center"><strong>Open your board in the morning to find only the decisions waiting on you — each with sources and options ready to pick.</strong><br><a href="README.md">日本語</a></p>
 
