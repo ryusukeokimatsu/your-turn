@@ -1,7 +1,7 @@
 {
   "name": "your-turn",
   "description": "AI agents drive multiple workstreams in parallel while humans make only the key decisions on a single YOUR TURN!!! board.",
-  "version": "2.8.4",
+  "version": "2.8.5",
   "author": {
     "name": "ryusukeokimatsu",
     "url": "https://github.com/ryusukeokimatsu"
