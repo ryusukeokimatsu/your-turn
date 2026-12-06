@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """振り返りの材料を、Claude Code のセッションの記録から、毎回同じ数え方で集める。
 
-使い方: collect.py --since YYYY-MM-DD --out <書き出すフォルダ> [--board <フォルダ> ...] [--skills <フォルダ>]
+使い方:
+  collect.py [--since YYYY-MM-DD] --out <書き出すフォルダ> [--board <フォルダ> ...] [--skills <フォルダ>]
+  collect.py --replies-only [--since YYYY-MM-DD] --board <フォルダ> [--board <フォルダ> ...] --out <書き出すフォルダ>
 
-標準出力に、数えた結果を Markdown で出す。<書き出すフォルダ> には、次の 2 つを書く。会話の中身を含むので、
-書き出すフォルダはリポジトリの外にする。
-- messages.jsonl: 人が打った発言を 1 行 1 件（読む手順で、訂正かどうかを判定するのに使う）
+標準出力に、数えた結果を Markdown で出す（--replies-only のときは replies.jsonl だけを書き出して件数を 1 行で出す）。
+<書き出すフォルダ> には、次のファイルを書く。会話や返事の中身を含むので、書き出すフォルダはリポジトリの外にする。
+- messages.jsonl: 人が打った発言を 1 行 1 件（読む手順で、訂正かどうかを判定するのに使う。--replies-only では書かない）
 - replies.jsonl: YOUR TURN!!! の返事を 1 行 1 件。項目の ID と repliedAt が同じものは 1 件にする。
-  返事の履歴に、そのとき出ていた detail と choices があれば、それと、おすすめの答え（recommended）、
+  返事の履歴（replies）または単発返事の項目に detail・choices・state があれば保持し、doneBy、おすすめの答え（recommended）、
   おすすめの答えを選んだか（adopted。補足の中身は見ない）を出す。url と work は、戻す PR を探すのに使う。
   拾う元は 2 つある。--board に渡したフォルダ（Artifact の read_db に out_dir を付けて、collection items と
   archive を書き出したもの）と、セッションが out_dir を付けずに read_db で読んだ結果である。
@@ -72,22 +74,75 @@ def delegated_skills(name, inp, own):
     return {s for s in own if re.search(r"(?<![a-z0-9-])" + re.escape(s) + r"(?![a-z0-9-])", text)}
 
 
+ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+
+
+def _clean_str(v):
+    if isinstance(v, str):
+        return v
+    if v is None or isinstance(v, (bool, list, dict)):
+        return ""
+    return str(v)
+
+
+def merge_reply(replies, r):
+    """同一 (id, repliedAt) の返事が複数経路（read_db と --board 等）から届いたとき、欠けている欄を補完統合する。"""
+    key = (r["id"], r["repliedAt"])
+    cur = replies.get(key)
+    if cur is None:
+        replies[key] = dict(r)
+        return
+    if not cur.get("recommended") and r.get("recommended"):
+        for k in ("detail", "choices", "state", "recommended", "adopted"):
+            if r.get(k) or k == "adopted":
+                cur[k] = r[k]
+    for k in ("title", "url", "work", "state", "doneBy", "detail", "choices", "reply", "replyNote"):
+        if not cur.get(k) and r.get(k):
+            cur[k] = r[k]
+
+
 def doc_replies(doc_id, data):
     """1 つの項目の返事。履歴（replies）と、最新の返事（reply・replyNote・repliedAt）を合わせて返す。"""
-    found = [h for h in data.get("replies") or [] if isinstance(h, dict)]
-    found.append(data)
+    doc_id = _clean_str(doc_id).strip()
+    if not doc_id or doc_id.startswith("_") or not isinstance(data, dict):
+        return []
+    history = [h for h in data.get("replies") or [] if isinstance(h, dict)]
+    done_by = _clean_str(data.get("doneBy"))
+    handled_at = _clean_str(data.get("handledAt")).strip()
     out = []
-    for h in found:
-        if h.get("repliedAt") and (h.get("reply") or h.get("replyNote")):
-            shown = h is not data
-            detail = str(h.get("detail") or "") if shown else ""
-            choices = [str(c) for c in h.get("choices") or [] if isinstance(c, str)] if shown else []
-            rec = recommended(detail, choices)
-            out.append({"id": doc_id, "repliedAt": h["repliedAt"], "reply": h.get("reply", ""),
-                        "replyNote": h.get("replyNote", ""), "title": data.get("title", ""),
-                        "url": data.get("url", ""), "work": data.get("work", ""),
-                        "detail": detail, "choices": choices, "recommended": rec,
-                        "adopted": bool(rec) and h.get("reply") == rec})
+    seen_at = set()
+    candidates = [(h, True) for h in history] + [(data, False)]
+    for h, in_history in candidates:
+        raw_at = h.get("repliedAt")
+        if not isinstance(raw_at, str):
+            continue
+        ra = raw_at.strip()
+        if not ISO_DATE_RE.match(ra):
+            continue
+        if not in_history and ra in seen_at:
+            continue
+        reply_s = _clean_str(h.get("reply"))
+        note_s = _clean_str(h.get("replyNote"))
+        if not (reply_s or note_s):
+            continue
+        if in_history:
+            seen_at.add(ra)
+        keep_snapshot = in_history or not history
+        detail = _clean_str(h.get("detail")) if keep_snapshot else ""
+        choices = [c for c in (h.get("choices") or []) if isinstance(c, str)] if keep_snapshot else []
+        state = _clean_str(h.get("state")) if keep_snapshot else ""
+        unmoved_single = (
+            not history
+            and (_clean_str(data.get("column")) or "you") == "you"
+            and (not handled_at or ra > handled_at)
+        )
+        rec = recommended(detail, choices) if (in_history or unmoved_single) else ""
+        out.append({"id": doc_id, "repliedAt": ra, "reply": reply_s,
+                    "replyNote": note_s, "title": _clean_str(data.get("title")),
+                    "url": _clean_str(data.get("url")), "work": _clean_str(data.get("work")),
+                    "state": state, "doneBy": done_by,
+                    "detail": detail, "choices": choices, "recommended": rec,
+                    "adopted": bool(rec) and reply_s == rec})
     return out
 
 
@@ -139,11 +194,14 @@ def board_replies(content, result):
                     pass
     out = []
     for doc in docs:
-        doc_id = str(doc.get("id") or "")
-        if doc_id.startswith("_"):
+        if not isinstance(doc, dict):
+            continue
+        raw_id = doc.get("id")
+        doc_id = raw_id.strip() if isinstance(raw_id, str) else ""
+        if not doc_id or doc_id.startswith("_"):
             continue
         data = doc.get("data") if isinstance(doc.get("data"), dict) else {}
-        out += doc_replies(doc.get("id"), data)
+        out += doc_replies(doc_id, data)
     return out
 
 
@@ -166,8 +224,11 @@ def count_skill_commits(skills_dir, since):
     if not repo:
         return None
     rel = os.path.relpath(real, os.path.realpath(repo))
-    since_arg = f"{since}T00:00:00Z" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(since)) else since
-    cmd = ["git", "-C", repo, "log", "--since", since_arg, "--oneline"]
+    cmd = ["git", "-C", repo, "log"]
+    if since:
+        since_arg = f"{since}T00:00:00Z" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(since)) else since
+        cmd += ["--since", since_arg]
+    cmd.append("--oneline")
     if rel != ".":
         cmd += ["--", rel]
     log = subprocess.run(cmd, capture_output=True, text=True)
@@ -176,17 +237,35 @@ def count_skill_commits(skills_dir, since):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--since", required=True, help="この日（UTC）以降の記録を数える。YYYY-MM-DD")
+    p.add_argument("--since", default="", help="この日（UTC）以降の記録を数える。YYYY-MM-DD（省略時は全期間）")
     p.add_argument("--out", required=True, help="messages.jsonl と replies.jsonl を書き出すフォルダ")
     p.add_argument("--projects", default=os.path.expanduser("~/.claude/projects"))
     p.add_argument("--skills", default=DEFAULT_SKILLS)
     p.add_argument("--board", action="append", default=[],
                    help="read_db の out_dir で書き出したボードのフォルダ（items、archive）。複数を渡せる")
+    p.add_argument("--replies-only", action="store_true",
+                   help="--board から replies.jsonl だけを書き出す（セッション記録の走査と集計出力を行わない）")
     p.add_argument("--digest", default="",
                    help="calibration-digest.json から過去期間の推移も読み戻す場合に指定")
     a = p.parse_args()
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.since):
+    if a.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.since):
         sys.exit("--since は YYYY-MM-DD で書く")
+    if a.replies_only and not a.board:
+        sys.exit("--replies-only には --board を 1 つ以上指定する")
+
+    replies = {}
+    if a.replies_only:
+        for folder in a.board:
+            for r in exported_replies(folder):
+                if not a.since or r["repliedAt"][:10] >= a.since:
+                    merge_reply(replies, r)
+        os.makedirs(a.out, exist_ok=True)
+        out_path = os.path.join(a.out, "replies.jsonl")
+        with open(out_path, "w", encoding="utf-8") as f:
+            for r in sorted(replies.values(), key=lambda r: r["repliedAt"]):
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        print(f"返事履歴書き出し完了: {out_path}（{len(replies)} 件）")
+        return
 
     skills_dir = os.path.expanduser(a.skills)
     own = sorted(n for n in os.listdir(skills_dir)
@@ -196,7 +275,6 @@ def main():
     per_day = collections.Counter()
     sessions = set()
     messages = []
-    replies = {}
 
     for path in sorted(glob.glob(os.path.join(a.projects, "**", "*.jsonl"), recursive=True)):
         where = "sub" if "subagents" in path.split(os.sep) else "main"
@@ -209,7 +287,11 @@ def main():
                     d = json.loads(line)
                 except ValueError:
                     continue
-                ts = d.get("timestamp") or ""
+                if not isinstance(d, dict):
+                    continue
+                raw_ts = d.get("timestamp")
+                ts = raw_ts.strip() if isinstance(raw_ts, str) else ""
+                ts_has_date = bool(ISO_DATE_RE.match(ts))
                 msg = d.get("message") or {}
                 content = msg.get("content")
                 if d.get("type") == "assistant" and isinstance(content, list):
@@ -218,7 +300,7 @@ def main():
                             continue
                         if x.get("type") == "text":
                             last_assistant = x.get("text", "")
-                        if x.get("type") != "tool_use" or ts[:10] < a.since:
+                        if x.get("type") != "tool_use" or (a.since and (not ts_has_date or ts[:10] < a.since)):
                             continue
                         name, inp = x.get("name") or "", x.get("input") or {}
                         if name == "Skill" and inp.get("skill"):
@@ -243,14 +325,15 @@ def main():
                     for x in content:
                         if isinstance(x, dict) and x.get("type") == "tool_result" and x.get("tool_use_id") in read_db_calls:
                             for r in board_replies(x.get("content"), d.get("toolUseResult")):
-                                if r["repliedAt"][:10] >= a.since:
-                                    replies.setdefault((r["id"], r["repliedAt"]), r)
-                if d.get("type") == "user" and ts[:10] >= a.since and typed_by_human(d):
+                                if not a.since or r["repliedAt"][:10] >= a.since:
+                                    merge_reply(replies, r)
+                if d.get("type") == "user" and (not a.since or (ts_has_date and ts[:10] >= a.since)) and typed_by_human(d):
                     text = text_of(content)
                     text = REMINDER.sub("", text or "").strip()
                     if not text:
                         continue
-                    per_day[ts[:10]] += 1
+                    if ts_has_date:
+                        per_day[ts[:10]] += 1
                     sessions.add(path)
                     messages.append({
                         "time": ts,
@@ -263,8 +346,8 @@ def main():
 
     for folder in a.board:
         for r in exported_replies(folder):
-            if r["repliedAt"][:10] >= a.since:
-                replies.setdefault((r["id"], r["repliedAt"]), r)
+            if not a.since or r["repliedAt"][:10] >= a.since:
+                merge_reply(replies, r)
 
     os.makedirs(a.out, exist_ok=True)
     messages.sort(key=lambda m: m["time"])
@@ -277,7 +360,8 @@ def main():
 
     changes = count_skill_commits(skills_dir, a.since)
     noted = sum(1 for r in replies.values() if r["replyNote"])
-    print(f"# 数えた結果（{a.since} 以降、UTC）\n")
+    period_label = f"{a.since} 以降、UTC" if a.since else "全期間、UTC"
+    print(f"# 数えた結果（{period_label}）\n")
     print(f"- 人が打った発言: {len(messages)} 件（セッション {len(sessions)} 本）")
     if changes is not None:
         print(f"- スキルを変えたコミット: {changes} 件")

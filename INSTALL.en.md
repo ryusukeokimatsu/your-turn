@@ -183,13 +183,15 @@ Pulls new releases when `version` in `plugin.json` advances. If `skills/flow-boa
 Your calibration assets (effective rules and adoption/reversal rate trends) are not locked inside the `claude.ai` Artifact — you can export and restore them locally at any time.
 
 - **Export or restore your calibration bundle**:
-  - **Effective rule-bundle snapshot**: Copies `~/.config/your-turn/`, personal skill overrides/diffs, and repository `.your-turn/` files into a portable directory with an integrity SHA-256 manifest (never exports raw reply histories; pass `--redact-url` when committing into a public dotfiles repo). Ask your Claude session to export/restore the bundle, or run the script directly:
+  - **Effective rule-bundle snapshot**: Copies `~/.config/your-turn/`, personal skill overrides/diffs, and repository `.your-turn/` files into a portable directory with an integrity SHA-256 manifest (this rule bundle excludes raw reply histories; pass `--redact-url` when committing into a public dotfiles repo). Ask your Claude session to export/restore the bundle, or run the script directly:
     ```bash
     python3 <path-to-your-turn>/skills/flow-retro/scripts/calibration.py snapshot --out ~/dotfiles/your-turn-bundle
     # Restore into a fresh machine (defaults to ~/.config/your-turn and ~/.claude/skills):
     python3 <path-to-your-turn>/skills/flow-retro/scripts/calibration.py restore --bundle ~/dotfiles/your-turn-bundle
     ```
   - **Calibration digest**: Each `/your-turn:flow-retro` run updates a compact plain file (`calibration-digest.json` / `calibration-digest.md`) in your retrospectives folder containing only category- and proof-step-level adoption and reversal rates over time.
+  - **Reply history export (optional)**: To export raw reply records (`replies.jsonl`) from your exported board `items` and `archive` folders (`read_db` with `out_dir`), run the following (contains raw reply text — save outside public repos, and run before deleting the cloud board if needed; add `--since YYYY-MM-DD` to filter by date):
+    `python3 <path-to-your-turn>/skills/flow-retro/scripts/collect.py --replies-only --board <items-dir> --board <archive-dir> --out ~/your-turn-replies`
 - **Pause temporarily (keeps config and board)**:
   Run `/plugin disable your-turn` inside Claude Code (re-enable anytime with `/plugin enable your-turn`).
 - **Full uninstall**:

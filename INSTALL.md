@@ -183,13 +183,15 @@ claude plugin update your-turn@your-turn
 較正の資産（育ったルール一式と、採用率・撤回率の推移）は `claude.ai` の Artifact に閉じ込められず、いつでもローカルファイルとして手元に持ち出せます。
 
 - **較正の結果を手元に書き出す・復元する**:
-  - **有効なルール一式のスナップショット**: `~/.config/your-turn/`・個人スキル差分・リポジトリの `.your-turn/` を 1 つの束（Markdown / JSON＋破損検知用 SHA-256 マニフェスト）として任意の場所（個人の dotfiles リポジトリ等）に保存します（生の返事履歴は書き出しません。公開リポジトリに置く場合は `--redact-url` で `boardUrl` を空にします）。Claude Code セッションで「ルール束を `~/dotfiles/your-turn-bundle` に書き出して／復元して」と伝えるか、クローン先（または Plugin 展開先）のスクリプトを直接実行します。
+  - **有効なルール一式のスナップショット**: `~/.config/your-turn/`・個人スキル差分・リポジトリの `.your-turn/` を 1 つの束（Markdown / JSON＋破損検知用 SHA-256 マニフェスト）として任意の場所（個人の dotfiles リポジトリ等）に保存します（このルール束には生の返事履歴を含めません。公開リポジトリに置く場合は `--redact-url` で `boardUrl` を空にします）。Claude Code セッションで「ルール束を `~/dotfiles/your-turn-bundle` に書き出して／復元して」と伝えるか、クローン先（または Plugin 展開先）のスクリプトを直接実行します。
     ```bash
     python3 <your-turnのパス>/skills/flow-retro/scripts/calibration.py snapshot --out ~/dotfiles/your-turn-bundle
     # Artifact が使えなくなった環境や別端末での復元（既定で ~/.config/your-turn と ~/.claude/skills へ展開）:
     python3 <your-turnのパス>/skills/flow-retro/scripts/calibration.py restore --bundle ~/dotfiles/your-turn-bundle
     ```
   - **較正ダイジェスト**: `/your-turn:flow-retro` を回すたびに、種類別・証明の階段別の採用率と撤回率の推移だけを記録した小さなファイル（`calibration-digest.json` / `calibration-digest.md`）が手元の振り返り置き場に残ります。
+  - **返事履歴の書き出し（任意）**: ボードの `items`・`archive`（`read_db` の `out_dir` で書き出したフォルダ）から生の返事履歴（`replies.jsonl`）を手元に残したい場合は、次を実行します（返事本文を含むため公開リポジトリの外に保存し、クラウド上のボードを削除する場合は削除前に実行します。`--since YYYY-MM-DD` で期間を絞れます）。
+    `python3 <your-turnのパス>/skills/flow-retro/scripts/collect.py --replies-only --board <itemsフォルダ> --board <archiveフォルダ> --out ~/your-turn-replies`
 - **一時停止（設定とボードを残したままスキル・フックを止める）**:
   Claude Code 内で `/plugin disable your-turn`（再開は `/plugin enable your-turn`）
 - **完全アンインストール**:

@@ -73,5 +73,61 @@ check "おすすめと違う答えには印を付けない" "$r2" '"adopted": fa
 check "履歴の無い以前の項目では、おすすめを空にする" "$(grep pr-x-2 "$WORK/out2/replies.jsonl")" '"recommended": ""' yes
 check "英語の Recommended: もおすすめとして拾う" "$r3" '"adopted": true' yes
 check "おすすめをそのまま採った件数を出す" "$out" 'おすすめをそのまま採った返事: 2 件' yes
+check "返事履歴の state を残す" "$r1" '"state": "s1"' yes
+
+# 単発返信（replies 配列なし）・doneBy・--replies-only・--since 省略の検証
+cat >"$WORK/board/items/single-you.json" <<'J'
+{"title":"S1","url":"https://github.com/o/r/pull/9","work":"o/r#9","column":"you",
+ "state":"abc1234:main:ready","detail":"おすすめ: 進める\n読んだもの: PR","choices":["進める","待つ"],
+ "reply":"進める","replyNote":"単発未処理","repliedAt":"2026-12-03T00:00:00Z"}
+J
+cat >"$WORK/board/archive/single-done.json" <<'J'
+{"title":"S2","column":"done","doneBy":"user","state":"def5678:main:ready",
+ "detail":"完了後の説明（おすすめ: 誤判定しない）","choices":["誤判定しない","別案"],
+ "reply":"済んだ","replyNote":"","repliedAt":"2026-11-15T00:00:00Z"}
+J
+# --replies-only に --board が無ければエラーになる
+if python3 "$SCRIPT" --replies-only --out "$WORK/out-err" >/dev/null 2>&1; then
+  echo "FAIL --replies-only で --board 未指定時は失敗する"; FAILED=1
+else
+  echo "ok   --replies-only で --board 未指定時は失敗する"
+fi
+# --replies-only（--since 省略＝全期間）でセッション走査せず replies.jsonl のみ書き出す
+ro_out="$(python3 "$SCRIPT" --replies-only --board "$WORK/board/items" --board "$WORK/board/archive" --out "$WORK/out-ro" --projects "$WORK/nonexistent-projects")"
+ro_replies="$(cat "$WORK/out-ro/replies.jsonl")"
+check "--replies-only の完了行を出す" "$ro_out" '返事履歴書き出し完了:' yes
+if [ ! -e "$WORK/out-ro/messages.jsonl" ]; then
+  echo "ok   --replies-only では messages.jsonl を作らない"
+else
+  echo "FAIL --replies-only では messages.jsonl を作らない"; FAILED=1
+fi
+check "--since 省略時は過去月の項目もすべて書き出す" "$ro_replies" '"id": "old"' yes
+s1_line="$(grep '"id": "single-you"' <<<"$ro_replies")"
+s2_line="$(grep '"id": "single-done"' <<<"$ro_replies")"
+check "単発未処理返信の detail を保持する" "$s1_line" '"detail": "おすすめ: 進める' yes
+check "単発未処理返信の choices を保持する" "$s1_line" '"choices": ["進める", "待つ"]' yes
+check "単発未処理返信の state を保持する" "$s1_line" '"state": "abc1234:main:ready"' yes
+check "単発未処理返信のおすすめ採用を判定する" "$s1_line" '"adopted": true' yes
+check "単発 done 項目の doneBy を保持する" "$s2_line" '"doneBy": "user"' yes
+check "単発 done 項目の detail・choices・state を保持する" "$s2_line" '"state": "def5678:main:ready"' yes
+check "単発 done 項目では列移動後の detail から recommended を誤判定しない" "$s2_line" '"recommended": ""' yes
+
+# --replies-only + --since 指定時は期間で絞る
+python3 "$SCRIPT" --replies-only --since 2026-12-03 --board "$WORK/board/items" --board "$WORK/board/archive" --out "$WORK/out-ro-since" >/dev/null
+ro_since="$(cat "$WORK/out-ro-since/replies.jsonl")"
+check "--replies-only --since 指定時は対象日以降のみ残す" "$ro_since" '"id": "single-you"' yes
+check "--replies-only --since 指定時は対象日より前を除く" "$ro_since" '"id": "single-done"' no
+check "read_db と --board の両方に同一返事があるとき --board 側の state を補完保持する" "$(grep '"replyNote": "1 回目"' "$WORK/out/replies.jsonl")" '"state": "s1"' yes
+
+# 非文字列の repliedAt / timestamp や空 timestamp・id 欠落が混入してもクラッシュせず空日付行を出さない
+echo '{"title":"Bad","reply":"x","repliedAt":9999999999}' >"$WORK/board/items/bad-ts.json"
+cat >>"$WORK/projects/p/s.jsonl" <<'J'
+{"type":"user","timestamp":1733443200,"origin":{"kind":"human"},"message":{"content":"数値ts"}}
+{"type":"user","timestamp":"","origin":{"kind":"human"},"message":{"content":"空ts"}}
+J
+all_out="$(python3 "$SCRIPT" --out "$WORK/out-all" --projects "$WORK/projects" --skills "$WORK/skills" --board "$WORK/board/items" --board "$WORK/board/archive")"
+check "--since 省略・不正型混入でも完走し全期間見出しを出す" "$all_out" '# 数えた結果（全期間、UTC）' yes
+check "空 timestamp の発言があっても日別表に空セル行を出さない" "$all_out" '|  |' no
+check "非文字列 repliedAt の壊れた項目を混入させない" "$(cat "$WORK/out-all/replies.jsonl")" '"id": "bad-ts"' no
 
 exit "$FAILED"
