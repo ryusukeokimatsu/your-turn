@@ -16,7 +16,7 @@ claude plugin update your-turn@your-turn
 
 育ったルール一式と採用率・撤回率の推移は `claude.ai` の Artifact に閉じ込められず、ローカルファイルとしていつでも持ち出せます。
 
-- **有効なルール束のスナップショットと復元**: `~/.config/your-turn/`・個人スキル差分・リポジトリの `.your-turn/` を SHA-256 マニフェスト付きの束として保存・復元します。このルール束には生の返事履歴を含めません。公開リポジトリに置く場合は `--redact-url` で `boardUrl` を空にします。
+- **有効なルール束のスナップショットと復元**: `~/.config/your-turn/`・参照されている個人スキル差分・リポジトリの `.your-turn/` を SHA-256 マニフェスト付きの束として保存・復元します。個人フック `~/.claude/hooks/` や `settings.json` の `hooks` 設定、および生の返事履歴は含まれません。公開リポジトリに置く場合は `--redact-url` で `boardUrl` を空にします。
   ```bash
   python3 <your-turnのパス>/skills/flow-retro/scripts/calibration.py snapshot --out ~/dotfiles/your-turn-bundle
   python3 <your-turnのパス>/skills/flow-retro/scripts/calibration.py restore --bundle ~/dotfiles/your-turn-bundle

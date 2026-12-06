@@ -131,7 +131,7 @@ if [ ! -f "$HOOKS_JSON" ] || [ ! -f "$SESSION_START" ]; then
   if [ -f "$PLUGIN_MANIFEST" ]; then
     ng "Plugin フックが見つかりません: ${HOOKS_JSON}（Plugin を再インストールしてください）"
   else
-    warn "Plugin フックなし（Agent Skills 単体導入モード。フックを使う場合は Claude Code Plugin として導入してください）"
+    warn "Plugin フックなし（Agent Skills 単体導入モード。停止ゲート stop-gate.sh 等は未動作であり、Codex・Antigravity 単体でもフック不在／実行時 fail-open の検知は self-check の範囲外です。フックを使う場合は Claude Code Plugin として導入してください）"
   fi
 elif command -v jq >/dev/null 2>&1; then
   if ! jq -e '
@@ -155,12 +155,12 @@ elif command -v jq >/dev/null 2>&1; then
       hook_out="$(YOUR_TURN_CONFIG="$CONFIG_FILE" YOUR_TURN_CONFIG_DIR="$CONFIG_DIR" YOUR_TURN_PROJECT_DIR="$PROJECT_DIR" CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" \
         bash "$SESSION_START" <<<'{"session_id":"selfcheck"}' 2>/dev/null || true)"
       if [ "$(jq -r '.hookSpecificOutput.hookEventName // empty' <<<"$hook_out" 2>/dev/null)" = "SessionStart" ]; then
-        ok "フック登録と単体実行: hooks.json の全イベント配線および session-start.sh 単体実行の出力を確認"
+        ok "フック登録と単体実行: hooks.json の全イベント配線（停止ゲート stop-gate.sh を含む）と session-start.sh 単体出力を確認（実効は Claude Code Plugin 有効時のみ。Codex・Antigravity 単体ではフック不在／実行時 fail-open の検知は self-check の範囲外）"
       else
         ng "フック動作: session-start.sh が期待された JSON を返しませんでした"
       fi
     else
-      warn "フック単体実行: 設定ファイルのエラーを解消した後に session-start.sh の単体出力を確認します"
+      warn "フック単体実行: hooks.json の配線は確認済みですが設定ファイルのエラー解消まで停止ゲートを含む全フックは未動作です（解消後に session-start.sh 単体出力を確認します。実効は Claude Code Plugin 有効時のみ／Codex・Antigravity 単体ではフック不在／実行時 fail-open の検知は self-check の範囲外）"
     fi
   fi
 fi
