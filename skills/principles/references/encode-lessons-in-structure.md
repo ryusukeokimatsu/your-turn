@@ -9,4 +9,4 @@ description: "同じ指示を 2 回目に書こうとしたとき、繰り返す
 
 構造で直せるなら、構造の直しだけを使う。指示の文は症状である。
 
-出典: pstack（cursor/plugins、MIT ライセンス。著作権表示は pstack-LICENSE.txt）の `skills/principle-encode-lessons-in-structure/SKILL.md` を訳した。
+出典: pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は pstack-LICENSE.txt）の `skills/principle-encode-lessons-in-structure/SKILL.md` を訳した。

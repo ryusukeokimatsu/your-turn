@@ -13,4 +13,4 @@ description: "同じ前提に立つ 2 つ以上の直しが、同じ関門で失
 
 前提を書き出して確かめる前に、次の直しを始めない。
 
-出典: pstack（cursor/plugins、MIT ライセンス。著作権表示は pstack-LICENSE.txt）の `skills/principle-attack-the-premise/SKILL.md` を訳した。
+出典: pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は pstack-LICENSE.txt）の `skills/principle-attack-the-premise/SKILL.md` を訳した。

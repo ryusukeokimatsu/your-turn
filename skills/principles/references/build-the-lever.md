@@ -11,4 +11,4 @@ description: "些細でない作業すべて（大量の作業に限らない。
 - 当てた結果はファイルになる。差分にスクリプトも生成器も子のスキルも無ければ、当てていない。セッションより長く残る作業なら、コミットする。
 - 作業をするか証明する最小のスクリプトを作る。枠組みは作らない。
 
-出典: pstack（cursor/plugins、MIT ライセンス。著作権表示は pstack-LICENSE.txt）の `skills/principle-build-the-lever/SKILL.md` を訳した。
+出典: pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は pstack-LICENSE.txt）の `skills/principle-build-the-lever/SKILL.md` を訳した。

@@ -9,4 +9,4 @@ description: "作業を終えたあと、終わったと言う前。代わりの
 
 確かめられるなら、スクリプトにする。比べを再実行できる、決まった結果を返すスクリプトは、一度見るより良い。出力は人が見られる所に置き、あとで監査に要るときだけコミットする。
 
-出典: pstack（cursor/plugins、MIT ライセンス。著作権表示は pstack-LICENSE.txt）の `skills/principle-prove-it-works/SKILL.md` を訳した。
+出典: pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は pstack-LICENSE.txt）の `skills/principle-prove-it-works/SKILL.md` を訳した。

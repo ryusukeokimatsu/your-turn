@@ -14,4 +14,4 @@ description: "新しい要件を、今の設計に組み込むとき。"
 
 既存の設計に変更を組み込むときに、将来の選択肢を保つための方法である。
 
-出典: pstack（cursor/plugins、MIT ライセンス。著作権表示は pstack-LICENSE.txt）の `skills/principle-redesign-from-first-principles/SKILL.md` を訳した。
+出典: pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は pstack-LICENSE.txt）の `skills/principle-redesign-from-first-principles/SKILL.md` を訳した。

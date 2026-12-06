@@ -9,4 +9,4 @@ description: "同時に動く者が、同じファイル、ブランチ、キー
 
 1 つの共有の書き先が本当の不変条件のときだけ、構造で順番に書かせる（ロックファイル、書き手を 1 つにする、段階を順に並べる、比べて入れ替える）。指示は同時実行の制御にならない。「ロックが要る」は、まず疑うべき兆しである。
 
-出典: pstack（cursor/plugins、MIT ライセンス。著作権表示は pstack-LICENSE.txt）の `skills/principle-separate-before-serializing-shared-state/SKILL.md` を訳した。
+出典: pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は pstack-LICENSE.txt）の `skills/principle-separate-before-serializing-shared-state/SKILL.md` を訳した。
