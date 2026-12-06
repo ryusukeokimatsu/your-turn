@@ -2,6 +2,11 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [2.8.4] - 2026-12-07
+
+### 変更・修正
+- **文書の責務別分割と `README` の索引特化・孤児アセット検査の追加**（`README.md`・`README.en.md`・`docs/*.md`・`scripts/plugin.test.sh`・`CONTRIBUTING.md`・`skills/help/SKILL.md`）: ルートの旧 `INSTALL.md` / `INSTALL.en.md` と `docs/architecture-and-formats.md` を廃止して `docs/` 配下の 4 系統・日英 18 文書（一枚ガイド `daily-guide`、参照ガイド `configuration` / `troubleshooting` / `team-rollout` / `uninstall`、詳細ガイド `internals` / `output-formats` / `lifecycle`、スキル一覧 `skills`）へ責務ごとに小分けし、日英の `README` を「判断の集約」レイヤーの実測記録リンクと索引に徹する構成に整理しました。あわせて未使用画像 7 点を削除し、`scripts/plugin.test.sh` に文書単位の行数上限・索引掲載・括弧補足禁止・`images/` および `assets/` の孤児アセット禁止検査を追加しました。
+
 ## [2.8.3] - 2026-12-06
 
 ### 変更・修正
