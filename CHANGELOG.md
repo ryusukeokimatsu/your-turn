@@ -2,6 +2,12 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [2.8.5] - 2026-12-07
+
+### 追加・変更・修正
+- **保護レベルの可視化・`setup` 棚卸し提案・`help` の `.your-turn/` 非失敗確認**（`skills/setup/SKILL.md`・`skills/setup/scripts/self-check.sh`・`skills/help/SKILL.md`）: `setup`・`help` の「いまの設定状況 / Current Configuration」および `self-check.sh` に、現在の実行環境で停止ゲート（`stop-gate.sh`）とフックが実際に効いているか、Codex・Antigravity 単体ではフック不在であること、実行時 fail-open の検知は `self-check` の範囲外であることを明示しました。あわせて `setup` 手順 1 に既存フック一覧と干渉候補（`deny` 系・承認要求系・旧版重複）の指摘と既存個人スキルへの散文棚卸し（`reversals.py --prose-audit`）をボード TODO 1 件として提案する導線（自動実行なし）を追加し、`help` の `.your-turn/` 確認を不在・サブディレクトリ・非 Git 環境でも終了コード `0` を返し symlink 境界を守る手順に改めました。
+- **FAQ 文書（日・英 10 問）の追加・`snapshot` 範囲明示・`README` 冒頭 2 段落化・外部参照画像の復元**（`docs/faq.md`・`docs/faq.en.md`・`docs/configuration*.md`・`docs/uninstall*.md`・`README.md`・`README.en.md`・`CONTRIBUTING.md`・`images/*.png`）: 導入条件・既存スキル／フックとの双方向の共存範囲・「較正」の定義と対象範囲・動作環境とデータ境界をまとめた FAQ（3 節・10 問）を日英で追加して `README` 索引に掲載し、`calibration.py snapshot` に個人フックが含まれないことを設定・アンインストール文書に明記しました。あわせて日英 `README` の冒頭説明を「判断の集約」と採用・撤回集計による見直しの 2 段落構成に差し替え、2026-12-03 公開記事から raw URL で外部参照されている画像 3 枚（`images/decision-queue.png`・`images/acceptance-rate.png`・`images/morning.png`）を復元しました。
+
 ## [2.8.4] - 2026-12-07
 
 ### 変更・修正
