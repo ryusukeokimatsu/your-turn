@@ -16,7 +16,7 @@
 # config.json の requiredSkills.<カテゴリ> に配列があれば、その配列のスキルすべてを読んだとき通過とする（空配列なら無効化）。
 #
 # 止めるのは、セッションごと、スキルごとに 1 回だけで、やり直した操作は通す。
-# 決まりとスキルの置き場（.agents、.claude、.codex、.config/your-turn、.gemini/config）のファイルでは何もしない。
+# 決まりとスキルの置き場（.agents、.claude、.codex、.config/your-turn、.gemini/config、.your-turn）のファイルでは何もしない。
 # 状態は $SKILL_NUDGE_STATE_DIR/<session_id>.read.<キー> と .nudged.<キー> に置く。
 # macOS 標準の bash 3.2 でも動かす。フックの不具合でエージェントを止めないよう、想定外のことが起きたら何もせずに終わる。
 set -u
@@ -58,6 +58,86 @@ DESIGN='/(adrs?|designs?|rfcs?)/'
 
 key_of() {
   printf '%s' "$1" | tr -c 'A-Za-z0-9_-' '_'
+}
+
+find_repo_root() {
+  local d="$1"
+  [ -n "$d" ] || return 1
+  while [ ! -d "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do
+    d="$(dirname "$d")"
+  done
+  [ -d "$d" ] || return 1
+  d="$(cd "$d" 2>/dev/null && pwd -P)" || return 1
+  while :; do
+    if [ -e "$d/.git" ]; then
+      printf '%s\n' "$d"
+      return 0
+    fi
+    [ "$d" = "/" ] && break
+    d="$(dirname "$d")"
+  done
+  return 1
+}
+
+team_prin_key() {
+  printf 'team_prin_%s' "$(printf '%s' "$1" | shasum -a 256 | cut -c1-16)"
+}
+
+team_stop_key() {
+  printf 'team_stop_%s' "$(printf '%s' "$1" | shasum -a 256 | cut -c1-16)"
+}
+
+has_team_stop_rules() {
+  local repo="$1"
+  [ -n "$repo" ] && [ -f "$repo/.your-turn/stop-rules.md" ] && [ ! -L "$repo/.your-turn" ] || return 1
+  python3 - "$repo" <<'PY' >/dev/null 2>&1
+import os, sys
+repo = os.path.realpath(sys.argv[1])
+yt_raw = os.path.join(repo, ".your-turn")
+yt_real = os.path.realpath(yt_raw)
+sr_raw = os.path.join(yt_raw, "stop-rules.md")
+sr_real = os.path.realpath(sr_raw)
+if os.path.islink(yt_raw) or not os.path.isdir(yt_raw) or yt_real != os.path.join(repo, ".your-turn"):
+    sys.exit(1)
+if not os.path.isfile(sr_raw) or not os.path.isfile(sr_real) or not sr_real.startswith(yt_real + os.sep):
+    sys.exit(1)
+sys.exit(0)
+PY
+}
+
+# リポジトリ直下の .your-turn/principles 内に実在する（.your-turn/ 外への symlink を除く）.md を列挙する
+team_prin_files() {
+  local repo="$1"
+  [ -n "$repo" ] && [ -d "$repo/.your-turn/principles" ] && [ ! -L "$repo/.your-turn" ] || return 0
+  python3 - "$repo" <<'PY' 2>/dev/null || true
+import os, sys
+repo = os.path.realpath(sys.argv[1])
+yt_raw = os.path.join(repo, ".your-turn")
+yt_real = os.path.realpath(yt_raw)
+pdir = os.path.join(yt_raw, "principles")
+pdir_real = os.path.realpath(pdir)
+if os.path.islink(yt_raw) or not os.path.isdir(yt_raw) or yt_real != os.path.join(repo, ".your-turn"):
+    sys.exit(0)
+if os.path.islink(pdir) or not os.path.isdir(pdir) or pdir_real != os.path.join(yt_real, "principles"):
+    sys.exit(0)
+for root, dirs, files in os.walk(pdir):
+    if os.path.relpath(root, pdir).count(os.sep) >= 3:
+        dirs[:] = []
+    for fn in sorted(files):
+        if not fn.endswith(".md"):
+            continue
+        rp = os.path.realpath(os.path.join(root, fn))
+        if rp.startswith(pdir_real + os.sep) and os.path.isfile(rp):
+            print(rp)
+PY
+}
+
+has_team_principles() {
+  [ -n "$(team_prin_files "$1")" ]
+}
+
+team_prin_has_specific() {
+  team_prin_files "$1" | grep -vE '/(SKILL|README)\.md$' | grep -q .
 }
 
 # コマンドとして実行されるものだけを見る。ヒアドキュメントの本文と、引用符の中の文字列は除き、
@@ -139,12 +219,13 @@ is_read() {
 }
 
 require() {
-  local missing="" cat s k seen=" " explicit has_prin=0 hint
+  local missing="" cat s k seen=" " explicit has_prin=0 want_prin=0 team_dir="" team_stop="" repo_root tk tsk hint msg extra=""
   for cat in "$@"; do
     explicit=0
     has_custom_targets "$cat" && explicit=1
     while IFS= read -r s; do
       [ -n "$s" ] || continue
+      [ "$cat" = "principles" ] && want_prin=1
       k="$(key_of "$s")"
       case "$seen" in *" $k "*) continue ;; esac
       seen="$seen$k "
@@ -156,17 +237,49 @@ require() {
       missing="${missing:+$missing と }$s"
     done < <(targets_for "$cat")
   done
-  [ -n "$missing" ] || exit 0
-  hint="Skill ツールで"
-  if [ "$has_prin" = 1 ]; then
-    if [ "$missing" = "principles" ] || [ "$missing" = "your-turn:principles" ]; then
-      hint="SKILL.md の索引で当たる原則のファイル（principles の references/）を Read で"
-    else
-      hint="principles は SKILL.md の索引で当たる原則のファイル（principles の references/）を Read で、ほかのスキルは Skill ツールで"
+  if [ -n "${EDIT_PATH:-}" ]; then
+    repo_root="$(find_repo_root "$(dirname "$EDIT_PATH")" || true)"
+    if [ -n "$repo_root" ]; then
+      tsk="$(team_stop_key "$repo_root")"
+      if [ ! -f "$STATE_DIR/$session.read.$tsk" ] && [ ! -f "$STATE_DIR/$session.nudged.$tsk" ] && has_team_stop_rules "$repo_root"; then
+        if ( set -o noclobber; : >"$STATE_DIR/$session.nudged.$tsk" ) 2>/dev/null; then
+          team_stop="$repo_root/.your-turn/stop-rules.md"
+        fi
+      fi
+      if [ "$want_prin" = 1 ]; then
+        tk="$(team_prin_key "$repo_root")"
+        if [ ! -f "$STATE_DIR/$session.read.$tk" ] && [ ! -f "$STATE_DIR/$session.nudged.$tk" ] && has_team_principles "$repo_root"; then
+          if ( set -o noclobber; : >"$STATE_DIR/$session.nudged.$tk" ) 2>/dev/null; then
+            team_dir="$repo_root/.your-turn/principles"
+          fi
+        fi
+      fi
     fi
   fi
-  jq -nc --arg m "$missing" --arg h "$hint" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
-    permissionDecisionReason: ("この操作を 1 回だけ止めました。このセッションで、" + $m + " スキルをまだ読んでいません。この作業に当たる基準を" + $h + "読んで従ってから、操作をやり直してください。やり直した操作は止めません。")}}'
+  [ -n "$missing" ] || [ -n "$team_dir" ] || [ -n "$team_stop" ] || exit 0
+  if [ -z "$missing" ]; then
+    if [ -n "$team_stop" ] && [ -n "$team_dir" ]; then
+      msg="この操作を 1 回だけ止めました。このセッションで、対象リポジトリのチームの止まる条件（${team_stop}）とチーム原則（${team_dir}/）をまだ読んでいません。Read で読んで従ってから、操作をやり直してください。やり直した操作は止めません。"
+    elif [ -n "$team_stop" ]; then
+      msg="この操作を 1 回だけ止めました。このセッションで、対象リポジトリのチームの止まる条件（${team_stop}）をまだ読んでいません。Read で読んで従ってから、操作をやり直してください。やり直した操作は止めません。"
+    else
+      msg="この操作を 1 回だけ止めました。このセッションで、リポジトリのチーム原則（${team_dir}/）をまだ読んでいません。この作業に当たる原則ファイルを Read で読んで従ってから、操作をやり直してください。やり直した操作は止めません。"
+    fi
+  else
+    hint="Skill ツールで"
+    if [ "$has_prin" = 1 ]; then
+      if [ "$missing" = "principles" ] || [ "$missing" = "your-turn:principles" ]; then
+        hint="SKILL.md の索引で当たる原則のファイル（principles の references/）を Read で"
+      else
+        hint="principles は SKILL.md の索引で当たる原則のファイル（principles の references/）を Read で、ほかのスキルは Skill ツールで"
+      fi
+    fi
+    [ -n "$team_stop" ] && extra="あわせて対象リポジトリのチームの止まる条件（${team_stop}）も Read で読んでください。"
+    [ -n "$team_dir" ] && extra="${extra}あわせてリポジトリのチーム原則（${team_dir}/）で当たるファイルも Read で読んでください。"
+    msg="この操作を 1 回だけ止めました。このセッションで、${missing} スキルをまだ読んでいません。この作業に当たる基準を${hint}読んで従ってから、操作をやり直してください。${extra}やり直した操作は止めません。"
+  fi
+  jq -nc --arg r "$msg" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
+    permissionDecisionReason: $r}}'
 }
 
 case "${1:-}" in
@@ -204,6 +317,28 @@ read)
     if [ -n "$name" ]; then
       touch "$STATE_DIR/$session.read.$(key_of "$target_name")"
     fi
+    if grep -qE '/\.your-turn/stop-rules\.md$' <<<"$path" && [ -f "$path" ]; then
+      repo_root="$(find_repo_root "$(dirname "$path")" || true)"
+      if has_team_stop_rules "$repo_root"; then
+        real_sr="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$path" 2>/dev/null || true)"
+        want_sr="$(python3 -c 'import os,sys; print(os.path.realpath(os.path.join(sys.argv[1], ".your-turn", "stop-rules.md")))' "$repo_root" 2>/dev/null || true)"
+        if [ -n "$real_sr" ] && [ "$real_sr" = "$want_sr" ]; then
+          touch "$STATE_DIR/$session.read.$(team_stop_key "$repo_root")"
+        fi
+      fi
+    fi
+    if grep -qE '/\.your-turn/principles/.*\.md$' <<<"$path" && [ -f "$path" ]; then
+      repo_root="$(find_repo_root "$(dirname "$path")" || true)"
+      if has_team_principles "$repo_root"; then
+        real_read="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$path" 2>/dev/null || true)"
+        if [ -n "$real_read" ] && team_prin_files "$repo_root" | grep -qxF "$real_read"; then
+          base_md="$(basename "$real_read")"
+          if ! team_prin_has_specific "$repo_root" || { [ "$base_md" != "SKILL.md" ] && [ "$base_md" != "README.md" ]; }; then
+            touch "$STATE_DIR/$session.read.$(team_prin_key "$repo_root")"
+          fi
+        fi
+      fi
+    fi
     ;;
   esac
   ;;
@@ -211,7 +346,8 @@ read)
 edit)
   find "$STATE_DIR" -type f ! -name "$session.*" -mtime +14 -delete 2>/dev/null
   path="$(jq -r '.tool_input.file_path // empty' <<<"$input")"
-  grep -qE '/(\.agents|\.claude|\.codex|\.config/your-turn|\.gemini/config)/' <<<"$path" && exit 0
+  grep -qE '/(\.agents|\.claude|\.codex|\.config/your-turn|\.gemini/config|\.your-turn)/' <<<"$path" && exit 0
+  EDIT_PATH="$path"
   if grep -qE "$DOC" <<<"$path"; then
     if grep -qE "$DESIGN" <<<"$path"; then require writing principles; else require writing; fi
   elif grep -qE "$CODE" <<<"$path"; then

@@ -127,6 +127,39 @@ if [ -f "$SS" ]; then
   out_word="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
   check "英単語先頭の gal（Gallant 等）をギャル口調と誤判定しない" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c '技術が好きなギャル')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c 'Gallant butler')" "0-1"
+
+  # --- チーム初期値（.your-turn/）の検出と下限保証の注入
+  mkdir -p "$WORK/plain-proj/.git"
+  printf '# profile\n- 会話の口調: 標準\n' >"$WORK/cfg/profile.md"
+  out_no_team="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<"{\"session_id\":\"s1\",\"cwd\":\"$WORK/plain-proj\"}")"
+  check ".your-turn/ の無いリポジトリではチーム初期値行を注入せず、同梱 4 条件の下限維持は明示する" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_no_team" 2>/dev/null | grep -c '\.your-turn/')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_no_team" 2>/dev/null | grep -c '同梱の 4 条件を下限とし、profile\.md の委任の強さ・優先規則は追加の制約として重ね、緩めない')" "0-1"
+
+  mkdir -p "$WORK/team-proj/.git" "$WORK/team-proj/.your-turn/principles" "$WORK/team-proj/pkg/sub" "$WORK/outside-secret"
+  printf '# team stop rules\n' >"$WORK/team-proj/.your-turn/stop-rules.md"
+  printf '# team principle\n' >"$WORK/team-proj/.your-turn/principles/auth.md"
+  printf '# ja principle\n' >"$WORK/team-proj/.your-turn/principles/認証境界.md"
+  printf '# outside leak\n' >"$WORK/outside-secret/leak.md"
+  ln -s "$WORK/outside-secret/leak.md" "$WORK/team-proj/.your-turn/principles/leak.md"
+  out_team="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<"{\"session_id\":\"s1\",\"cwd\":\"$WORK/team-proj/pkg/sub\"}")"
+  check "サブディレクトリの cwd からでも .your-turn/stop-rules.md と正当な原則ファイル名（日本語名含む）だけを注入し外部 symlink は除外する" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c "$WORK/team-proj/.your-turn/stop-rules.md")-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c '同梱の 4 条件もチームの止まる条件も、個人の profile\.md で緩めない')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c 'auth\.md, 認証境界\.md')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c 'leak\.md')" "1-1-1-0"
+
+  # リポジトリ外を指す symlink は注入しないこと
+  mkdir -p "$WORK/ext-escape/.git" "$WORK/ext-escape/.your-turn"
+  printf '# outside\n' >"$WORK/outside-secret/stop-rules.md"
+  ln -s "$WORK/outside-secret/stop-rules.md" "$WORK/ext-escape/.your-turn/stop-rules.md"
+  out_esc="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<"{\"session_id\":\"s1\",\"cwd\":\"$WORK/ext-escape\"}")"
+  check "リポジトリ外を指す .your-turn/stop-rules.md の symlink は注入しない" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_esc" 2>/dev/null | grep -c 'チームの止まる条件')" "0"
+
+  # git worktree 形式（.git がディレクトリではなくファイル）でも検出できること
+  mkdir -p "$WORK/wt-proj/.your-turn"
+  printf 'gitdir: /tmp/fake-gitdir\n' >"$WORK/wt-proj/.git"
+  printf '# wt stop rules\n' >"$WORK/wt-proj/.your-turn/stop-rules.md"
+  out_wt="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<"{\"session_id\":\"s1\",\"cwd\":\"$WORK/wt-proj\"}")"
+  check "git worktree（.git がファイル）でも .your-turn/stop-rules.md を検出する" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_wt" 2>/dev/null | grep -c "$WORK/wt-proj/.your-turn/stop-rules.md")" "1"
 fi
 
 # --- CI と仕様文の整合検査
@@ -134,11 +167,140 @@ WF="$ROOT/.github/workflows/test.yml"
 check "test.yml に macos-latest ジョブがある" \
   "$(grep -c 'runs-on: macos-latest' "$WF" 2>/dev/null)" "1"
 SETUP_MD="$ROOT/skills/setup/SKILL.md"
-check "setup の手順 5 に新規・更新両対応の任意の口調選択があり、v2.5.0 既定利用者の更新時一度きり確認がある" \
-  "$(grep -c '^5\. \*\*最後に会話の口調を任意の 1 問として案内する' "$SETUP_MD" 2>/dev/null)-$(grep -c '新規作成時および（手順 2 で口調を変更しなかった）更新時の最後に' "$SETUP_MD" 2>/dev/null)-$(grep -c '口調行が未記載・空' "$SETUP_MD" 2>/dev/null)-$(grep -c '2 回目以降の `setup` では再確認しない' "$SETUP_MD" 2>/dev/null)" "1-1-1-1"
+check "setup に既定値一覧・migrate-defaults.py・自己点検 self-check.sh・手順 5 の任意口調選択・v2.5.0/2.5.1 一度きり確認がある" \
+  "$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=3)?"yes":"no"}')-$(grep -c 'scripts/migrate-defaults\.py' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'your-turn-defaults: 2' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'scripts/self-check\.sh' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '^5\. \*\*最後に会話の口調を任意の 1 問として案内する' "$SETUP_MD" 2>/dev/null)-$(grep -c '新規作成時および（手順 2 で口調を変更しなかった）更新時の最後に' "$SETUP_MD" 2>/dev/null)-$(grep -c '口調行が未記載・空' "$SETUP_MD" 2>/dev/null)-$(grep -c '2 回目以降の `setup` では再確認しない' "$SETUP_MD" 2>/dev/null)" "yes-yes-yes-yes-1-1-1-1"
 RETRO="$ROOT/skills/flow-retro/SKILL.md"
 check "flow-retro の撤回判定ウィンドウが既定 7 日・日英設定変更可・期間未満除外・採用推奨限定になっている" \
   "$(grep -c '既定は \*\*7 日\*\*' "$RETRO" 2>/dev/null)-$(grep -c '撤回判定ウィンドウ:' "$RETRO" 2>/dev/null)-$(grep -c 'Reversal window:' "$RETRO" 2>/dev/null)-$(grep -c '判定ウィンドウの日数がたっていない返事は、分母に入れず' "$RETRO" 2>/dev/null)-$(grep -c '採用された推奨への撤回チェックにのみ適用し、仕組み・方針の変更' "$RETRO" 2>/dev/null)-$(grep -E -c '(^|[^0-9])30[[:space:]]*日' "$RETRO" 2>/dev/null)" "1-1-1-1-1-0"
+missing_doc_refs="$(python3 - "$ROOT" <<'PY'
+import os, re, sys, unicodedata
+
+root = sys.argv[1]
+
+def gh_slug(heading):
+    h = re.sub(r"`([^`]*)`", r"\1", heading.strip()).lower()
+    out = []
+    for ch in h:
+        if ch in (" ", "\t", "-"):
+            out.append("-")
+        elif ch == "_":
+            out.append("_")
+        elif unicodedata.category(ch)[0] in ("L", "N"):
+            out.append(ch)
+    return "".join(out)
+
+anchors_cache = {}
+def anchors_in(md_path):
+    if md_path in anchors_cache:
+        return anchors_cache[md_path]
+    res = set()
+    with open(md_path, encoding="utf-8") as f:
+        text = f.read()
+    fence = False
+    counts = {}
+    for line in text.splitlines():
+        if re.match(r"^(```|~~~)", line):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        for aid in re.findall(r'<a\s+[^>]*id="([^"]+)"', line):
+            res.add(aid)
+        m = re.match(r"^#{1,6}\s+(.*)$", line)
+        if m:
+            slug = gh_slug(m.group(1))
+            n = counts.get(slug, 0)
+            counts[slug] = n + 1
+            res.add(slug if n == 0 else f"{slug}-{n}")
+    anchors_cache[md_path] = res
+    return res
+
+missing = []
+for fn in ("README.md", "README.en.md", "INSTALL.md", "INSTALL.en.md", "CONTRIBUTING.md"):
+    p = os.path.join(root, fn)
+    with open(p, encoding="utf-8") as f:
+        s = f.read()
+    raw_refs = re.findall(r'(?:src|srcset|href)="([^"?]+)"', s) + re.findall(r'\]\(([^)?\s]+)\)', s)
+    for raw in sorted(set(raw_refs)):
+        if raw.startswith(("http://", "https://", "mailto:")) or raw in ("path", "./path", "/path"):
+            continue
+        file_part, sep, frag = raw.partition("#")
+        target = os.path.join(root, file_part) if file_part else p
+        if not os.path.exists(target):
+            missing.append(f"{fn}:{raw}(missing-file)")
+            continue
+        if sep and target.endswith(".md"):
+            if frag not in anchors_in(target):
+                missing.append(f"{fn}:{raw}(missing-anchor)")
+print(",".join(missing) if missing else "none")
+PY
+)"
+check "README・INSTALL・CONTRIBUTING のローカルファイル参照と #アンカーがすべて実在する" "$missing_doc_refs" "none"
+
+legacy_anchors="$(python3 - "$ROOT" <<'PY'
+import os, re, sys
+root = sys.argv[1]
+def ids_in(fn):
+    with open(os.path.join(root, fn), encoding="utf-8") as f:
+        return set(re.findall(r'<a\s+[^>]*id="([^"]+)"', f.read()))
+ja = ids_in("README.md")
+en = ids_in("README.en.md")
+ok = {"特徴", "入れる", "使い方", "スキル一覧"}.issubset(ja) and {"highlights", "install", "usage", "included-skills"}.issubset(en)
+print("ok" if ok else f"missing(ja={sorted(ja)},en={sorted(en)})")
+PY
+)"
+check "README.md / README.en.md に旧セクションアンカー互換タグが残っている" "$legacy_anchors" "ok"
+
+svg_check="$(python3 - "$ROOT" <<'PY'
+import os, sys, unicodedata, xml.etree.ElementTree as ET
+
+root_dir = sys.argv[1]
+problems = []
+for fn in ("loop-ja-light.svg", "loop-ja-dark.svg", "loop-en-light.svg", "loop-en-dark.svg"):
+    p = os.path.join(root_dir, "images", fn)
+    if not os.path.isfile(p):
+        problems.append(f"{fn}:missing")
+        continue
+    try:
+        tree = ET.parse(p)
+    except Exception as e:
+        problems.append(f"{fn}:xml({e})")
+        continue
+    svg = tree.getroot()
+    vb = [float(v) for v in (svg.attrib.get("viewBox", "0 0 0 0").split())]
+    vb_w = vb[2] if len(vb) == 4 else 920.0
+    rects = []
+    for el in svg.iter():
+        if el.tag.endswith("rect") and float(el.attrib.get("width", "0")) >= 150:
+            rects.append((
+                float(el.attrib.get("x", "0")),
+                float(el.attrib.get("y", "0")),
+                float(el.attrib.get("width", "0")),
+                float(el.attrib.get("height", "0")),
+            ))
+    for el in svg.iter():
+        if not el.tag.endswith("text"):
+            continue
+        txt = "".join(el.itertext()).strip()
+        if not txt:
+            continue
+        fs = float(el.attrib.get("font-size", "12"))
+        tx = float(el.attrib.get("x", "0"))
+        ty = float(el.attrib.get("y", "0"))
+        anchor = el.attrib.get("text-anchor", "start")
+        est_w = sum(fs * (1.02 if unicodedata.east_asian_width(c) in ("W", "F") else 0.56) for c in txt)
+        box_w = vb_w
+        box_x = 0.0
+        for rx, ry, rw, rh in rects:
+            if rx <= tx <= rx + rw and ry <= ty <= ry + rh and rw < box_w:
+                box_x, box_w = rx, rw
+        avail = (box_w - 12.0) if anchor == "middle" else ((box_x + box_w) - tx - 6.0)
+        if est_w > avail:
+            problems.append(f"{fn}:{txt[:18]}({est_w:.0f}>{avail:.0f})")
+print(",".join(problems) if problems else "ok")
+PY
+)"
+check "images/loop-*.svg が妥当な XML でありテキスト幅が枠内に収まる" "$svg_check" "ok"
 
 # --- スキル整合性検査
 check "check-skills.sh が通る" "$(bash "$ROOT/scripts/check-skills.sh" >/dev/null 2>&1 && echo ok || echo ng)" "ok"

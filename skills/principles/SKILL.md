@@ -6,7 +6,7 @@ license: MIT
 
 # principles（仕事・設計・実装の原則）
 
-原則は `references/` に 1 本 1 ファイルで置く（先頭の description が「いつ当てるか」）。作業の前に、下の索引で場面に当たるファイルだけを全文読んで当てる。全項目を機械的に出力しない。報告と受け取りには、判断を変えた原則を名指しし、それで変わった選択を書く。読んでいない原則は名指ししない。
+原則は `references/` に 1 本 1 ファイルで置く（先頭の description が「いつ当てるか」）。作業の前に、下の索引で場面に当たるファイルだけを全文読んで当てる（作業するリポジトリに `.your-turn/principles/` がある場合は、`.your-turn/principles/` 内に実体があるチームの原則ファイルのうち場面に当たるものもあわせて読み、枠外を指す symlink は無視し、個人の `profile.md` に追加基準があればその上に重ねる）。全項目を機械的に出力しない。報告と受け取りには、判断を変えた原則を名指しし、それで変わった選択を書く。読んでいない原則は名指ししない。
 
 判断を伴う仕事では、目的・制約・アクター・入力・状態・責任・出力・契約を捉え、行動、証跡、定量・定性評価、修正のループを回す。明示する粒度はリスクと不確実性に比例させる。
 
@@ -40,7 +40,7 @@ license: MIT
 |  | 終わったと言う前、マージを勧める前 | [prove-it-works.md](references/prove-it-works.md) |
 |  | 複数のセッションや子が、同じファイル・ブランチ・状態に書くかもしれないとき | [separate-before-serializing-shared-state.md](references/separate-before-serializing-shared-state.md) |
 
-出典に pstack とある原則は、pstack（cursor/plugins の pstack、MIT ライセンス）の原則を訳したものである。著作権表示と許諾の文は [references/pstack-LICENSE.txt](references/pstack-LICENSE.txt) にある。
+出典に pstack とある原則は、pstack v0.15.51（cursor/plugins の pstack、MIT ライセンス）の原則を訳した（または参考にした）ものである。著作権表示と許諾の文は [references/pstack-LICENSE.txt](references/pstack-LICENSE.txt) にある。
 
 ## そのほかの細則
 

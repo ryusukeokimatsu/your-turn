@@ -258,6 +258,81 @@ YOUR_TURN_CONFIG="$REP_SAME_CFG" hook read "$(skill s41 your-turn:writing)"
 check "requiredSkills（同名個人スキルへの replace）: your-turn:writing だけでは個人 writing を求める" \
   "$(YOUR_TURN_CONFIG="$REP_SAME_CFG" asked "$(YOUR_TURN_CONFIG="$REP_SAME_CFG" hook edit "$(edit s41 /repo/README.md)")")" "writing"
 
+# --- チーム原則（リポジトリ内 .your-turn/principles/）
+mkdir -p "$WORK/team-repo/.git" "$WORK/team-repo/.your-turn/principles" "$WORK/team-repo/src"
+printf '# index\n' >"$WORK/team-repo/.your-turn/principles/SKILL.md"
+printf '# auth rule\n' >"$WORK/team-repo/.your-turn/principles/auth.md"
+hook read "$(readf st1 /Users/u/.claude/skills/principles/references/test-first.md)"
+hook read "$(skill st1 writing)"
+team_deny="$(hook edit "$(edit st1 "$WORK/team-repo/src/main.go")")"
+check "同梱 principles と writing を読んでいても、リポジトリに .your-turn/principles/ があれば未読時に 1 回止める" \
+  "$(grep -c '\.your-turn/principles' <<<"$team_deny")" "1"
+check "同じリポジトリでやり直した変更は止めない" \
+  "$(asked "$(hook edit "$(edit st1 "$WORK/team-repo/src/main.go")")")" none
+
+hook read "$(readf st2 /Users/u/.claude/skills/principles/references/test-first.md)"
+hook read "$(skill st2 writing)"
+hook read "$(readf st2 "$WORK/team-repo/.your-turn/principles/SKILL.md")"
+check ".your-turn/principles/ に個別原則があるとき索引 SKILL.md の Read だけでは未読として止める" \
+  "$(hook edit "$(edit st2 "$WORK/team-repo/src/main.go")" | grep -c '\.your-turn/principles')" "1"
+
+hook read "$(readf st3 /Users/u/.claude/skills/principles/references/test-first.md)"
+hook read "$(skill st3 writing)"
+hook read "$(readf st3 "$WORK/team-repo/.your-turn/principles/auth.md")"
+check ".your-turn/principles/ の原則ファイルを Read していればコード編集を通す" \
+  "$(hook edit "$(edit st3 "$WORK/team-repo/src/main.go")" | grep -c 'permissionDecision')" "0"
+
+# サブディレクトリ内の別 .your-turn/principles を読んでもルートのチーム原則が誤って既読にならないこと
+mkdir -p "$WORK/team-repo/examples/.your-turn/principles"
+printf '# sample\n' >"$WORK/team-repo/examples/.your-turn/principles/sample.md"
+hook read "$(readf st5 /Users/u/.claude/skills/principles/references/test-first.md)"
+hook read "$(skill st5 writing)"
+hook read "$(readf st5 "$WORK/team-repo/examples/.your-turn/principles/sample.md")"
+check "サブディレクトリ examples/.your-turn/principles/ の Read ではルートのチーム原則は既読にならない" \
+  "$(hook edit "$(edit st5 "$WORK/team-repo/src/main.go")" | grep -c '\.your-turn/principles')" "1"
+
+# 設計文書（ADR）の編集でもチーム原則を求めること
+mkdir -p "$WORK/team-repo/docs/adrs"
+hook read "$(readf st6 /Users/u/.claude/skills/principles/references/test-first.md)"
+hook read "$(skill st6 writing)"
+check "設計文書（ADR）の編集でもリポジトリの .your-turn/principles/ が未読なら 1 回止める" \
+  "$(hook edit "$(edit st6 "$WORK/team-repo/docs/adrs/001.md")" | grep -c '\.your-turn/principles')" "1"
+
+# リポジトリ外を指す symlink のチーム原則は無視すること
+mkdir -p "$WORK/sym-repo/.git" "$WORK/sym-repo/.your-turn/principles" "$WORK/sym-repo/src" "$WORK/ext-prin"
+printf '# ext\n' >"$WORK/ext-prin/ext.md"
+ln -s "$WORK/ext-prin/ext.md" "$WORK/sym-repo/.your-turn/principles/ext.md"
+hook read "$(readf st7 /Users/u/.claude/skills/principles/references/test-first.md)"
+hook read "$(skill st7 writing)"
+check "リポジトリ外を指す .your-turn/principles/ 内 symlink のみの場合は止めない" \
+  "$(hook edit "$(edit st7 "$WORK/sym-repo/src/main.go")" | grep -c 'permissionDecision')" "0"
+
+# 別リポジトリ B に .your-turn/stop-rules.md があるとき、未読なら 1 回止め、Read 済みなら通すこと
+mkdir -p "$WORK/stop-repo/.git" "$WORK/stop-repo/.your-turn" "$WORK/stop-repo/src"
+printf '# stop rules for repo B\n' >"$WORK/stop-repo/.your-turn/stop-rules.md"
+hook read "$(readf st8 /Users/u/.claude/skills/principles/references/test-first.md)"
+hook read "$(skill st8 writing)"
+stop_deny="$(hook edit "$(edit st8 "$WORK/stop-repo/src/app.go")")"
+check "対象リポジトリの .your-turn/stop-rules.md が未読ならコード編集前に 1 回止める" \
+  "$(grep -c '\.your-turn/stop-rules\.md' <<<"$stop_deny")" "1"
+hook read "$(readf st9 /Users/u/.claude/skills/principles/references/test-first.md)"
+hook read "$(skill st9 writing)"
+hook read "$(readf st9 "$WORK/stop-repo/.your-turn/stop-rules.md")"
+check "対象リポジトリの .your-turn/stop-rules.md を Read 済みなら止めない" \
+  "$(hook edit "$(edit st9 "$WORK/stop-repo/src/app.go")" | grep -c 'permissionDecision')" "0"
+
+# .your-turn 自体がリポジトリ内別ディレクトリへの symlink の場合はチーム設定として扱わないこと
+mkdir -p "$WORK/dirlink-repo/.git" "$WORK/dirlink-repo/docs/principles" "$WORK/dirlink-repo/src"
+printf '# doc\n' >"$WORK/dirlink-repo/docs/principles/p.md"
+ln -s "docs" "$WORK/dirlink-repo/.your-turn"
+hook read "$(readf st10 /Users/u/.claude/skills/principles/references/test-first.md)"
+hook read "$(skill st10 writing)"
+check ".your-turn ディレクトリ自体が symlink の場合はチーム設定として扱わない" \
+  "$(hook edit "$(edit st10 "$WORK/dirlink-repo/src/app.go")" | grep -c 'permissionDecision')" "0"
+
+check ".your-turn/ 配下のルールファイル自体の編集では止めない" \
+  "$(hook edit "$(edit st4 "$WORK/team-repo/.your-turn/stop-rules.md")" | grep -c 'permissionDecision')" "0"
+
 # --- 何もしないとき
 check "決まりとスキルの置き場では止めない" "$(asked "$(hook edit "$(edit s12 /home/u/dotfiles/.agents/skills/pair/SKILL.md)")")$(asked "$(hook edit "$(edit s12 /home/u/dotfiles/.claude/hooks/x.sh)")")$(asked "$(hook edit "$(edit s12 /home/u/.config/your-turn/profile.md)")")" nonenonenone
 check "セッションの ID が無ければ何もしない" "$(asked "$(hook edit '{"tool_input":{"file_path":"/repo/a.go"}}')")" none
