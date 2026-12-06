@@ -1,11 +1,11 @@
 # YOUR TURN!!! 参照ガイド（設定・トラブル対処・チーム配布・外し方）
 
-> **位置づけ（参照資料）**: 判断待ちを 1 枚のボードに集めて進める YOUR TURN!!! の参照資料であり、**通常の導入や日常利用で通読する必要はありません**（3 手順の導入は **[README.md#入れる](README.md#入れる)**、日常利用で困ったときは **[docs/daily-guide.md](docs/daily-guide.md)**、日常コマンドの確認は `/your-turn:help` を参照。English: [INSTALL.en.md](INSTALL.en.md)）。
+> **位置づけ（参照資料）**: 判断待ちを 1 枚のボードに集めて進める YOUR TURN!!! の参照資料であり、**通常の導入や日常利用で通読する必要はありません**（3 手順の導入は **[README.md#導入](README.md#導入)**、日常利用で困ったときは **[docs/daily-guide.md](docs/daily-guide.md)**、日常コマンドの確認は `/your-turn:help` を参照。English: [INSTALL.en.md](INSTALL.en.md)）。
 
 <a id="入れるclaude-code-plugin推奨"></a>
 ## ローカル開発クローンからの読み込み
 
-通常の導入は **[README.md#入れる](README.md#入れる)** を参照してください。リポジトリのローカルクローン（例: `~/sandbox/your-turn`）をキャッシュコピーなしで直接読ませ、`git pull` をそのまま反映させる開発運用の場合のみ、`claude plugin marketplace add <ローカルパス>` を使用します。
+通常の導入は **[README.md#導入](README.md#導入)** を参照してください。リポジトリのローカルクローン（例: `~/sandbox/your-turn`）をキャッシュコピーなしで直接読ませ、`git pull` をそのまま反映させる開発運用の場合のみ、`claude plugin marketplace add <ローカルパス>` を使用します。
 
 ## 前提チェックリストと作られるもの
 
@@ -135,7 +135,7 @@ Plugin 本体のファイルは編集せず（更新時に上書きされます�
    - **止まる条件は単調増加の下限（同梱の 4 条件 ⊆ チームの `.your-turn/stop-rules.md` ⊆ 個人の追加条件）** として積み上げる規約になっています。リポジトリの `.your-turn/stop-rules.md` が同梱の 4 条件（不可逆・外部露出・方針決定・範囲外）を緩めたり、メンバー個人の `profile.md` がチームが追加した停止条件を緩めたりしない扱いとします（信頼モデルと強制境界の正本は [docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表](docs/architecture-and-formats.md#1-仕組みの内訳と強制手段の対応表) を参照）。
    - Plugin の `session-start.sh` がリポジトリの `.your-turn/` を自動注入し、`skill-nudge.sh` がファイル編集前に `.your-turn/stop-rules.md` と `.your-turn/principles/` の該当ファイルを読むよう促します。
 3. **メンバーへの案内**:
-   - メンバーは **[README.md#入れる](README.md#入れる)** の 3 手順を実行するだけです。`/your-turn:setup` が `.your-turn/` を自動検出するため、チーム初期値の選択に迷わず既定値のまま完了します。
+   - メンバーは **[README.md#導入](README.md#導入)** の 3 手順を実行するだけです。`/your-turn:setup` が `.your-turn/` を自動検出するため、チーム初期値の選択に迷わず既定値のまま完了します。
 4. **メンバーの環境で育ったルールをチーム・公開デフォルトへ戻す**:
    - メンバー個人の `profile.md` で試して効果が出たルールや、チームが追加した停止条件を見直す提案は、`/your-turn:flow-retro` で測った採用率・撤回率を添えてリポジトリの `.your-turn/` へ Pull Request を出します（寄稿形式と公開デフォルトへの卒業手順は [CONTRIBUTING.md](CONTRIBUTING.md#2-育ったルールの寄稿形式チーム初期値公開デフォルトへの卒業) を参照）。
 5. <a id="非エンジニアへの導入"></a>**非エンジニアの管理職・メンバーに導入する（エンジニア補助前提）**:
