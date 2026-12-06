@@ -2,7 +2,7 @@
 
 [English](output-formats.en.md)
 
-振り返りスクリプト `reversals.py` の Markdown 出力形式と、較正ダイジェスト `calibration-digest.json` の JSON スキーマです。作者環境での推奨採用率とコンテキスト消費量の実測推移は [実測記事](https://zenn.dev/ryskokmt/articles/db91969413acf9) が公開しています。
+振り返りスクリプト `reversals.py` の Markdown 出力形式、較正ダイジェスト `calibration-digest.json`、および成果提示用の `decision-outcomes.json` / `decision-outcomes.md` のスキーマです。作者環境での推奨採用率とコンテキスト消費量の実測推移は [実測記事](https://zenn.dev/ryskokmt/articles/db91969413acf9) が公開しています。
 
 ## `reversals.py` の Markdown 出力形式
 
@@ -51,6 +51,44 @@
       "byCategory": {},
       "byProofStep": {},
       "prunedMechanisms": []
+    }
+  ]
+}
+```
+
+## `outcomes.py` の成果表と `decision-outcomes.json` のスキーマ
+
+生の返事本文や個別リポジトリ名は含めず、`containsRawReplies` を `false` として振り返りの置き場に出力します。`overall` と `byCategory` の各要素は `calibration-digest.json` と同じバケット構造を持ちます。撤回は前提や状況の変化を含むため「撤回」のまま表記し、「扱った文脈の数」と「まとめ答えの規模」を代理指標として出力し、「難しい判断の件数」が種類分類に基づく機械的合算である旨を表の注記に明記します。
+
+```markdown
+# 判断の仕事の成果表
+
+| 期間 | 判断件数 | 推奨採用数（採用率） | 撤回件数（撤回率） | 難しい判断の件数（方針・好み / 不可逆・対外） | 扱った文脈の数（代理指標） | まとめ答えの規模（代理指標） |
+|---|---|---|---|---|---|---|
+| YYYY-MM-DD..YYYY-MM-DD | <N> | <A> / <M> (<RATE>%) | <R> / <MAT> (<REV_RATE>%) | <D>（<POL> / <IRR>） | 発生源 <S> / プロジェクト <P> / リポジトリ <REPO> | <AVG> 件/回（収集 <C> 回） |
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "containsRawReplies": false,
+  "periods": [
+    {
+      "period": "YYYY-MM-DD..YYYY-MM-DD",
+      "recordedAt": "YYYY-MM-DDTHH:MM:SSZ",
+      "windowDays": 7,
+      "overall": {},
+      "byCategory": {},
+      "difficultDecisions": {
+        "total": 0,
+        "policyPreference": 0,
+        "irreversibleExternal": 0,
+        "policyPreferenceCategories": ["issue", "note"],
+        "irreversibleExternalCategories": ["merge", "review", "post"],
+        "classificationBasis": "mechanical_by_category"
+      },
+      "contexts": { "systems": 0, "projects": 0, "repositories": 0 },
+      "batchScale": { "averageDecisions": 0.0, "collectRounds": 0, "replyBatches": 0, "basis": "collect_messages" }
     }
   ]
 }
