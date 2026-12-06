@@ -5,7 +5,7 @@
 
 <p align="center"><strong>朝、ボードを開くと「自分が決めること」だけが根拠と選択肢つきで並んでいる。</strong><br><a href="README.en.md">English</a></p>
 
-GitHub・Linear・Slack などの手元の連携ツールと並列の作業セッションから、人の判断待ちだけをブラウザ上の 1 枚のボードに集める Claude Code プラグインです。ボードで選択肢を選んで保存し、チャットで「答えた」と伝えると、承認した操作や作業セッションが進みます。
+GitHub・Linear・Slack などの手元の連携ツールと並列の作業セッションから、人の判断待ちだけをブラウザ上の 1 枚のボードに集める Claude Code プラグインです。ボードで選択肢を選んで保存し、チャットで「答えた」と伝えると、承認した操作や作業セッションが進みます。判断の集約というレイヤーの実装と実運用での計測結果は [2026-12-03 公開の記録](https://zenn.dev/ryskokmt/articles/db91969413acf9) にまとめています。
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! のボード画面"></p>
 

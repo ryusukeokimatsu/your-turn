@@ -372,7 +372,7 @@ PY
 check "images/lifecycle-*.svg（日・英）が妥当な XML でありテキスト幅が枠内に収まる" "$svg_check" "ok"
 
 assets_and_index_check="$(python3 - "$ROOT" <<'PY'
-import glob, os, sys
+import glob, os, re, sys
 
 root_dir = sys.argv[1]
 errs = []
@@ -403,10 +403,32 @@ for gone in (
 for pat in ("demo-*.gif", "loop-*.svg"):
     for g in sorted(glob.glob(os.path.join(root_dir, "images", pat))):
         errs.append(f"images/{os.path.basename(g)}:present")
+
+# images/ および assets/ の全ファイルが現行文書・マニフェスト・スキル・フック（CHANGELOG やテスト自身を除く）のどこかから参照されていること（孤児アセット禁止）
+ref_sources = []
+for fixed in ("README.md", "README.en.md", "CONTRIBUTING.md", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"):
+    fp = os.path.join(root_dir, fixed)
+    if os.path.isfile(fp):
+        ref_sources.append(fp)
+for pat in ("docs/*.md", "skills/**/*", "hooks/**/*"):
+    for fp in sorted(glob.glob(os.path.join(root_dir, pat), recursive=True)):
+        if os.path.isfile(fp) and not fp.endswith(".test.sh"):
+            ref_sources.append(fp)
+combined_refs = "\n".join(open(fp, encoding="utf-8", errors="ignore").read() for fp in ref_sources)
+for asset_dir in ("images", "assets"):
+    ad = os.path.join(root_dir, asset_dir)
+    if not os.path.isdir(ad):
+        continue
+    for fp in sorted(glob.glob(os.path.join(ad, "**", "*"), recursive=True)):
+        if not os.path.isfile(fp):
+            continue
+        rel_asset = os.path.relpath(fp, root_dir).replace(os.sep, "/")
+        if not re.search(rf"(?:^|[^A-Za-z0-9_-]){re.escape(rel_asset)}(?![A-Za-z0-9_.-])", combined_refs):
+            errs.append(f"orphan-asset:{rel_asset}")
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "README・lifecycle 画像参照が揃い廃止済み文書・未使用画像・合成デモがすべて削除されている" "$assets_and_index_check" "ok"
+check "README・lifecycle 画像参照が揃い孤児アセットや廃止済み文書・合成デモが存在しない" "$assets_and_index_check" "ok"
 
 doc_cap_check="$(python3 - "$ROOT" <<'PY'
 import glob, os, re, sys
