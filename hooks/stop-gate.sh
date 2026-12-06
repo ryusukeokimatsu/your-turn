@@ -6,6 +6,8 @@
 # 承認レコードが無ければ deny を返し、再試行しても承認なしでは通さない（誤実行・確認漏れ防止用のガードレール）。
 # macOS 標準の bash 3.2 でも動かす。
 set -u
+CALLER_HAS_CDPATH="${CDPATH+1}"
+unset CDPATH
 trap 'exit 0' ERR
 
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)}"
@@ -18,4 +20,4 @@ CONFIG_FILE="${YOUR_TURN_CONFIG:-${YOUR_TURN_CONFIG_DIR:-$HOME/.config/your-turn
 [ -f "$CHECK_PY" ] || exit 0
 command -v python3 >/dev/null || exit 0
 
-python3 "$CHECK_PY" "$APPROVAL_PY" "$PWD" "$APPROVAL_DIR" 2>/dev/null || exit 0
+YOUR_TURN_CALLER_CDPATH="$CALLER_HAS_CDPATH" python3 "$CHECK_PY" "$APPROVAL_PY" "$PWD" "$APPROVAL_DIR" 2>/dev/null || exit 0
