@@ -95,26 +95,60 @@ if [ -n "$reply" ]; then
   exit 0
 fi
 
+# 停止ルール・意思決定保全に触れる違反（再送しても通さない）と、形式・同期の注意（1 回目だけ止め、同じ書き込みの再送は通す）に分ける。
 now="$(date -u +%s)"
-problems="$(jq -r --argjson limit "$((now + SKEW))" --arg rec "$RECOMMEND" --arg src "$SOURCE" --arg wait "$WAIT_TARGET" '
-  def epoch: (sub("\\.[0-9]+"; "") | fromdateiso8601) // 0;
-  .[] | .doc_id as $id | .op as $op | .data as $d
+POST_ASK='(投稿して|送信して|返信して|送って|(レビュー|コメント|文面|案内文)を?(出す|投稿|送信|返信)|Slack.*(投稿|送信|返信)|Chatwork.*(投稿|送信|返信)|[Pp]ost (this|the|a|comment|review|message)|[Ss]end (this|the|a|message|reply)|[Ss]ubmit.*(comment|review|message))'
+hard_problems="$(jq -r --argjson limit "$((now + SKEW))" --arg rec "$RECOMMEND" --arg src "$SOURCE" --arg pask "$POST_ASK" '
+  def epoch:
+    sub("\\.[0-9]+"; "") as $s
+    | if ($s | test("Z$")) then (try ($s | fromdateiso8601) catch null)
+      elif ($s | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$")) then (try (($s + "Z") | fromdateiso8601) catch null)
+      elif ($s | test("[+-][0-9]{2}:[0-9]{2}$")) then
+        ($s[-6:] as $off
+         | ($s[:-6] + "Z") as $base
+         | (($off[1:3] | tonumber) * 3600 + ($off[4:6] | tonumber) * 60) as $sec
+         | (try ($base | fromdateiso8601) catch null) as $ep
+         | if $ep == null then null elif ($off[0:1] == "+") then ($ep - $sec) else ($ep + $sec) end)
+      else null end;
+  .[] | select(.doc_id != "_receipt") | .doc_id as $id | .op as $op | .data as $d
   | ( ["updatedAt", "handledAt"][] as $k
-      | select(($d[$k] | type) == "string" and $d[$k] != "" and ($d[$k] | epoch) > $limit)
-      | "- \($id): \($k) が今より先の時刻（\($d[$k])）。date -u で読んだ今の時刻か、進めた返事の repliedAt を入れる" ),
-    ( select(([$d | keys[]] | any(. == "ask" or . == "column" or . == "choices")) and ($d | has("handledAt") | not))
-      | "- \($id): ask・column・choices を書き換えるのに handledAt が無い。項目を読み直し、進めた返事があればその repliedAt を、無ければ読んだ handledAt（無ければ \"\"）を入れる" ),
+      | select(($d[$k] | type) == "string" and $d[$k] != "" and (($d[$k] | epoch) != null) and (($d[$k] | epoch) > $limit))
+      | "- \($id): \($k) が今より先の時刻（\($d[$k])）。先の時刻を入れるとユーザーの返事が処理済みに化けるため通しません。date -u で読んだ今の時刻か、進めた返事の repliedAt を入れる" ),
     ( select(($d.column // "you") == "you"
-        and ($d | has("waitFor") | not)
+        and ((($d.waitFor // "") | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "") | length) == 0)
         and ($d.detail | strings | test($rec))
         and ($d.detail | test($src) | not)
         and ([ $d.links[]? | if type == "object" then .url else . end | strings | select(test("^https://[^[:space:]]")) ] | length) == 0)
       | "- \($id): detail におすすめがあるのに、根拠にした原典が無い。原典（ファイル:行、URL、コマンドの出力）を読み、detail に「読んだもの: …」（または Sources: …）と書くか、同じ書き込みの links に入れる" ),
-    ( select((($d.column // "") == "waiting"
-          or (($d | has("column") | not) and ($d | has("waitFor"))))
-        and ($op == "set" or ($d | has("waitFor")))
-        and ((($d.waitFor // "") | type) != "string" or (($d.waitFor // "") | test($wait) | not)))
-      | "- \($id): waitFor に読み直せる対象が無い（\($d.waitFor // "" | tostring)）。待つ PR・Issue の URL か ID、作業のセッションの ID、会議なら日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く。レビューを待つなら、PR に依頼先が入っていることを確かめる（flow-board の「項目の書き方」）" )
+    ( select(($d.column // "you") == "you"
+        and ($d | has("ask")) and ($d.ask | strings | test($pask))
+        and (($d.ask | strings | test("bot[の[:space:]]*(コメント|指摘).*対応")) | not)
+        and (($d | has("detail") | not)
+          or ((($d.detail // "") | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) as $body
+            | ($body | length) == 0 or ($body | test("^(?:[^\\n]{0,24}[:：][[:space:]]*)?(?:~|\\./|/[A-Za-z0-9._-]+/)[[:space:]A-Za-z0-9._/-]*$")))))
+      | "- \($id): 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（flow-board の「項目の書き方」）" )
+' <<<"$docs" 2>/dev/null)"
+
+if [ -n "$hard_problems" ]; then
+  jq -nc --arg p "$hard_problems" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
+    permissionDecisionReason: ("YOUR TURN!!! への書き込みを止めました（停止ルール・返事保全に関わる違反のため、再試行してもそのままでは通りません）。\n" + $p + "\n内容を直してから書き込み直してください。")}}'
+  exit 0
+fi
+
+problems="$(jq -r --arg wait "$WAIT_TARGET" '
+  .[] | .doc_id as $id | .op as $op | .data as $d
+  | if $id == "_receipt" then
+      ( select(($d | has("sources") | not) or (($d.sources | type) != "array"))
+        | "- _receipt: sources 配列が無い（scripts/board.py receipt で生成する）" )
+    else
+      ( select(([$d | keys[]] | any(. == "ask" or . == "column" or . == "choices")) and ($d | has("handledAt") | not))
+        | "- \($id): ask・column・choices を書き換えるのに handledAt が無い。項目を読み直し、進めた返事があればその repliedAt を、無ければ読んだ handledAt（無ければ \"\"）を入れる" ),
+      ( select((($d.column // "") == "waiting"
+            or (($d | has("column") | not) and ($d | has("waitFor"))))
+          and ($op == "set" or ($d | has("waitFor")))
+          and ((($d.waitFor // "") | type) != "string" or (($d.waitFor // "") | test($wait) | not)))
+        | "- \($id): waitFor に読み直せる対象が無い（\($d.waitFor // "" | tostring)）。待つ PR・Issue の URL か ID、作業のセッションの ID、会議や計測日なら日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く。レビューを待つなら、PR に依頼先が入っていることを確かめる（flow-board の「項目の書き方」）" )
+    end
 ' <<<"$docs" 2>/dev/null)"
 [ -n "$problems" ] || exit 0
 

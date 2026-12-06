@@ -1,5 +1,5 @@
 {
-  "description": "YOUR TURN!!! session profile pointer, board write guard, and skill reading nudge",
+  "description": "YOUR TURN!!! session profile pointer, deterministic stop-rule gate, board write guard, and skill reading nudge",
   "hooks": {
     "SessionStart": [
       {
@@ -39,7 +39,22 @@
         "hooks": [
           {
             "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/stop-gate.sh\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/stop-gate.sh\"",
             "timeout": 10
           }
         ]

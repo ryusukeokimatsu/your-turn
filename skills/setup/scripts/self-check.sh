@@ -138,7 +138,9 @@ elif command -v jq >/dev/null 2>&1; then
     and ([.hooks.SessionStart[] | select(.matcher == "startup|resume|clear|compact") | .hooks[].command] | any(contains("session-start.sh")))
     and ([.hooks.PreToolUse[] | select(.matcher == "^Artifact$") | .hooks[].command] | any(contains("board-guard.sh") and contains("write")))
     and ([.hooks.PreToolUse[] | select(.matcher == "Edit|Write") | .hooks[].command] | any(contains("skill-nudge.sh") and contains("edit")))
+    and ([.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command] | any(contains("stop-gate.sh")))
     and ([.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command] | any(contains("skill-nudge.sh") and contains("bash")))
+    and ([.hooks.PreToolUse[] | select(.matcher == "^mcp__.*") | .hooks[].command] | any(contains("stop-gate.sh")))
     and ([.hooks.PostToolUse[] | select(.matcher == "Skill|Read") | .hooks[].command] | any(contains("skill-nudge.sh") and contains("read")))
   ' "$HOOKS_JSON" >/dev/null 2>&1; then
     ng "hooks.json の登録内容が不正または不足しています: ${HOOKS_JSON}"
