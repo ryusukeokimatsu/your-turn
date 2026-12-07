@@ -97,4 +97,10 @@ read_back="$(python3 "$SCRIPT" digest --read "$WORK/digest.json")"
 check "ダイジェストは生履歴を含めず採用率・撤回率・未検証 unknown・証明の階段別を同期間重複なしで記録・読み戻せる" \
   "$(jq -r '"\(.containsRawReplies)-\(.periods | length)-\(.periods[0].overall.adoptionRate)-\(.periods[0].overall.reversalRate)-\(.periods[0].byCategory.post.reversalVerified)"' "$WORK/digest.json")-$(grep -c 'DO_NOT_LEAK_RAW_MESSAGE' "$WORK/digest.json")-$(grep -c '80.0%' <<<"$read_back")-$(grep -c 'unknown' <<<"$read_back")" "false-1-0.8-0.125-false-0-1-1"
 
+jq '. + {"reversalCauses": {"judgment": 1, "information": 0, "circumstance": 2, "unclassified": 1, "extra": 9}}' "$WORK/stats1.json" >"$WORK/stats2.json"
+python3 "$SCRIPT" digest --record --out "$WORK/digest.json" --period "2026-11-30..2026-12-13" --stats "$WORK/stats2.json" >/dev/null
+check "撤回の原因の件数を期間ごとに 4 つのキーだけで引き継ぎ、原因の無い期間には記録しない" \
+  "$(jq -r '"\(.periods[1].reversalCauses | to_entries | map("\(.key)=\(.value)") | join(","))-\(.periods[0] | has("reversalCauses"))"' "$WORK/digest.json")" \
+  "judgment=1,information=0,circumstance=2,unclassified=1-false"
+
 exit "$FAILED"

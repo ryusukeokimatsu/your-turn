@@ -50,11 +50,14 @@
       },
       "byCategory": {},
       "byProofStep": {},
-      "prunedMechanisms": []
+      "prunedMechanisms": [],
+      "reversalCauses": {"judgment": 0, "information": 0, "circumstance": 0, "unclassified": 0}
     }
   ]
 }
 ```
+
+`reversalCauses` は、人が確定した撤回の原因ごとの件数です。`judgment` は推奨そのものの誤り、`information` は判断に使った情報の誤りや不足、`circumstance` はあとから前提が変わったもの、`unclassified` は原因を付けていない確定撤回です。`reversals.py` に `--cause` を渡した期間にだけ記録されます。
 
 ## `outcomes.py` の成果表と `decision-outcomes.json` のスキーマ
 
