@@ -450,12 +450,9 @@ def run_reversals(args: argparse.Namespace) -> int:
     if unknown:
         print(f"--cause の項目 ID が、確定した撤回にも曖昧な撤回候補にもありません: {', '.join(unknown)}", file=sys.stderr)
         return 2
-    cause_counts: Dict[str, int] = {c: 0 for c in REVERSAL_CAUSES}
-    cause_counts["unclassified"] = sum(1 for item in confirmed_list if item["id"] not in causes)
     for item in confirmed_list + candidate_list:
         if item["id"] in causes:
             item["cause"] = causes[item["id"]]
-            cause_counts[causes[item["id"]]] += 1
 
     past_periods = []
     if args.digest and os.path.isfile(os.path.expanduser(args.digest)):
@@ -476,8 +473,6 @@ def run_reversals(args: argparse.Namespace) -> int:
         "ambiguousCandidates": candidate_list,
         "pastDigestPeriodsCount": len(past_periods),
     }
-    if causes:
-        payload["reversalCauses"] = cause_counts
 
     if args.json:
         out_p = os.path.abspath(os.path.expanduser(args.json))

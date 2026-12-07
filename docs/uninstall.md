@@ -21,7 +21,7 @@ claude plugin update your-turn@your-turn
   python3 <your-turnのパス>/skills/flow-retro/scripts/calibration.py snapshot --out ~/dotfiles/your-turn-bundle
   python3 <your-turnのパス>/skills/flow-retro/scripts/calibration.py restore --bundle ~/dotfiles/your-turn-bundle
   ```
-- **較正ダイジェスト**: `/your-turn:flow-retro` を回すたびに、種類別・証明の階段別の採用率と撤回率の推移と、撤回の原因ごとの件数だけを記録した `calibration-digest.json` と `calibration-digest.md` が振り返りの置き場に残ります。
+- **較正ダイジェスト**: `/your-turn:flow-retro` を回すたびに、種類別・証明の階段別の採用率と撤回率の推移だけを記録した `calibration-digest.json` と `calibration-digest.md` が振り返りの置き場に残ります。
 - **生の返事履歴の書き出し**: `read_db` の `out_dir` で書き出した `items`・`archive` フォルダから `replies.jsonl` を手元に保存します。返事本文を含むため公開リポジトリの外に保存し、クラウド上のボードを削除する場合は削除前に実行します。期間を絞る場合は `--since YYYY-MM-DD` を付けます。
   ```bash
   python3 <your-turnのパス>/skills/flow-retro/scripts/collect.py --replies-only --board <itemsフォルダ> --board <archiveフォルダ> --out ~/your-turn-replies
