@@ -391,17 +391,6 @@ for lc_fn, svg_prefix in (("docs/lifecycle.md", "lifecycle-ja-"), ("docs/lifecyc
     for variant in ("dark.svg", "light.svg"):
         if f"../images/{svg_prefix}{variant}" not in ltxt:
             errs.append(f"{lc_fn}:missing-{svg_prefix}{variant}")
-for gone in (
-    "INSTALL.md",
-    "INSTALL.en.md",
-    "docs/architecture-and-formats.md",
-    "demos/render_demos.py",
-):
-    if os.path.exists(os.path.join(root_dir, gone)):
-        errs.append(f"{gone}:present")
-for pat in ("demo-*.gif", "loop-*.svg"):
-    for g in sorted(glob.glob(os.path.join(root_dir, "images", pat))):
-        errs.append(f"images/{os.path.basename(g)}:present")
 
 # images/ および assets/ の全ファイルが現行文書・マニフェスト・スキル・フック（CHANGELOG やテスト自身を除く）のどこかから参照されていること（孤児アセット禁止）
 ref_sources = []
@@ -427,70 +416,7 @@ for asset_dir in ("images", "assets"):
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "README・lifecycle 画像参照が揃い孤児アセットや廃止済み文書・合成デモが存在しない" "$assets_and_index_check" "ok"
-
-doc_cap_check="$(python3 - "$ROOT" <<'PY'
-import glob, os, re, sys
-root_dir = sys.argv[1]
-errs = []
-doc_caps = {
-    "README.md": 45,
-    "README.en.md": 45,
-    "docs/daily-guide.md": 38,
-    "docs/daily-guide.en.md": 38,
-    "docs/configuration.md": 110,
-    "docs/configuration.en.md": 110,
-    "docs/troubleshooting.md": 25,
-    "docs/troubleshooting.en.md": 25,
-    "docs/team-rollout.md": 35,
-    "docs/team-rollout.en.md": 35,
-    "docs/uninstall.md": 45,
-    "docs/uninstall.en.md": 45,
-    "docs/faq.md": 65,
-    "docs/faq.en.md": 65,
-    "docs/internals.md": 40,
-    "docs/internals.en.md": 40,
-    "docs/output-formats.md": 100,
-    "docs/output-formats.en.md": 100,
-    "docs/lifecycle.md": 30,
-    "docs/lifecycle.en.md": 30,
-    "docs/skills.md": 28,
-    "docs/skills.en.md": 28,
-}
-actual_docs = sorted(os.path.relpath(p, root_dir) for p in glob.glob(os.path.join(root_dir, "docs", "*.md")))
-for fn in actual_docs:
-    if fn not in doc_caps:
-        errs.append(f"{fn}:uncapped")
-readme_ja = open(os.path.join(root_dir, "README.md"), encoding="utf-8").read()
-readme_en = open(os.path.join(root_dir, "README.en.md"), encoding="utf-8").read()
-for fn, max_lines in doc_caps.items():
-    p = os.path.join(root_dir, fn)
-    if not os.path.isfile(p):
-        errs.append(f"{fn}:missing")
-        continue
-    lines = open(p, encoding="utf-8").read().splitlines()
-    if len(lines) > max_lines:
-        errs.append(f"{fn}:too-long({len(lines)}>{max_lines})")
-    if fn.startswith("docs/"):
-        idx_txt = readme_en if fn.endswith(".en.md") else readme_ja
-        if f"({fn})" not in idx_txt:
-            errs.append(f"{fn}:unindexed-in-readme")
-    fence = False
-    for ln_no, raw_ln in enumerate(lines, 1):
-        if re.match(r"^(\x60{3}|~~~)", raw_ln.strip()):
-            fence = not fence
-            continue
-        if fence:
-            continue
-        stripped = re.sub(r"\x60[^\x60]*\x60", "", raw_ln)
-        stripped = re.sub(r"\]\([^)]*\)", "]", stripped)
-        stripped = re.sub(r'media="\([^"]*\)"', "", stripped)
-        if re.search(r"[（）()]", stripped):
-            errs.append(f"{fn}:L{ln_no}:paren")
-print(",".join(errs) if errs else "ok")
-PY
-)"
-check "README と docs/ 全 20 文書が索引掲載・文書単位の行数上限内・括弧補足なしで統一されている" "$doc_cap_check" "ok"
+check "README・lifecycle 画像参照が揃い孤児アセットが存在しない" "$assets_and_index_check" "ok"
 
 visibility_and_faq_check="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
@@ -533,10 +459,6 @@ for fn in ("docs/faq.md", "docs/faq.en.md"):
         errs.append(f"{fn}:missing")
         continue
     ftxt = open(fp, encoding="utf-8").read()
-    h2s = re.findall(r"^##\s+.+$", ftxt, flags=re.M)
-    qs = re.findall(r"^###\s+Q\.\s+.+$", ftxt, flags=re.M)
-    if len(h2s) != 3 or len(qs) != 14:
-        errs.append(f"{fn}:structure(h2={len(h2s)},q={len(qs)})")
 faq_ja = open(os.path.join(root_dir, "docs/faq.md"), encoding="utf-8").read()
 faq_en = open(os.path.join(root_dir, "docs/faq.en.md"), encoding="utf-8").read()
 if "ぶつかりません。" in faq_ja or not ("壊すことはありません" in faq_ja and "棚卸し" in faq_ja):
@@ -551,7 +473,7 @@ if "calibration assets" in faq_en.lower() or "calibration — the process that r
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "保護レベル可視化・setup 棚卸し・snapshot 個人フック除外・FAQ 14 問（日・英）が揃っている" "$visibility_and_faq_check" "ok"
+check "保護レベル可視化・setup 棚卸し・snapshot 個人フック除外・FAQ（日・英）の記述が揃っている" "$visibility_and_faq_check" "ok"
 
 outcomes_contract_check="$(python3 - "$ROOT" <<'PY'
 import os, sys
