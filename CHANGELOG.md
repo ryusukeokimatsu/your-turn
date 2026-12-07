@@ -2,6 +2,14 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [2.9.0] - 2026-12-07
+
+### 追加
+- **ボードの TODO を、窓口が付けたおすすめの順に並べ、順番の理由を 1 行で出すように変更**（`skills/flow-board/assets/board.html`・`skills/flow-board/playbooks/collect.md`・`skills/flow-board/SKILL.md`）: これまで TODO は更新の新しい順に並ぶだけでした。窓口は集める回で、TODO の項目すべてに順番 `rank` と理由 `rankReason` を付けます。順番の根拠は、ほかの人や作業を止めているか、期限や日付、戻しにくさとセキュリティ、待っている長さの順に当てます。ページは `rank` の小さい順に並べ、することの下に理由を 1 行で出します。`rank` の無い項目は、そのあとに更新の新しい順で出ます。WAITING と DONE の並びは変わりません。
+- **TODO をドラッグで手で並べ替えられるように変更**（`skills/flow-board/assets/board.html`）: 手で動かした項目は、すぐ上に置いた項目の直後に出て、「Moved by you」と表示されます。手で置いた位置は、窓口がその項目を書き換えるまで続き、書き換えたあとは窓口の順番に戻ります。ON HOLD の項目を TODO の行に落とすと、保留を外してその位置に戻します。「Use Claude's order」のボタンで、手で置いた位置をすべて消して窓口の順番に戻せます。
+- **手で並べた位置を、AI の書き込みから守るように変更**（`skills/flow-board/scripts/board-guard.sh`）: 手で並べた位置の欄（`userAfter`・`userMovedAt`）を Claude が書くと、返事の欄と同じく止めます。
+- **`board.py writes` が `rank` と `rankReason` を扱うように変更**（`skills/flow-board/scripts/board.py`）: `rank` は有限の数か `null` だけを通し、`rank` を書くときは改行の無い 1 行の `rankReason` を求めます。順番と理由だけを書く変更では `updatedAt` を変えません。列か `ask` が変わるときは、書かなかった `rank` と `rankReason` を空にします。
+
 ## [2.8.9] - 2026-12-07
 
 ### 変更
