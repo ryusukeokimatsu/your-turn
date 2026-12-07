@@ -1897,7 +1897,13 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                                     "chainedGrant": has_grant,
                                 }
                             )
-                        elif m_post and eff_method in ("POST", "PUT", "PATCH", "DELETE") and not (eff_method == "PATCH" and m_post.group(4) and re.search(r"/issues/\d+$", endpoint_norm, re.I)):
+                        elif m_post and eff_method in ("POST", "PUT", "PATCH", "DELETE") and not (
+                            eff_method == "PATCH"
+                            and m_post.group(4)
+                            and re.search(r"/issues/\d+$", endpoint_norm, re.I)
+                            and not (was_obfuscated or non_default_api_host or input_files)
+                            and not any(bt.partition("=")[0].strip().lower().startswith("state") for bt in raw_field_texts + typed_field_texts)
+                        ):
                             o, r, pnum, inum = m_post.groups()
                             num = pnum or inum
                             if non_default_api_host or was_obfuscated:
@@ -2241,11 +2247,13 @@ def main() -> int:
         return 0
 
     blocked = []
+    must_deny = False
     for h in hits:
         if h.get("chainedGrant"):
             blocked.append(
                 f"- `{h['label']}` ({h['action']}): `approval.py`（または承認ディレクトリ操作）と対象コマンドを同じ Bash 呼び出しに含めることはできません。ユーザーの返事を確認した手順で承認レコードを発行してから実行してください。"
             )
+            must_deny = True
             continue
         cmd = [sys.executable, approval_py, "consume", "--action", h["action"]]
         for t in h.get("targets") or []:
@@ -2281,6 +2289,8 @@ def main() -> int:
                 extra_note = "（作業リポジトリ・push 先・ローカル ref を一意に特定できません。対象リポジトリ直下で `origin` の実在ブランチ宛てに単独で実行してください）"
             else:
                 extra_note = ""
+            if raw_hint.startswith(("gh-pr-merge:", "gh-pr-merge-current:", "gh-pr-current:", "gh-graphql-merge")):
+                must_deny = True
             blocked.append(
                 f"- `{h['label']}` (`--action {h['action']} --target \"{display_hint}\"`){extra_note}: 有効な一回限り承認レコードがありません。"
             )
@@ -2288,16 +2298,22 @@ def main() -> int:
     if not blocked:
         return 0
 
-    chained = [b for b in blocked if "同じ Bash 呼び出し" in b]
-    reason = (
-        "停止ルールの決定的ゲート（stop-gate.sh）が、承認レコードの無い操作を止めました。\n"
-        + "\n".join(blocked)
-        + f"\nユーザーが画面で許可すれば実行できます。ボードの返事で承認を得ているときは、`python3 \"{approval_py}\" grant` で対象の一回限り承認レコードを発行してから実行してください。"
-    )
+    if must_deny:
+        reason = (
+            "停止ルールの決定的ゲート（stop-gate.sh）が、対象と版を特定できない操作を止めました。画面での許可にも回せません。\n"
+            + "\n".join(blocked)
+            + f"\n対象と版を指定して実行し直してください。ボードの返事で承認を得ているときは、`python3 \"{approval_py}\" grant` で対象の一回限り承認レコードを発行してから実行してください。"
+        )
+    else:
+        reason = (
+            "停止ルールの決定的ゲート（stop-gate.sh）が、承認レコードの無い操作を止めました。\n"
+            + "\n".join(blocked)
+            + f"\nユーザーが画面で許可すれば実行できます。ボードの返事で承認を得ているときは、`python3 \"{approval_py}\" grant` で対象の一回限り承認レコードを発行してから実行してください。"
+        )
     out = {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "deny" if chained else "ask",
+            "permissionDecision": "deny" if must_deny else "ask",
             "permissionDecisionReason": reason,
         }
     }

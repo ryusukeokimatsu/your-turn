@@ -8,8 +8,7 @@
       ボードの未処理承認返事（repliedAt > handledAt、選択肢選択済み、拒否・保留語でない、スコープ一致）
       または会話での明示承認に基づき、ローカルに一回限りの承認レコードを作成する。
       merge の --target は PR（owner/repo#番号 または PR URL。発行時に承認済み head SHA を記録し、消費時に
-      コマンドの --match-head-commit / sha および現在の PR head SHA との一致を検証する）またはリポジトリ束縛付き
-      ブランチ（owner/repo@ブランチ または /path/to/repo@ブランチ）、force_push の --target はリポジトリ束縛付き
+      コマンドの --match-head-commit / sha および現在の PR head SHA との一致を検証する）のみ、force_push の --target はリポジトリ束縛付き
       宛先ブランチ/ref（owner/repo@ブランチ または /path/to/repo@ブランチ）のみ受け付け、ブランチ名単体や
       リポジトリ単体は拒否する。
       ボード項目からの発行時は項目内容に基づく識別子で二重発行も防ぐ。
