@@ -524,7 +524,7 @@ for fn in ("docs/configuration.en.md", "docs/uninstall.en.md"):
     if "personal hook" not in txt:
         errs.append(f"{fn}:missing-hook-exclusion")
 
-# A-4: FAQ 文書（3 節・10 問、較正の初出定義、共存範囲の正確な記述）と help の .your-turn 非失敗確認
+# A-4: FAQ 文書（3 節・14 問、較正の初出定義、共存範囲の正確な記述）と help の .your-turn 非失敗確認
 if not ("終了コード" in help_txt and "failed" in help_txt and "non-failing" in help_txt):
     errs.append("help:missing-non-failing-team-check")
 for fn in ("docs/faq.md", "docs/faq.en.md"):
@@ -535,7 +535,7 @@ for fn in ("docs/faq.md", "docs/faq.en.md"):
     ftxt = open(fp, encoding="utf-8").read()
     h2s = re.findall(r"^##\s+.+$", ftxt, flags=re.M)
     qs = re.findall(r"^###\s+Q\.\s+.+$", ftxt, flags=re.M)
-    if len(h2s) != 3 or len(qs) != 10:
+    if len(h2s) != 3 or len(qs) != 14:
         errs.append(f"{fn}:structure(h2={len(h2s)},q={len(qs)})")
 faq_ja = open(os.path.join(root_dir, "docs/faq.md"), encoding="utf-8").read()
 faq_en = open(os.path.join(root_dir, "docs/faq.en.md"), encoding="utf-8").read()
@@ -551,7 +551,7 @@ if "calibration assets" in faq_en.lower() or "calibration — the process that r
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "保護レベル可視化・setup 棚卸し・snapshot 個人フック除外・FAQ 10 問（日・英）が揃っている" "$visibility_and_faq_check" "ok"
+check "保護レベル可視化・setup 棚卸し・snapshot 個人フック除外・FAQ 14 問（日・英）が揃っている" "$visibility_and_faq_check" "ok"
 
 outcomes_contract_check="$(python3 - "$ROOT" <<'PY'
 import os, sys
