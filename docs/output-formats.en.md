@@ -57,7 +57,7 @@ Stores only per-period aggregate rates and pruned mechanism names with `contains
 }
 ```
 
-`reversalCauses` counts human-confirmed reversals by cause: `judgment` means the recommendation itself was wrong, `information` means the information behind it was wrong or missing, `circumstance` means the premise changed afterwards, and `unclassified` counts confirmed reversals with no cause given. It is recorded only for periods where `reversals.py` received `--cause`.
+`reversalCauses` counts human-confirmed reversals by cause: `judgment` means the recommendation itself was wrong, `information` means the information behind it was wrong or missing, `circumstance` means the premise changed afterwards, and `unclassified` counts automatically confirmed reversals with no cause given. Ambiguous candidates are counted only when a cause is given. It is recorded only for periods where `reversals.py` received `--cause`.
 
 ## `outcomes.py` Summary Table and `decision-outcomes.json` Schema
 

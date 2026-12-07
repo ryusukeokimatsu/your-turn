@@ -474,9 +474,10 @@ def run_reversals(args: argparse.Namespace) -> int:
         "byProofStep": {k: finalize_bucket(v, has_reversal_source) for k, v in sorted(by_proof.items())},
         "confirmedReversals": confirmed_list,
         "ambiguousCandidates": candidate_list,
-        "reversalCauses": cause_counts,
         "pastDigestPeriodsCount": len(past_periods),
     }
+    if causes:
+        payload["reversalCauses"] = cause_counts
 
     if args.json:
         out_p = os.path.abspath(os.path.expanduser(args.json))

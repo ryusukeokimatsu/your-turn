@@ -72,7 +72,7 @@ no_repo_md="$(python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --today 2026-12-
 check "--repo / --prs-json 未指定時は撤回率を 0% とせず unknown（reversalVerified=false）にする" \
   "$(jq -r '"\(.reversalVerified)-\(.overall.reversalRate)"' "$WORK/norepo.json")-$(grep -c 'unknown' <<<"$no_repo_md" | awk '{print ($1>=2)?"ok":"ng"}')" "false-null-ok"
 
-# 撤回の原因: 確定撤回と曖昧候補に人が付けた原因を項目と件数に残し、未知の ID と分類外の値は rc=2 で拒否する
+# 撤回の原因: 確定撤回と曖昧候補に人が付けた原因を項目と件数に残し、--cause が無ければ件数を出さず、未知の ID と分類外の値は rc=2 で拒否する
 python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --today 2026-12-06 --json "$WORK/cause.json" \
   --cause "pr-acme-app-10=判断ミス" --cause "issue-PAY-200=状況変化" >/dev/null
 python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --today 2026-12-06 --cause "no-such-id=材料ミス" >/dev/null 2>&1
@@ -80,8 +80,8 @@ rc_unknown=$?
 python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --today 2026-12-06 --cause "pr-acme-app-10=たぶん" >/dev/null 2>&1
 rc_badval=$?
 check "--cause の原因を項目と件数に残し、未知の ID・分類外の値を拒否する" \
-  "$(jq -r '"\(.confirmedReversals[0].cause)-\(.ambiguousCandidates[0].cause)-\(.reversalCauses | [.judgment,.information,.circumstance,.unclassified] | map(tostring) | join(","))"' "$WORK/cause.json")-$(jq -r '.reversalCauses.unclassified' "$WORK/rev.json")-${rc_unknown}-${rc_badval}" \
-  "judgment-circumstance-1,0,1,0-1-2-2"
+  "$(jq -r '"\(.confirmedReversals[0].cause)-\(.ambiguousCandidates[0].cause)-\(.reversalCauses | [.judgment,.information,.circumstance,.unclassified] | map(tostring) | join(","))"' "$WORK/cause.json")-$(jq -r 'has("reversalCauses")' "$WORK/rev.json")-${rc_unknown}-${rc_badval}" \
+  "judgment-circumstance-1,0,1,0-false-2-2"
 
 # 3. profile.md の撤回判定ウィンドウ（例: 14日）を読むこと
 printf '# profile\n- 撤回判定ウィンドウ: 14日\n' >"$WORK/profile.md"
