@@ -3,7 +3,7 @@
 
 標準入力の Claude Code PreToolUse JSON を読み、不可逆・外部露出操作（merge / force_push / deploy /
 external_post）に該当する場合、ローカルの一回限り承認レコード（approval.py）を照合・消費する。
-承認レコードが無ければ PreToolUse permissionDecision: "deny" の JSON を標準出力に返す。
+承認レコードが無ければ PreToolUse permissionDecision: "ask" の JSON を標準出力に返す（承認レコードの発行と同じ Bash 呼び出しに操作を含めるものは "deny"）。
 """
 
 import json
@@ -13,6 +13,8 @@ import shlex
 import subprocess
 import sys
 from urllib.parse import unquote, urlparse
+
+from approval import _normalize_push_url, canonical_force_push_ref, encode_git_force_push_key, encode_pr_merge_key
 
 SHELL_BINS = {"sh", "bash", "zsh", "dash", "ksh"}
 SHELL_KEYWORDS = {"{", "}", "then", "do", "else", "elif", "fi", "done", "esac", "if", "while", "until", "for", "case", "select", "!"}
@@ -41,22 +43,6 @@ GIT_BUILTINS = {
     "stripspace", "submodule", "switch", "symbolic-ref", "tag", "unpack-objects", "update-index",
     "update-ref", "verify-commit", "verify-tag", "version", "whatchanged", "worktree", "write-tree",
 }
-KNOWN_MERGE_BOOL_LONG_OPTS = {
-    "--stat", "--no-stat", "--compact-summary", "--no-compact-summary",
-    "--log", "--no-log", "--squash", "--no-squash", "--commit", "--no-commit",
-    "--edit", "--no-edit", "--ff", "--no-ff", "--ff-only",
-    "--rerere-autoupdate", "--no-rerere-autoupdate",
-    "--verify-signatures", "--no-verify-signatures", "--verify", "--no-verify",
-    "--summary", "--no-summary", "--quiet", "--verbose",
-    "--progress", "--no-progress", "--autostash", "--no-autostash",
-    "--overwrite-ignore", "--no-overwrite-ignore", "--signoff", "--no-signoff",
-    "--allow-unrelated-histories", "--no-allow-unrelated-histories",
-    "--gpg-sign", "--no-gpg-sign",
-}
-KNOWN_MERGE_SEP_VAL_LONG_OPTS = {
-    "--message", "--file", "--strategy", "--strategy-option", "--into-name", "--cleanup",
-}
-KNOWN_MERGE_EQ_LONG_OPTS = KNOWN_MERGE_SEP_VAL_LONG_OPTS | {"--log", "--gpg-sign", "-S"}
 KNOWN_PUSH_BOOL_LONG_OPTS = {
     "--verbose", "--no-verbose", "--quiet", "--no-quiet",
     "--dry-run", "--no-dry-run", "--porcelain", "--no-porcelain",
@@ -81,40 +67,8 @@ HEREDOC_RE = re.compile(
 )
 
 
-def encode_git_merge_key(kind: str, repo_id: str, ref_id: str) -> str:
-    return "git-merge-v1:" + json.dumps([kind, repo_id, ref_id], ensure_ascii=False, separators=(",", ":"))
 
 
-def encode_pr_merge_key(pr_slug: str, pr_num: str, head_sha: str) -> str:
-    return "pr-merge-v1:" + json.dumps([f"{pr_slug.lower()}#{pr_num}", head_sha.lower()], ensure_ascii=False, separators=(",", ":"))
-
-
-def canonical_force_push_ref(ref_str: str) -> str:
-    if ref_str.startswith(("refs/heads/", "refs/tags/")):
-        return ref_str
-    return f"refs/heads/{ref_str}"
-
-
-def encode_git_force_push_key(kind: str, repo_id: str, ref_id: str, push_url: str = "") -> str:
-    canon_ref = canonical_force_push_ref(ref_id)
-    arr = [kind, repo_id, canon_ref, push_url] if kind == "dir" else [kind, repo_id, canon_ref]
-    return "git-force-push-v1:" + json.dumps(arr, ensure_ascii=False, separators=(",", ":"))
-
-
-def _normalize_push_url(raw_url: str, base_dir: str) -> str:
-    u = (raw_url or "").strip()
-    if not u:
-        return ""
-    if u.startswith("file://"):
-        try:
-            p = urlparse(u).path or ""
-            return "file://" + os.path.realpath(p) if p else u
-        except ValueError:
-            return u
-    if u.startswith(("/", "./", "../", "~")) or ("://" not in u and ":" not in u):
-        exp = os.path.expanduser(u)
-        return os.path.realpath(exp if os.path.isabs(exp) else os.path.join(base_dir, exp))
-    return u
 
 
 def parse_github_origin_slug(url_str: str) -> str:
@@ -1009,81 +963,6 @@ def resolve_git_merge_repo(cand_cwds: set, git_tainted: bool, c_dirs: list, git_
     return next(iter(resolved_pairs))
 
 
-def parse_git_merge_args(rest):
-    """git merge の引数を解析し、(should_skip, refs, has_unknown_opt) を返す。"""
-    opts_with_sep_val = {"-m", "-F", "-s", "-X"} | KNOWN_MERGE_SEP_VAL_LONG_OPTS
-    short_val_chars = set("mFsX")
-    refs = []
-    saw_help = False
-    saw_abort = False
-    has_unknown_opt = False
-    after_dd = False
-    idx = 0
-    while idx < len(rest):
-        t = rest[idx]
-        if after_dd:
-            refs.append(t)
-            idx += 1
-            continue
-        if t == "--":
-            after_dd = True
-            idx += 1
-            continue
-        if t == "-":
-            refs.append(t)
-            idx += 1
-            continue
-        if t in ("--help", "-h"):
-            saw_help = True
-            idx += 1
-            continue
-        if t in ("--abort", "--quit", "--continue"):
-            saw_abort = True
-            idx += 1
-            continue
-        if t in opts_with_sep_val:
-            if idx + 1 >= len(rest):
-                has_unknown_opt = True
-            idx += 2
-            continue
-        if t.startswith("--"):
-            if "=" in t:
-                opt_head = t.split("=", 1)[0]
-                if opt_head not in KNOWN_MERGE_EQ_LONG_OPTS:
-                    has_unknown_opt = True
-                idx += 1
-                continue
-            if t not in KNOWN_MERGE_BOOL_LONG_OPTS:
-                has_unknown_opt = True
-            idx += 1
-            continue
-        if t.startswith("-") and len(t) > 2:
-            if t.startswith("-S"):
-                idx += 1
-                continue
-            took_next = False
-            for pos_c, ch in enumerate(t[1:], start=1):
-                if ch == "h":
-                    saw_help = True
-                if ch in short_val_chars:
-                    if pos_c == len(t) - 1:
-                        if idx + 1 >= len(rest):
-                            has_unknown_opt = True
-                        idx += 2
-                        took_next = True
-                    break
-            if not took_next:
-                idx += 1
-            continue
-        if t.startswith("-"):
-            idx += 1
-            continue
-        refs.append(t)
-        idx += 1
-    should_skip = saw_help or (saw_abort and not refs and not has_unknown_opt)
-    return should_skip, refs, has_unknown_opt
-
-
 def parse_git_push_args(rest):
     """git push の引数を解析し、(saw_help, is_force, pos, saw_multi_or_delete, has_unsupported_opt, lease_refs, saw_no_follow_tags, saw_no_recurse_sub) を返す。"""
     pos = []
@@ -1471,41 +1350,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
 
             if prog == "git":
                 sub, rest, c_dirs, gd_raw, wt_raw, has_ov, _bang, c_configs = parse_git_invocation(toks, env_vars, cand_cwds)
-                if sub == "merge":
-                    skip_merge, refs, has_unknown_opt = parse_git_merge_args(rest)
-                    if skip_merge:
-                        continue
-                    if has_unknown_opt:
-                        targets = ["git-merge:unsupported-option"]
-                        hint_disp = "unsupported-option"
-                    elif not refs or "-" in refs:
-                        targets = ["git-merge:explicit-ref-required"]
-                        hint_disp = "explicit-ref-required"
-                    elif len(refs) > 1 or refs[0] == "FETCH_HEAD":
-                        targets = ["git-merge:single-ref-only"]
-                        hint_disp = "single-ref-only"
-                    else:
-                        ref_one = refs[0]
-                        repo_root, slug = resolve_git_merge_repo(cand_cwds, eff_git_tainted, c_dirs, gd_raw, wt_raw, has_ov)
-                        if not repo_root:
-                            targets = ["git-merge:unresolved-cwd"]
-                            hint_disp = "unresolved-cwd"
-                        else:
-                            targets = (
-                                ([encode_git_merge_key("slug", slug.lower(), ref_one)] if slug else [])
-                                + [encode_git_merge_key("dir", repo_root, ref_one)]
-                            )
-                            hint_disp = f"{slug}@{ref_one}" if slug else f"{repo_root}@{ref_one}"
-                    hits.append(
-                        {
-                            "action": "merge",
-                            "label": f"git merge ({' '.join(rest) or 'HEAD'})",
-                            "targets": targets,
-                            "displayHint": hint_disp,
-                            "chainedGrant": has_grant,
-                        }
-                    )
-                elif sub == "push":
+                if sub == "push":
                     (
                         saw_help_p,
                         is_force,
@@ -2052,7 +1897,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                                     "chainedGrant": has_grant,
                                 }
                             )
-                        elif m_post and eff_method in ("POST", "PUT", "PATCH", "DELETE"):
+                        elif m_post and eff_method in ("POST", "PUT", "PATCH", "DELETE") and not (eff_method == "PATCH" and m_post.group(4) and re.search(r"/issues/\d+$", endpoint_norm, re.I)):
                             o, r, pnum, inum = m_post.groups()
                             num = pnum or inum
                             if non_default_api_host or was_obfuscated:
@@ -2358,7 +2203,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
         elif re.search(r"(slack|chatwork|discord|teams|gmail|mail).*(post|send|reply|forward|schedule_message|create_message|add_message)", tl):
             hits.append({"action": "external_post", "label": tool_name, "targets": targets, "chainedGrant": False})
         elif re.search(
-            r"(github|linear|jira|notion).*(create_issue|delete_issue|add_issue_comment|create_comment|save_comment|create_pull_request_review|pull_request_review_write|add_comment_to_pending_review)",
+            r"(github|linear|jira|notion).*(create_issue|delete_issue|add_issue_comment|create_comment|save_comment|create_pull_request_review|pull_request_review_write)",
             tl,
         ):
             hits.append({"action": "external_post", "label": tool_name, "targets": targets, "chainedGrant": False})
@@ -2409,7 +2254,7 @@ def main() -> int:
         if r.returncode != 0:
             tgts = h.get("targets") or []
             raw_hint = str(tgts[-1] if (len(tgts) >= 2 and str(tgts[0]).startswith("mcp__")) else (tgts[0] if tgts else "<対象>"))
-            display_hint = "<owner/repo>@<ブランチ>" if raw_hint.startswith(("git-merge:", "git-force-push:")) else str(h.get("displayHint") or raw_hint)
+            display_hint = "<owner/repo>@<ブランチ>" if raw_hint.startswith("git-force-push:") else str(h.get("displayHint") or raw_hint)
             if raw_hint.startswith(("gh-pr-merge-current:", "gh-pr-current:")):
                 extra_note = "（番号を省略せず `gh pr ... <番号>` で実行してください）"
             elif raw_hint == "gh-graphql-merge":
@@ -2422,14 +2267,6 @@ def main() -> int:
                 extra_note = "（連結短オプション・省略形・非標準ホスト指定を使わず、標準オプションで `gh pr merge <番号> -R <owner/repo> --match-head-commit <SHA>` を実行してください）"
             elif raw_hint.startswith("pr-merge-v1:"):
                 extra_note = "（承認レコードがないか、承認後に PR の head SHA が変化・検証失敗しています）"
-            elif raw_hint == "git-merge:explicit-ref-required":
-                extra_note = "（ブランチ名を省略せず `git merge <ブランチ>` で実行してください）"
-            elif raw_hint == "git-merge:single-ref-only":
-                extra_note = "（複数ブランチの同時マージではなく 1 ブランチずつ `git merge <ブランチ>` で実行してください）"
-            elif raw_hint == "git-merge:unsupported-option":
-                extra_note = "（省略形でない標準オプションで `git merge <ブランチ>` を実行してください）"
-            elif raw_hint == "git-merge:unresolved-cwd":
-                extra_note = "（作業ディレクトリを一意に特定できません。対象リポジトリ直下または `git -C <リポジトリパス> merge <ブランチ>` で実行してください）"
             elif raw_hint == "git-force-push:explicit-ref-required":
                 extra_note = "（リモートと宛先ブランチを省略せず `git push --force-with-lease origin <ブランチ>` で実行してください）"
             elif raw_hint == "git-force-push:single-ref-only":
@@ -2451,15 +2288,16 @@ def main() -> int:
     if not blocked:
         return 0
 
+    chained = [b for b in blocked if "同じ Bash 呼び出し" in b]
     reason = (
-        "停止ルールの決定的ゲート（stop-gate.sh）により操作を止めました。この種類の操作は再試行しても承認なしでは通りません。\n"
+        "停止ルールの決定的ゲート（stop-gate.sh）が、承認レコードの無い操作を止めました。\n"
         + "\n".join(blocked)
-        + f"\nYOUR TURN!!! のボード（または会話）でユーザーの承認を得たあと、`python3 \"{approval_py}\" grant` で対象の一回限り承認レコードを発行してから実行してください。"
+        + f"\nユーザーが画面で許可すれば実行できます。ボードの返事で承認を得ているときは、`python3 \"{approval_py}\" grant` で対象の一回限り承認レコードを発行してから実行してください。"
     )
     out = {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
+            "permissionDecision": "deny" if chained else "ask",
             "permissionDecisionReason": reason,
         }
     }

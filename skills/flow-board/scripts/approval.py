@@ -15,7 +15,7 @@
       ボード項目からの発行時は項目内容に基づく識別子で二重発行も防ぐ。
   approval.py consume --action <merge|force_push|deploy|external_post> [--target <候補> ...] [--head-sha <SHA>]
       hooks/stop-gate.sh から呼ばれ、有効期限内かつ対象が一致する承認レコードがあれば 1 件だけ原子的に
-      削除（消費）して 0 を返す。無ければ 1 を返す（再試行しても承認なしでは通らない）。
+      削除（消費）して 0 を返す。無ければ 1 を返す（ゲートは、レコードが無い操作を、ユーザーの画面での確認に回す）。
 """
 
 import argparse
@@ -180,32 +180,6 @@ def origin_push_slug_of_dir(path_str: str) -> str:
     return parse_github_origin_slug(pu) if pu else ""
 
 
-def _valid_single_ref(ref_str: str) -> bool:
-    if not ref_str or ref_str == "-" or ref_str.startswith("-") or ref_str == "FETCH_HEAD":
-        return False
-    if re.search(r"[\s\x00-\x1f\x7f]", ref_str):
-        return False
-    if ref_str in SPECIAL_MERGE_REFS or HEX_OID_RE.fullmatch(ref_str):
-        return True
-    try:
-        r = subprocess.run(
-            ["git", "check-ref-format", "--branch", ref_str],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-        if r.returncode == 0:
-            return True
-        r2 = subprocess.run(
-            ["git", "check-ref-format", "--allow-onelevel", ref_str],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-        return r2.returncode == 0
-    except Exception:
-        return False
-
 
 def _valid_force_push_ref(ref_str: str) -> bool:
     if (
@@ -246,10 +220,6 @@ def canonical_force_push_ref(ref_str: str) -> str:
     if ref_str.startswith(("refs/heads/", "refs/tags/")):
         return ref_str
     return f"refs/heads/{ref_str}"
-
-
-def encode_git_merge_key(kind: str, repo_id: str, ref_id: str) -> str:
-    return "git-merge-v1:" + json.dumps([kind, repo_id, ref_id], ensure_ascii=False, separators=(",", ":"))
 
 
 def encode_pr_merge_key(pr_slug: str, pr_num: str, head_sha: str) -> str:
@@ -356,7 +326,7 @@ def _parse_repo_ref_target(
     allow_ambiguous_check: bool = False,
 ) -> Optional[Tuple[str, str, str, str]]:
     s = (raw or "").strip()
-    if not s or SCHEME_RE.match(s) or s.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-merge-v1:", "git-merge:", "git-force-push-v1:", "git-force-push:")):
+    if not s or SCHEME_RE.match(s) or s.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")):
         return None
     if "@" not in s:
         return None
@@ -392,11 +362,6 @@ def _parse_repo_ref_target(
     return None
 
 
-def parse_git_merge_target(raw: str, allow_ambiguous_check: bool = False) -> Optional[Tuple[str, str, str, str]]:
-    """ローカル git merge 用の公開指定 <owner/repo>@<ref> または <repo_dir>@<ref> を解析する。"""
-    return _parse_repo_ref_target(raw, _valid_single_ref, "ローカル git merge", allow_ambiguous_check)
-
-
 def parse_git_force_push_target(raw: str, allow_ambiguous_check: bool = False) -> Optional[Tuple[str, str, str, str]]:
     """git push --force 用の公開指定 <owner/repo>@<ref> または <repo_dir>@<ref> を解析する。"""
     return _parse_repo_ref_target(raw, _valid_force_push_ref, "git push --force", allow_ambiguous_check)
@@ -407,9 +372,9 @@ def normalize_targets(raw: str) -> Set[str]:
     if not s:
         return set()
 
-    # pr-merge-v1: / git-merge-v1: / git-force-push-v1: 構造化キーは JSON タプルで一意表現し、
+    # pr-merge-v1: / git-force-push-v1: 構造化キーは JSON タプルで一意表現し、
     # パスや ref 内の '@' 衝突および他コマンド引数との交差を排除する
-    if s.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-merge-v1:", "git-merge:", "git-force-push-v1:", "git-force-push:")):
+    if s.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")):
         return {s}
 
     out: Set[str] = {s.lower()}
@@ -571,7 +536,7 @@ def requested_scopes(raw_target: str, requested_norm: Set[str], action: str = ""
         req_numbered.add(f"{o}/{r}#{n}".lower())
 
     cand_dir = ""
-    gm = parse_git_force_push_target(raw_target) if action == "force_push" else parse_git_merge_target(raw_target)
+    gm = parse_git_force_push_target(raw_target) if action == "force_push" else None
     if gm:
         if gm[0] == "dir":
             cand_dir = gm[3]
@@ -609,19 +574,7 @@ def validate_merge_target(raw_target: str) -> Set[str]:
     if sm:
         o, r, n = sm.groups()
         return {f"{o}/{r}#{n}".lower(), f"https://github.com/{o}/{r}/pull/{n}".lower()}
-    gm = parse_git_merge_target(s, allow_ambiguous_check=True)
-    if gm:
-        kind, repo_id, ref_id, raw_repo = gm
-        if kind == "dir":
-            if not os.path.isdir(os.path.expanduser(raw_repo)):
-                sys.exit(f"ローカル git merge の対象ディレクトリが存在しません: {raw_repo}")
-            if not repo_id:
-                sys.exit(f"ローカル git merge の対象ディレクトリは Git リポジトリではありません: {raw_repo}")
-        return {encode_git_merge_key(kind, repo_id, ref_id)}
-    sys.exit(
-        "merge の --target には PR（owner/repo#番号 または PR URL）またはリポジトリ束縛付きの有効なブランチ"
-        f"（owner/repo@ブランチ または /path/to/repo@ブランチ）を指定してください: {raw_target}"
-    )
+    sys.exit(f"merge の --target には PR（owner/repo#番号 または PR URL）を指定してください: {raw_target}")
 
 
 def validate_force_push_target(raw_target: str) -> Set[str]:
@@ -689,25 +642,11 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
     is_local_origin_doc = doc_id.startswith(("chat-", "note-"))
 
     if action == "merge":
-        gm = parse_git_merge_target(raw_target)
         if req_numbered:
             if item_numbered and not (item_numbered & req_numbered):
                 sys.exit(f"ボード項目の PR 番号と --target の PR 番号が一致しません: {sorted(item_numbered)} vs {sorted(req_numbered)}")
-        elif gm:
-            target_slug = gm[1] if gm[0] == "slug" else origin_slug_of_dir(gm[3])
-            item_branch = str(item.get("headRefName") or item.get("branch") or "").strip()
-            if item_branch and gm[2] != item_branch:
-                sys.exit(f"ボード項目のブランチ（{item_branch}）と --target のブランチ（{gm[2]}）が一致しません")
-            if item_numbered:
-                primary_slugs = {r.split("#", 1)[0] for r in item_numbered}
-                if not target_slug or target_slug not in primary_slugs:
-                    sys.exit(
-                        f"PR 項目の主対象リポジトリとローカル merge のリポジトリが一致しません: {sorted(primary_slugs)} vs {target_slug or '(origin なし)'}"
-                    )
-            elif item_scopes and not is_local_origin_doc and (not target_slug or target_slug not in item_scopes):
-                sys.exit(f"ボード項目のスコープとローカル merge のリポジトリが一致しません: {sorted(item_scopes)} vs {target_slug or '(origin なし)'}")
         else:
-            sys.exit(f"PR の merge 承認では PR 番号またはリポジトリ束縛付きブランチを指定してください: {raw_target}")
+            sys.exit(f"PR の merge 承認では PR 番号を指定してください: {raw_target}")
     elif action == "force_push":
         fp = parse_git_force_push_target(raw_target)
         if not fp:
@@ -926,17 +865,13 @@ def cmd_consume(args: argparse.Namespace) -> int:
             if dec_pr is not None:
                 wanted_pr_merges.append(dec_pr)
                 continue
-            if ts.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-merge-v1:", "git-merge:", "gh-pr-merge-")):
+            if ts.startswith(("pr-merge-v1:", "gh-pr-merge:", "gh-pr-merge-")):
                 wanted.add(ts)
                 continue
             pr_t = parse_pr_merge_target(ts)
             if pr_t is not None:
                 if cli_head_sha:
                     wanted_pr_merges.append((f"{pr_t[0]}/{pr_t[1]}#{pr_t[2]}".lower(), cli_head_sha))
-                continue
-            gm = parse_git_merge_target(ts)
-            if gm and (gm[0] == "slug" or gm[1]):
-                wanted.add(encode_git_merge_key(gm[0], gm[1], gm[2]))
                 continue
         elif args.action == "force_push":
             if ts.startswith(("git-force-push-v1:", "git-force-push:")):
@@ -996,7 +931,7 @@ def cmd_consume(args: argparse.Namespace) -> int:
 
         rec_targets = {
             str(x)
-            if str(x).startswith(("pr-merge-v1:", "gh-pr-merge:", "git-merge-v1:", "git-merge:", "git-force-push-v1:", "git-force-push:"))
+            if str(x).startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:"))
             else str(x).lower()
             for x in (rec.get("normalizedTargets") or [])
         }
