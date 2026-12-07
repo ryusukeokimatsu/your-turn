@@ -6,6 +6,15 @@ pair の相手として Gemini を呼ぶときの呼び方。どの用途で選�
 
 - Antigravity CLI（`agy`）で呼び、選べるモデルは `agy models` で確かめる。
 
+## 役割ごとのモデル
+
+[SKILL.md](../../SKILL.md) の「役割に当てる」の役割に当てるモデルは、この表で決める。`agy --model` にはモデル ID（`agy models` の一覧にあるもの）を指定する。`agy` は Claude のモデルも呼べるので、Gemini の代わりの Claude は、`claude -p` やサブエージェントでなく、この表のモデルを使ってよい。
+
+| 役割 | モデル | 代わりのモデル（呼べないとき） |
+|---|---|---|
+| 設計相談役、通読レビュー役、独立設計役 | `gemini-4-carbon-high` | `agy` 経由の `claude-opus-5-5-high` |
+| 書き手役 | `gemini-4-neon-high`（簡単な作業と文書） | `agy` 経由の `claude-opus-5-5-medium` |
+
 ## 呼び方
 
 `<pair>` はこの pair スキルのフォルダパスである。
