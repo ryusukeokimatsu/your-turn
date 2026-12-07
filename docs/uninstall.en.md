@@ -21,7 +21,7 @@ Effective rules and adoption or reversal trends are never locked inside the `cla
   python3 <path-to-your-turn>/skills/flow-retro/scripts/calibration.py snapshot --out ~/dotfiles/your-turn-bundle
   python3 <path-to-your-turn>/skills/flow-retro/scripts/calibration.py restore --bundle ~/dotfiles/your-turn-bundle
   ```
-- **Calibration digest**: Each `/your-turn:flow-retro` run updates `calibration-digest.json` and `calibration-digest.md` in your retrospectives folder with category- and proof-step-level adoption and reversal rates.
+- **Calibration digest**: Each `/your-turn:flow-retro` run updates `calibration-digest.json` and `calibration-digest.md` in your retrospectives folder with category- and proof-step-level adoption and reversal rates, plus reversal counts by cause.
 - **Raw reply history export**: Exports `replies.jsonl` from your exported board `items` and `archive` folders. Save outside public repositories because the file contains raw reply text, and run before deleting the cloud board if needed. Add `--since YYYY-MM-DD` to filter by date.
   ```bash
   python3 <path-to-your-turn>/skills/flow-retro/scripts/collect.py --replies-only --board <items-dir> --board <archive-dir> --out ~/your-turn-replies
