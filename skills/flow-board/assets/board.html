@@ -14,7 +14,8 @@ main{max-width:760px;margin:0 auto;padding-block:16px 48px;padding-left:max(16px
 header{display:flex;justify-content:space-between;align-items:baseline;gap:4px 12px;flex-wrap:wrap}
 h1{font-size:14px;font-weight:700;margin:0}
 #status{font-size:12px;color:var(--sub)}
-.receipt{font-size:12px;color:var(--sub);border-bottom:1px solid var(--line);padding-bottom:6px;display:flex;gap:4px 12px;flex-wrap:wrap}
+.receipt{font-size:12px;color:var(--sub);border-bottom:1px solid var(--line);padding-bottom:6px}
+.receipt .src{white-space:nowrap}
 .receipt[hidden]{display:none}
 section{display:flex;flex-direction:column;gap:4px}
 .fold>summary{font-size:14px;font-weight:700;margin:0;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;padding-bottom:4px;border-bottom:1px solid var(--line)}
@@ -441,16 +442,22 @@ body.dragging .drop.over{border-color:var(--you)}
     var srcs = rec && Array.isArray(rec.sources) ? rec.sources.filter(function(s){ return s && s.name && s.status !== "skipped"; }) : [];
     if(!srcs.length){ el.setAttribute("hidden", ""); el.hidden = true; return; }
     el.removeAttribute("hidden"); el.hidden = false;
-    var lead = "Sources" + (rec.updatedAt ? " (" + ago(rec.updatedAt) + ")" : "") + ":";
-    el.appendChild(text("span", lead));
-    srcs.forEach(function(s){
+    var when = rec.updatedAt ? ago(rec.updatedAt) : "";
+    el.appendChild(text("div", "Synced" + (when ? " " + when : "") + " \u2014 found \u2192 on board:"));
+    var line = document.createElement("div");
+    srcs.forEach(function(s, i){
+      if(i) line.appendChild(text("span", " \u00b7 "));
       if(s.status === "unverified"){
-        var r = s.reason ? " (" + s.reason + ")" : "";
-        el.appendChild(text("span", s.name + ": unverified" + r, "tag t-risk"));
+        // 長い理由は折り返してよいが、「名前: unverified」の途中では折り返さない。
+        var tag = text("span", "", "tag t-risk");
+        tag.appendChild(text("span", s.name + ": unverified", "src"));
+        if(s.reason) tag.appendChild(document.createTextNode(" (" + s.reason + ")"));
+        line.appendChild(tag);
       } else {
-        el.appendChild(text("span", s.name + " " + Number(s.found || 0) + "->" + Number(s.placed || 0)));
+        line.appendChild(text("span", s.name + " " + Number(s.found || 0) + " \u2192 " + Number(s.placed || 0), "src"));
       }
     });
+    el.appendChild(line);
   }
 
   function render(){

@@ -357,8 +357,11 @@ __DOCS = {
 __emitSnap();
 
 __assert("収集レシート _receipt は TODO 件数に混ざらずヘッダ下に表示され未確認ソースを強調する",
-  __BY_ID["n-you"].textContent + "|" + (__BY_ID["receipt"].textContent.indexOf("GitHub PRs 3->3") >= 0) + "|" + (__BY_ID["receipt"].textContent.indexOf("Slack: unverified (token expired)") >= 0),
+  __BY_ID["n-you"].textContent + "|" + (__BY_ID["receipt"].textContent.indexOf("GitHub PRs 3 \u2192 3") >= 0) + "|" + (__BY_ID["receipt"].textContent.indexOf("Slack: unverified (token expired)") >= 0),
   "1|true|true");
+__assert("収集レシートは 1 行目に見つけた数と載せた数の説明、2 行目に発生源ごとの数を出す",
+  __BY_ID["receipt"].children.length + "|" + __BY_ID["receipt"].children[0].textContent + "|" + __BY_ID["receipt"].children[1].textContent,
+  "2|Synced just now \u2014 found \u2192 on board:|GitHub PRs 3 \u2192 3 \u00b7 Slack: unverified (token expired)");
 
 __assert("TODO 件数は未回答かつ非保留のみ数える", __BY_ID["n-you"].textContent, "1");
 __assert("ON HOLD 件数を分離して数える", __BY_ID["n-hold"].textContent, "1");
