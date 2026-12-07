@@ -82,6 +82,8 @@ check "単引用符の cd も反映する" "$(run "$WORK/docsonly" "cd '$WORK/pl
 git -C "$WORK/plug" checkout -q main
 check "--head の枝の差分を見る（作業ディレクトリは main）" "$(run "$WORK/plug" 'gh pr create --head feat --title t --body 変えた')" deny
 check "--head なしで main にいれば差分なしで通す" "$(run "$WORK/plug" 'gh pr create --title t --body 変えた')" pass
+check "導入前後の訂正件数は実測として通す" "$(run "$WORK/plug" 'gh pr create -t t -b "繰り返す訂正は導入前2週間で8件、導入後2週間で1件"')" pass
+check "本文の後ろのラベルにある語では通さない" "$(run "$WORK/plug" 'gh pr create -t t -b 変えた --label 未計測の提案')" deny
 rm "$YOUR_TURN_CONFIG"
 check "未キッティング（config.json なし）では何もしない" "$(run "$WORK/plug" 'gh pr create --title t --body "変えた"')" pass
 
