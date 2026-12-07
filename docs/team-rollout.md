@@ -20,7 +20,7 @@
 3. **メンバーを案内する**:
    - メンバーは [README.md](../README.md#導入) の導入手順を実行する。`/your-turn:setup` が `.your-turn/` を自動検出するため、既定値のまま完了する
 4. **育ったルールをチームへ還元する**:
-   - メンバーの `profile.md` で試して効果が出たルールや、チームが追加した停止条件を見直す提案は、`/your-turn:flow-retro` で測った採用率・撤回率を添えて `.your-turn/` へ Pull Request を出す。寄稿作法は [CONTRIBUTING.md](../CONTRIBUTING.md) が定義している
+   - メンバーの `profile.md` で試して効果が出たルールや、チームが追加した停止条件を見直す提案は、`/your-turn:flow-retro` で測った採用率・撤回率があれば添えて `.your-turn/` へ Pull Request を出す。寄稿作法は [CONTRIBUTING.md](../CONTRIBUTING.md) が定義している
 5. **非エンジニアのメンバーに導入する**:
    - 非エンジニア本人が単独でターミナル初期設定を行う形は対象外とし、初回設定のプラグイン導入・連携接続・`/your-turn:setup` のみエンジニアが隣で補助する
    - `self-check.sh` が `[NG]` 0 件で通りブラウザで一覧ページが開けば完了となり、以降は [daily-guide.md](daily-guide.md) だけで日常運用できる

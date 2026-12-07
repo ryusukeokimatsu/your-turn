@@ -7,7 +7,7 @@ Execution model, trust-boundary assumptions, and the mapping between determinist
 ## Execution Model and Trust Boundaries
 
 - **Round-based execution**: Collection and execution run in explicit chat rounds triggered by user prompts rather than background polling.
-- **Monotonic stop-rule floor**: Stop rules stack monotonically across bundled defaults, repository `.your-turn/stop-rules.md` files, and personal additions; personal settings cannot relax the team's stop rules.
+- **Monotonic stop-rule floor**: Stop rules stack monotonically across bundled defaults, repository `.your-turn/stop-rules.md` files, and personal additions; personal settings cannot relax lower-layer stop rules.
 - **Guardrails and fail-open behavior**: Bundled hooks, approval tokens, and `.your-turn/` files act as guardrails against accidental execution or unapproved retries rather than a security sandbox against a malicious agent. `approval.py --chat-approved` is self-attested, and `.your-turn/` is intended for trusted repositories. Unexpected hook errors fail open to avoid blocking work; `self-check.sh` verifies prerequisites, config syntax, `hooks.json` wiring, and standalone `session-start.sh` output, not runtime fail-open events.
 - **Versioning and compatibility**: Version numbers advance on every change with no backward-compatibility guarantee yet.
 
