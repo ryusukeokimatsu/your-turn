@@ -11,13 +11,16 @@
       WAITING の項目を、1 行 1 件（項目の ID、ask、waitFor）で出す。updatedAt の新しい順。
   board.py writes --board <フォルダ> --changes <ファイル> [--now <ISO 8601>]
       項目ごとの変更から、Artifact の write_db（db_op: batch）に渡す writes の JSON を、標準出力に出す。
-      書き出しにある項目は update で書く。返事の欄（reply、replyNote、repliedAt、replies）と、変更に書かない
+      書き出しにある項目は update で書く。返事の欄（reply、replyNote、repliedAt、replies）と手で並べた位置（userAfter、userMovedAt）と、変更に書かない
       source・state・work・url・title は、書き込みに入れないので、いまの値のまま残る（書き出したあとに届いた
       返事を消さないため）。column か ask が書き出しの値から変わるときは、CLEAR の欄（choices、links、waitFor、
-      detail、hold、remindAt、doneBy）を、変更に書かなければ空にする（前の聞き方の欄を残さないため）。ただし、
+      detail、hold、remindAt、doneBy、rank、rankReason）を、変更に書かなければ空にする（前の聞き方の欄を残さないため）。ただし、
       column も waitFor も書かなければ、waitFor は書き込まない（今の値が残る）。column も ask も変わらなければ、
       変更に書いた欄だけを書き込む。書き出しに無い ID は、set で新しく作る。
-      updatedAt は --now（無ければ今の時刻）。
+      updatedAt は --now（無ければ今の時刻）。ただし、既存の項目に rank と rankReason（TODO の並べる順と、その理由）
+      だけを書く変更では、updatedAt を書き込まない（並べ直しで、待っている長さの目安を消さないため）。
+      rank は数か null、rankReason は改行の無い 1 行で、rank を書くときは rankReason も書く。ユーザーが
+      手で並べた位置は、返事の欄と同じく書き込みに入れない。
       変更のファイルは {"<項目の ID>": {"column": ..., "ask": ..., ...}, ...} の JSON である。
       変更の "handled" は、書き込む欄ではなく指示である。true なら、書き出したときの項目の repliedAt を
       handledAt に入れる。文字列なら、その値を handledAt に入れる。無ければ、書き出したときの
@@ -35,11 +38,30 @@ import argparse
 import datetime
 import glob
 import json
+import math
 import os
 import sys
 
-CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "remindAt": "", "doneBy": ""}
-FORBIDDEN = {"handled", "reply", "replyNote", "repliedAt", "replies"}
+CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "remindAt": "", "doneBy": "",
+         "rank": None, "rankReason": ""}
+# userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
+FORBIDDEN = {"handled", "reply", "replyNote", "repliedAt", "replies", "userAfter", "userMovedAt"}
+# 並べる順だけの欄。これだけを書く変更では updatedAt を変えない（updatedAt は中身を書いた日時で、待っている長さの目安に使う）。
+ORDER_ONLY = {"rank", "rankReason"}
+
+
+def check_rank(item_id, change):
+    """rank は数か null、rankReason は改行の無い 1 行で、rank を書くときは空にしない。"""
+    if "rank" in change:
+        r = change["rank"]
+        if r is not None and (isinstance(r, bool) or not isinstance(r, (int, float)) or not math.isfinite(r)):
+            sys.exit(f"{item_id}: rank は有限の数か null で書く（{r!r}）")
+        if r is not None and not str(change.get("rankReason") or "").strip():
+            sys.exit(f"{item_id}: rank を書くときは、どの事実で上にしたかを rankReason に 1 行で書く")
+    if "rankReason" in change:
+        reason = change["rankReason"]
+        if not isinstance(reason, str) or "\n" in reason or "\r" in reason:
+            sys.exit(f"{item_id}: rankReason は改行の無い 1 行の文字列で書く")
 
 
 def load_board(folder):
@@ -115,6 +137,8 @@ def writes(args):
         cleaned = {k: v for k, v in change.items() if k not in FORBIDDEN}
         if not cleaned and "handled" not in change:
             continue
+        check_rank(item_id, cleaned)
+        order_only = old is not None and set(cleaned) <= ORDER_ONLY and "handled" not in change
         data = dict(CLEAR) if moved else {}
         data.update(cleaned)
         old = old or {}
@@ -140,7 +164,8 @@ def writes(args):
             # 進めた返事が無いときは、いまの handledAt（新しい項目は空）を入れる。board-guard は、ask・column・choices を
             # 書くのに handledAt の無い書き込みを止めるため。
             data["handledAt"] = old.get("handledAt") or ""
-        data["updatedAt"] = now
+        if not order_only:
+            data["updatedAt"] = now
         op = "update" if item_id in board else "set"
         out.append({"op": op, "collection": "items", "doc_id": item_id, "data": data})
     json.dump(out, sys.stdout, ensure_ascii=False, indent=1)

@@ -116,6 +116,36 @@ check "repliedAt の無い項目に handled を付けると止まる" "$(python3
 mkdir -p "$WORK/broken" && cp "$B"/*.json "$WORK/broken/" && echo '{"title":' >"$WORK/broken/pr-a-1.json"
 check "読めない項目があれば、書き込みを作らずに止まる" "$(python3 "$SCRIPT" writes --board "$WORK/broken" --changes "$WORK/changes.json" 2>&1; echo "exit=$?")" 'exit=1' yes
 
+# TODO の並べる順（rank）とその理由（rankReason）
+cat >"$WORK/rank.json" <<'J'
+{"pr-a-1": {"rank": 1, "rankReason": "#297 のマージ待ちで、prod への反映が止まっている", "userAfter": "x", "userMovedAt": "2026-12-07T00:00:00Z"},
+ "rank-new": {"title": "新規", "column": "you", "ask": "確認", "rank": 2, "rankReason": "期限が 12/10"}}
+J
+out_rank="$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/rank.json" --now 2026-12-07T00:00:00Z)"
+ra="$(jq -c '.[] | select(.doc_id == "pr-a-1")' <<<"$out_rank")"
+check "rank と rankReason を書き込みに入れる" "$ra" '"rank":1,"rankReason":"#297 のマージ待ちで、prod への反映が止まっている"' yes
+check "rank と rankReason だけの変更では updatedAt を変えない" "$ra" '"updatedAt"' no
+check "ユーザーが手で並べた位置（userAfter、userMovedAt）は書き込みに入れない" "$ra" '"user' no
+check "rank だけの変更では、聞き方の欄を空にしない" "$ra" '"choices"' no
+check "新しい項目では rank があっても updatedAt を入れる" "$(jq -c '.[] | select(.doc_id == "rank-new")' <<<"$out_rank")" '"updatedAt":"2026-12-07T00:00:00Z"' yes
+req="$(jq -nc --argjson w "$out_rank" '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: $w}}')"
+d="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" bash "$GUARD" write <<<"$req" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
+check "rank を書く書き込みを board-guard が通す" "${d:-none}" none yes
+echo '{"pr-a-1": {"column": "waiting", "ask": "リリース待ち", "waitFor": "https://github.com/o/a/pull/1"}}' >"$WORK/rank-move.json"
+check "列か ask が変わるときは、書かなかった rank と rankReason を空にする" "$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/rank-move.json" | jq -c '.[0].data | {rank, rankReason}')" '{"rank":null,"rankReason":""}' yes
+echo '{"pr-a-1": {"rank": 1}}' >"$WORK/rank-noreason.json"
+check "rank を書くのに rankReason が無ければ止まる" "$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/rank-noreason.json" 2>&1; echo "exit=$?")" 'exit=1' yes
+echo '{"pr-a-1": {"rank": "1", "rankReason": "x"}}' >"$WORK/rank-str.json"
+check "rank が数でなければ止まる" "$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/rank-str.json" 2>&1; echo "exit=$?")" 'exit=1' yes
+echo '{"pr-a-1": {"rank": 1, "rankReason": "1 行目\n2 行目"}}' >"$WORK/rank-nl.json"
+check "rankReason に改行があれば止まる" "$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/rank-nl.json" 2>&1; echo "exit=$?")" 'exit=1' yes
+for bad in NaN Infinity -Infinity; do
+  echo "{\"pr-a-1\": {\"rank\": $bad, \"rankReason\": \"x\"}}" >"$WORK/rank-inf.json"
+  check "rank が $bad なら止まる" "$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/rank-inf.json" 2>&1; echo "exit=$?")" 'exit=1' yes
+done
+echo '{"pr-a-1": {"rank": null, "rankReason": ""}}' >"$WORK/rank-null.json"
+check "rank を null にして順番を外せる" "$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/rank-null.json" | jq -c '.[0].data.rank')" 'null' yes
+
 # W2 + P8: receipt サブコマンドと _receipt の除外
 cat >"$WORK/sources.json" <<'J'
 [{"name": "GitHub PRs", "status": "ok", "found": 2, "placed": 2},
