@@ -118,14 +118,14 @@ check "読めない項目があれば、書き込みを作らずに止まる" "$
 
 # TODO の並べる順（rank）とその理由（rankReason）
 cat >"$WORK/rank.json" <<'J'
-{"pr-a-1": {"rank": 1, "rankReason": "#297 のマージ待ちで、prod への反映が止まっている", "userRank": 9},
+{"pr-a-1": {"rank": 1, "rankReason": "#297 のマージ待ちで、prod への反映が止まっている", "userAfter": "x", "userMovedAt": "2026-12-07T00:00:00Z"},
  "rank-new": {"title": "新規", "column": "you", "ask": "確認", "rank": 2, "rankReason": "期限が 12/10"}}
 J
 out_rank="$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/rank.json" --now 2026-12-07T00:00:00Z)"
 ra="$(jq -c '.[] | select(.doc_id == "pr-a-1")' <<<"$out_rank")"
 check "rank と rankReason を書き込みに入れる" "$ra" '"rank":1,"rankReason":"#297 のマージ待ちで、prod への反映が止まっている"' yes
 check "rank と rankReason だけの変更では updatedAt を変えない" "$ra" '"updatedAt"' no
-check "ユーザーが手で並べた userRank は書き込みに入れない" "$ra" 'userRank' no
+check "ユーザーが手で並べた位置（userAfter、userMovedAt）は書き込みに入れない" "$ra" '"user' no
 check "rank だけの変更では、聞き方の欄を空にしない" "$ra" '"choices"' no
 check "新しい項目では rank があっても updatedAt を入れる" "$(jq -c '.[] | select(.doc_id == "rank-new")' <<<"$out_rank")" '"updatedAt":"2026-12-07T00:00:00Z"' yes
 req="$(jq -nc --argjson w "$out_rank" '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: $w}}')"

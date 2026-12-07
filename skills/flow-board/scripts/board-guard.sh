@@ -4,7 +4,7 @@
 #
 #   write   PreToolUse（Artifact）
 #           ボード（flow-board の Artifact）の collection items への write_db だけを見る。次の書き込みを止める
-#           - ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies と、TODO を手で並べた userRank）を含む。
+#           - ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies と、TODO を手で並べた userAfter・userMovedAt）を含む。
 #             どれもユーザーがページで保存するため、同じ書き込みの再送も止める
 #           - 今より先の時刻（updatedAt・handledAt が、今から 2 分より先）。ページは handledAt が repliedAt 以降の返事を
 #             「進めた」と見なすので、先の時刻を入れると、そのあとに保存された返事が消えて見える
@@ -89,8 +89,8 @@ while [ "$i" -lt "$n" ]; do
   docs="$(jq -c --arg id "$(jq -r '.doc_id // ""' <<<"$w")" --arg op "$(jq -r '.op' <<<"$w")" --argjson d "$data" '. + [{doc_id: $id, op: $op, data: $d}]' <<<"$docs")"
 done
 
-reply="$(jq -r '.[] | .doc_id as $id | select([.data | keys[]?] | any(. == "reply" or . == "replyNote" or . == "repliedAt" or . == "replies" or . == "userRank"))
-  | "- \($id): ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies か、手で並べた userRank）を書いている。どれもユーザーがページで保存する。書き込みから外す（今ある項目は update で書く。flow-board の scripts/board.py writes）"' <<<"$docs" 2>/dev/null)"
+reply="$(jq -r '.[] | .doc_id as $id | select([.data | keys[]?] | any(. == "reply" or . == "replyNote" or . == "repliedAt" or . == "replies" or . == "userAfter" or . == "userMovedAt"))
+  | "- \($id): ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies か、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する。書き込みから外す（今ある項目は update で書く。flow-board の scripts/board.py writes）"' <<<"$docs" 2>/dev/null)"
 if [ -n "$reply" ]; then
   jq -nc --arg p "$reply" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
     permissionDecisionReason: ("YOUR TURN!!! への書き込みを止めました（flow-board の「項目の書き方」）。\n" + $p)}}'

@@ -105,7 +105,7 @@ body.dragging .drop.over{border-color:var(--you)}
   <span id="status" role="status">Loading...</span>
 </header>
 <div id="receipt" class="receipt" hidden></div>
-<section class="you"><details class="fold" data-key="you" open><summary>TODO <span class="n" id="n-you"></span></summary><div class="order-bar" id="order-bar" hidden><span>Items you moved keep your place. Others follow Claude's order.</span><button type="button" id="order-reset">Use Claude's order</button></div><ul id="col-you" class="drop" data-hold="0"></ul><div class="sep hold-sep" id="hold-sep">ON HOLD <span id="n-hold"></span></div><ul id="col-hold" class="drop" data-hold="1"></ul></details></section>
+<section class="you"><details class="fold" data-key="you" open><summary>TODO <span class="n" id="n-you"></span></summary><div class="order-bar" id="order-bar" hidden><span>Items you moved stay put until Claude updates them. Others follow Claude's order.</span><button type="button" id="order-reset">Use Claude's order</button></div><ul id="col-you" class="drop" data-hold="0"></ul><div class="sep hold-sep" id="hold-sep">ON HOLD <span id="n-hold"></span></div><ul id="col-hold" class="drop" data-hold="1"></ul></details></section>
 <section class="waiting"><details class="fold" data-key="waiting" open><summary>WAITING <span class="n" id="n-waiting"></span></summary><ul id="col-waiting"></ul></details></section>
 <section class="done"><details class="fold" data-key="done"><summary>DONE <span class="n" id="n-done"></span></summary><ul id="col-done"></ul></details></section>
 </main>
@@ -130,9 +130,11 @@ body.dragging .drop.over{border-color:var(--you)}
   //   handledAt: 進めた返事の repliedAt の値。updatedAt: 書いた日時（ISO 8601）。
   // ユーザーが画面で書く欄（Claude は書かない。書くと skills/flow-board/scripts/board-guard.sh が止める）:
   //   reply: 選んだ答え。replyNote: 補足。repliedAt: 返事を保存した日時。この 3 つは最新の返事である。Claude が進めた返事（handledAt が repliedAt 以降）は、返事の欄に出さない。返事の保存では updatedAt を変えない（並び順を動かさないため）。
-  //   userRank: ユーザーが TODO の中で手で並べ替えた位置（数。小さいほど上）。あれば rank より先に使う（rank と同じ物差しで比べる）。
-  //             並べ替えでは、動かした項目だけに、落とした位置の前後の項目の順番の間の数を入れる（前後が順番の無い項目なら、その項目にも続きの数を入れる）。
-  //             「Use Claude's order」で全部を空（null）に戻す。Claude は書かない。並べ替えでは updatedAt を変えない。
+  //   userAfter: ユーザーが TODO の中で手で動かした項目の、すぐ上に置いた項目の ID（いちばん上なら空の文字列）。userMovedAt: 手で動かした日時。
+  //             手で動かした位置は、Claude の順番より先に使う。ただし、その項目を Claude が書き換えたあと（updatedAt が userMovedAt より新しい）と、
+  //             すぐ上に置いた項目が TODO に出ていないときは使わず、Claude の順番に戻す。並べ替えでは、動かした項目に書く。動かした項目を
+  //             すぐ上に置いていた項目には、動かす前のすぐ上の項目を書き直す（いっしょに動かないため）。並べ替えでは updatedAt を変えない。
+  //             「Use Claude's order」で、全部の項目の 2 つを空（null）に戻す。Claude は書かない。
   //   replies: 返事の履歴 [{repliedAt, reply, replyNote, state, detail, choices}]。保存のたびに末尾に足し、上書きしない。state・detail・choices は、返事をしたときの項目の値である
   //            （項目の detail と choices は列を移すと書き換わるので、そのとき出ていたおすすめと選べる答えは、ここにだけ残る。flow-retro が数える）。
   //            この欄の無い項目（以前に書いた項目）は、repliedAt があれば、いまの reply・replyNote・repliedAt を 1 件目とする履歴として扱う。
@@ -140,8 +142,9 @@ body.dragging .drop.over{border-color:var(--you)}
   //   残らなければ、reply と replyNote を空にし、repliedAt を handledAt（無ければ空）にそろえる。
   //   返事が「やらない」か「済んだ」だけ（選択肢を選ばず、補足が無い）のときは、ページが済みに移す（column: "done"、doneBy: "user"、handledAt と updatedAt に repliedAt）。Claude を呼ばなくてよい。
   //   済みに移した項目は、その日のうちなら「Back to TODO」で戻せる（column: "you"、doneBy を空にする）。
-  // TODO の並びは、userRank か rank（userRank を先に使う）の小さい順。同じ数と、どちらも無い項目どうしは updatedAt の新しい順。どちらも無い項目は、ある項目のあとに出す。
-  // Claude が今ある項目を書き換えるときは、返事の欄（reply、replyNote、repliedAt、replies）と userRank を書き込みに入れない（flow-board の scripts/board.py writes）。
+  // TODO の並びは、rank の小さい順。同じ数と、rank の無い項目どうしは updatedAt の新しい順。rank の無い項目は、ある項目のあとに出す。
+  // そのうえで、手で動かした項目を、すぐ上に置いた項目の直後に出す（同じ項目の直後に置いた項目が複数あれば、あとに動かしたほうを上に出す）。
+  // Claude が今ある項目を書き換えるときは、返事の欄（reply、replyNote、repliedAt、replies）と userAfter・userMovedAt を書き込みに入れない（flow-board の scripts/board.py writes）。
   // TODO のうち、返事を保存して Claude がまだ進めていない項目は、列の下の「REPLIED」にまとめ、件数に数えない。
   // TODO のうち、hold が true の項目は、その下の「ON HOLD」に出し、TODO の件数に数えない。
   // DONE の項目のうち、画面に出すのは updatedAt が今日のものだけ。
@@ -245,19 +248,53 @@ body.dragging .drop.over{border-color:var(--you)}
   // 返事を保存したあと、Claude がまだ読んで進めていない項目。
   function waitingForClaude(d){ return d.repliedAt && (!d.handledAt || String(d.handledAt) < String(d.repliedAt)); }
 
-  // 並べる数。ユーザーが手で並べた位置を、Claude の順番より先に使う。どちらも無ければ null。
   function isNum(v){ return typeof v === "number" && isFinite(v); }
-  function orderKey(d){ return isNum(d.userRank) ? d.userRank : (isNum(d.rank) ? d.rank : null); }
+  function orderKey(d){ return isNum(d.rank) ? d.rank : null; }
+  // Claude の順番。
   function byOrder(a, b){
     var ka = orderKey(a[1]), kb = orderKey(b[1]);
     if(ka !== null && kb !== null && ka !== kb) return ka - kb;
     if((ka === null) !== (kb === null)) return ka === null ? 1 : -1;
     return String(b[1].updatedAt || "").localeCompare(String(a[1].updatedAt || ""));
   }
+  // 手で動かした位置を使うか。Claude がその項目を書き換えたあとは、そのときの事実で付けた Claude の順番に戻す。
+  function hasPlace(d){ return typeof d.userAfter === "string"; }
+  function manual(d){
+    if(!hasPlace(d) || !d.userMovedAt) return false;
+    var m = Date.parse(d.userMovedAt), u = Date.parse(d.updatedAt);
+    return !isNaN(m) && (isNaN(u) || m >= u);
+  }
+  // Claude の順番に並んだ list に、手で動かした項目を、すぐ上に置いた項目の直後に入れる。
+  // 動かした古い順に入れるので、同じ項目の直後に置いた項目は、あとに動かしたほうが上に出る。
+  // すぐ上に置いた項目が出ていない項目は、Claude の順番の位置に出す。
+  function arrange(list){
+    var out = list.filter(function(p){ return !manual(p[1]); });
+    var rest = list.filter(function(p){ return manual(p[1]); })
+      .sort(function(a, b){ return Date.parse(a[1].userMovedAt) - Date.parse(b[1].userMovedAt); });
+    var placed = true;
+    while(rest.length && placed){
+      placed = false;
+      rest = rest.filter(function(p){
+        var after = p[1].userAfter, at = -1;
+        if(after !== ""){
+          for(var i = 0; i < out.length; i++) if(out[i][0] === after){ at = i; break; }
+          if(at < 0) return true;
+        }
+        out.splice(at + 1, 0, p); placed = true;
+        return false;
+      });
+    }
+    rest.forEach(function(p){
+      var i = 0;
+      while(i < out.length && (manual(out[i][1]) || byOrder(out[i], p) <= 0)) i++;
+      out.splice(i, 0, p);
+    });
+    return out;
+  }
   // 順番の理由の 1 行。手で動かした項目は、そうと分かるようにする。
   function whyLine(d){
     if(waitingForClaude(d)) return null;
-    var mine = isNum(d.userRank), reason = typeof d.rankReason === "string" ? d.rankReason.replace(/\s+/g, " ").trim() : "";
+    var mine = manual(d), reason = typeof d.rankReason === "string" ? d.rankReason.replace(/\s+/g, " ").trim() : "";
     if(!mine && !reason) return null;
     var e = document.createElement("div");
     e.className = "why";
@@ -279,8 +316,8 @@ body.dragging .drop.over{border-color:var(--you)}
     // ドラッグできるのは見出しの行だけにする。行全体をドラッグできるようにすると、開いた説明の文を選んでコピーできなくなる。
     if(isYou && !waitingForClaude(d)){
       sum.draggable = true;
-      sum.addEventListener("dragstart", function(e){ dragId = id; li.classList.add("dragging"); document.body.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); });
-      sum.addEventListener("dragend", function(){ dragId = null; li.classList.remove("dragging"); document.body.classList.remove("dragging"); Array.prototype.forEach.call(document.querySelectorAll(".drop.over"), function(x){ x.classList.remove("over"); }); clearDropMark(); });
+      sum.addEventListener("dragstart", function(e){ dragId = id; dropAt = null; li.classList.add("dragging"); document.body.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); });
+      sum.addEventListener("dragend", function(){ dragId = null; dropAt = null; li.classList.remove("dragging"); document.body.classList.remove("dragging"); Array.prototype.forEach.call(document.querySelectorAll(".drop.over"), function(x){ x.classList.remove("over"); }); clearDropMark(); });
       // TODO の中で、どの行の上か下に落とすかを覚えて、線で見せる。
       li.addEventListener("dragover", function(e){
         if(!dragId || dragId === id || d.hold) return;
@@ -474,51 +511,32 @@ body.dragging .drop.over{border-color:var(--you)}
   function clearDropMark(){
     Array.prototype.forEach.call(document.querySelectorAll(".drop-before, .drop-after"), function(x){ x.classList.remove("drop-before"); x.classList.remove("drop-after"); });
   }
-  // 並べ替えたあとの順（order: ID の配列）で、動かした項目（moved）を、その位置に置く userRank を返す {ID: 数}。
-  // 動かした項目の直後に順番のある項目があれば、直前と直後の間の数にする。直後に順番が無ければ、直前までの順番の無い項目にも続きの数を入れる。
-  // 直前と直後が同じ数で間を取れないときは、直後から続くその数の項目にも、動かした項目のあとに並ぶ数を入れる（ほかの項目には書かない）。
-  function placeKeys(order, moved){
-    var pos = order.indexOf(moved), out = {};
-    var key = function(i){ return orderKey(items[order[i]]); };
-    var next = pos + 1 < order.length ? key(pos + 1) : null;
-    if(next !== null){
-      var prev = pos > 0 ? key(pos - 1) : null;
-      if(prev === null){ out[moved] = next - 1; return out; }
-      if(prev < next){ out[moved] = (prev + next) / 2; return out; }
-      var end = pos + 1;
-      while(end < order.length && key(end) !== null && key(end) <= prev) end++;
-      var hi = end < order.length && key(end) !== null ? key(end) : prev + 1;
-      var n = end - pos;
-      for(var t = 0; t < n; t++) out[order[pos + t]] = prev + (hi - prev) * (t + 1) / (n + 1);
-      return out;
-    }
-    var j = pos - 1;
-    while(j >= 0 && key(j) === null) j--;
-    var base = j >= 0 ? key(j) : 0;
-    for(var i = j + 1; i <= pos; i++) out[order[i]] = base + (i - j);
-    return out;
-  }
-  // extra は、動かした項目の書き込みに足す欄（保留から戻すときの hold と remindAt）。
+  // 動かした項目（id）を、落とした先（target）に置く。extra は、動かした項目の書き込みに足す欄（保留から戻すときの hold と remindAt）。
+  // 書くのは、動かした項目と、動かした項目をすぐ上に置いていた項目だけ。あとの項目には、動かす前のすぐ上の項目を書き直す（いっしょに動かないため）。
   function reorder(id, target, extra){
     if(!col || !target || target.id === id || todoOrder.indexOf(target.id) < 0) return false;
     var order = todoOrder.filter(function(x){ return x !== id; });
-    order.splice(order.indexOf(target.id) + (target.after ? 1 : 0), 0, id);
+    var pos = order.indexOf(target.id) + (target.after ? 1 : 0);
+    order.splice(pos, 0, id);
     if(order.join("\n") === todoOrder.join("\n")) return false;
-    var keys = placeKeys(order, id);
+    var now = new Date().toISOString(), writes = {};
+    var was = todoOrder.indexOf(id);
+    if(was >= 0){
+      var above = was > 0 ? todoOrder[was - 1] : "";
+      todoOrder.forEach(function(k){ if(k !== id && manual(items[k]) && items[k].userAfter === id) writes[k] = {userAfter: above}; });
+    }
+    writes[id] = {userAfter: pos > 0 ? order[pos - 1] : "", userMovedAt: now};
+    if(extra) Object.keys(extra).forEach(function(f){ writes[id][f] = extra[f]; });
     // 並べ替えでは updatedAt を変えない（返事と同じく、待っている長さの目安を残す）。
-    Promise.all(Object.keys(keys).map(function(k){
-      var patch = {userRank: keys[k]};
-      if(k === id && extra) Object.keys(extra).forEach(function(f){ patch[f] = extra[f]; });
-      return col.doc(k).update(patch);
-    })).then(function(){ say(extra ? "Moved back to TODO at that place." : "Moved. Your order stays until you choose Claude's order."); }, function(err){
+    Promise.all(Object.keys(writes).map(function(k){ return col.doc(k).update(writes[k]); })).then(function(){ say(extra ? "Moved back to TODO at that place." : "Moved. Your order stays until you choose Claude's order."); }, function(err){
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
     });
     return true;
   }
   document.getElementById("order-reset").addEventListener("click", function(){
     if(!col || !items) return;
-    var ids = Object.keys(items).filter(function(k){ return k.charAt(0) !== "_" && isNum(items[k].userRank); });
-    Promise.all(ids.map(function(k){ return col.doc(k).update({userRank: null}); })).then(function(){ say("Back to Claude's order."); }, function(err){
+    var ids = Object.keys(items).filter(function(k){ return k.charAt(0) !== "_" && hasPlace(items[k]); });
+    Promise.all(ids.map(function(k){ return col.doc(k).update({userAfter: null, userMovedAt: null}); })).then(function(){ say("Back to Claude's order."); }, function(err){
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
     });
   });
@@ -576,7 +594,7 @@ body.dragging .drop.over{border-color:var(--you)}
       groups[c].push([id, d]);
     });
     COLS.forEach(function(c){
-      // TODO は、おすすめの順番（手で並べた位置を先に使う）に出す。ほかの列は、新しく更新したものを上に出す。
+      // TODO は、Claude の順番に出す（手で動かした位置は、下で入れる）。ほかの列は、新しく更新したものを上に出す。
       groups[c].sort(c === "you" ? byOrder : function(a, b){ return String(b[1].updatedAt || "").localeCompare(String(a[1].updatedAt || "")); });
       var ul = document.getElementById("col-" + c);
       ul.textContent = "";
@@ -587,7 +605,7 @@ body.dragging .drop.over{border-color:var(--you)}
         answered.sort(function(a, b){ return String(b[1].repliedAt).localeCompare(String(a[1].repliedAt)); });
         list = list.filter(function(p){ return !waitingForClaude(p[1]); });
         var held = list.filter(function(p){ return p[1].hold; });
-        list = groups[c] = list.filter(function(p){ return !p[1].hold; });
+        list = groups[c] = arrange(list.filter(function(p){ return !p[1].hold; }));
         var hul = document.getElementById("col-hold");
         hul.textContent = "";
         held.forEach(function(p){ hul.appendChild(row(p[0], p[1])); });
@@ -597,8 +615,8 @@ body.dragging .drop.over{border-color:var(--you)}
       if(c === "you"){
         todoOrder = list.map(function(p){ return p[0]; });
         var bar = document.getElementById("order-bar");
-        // 保留中の項目も「Use Claude's order」で戻すので、保留中の項目の手の順番も数える。
-        var moved = groups.you.concat(held).some(function(p){ return isNum(p[1].userRank); });
+        // 「Use Claude's order」は全部の項目の手の位置を消すので、どの列の項目に残っていても出す。
+        var moved = Object.keys(items).some(function(k){ return k.charAt(0) !== "_" && hasPlace(items[k]); });
         if(moved) bar.removeAttribute("hidden"); else bar.setAttribute("hidden", "");
         bar.hidden = !moved;
       }

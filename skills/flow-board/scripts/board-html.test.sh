@@ -75,8 +75,8 @@ reply_contract_ok = reply_fields.issubset(forbidden) and all(
 )
 clear_contract_ok = {"choices", "links", "detail", "hold", "remindAt", "doneBy"}.issubset(clear_keys)
 # 並べ順: ページが読む rank・rankReason は Claude が書き、聞き方が変われば空にする。userRank はユーザーが書く欄なので Claude は書かない
-rank_contract_ok = ({"rank", "rankReason"}.issubset(clear_keys) and "userRank" in forbidden
-                    and all(re.search(r"\b" + k + r"\b", js) for k in ("rank", "rankReason", "userRank")))
+rank_contract_ok = ({"rank", "rankReason"}.issubset(clear_keys) and {"userAfter", "userMovedAt"}.issubset(forbidden)
+                    and all(re.search(r"\b" + k + r"\b", js) for k in ("rank", "rankReason", "userAfter", "userMovedAt")))
 
 tags_m = re.search(r"var\s+TAGS\s*=\s*\{([\s\S]*?)\};", js)
 tag_keys = set(re.findall(r'"([^"]+)"\s*:', tags_m.group(1))) if tags_m else set()
@@ -102,7 +102,7 @@ check "COLS が you,waiting,done の 3 列である" "$(val_of cols)" "you,waiti
 check "innerHTML 等の危険な DOM 挿入を使わない" "$(val_of unsafe)" "none"
 check "返事欄 4 キーが board.py の FORBIDDEN に含まれ JS 側でも使われている" "$(val_of reply_contract)" "ok"
 check "聞き方のクリア対象欄が board.py の CLEAR と整合する" "$(val_of clear_contract)" "ok"
-check "rank・rankReason が board.py の CLEAR に、userRank が FORBIDDEN にあり、JS 側でも使われている" "$(val_of rank_contract)" "ok"
+check "rank・rankReason が board.py の CLEAR に、userAfter・userMovedAt が FORBIDDEN にあり、JS 側でも使われている" "$(val_of rank_contract)" "ok"
 check "おすすめ見出し語が collect.py と一致する" "$(val_of rec_contract)" "ok"
 
 # --- 2. ミニ DOM ハーネスによるデータ変換・状態遷移の実働検証
@@ -443,17 +443,18 @@ function __drag(title, ontoTitle, after){
   __BY_ID["col-you"].trigger("drop");
   __walk(src, function(x){ return x.tagName === "SUMMARY"; })[0].trigger("dragend");
 }
+var T0 = "2026-12-07T00:00:00Z";
 __DOCS = {
   "r-a": {title: "A", column: "you", ask: "a", rank: 2, rankReason: "#297 のマージ待ちで、prod への反映が止まっている", updatedAt: "2026-12-01T00:00:00Z"},
   "r-b": {title: "B", column: "you", ask: "b", rank: 1, rankReason: "今日 15 時の会議で決める", updatedAt: "2026-11-01T00:00:00Z"},
   "r-c": {title: "C", column: "you", ask: "c", updatedAt: "2026-12-05T00:00:00Z"},
   "r-d": {title: "D", column: "you", ask: "d", updatedAt: "2026-12-04T00:00:00Z"},
-  "r-e": {title: "E", column: "you", ask: "e", rank: 3, rankReason: "待って 10 日", userRank: 1.5, updatedAt: "2026-10-01T00:00:00Z"},
+  "r-e": {title: "E", column: "you", ask: "e", rank: 3, rankReason: "待って 10 日", userAfter: "r-b", userMovedAt: T0, updatedAt: "2026-10-01T00:00:00Z"},
   "r-w": {title: "W", column: "waiting", ask: "w", rank: 1, updatedAt: "2026-12-01T00:00:00Z"},
   "r-x": {title: "X", column: "waiting", ask: "x", updatedAt: "2026-12-06T00:00:00Z"}
 };
 __emitSnap();
-__assert("TODO は userRank か rank の小さい順、無い項目はあとに updatedAt の新しい順で出す", __todoTitles().join(","), "B,E,A,C,D");
+__assert("TODO は rank の小さい順、無い項目はあとに updatedAt の新しい順。手で動かした項目は、すぐ上に置いた項目の直後に出す", __todoTitles().join(","), "B,E,A,C,D");
 __assert("WAITING は rank に関係なく updatedAt の新しい順のまま",
   __BY_ID["col-waiting"].children.map(function(li){ return li.textContent.charAt(0); }).join(","), "X,W");
 __assert("順番の理由を、することの下に 1 行で出す", __why("A"), "Why here: #297 のマージ待ちで、prod への反映が止まっている");
@@ -464,34 +465,53 @@ __assert("手で動かした項目があると、Claude の順に戻すボタン
 var before = __PATCHES.length;
 __drag("D", "A", false);
 var pd = __PATCHES.slice(before);
-__assert("順番の無い項目を順番のある 2 つの間に落とすと、その項目だけに間の数の userRank を入れ、updatedAt は変えない",
-  pd.map(function(x){ return x.id + "=" + x.patch.userRank + ":" + (x.patch.updatedAt === undefined); }).join(","), "r-d=1.75:true");
+__assert("落とすと、動かした項目だけに、すぐ上の項目と動かした日時を書き、updatedAt は変えない",
+  pd.map(function(x){ return x.id + ">" + x.patch.userAfter + ":" + !!x.patch.userMovedAt + ":" + (x.patch.updatedAt === undefined); }).join(","), "r-d>r-e:true:true");
 __assert("落としたあとの並びに、手で動かした位置が出る", __todoTitles().join(","), "B,E,D,A,C");
+__assert("落とした位置のまわりの項目は「Moved by you」にならない", __why("A"), "Why here: #297 のマージ待ちで、prod への反映が止まっている");
 
 before = __PATCHES.length;
 __drag("B", "C", true);
 var pb = __PATCHES.slice(before);
-__assert("順番の無い項目の下に落とすと、間の順番の無い項目にも続きの数を入れる",
-  pb.map(function(x){ return x.id + "=" + x.patch.userRank; }).sort().join(","), "r-b=4,r-c=3");
+__assert("順番の無い項目の下に落としても、ほかの項目に書かない。動かした項目をすぐ上に置いていた項目は、動かす前のすぐ上に付け直す",
+  pb.map(function(x){ return x.id + ">" + x.patch.userAfter; }).sort().join(","), "r-b>r-c,r-e>");
 __assert("順番の無い項目の下に落としたあとの並び", __todoTitles().join(","), "E,D,A,C,B");
+__assert("順番の無い項目は「Moved by you」にならない", __why("C"), "(none)");
 
 before = __PATCHES.length;
 __drag("A", "E", false);
-__assert("いちばん上に落とすと、直後の項目の数より 1 小さい数にする",
-  __PATCHES.slice(before).map(function(x){ return x.id + "=" + x.patch.userRank; }).join(","), "r-a=0.5");
+__assert("いちばん上に落とすと、すぐ上の項目を空の文字列にする",
+  __PATCHES.slice(before).map(function(x){ return x.id + ">" + x.patch.userAfter; }).join(","), "r-a>");
+__assert("いちばん上に落としたあとの並び", __todoTitles().join(","), "A,E,D,C,B");
 
 before = __PATCHES.length;
 __drag("A", "E", false);
 __assert("同じ位置に落としても書かない", __PATCHES.length - before, "0");
 
+// 同じ rank の 2 件の間に落としても、動かした項目だけに書く
 __DOCS["r-f"] = {title: "F", column: "you", ask: "f", rank: 5, updatedAt: "2026-12-01T00:00:00Z"};
 __DOCS["r-g"] = {title: "G", column: "you", ask: "g", rank: 5, updatedAt: "2026-11-01T00:00:00Z"};
+__DOCS["r-z"] = {title: "Z", column: "you", ask: "z", rank: 6, updatedAt: "2026-11-01T00:00:00Z"};
 __emitSnap();
+__assert("同じ rank の項目を足したあとの並び", __todoTitles().join(","), "A,E,D,F,G,Z,C,B");
 before = __PATCHES.length;
-__drag("C", "G", false);
+__drag("Z", "G", false);
 var pt = __PATCHES.slice(before);
-__assert("前後の数が同じで間を取れないときは、動かした項目と、直後から続く同じ数の項目にだけ書く",
-  pt.map(function(x){ return x.id + "=" + x.patch.userRank.toFixed(3); }).sort().join(",") + "|" + __todoTitles().join(","), "r-c=5.333,r-g=5.667|A,E,D,B,F,C,G");
+__assert("同じ rank の 2 件の間に落としても、動かした項目だけに書く",
+  pt.map(function(x){ return x.id + ">" + x.patch.userAfter; }).join(",") + "|" + __todoTitles().join(","), "r-z>r-f|A,E,D,F,Z,G,C,B");
+
+// Claude が項目を書き換えたあと（updatedAt が新しい）は、手の位置を使わず rank の位置に出す
+__DOCS["r-z"].updatedAt = "2099-01-01T00:00:00Z";
+__emitSnap();
+__assert("Claude が書き換えた項目は、手の位置を使わず rank の位置に戻り「Moved by you」も出さない",
+  __todoTitles().join(",") + "|" + __why("Z"), "A,E,D,F,G,Z,C,B|(none)");
+
+// すぐ上に置いた項目が TODO に出ていなければ、rank の位置に出す
+__DOCS["r-f"].column = "waiting";
+__emitSnap();
+__assert("すぐ上に置いた項目が TODO から外れると、rank の位置に出す", __todoTitles().join(","), "A,E,D,G,Z,C,B");
+__DOCS["r-f"].column = "you";
+__emitSnap();
 
 // 保留から TODO の行の上に落とすと、保留を外し、その位置に戻す
 __DOCS["r-h"] = {title: "H", column: "you", ask: "h", hold: true, remindAt: "2026-12-20", rank: 9, rankReason: "保留", updatedAt: "2026-12-01T00:00:00Z"};
@@ -502,20 +522,30 @@ __todoRow("E").trigger("dragover", {clientY: 0, preventDefault: function(){}});
 before = __PATCHES.length;
 __BY_ID["col-you"].trigger("drop");
 var ph = __PATCHES.slice(before);
-__assert("保留から TODO の行の上に落とすと、保留を外し、その位置の userRank を同じ書き込みに入れる",
-  ph.map(function(x){ return x.id + ":" + x.patch.hold + ":" + x.patch.remindAt + ":" + x.patch.userRank; }).join(",") + "|" + __todoTitles().slice(0, 3).join(","), "r-h:false::1|A,H,E");
+__assert("保留から TODO の行の上に落とすと、保留を外し、その位置を同じ書き込みに入れる",
+  ph.map(function(x){ return x.id + ":" + x.patch.hold + ":" + x.patch.remindAt + ":" + x.patch.userAfter; }).join(",") + "|" + __todoTitles().slice(0, 3).join(","), "r-h:false::r-a|A,H,E");
+
+// ドラッグを取り消したあと、行の上を通らずに落としても、前の落とす先を使わない
+__walk(__todoRow("C"), function(x){ return x.tagName === "SUMMARY"; })[0].trigger("dragstart");
+__todoRow("A").trigger("dragover", {clientY: 0, preventDefault: function(){}});
+__walk(__todoRow("C"), function(x){ return x.tagName === "SUMMARY"; })[0].trigger("dragend");
+__walk(__todoRow("C"), function(x){ return x.tagName === "SUMMARY"; })[0].trigger("dragstart");
+before = __PATCHES.length;
+__BY_ID["col-you"].trigger("drop");
+__assert("ドラッグを取り消すと、前の落とす先を忘れる", __PATCHES.length - before, "0");
+__walk(__todoRow("C"), function(x){ return x.tagName === "SUMMARY"; })[0].trigger("dragend");
 
 before = __PATCHES.length;
 __BY_ID["order-reset"].trigger("click");
 var pr = __PATCHES.slice(before);
-__assert("Claude の順に戻すと、userRank をすべて null にする",
-  pr.length + "|" + pr.every(function(x){ return x.patch.userRank === null && Object.keys(x.patch).length === 1; }), "7|true");
-__assert("Claude の順に戻したあとの並びと、戻すボタンを隠す", __todoTitles().join(",") + "|" + __BY_ID["order-bar"].hidden, "B,A,E,F,G,H,C,D|true");
+__assert("Claude の順に戻すと、手の位置のある項目の userAfter と userMovedAt をすべて null にする",
+  pr.length + "|" + pr.every(function(x){ return x.patch.userAfter === null && x.patch.userMovedAt === null && Object.keys(x.patch).length === 2; }), "6|true");
+__assert("Claude の順に戻したあとの並びと、戻すボタンを隠す", __todoTitles().join(",") + "|" + __BY_ID["order-bar"].hidden, "B,A,E,F,G,Z,H,C,D|true");
 
-// 保留中の項目だけに手の順番があっても、Claude の順に戻すボタンを出す
-__DOCS["r-h"].hold = true; __DOCS["r-h"].userRank = 2.5;
+// WAITING の項目だけに手の位置が残っていても、Claude の順に戻すボタンを出す
+__DOCS["r-w"].userAfter = "r-a"; __DOCS["r-w"].userMovedAt = T0;
 __emitSnap();
-__assert("保留中の項目だけに userRank があっても、Claude の順に戻すボタンを出す", __BY_ID["order-bar"].hidden, "false");
+__assert("TODO 以外の項目だけに手の位置があっても、Claude の順に戻すボタンを出す", __BY_ID["order-bar"].hidden, "false");
 __OUT.push("DONE\tcompleted\tyes\tyes");
 
 if(typeof process !== "undefined" && process.stdout){
