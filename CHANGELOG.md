@@ -2,6 +2,12 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [2.8.8] - 2026-12-07
+
+### 変更
+- **`flow-retro` の撤回の原因を件数にせず記録だけに変更**（`skills/flow-retro/scripts/reversals.py`・`skills/flow-retro/scripts/calibration.py`・`skills/flow-retro/SKILL.md`・`docs/output-formats*.md`・`docs/uninstall*.md`）: 2.8.7 で足した原因ごとの件数（`reversalCauses`）を、`reversals.json` にも `calibration-digest.json` にも出さないようにしました。人が付けた原因は、`reversals.json` の `confirmedReversals` と `ambiguousCandidates` の各項目の `cause` にだけ記録されます。2.8.7 で `calibration-digest.json` に記録した期間の `reversalCauses` は、そのまま残ります。
+- **`flow-retro` の振り返りの日の文書に撤回の原因を残す手順を追加**（`skills/flow-retro/SKILL.md`）: `reversals.json` は一時フォルダに置かれ次の回まで残らないため、手順 7 で書く `<振り返りの日>.md` に、撤回と確定した全項目の原因（付いていなければ `未記入`）と、原因を選ぶのに迷った項目を書くようにしました。迷った項目は、手順 3 で原因を付けたあとに人に聞きます。
+
 ## [2.8.7] - 2026-12-07
 
 ### 追加・変更
