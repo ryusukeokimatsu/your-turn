@@ -490,15 +490,32 @@ __emitSnap();
 before = __PATCHES.length;
 __drag("C", "G", false);
 var pt = __PATCHES.slice(before);
-__assert("前後の数が同じで間を取れないときは、出している順のとおりに 1 から付け直す",
-  pt.length + "|" + __todoTitles().join(","), "7|A,E,D,B,F,C,G");
+__assert("前後の数が同じで間を取れないときは、動かした項目と、直後から続く同じ数の項目にだけ書く",
+  pt.map(function(x){ return x.id + "=" + x.patch.userRank.toFixed(3); }).sort().join(",") + "|" + __todoTitles().join(","), "r-c=5.333,r-g=5.667|A,E,D,B,F,C,G");
+
+// 保留から TODO の行の上に落とすと、保留を外し、その位置に戻す
+__DOCS["r-h"] = {title: "H", column: "you", ask: "h", hold: true, remindAt: "2026-12-20", rank: 9, rankReason: "保留", updatedAt: "2026-12-01T00:00:00Z"};
+__emitSnap();
+var hRow = __BY_ID["col-hold"].children.filter(function(li){ return /\bitem\b/.test(li.className); })[0];
+__walk(hRow, function(x){ return x.tagName === "SUMMARY"; })[0].trigger("dragstart");
+__todoRow("E").trigger("dragover", {clientY: 0, preventDefault: function(){}});
+before = __PATCHES.length;
+__BY_ID["col-you"].trigger("drop");
+var ph = __PATCHES.slice(before);
+__assert("保留から TODO の行の上に落とすと、保留を外し、その位置の userRank を同じ書き込みに入れる",
+  ph.map(function(x){ return x.id + ":" + x.patch.hold + ":" + x.patch.remindAt + ":" + x.patch.userRank; }).join(",") + "|" + __todoTitles().slice(0, 3).join(","), "r-h:false::1|A,H,E");
 
 before = __PATCHES.length;
 __BY_ID["order-reset"].trigger("click");
 var pr = __PATCHES.slice(before);
 __assert("Claude の順に戻すと、userRank をすべて null にする",
   pr.length + "|" + pr.every(function(x){ return x.patch.userRank === null && Object.keys(x.patch).length === 1; }), "7|true");
-__assert("Claude の順に戻したあとの並びと、戻すボタンを隠す", __todoTitles().join(",") + "|" + __BY_ID["order-bar"].hidden, "B,A,E,F,G,C,D|true");
+__assert("Claude の順に戻したあとの並びと、戻すボタンを隠す", __todoTitles().join(",") + "|" + __BY_ID["order-bar"].hidden, "B,A,E,F,G,H,C,D|true");
+
+// 保留中の項目だけに手の順番があっても、Claude の順に戻すボタンを出す
+__DOCS["r-h"].hold = true; __DOCS["r-h"].userRank = 2.5;
+__emitSnap();
+__assert("保留中の項目だけに userRank があっても、Claude の順に戻すボタンを出す", __BY_ID["order-bar"].hidden, "false");
 __OUT.push("DONE\tcompleted\tyes\tyes");
 
 if(typeof process !== "undefined" && process.stdout){

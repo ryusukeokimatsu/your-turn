@@ -476,7 +476,7 @@ body.dragging .drop.over{border-color:var(--you)}
   }
   // 並べ替えたあとの順（order: ID の配列）で、動かした項目（moved）を、その位置に置く userRank を返す {ID: 数}。
   // 動かした項目の直後に順番のある項目があれば、直前と直後の間の数にする。直後に順番が無ければ、直前までの順番の無い項目にも続きの数を入れる。
-  // 前後の数が同じで間を取れないときは、出している順のとおりに 1 から付け直す。
+  // 直前と直後が同じ数で間を取れないときは、直後から続くその数の項目にも、動かした項目のあとに並ぶ数を入れる（ほかの項目には書かない）。
   function placeKeys(order, moved){
     var pos = order.indexOf(moved), out = {};
     var key = function(i){ return orderKey(items[order[i]]); };
@@ -485,7 +485,11 @@ body.dragging .drop.over{border-color:var(--you)}
       var prev = pos > 0 ? key(pos - 1) : null;
       if(prev === null){ out[moved] = next - 1; return out; }
       if(prev < next){ out[moved] = (prev + next) / 2; return out; }
-      order.forEach(function(oid, i){ out[oid] = i + 1; });
+      var end = pos + 1;
+      while(end < order.length && key(end) !== null && key(end) <= prev) end++;
+      var hi = end < order.length && key(end) !== null ? key(end) : prev + 1;
+      var n = end - pos;
+      for(var t = 0; t < n; t++) out[order[pos + t]] = prev + (hi - prev) * (t + 1) / (n + 1);
       return out;
     }
     var j = pos - 1;
@@ -494,16 +498,22 @@ body.dragging .drop.over{border-color:var(--you)}
     for(var i = j + 1; i <= pos; i++) out[order[i]] = base + (i - j);
     return out;
   }
-  function reorder(id, target){
-    if(!col || !target || target.id === id || todoOrder.indexOf(target.id) < 0) return;
+  // extra は、動かした項目の書き込みに足す欄（保留から戻すときの hold と remindAt）。
+  function reorder(id, target, extra){
+    if(!col || !target || target.id === id || todoOrder.indexOf(target.id) < 0) return false;
     var order = todoOrder.filter(function(x){ return x !== id; });
     order.splice(order.indexOf(target.id) + (target.after ? 1 : 0), 0, id);
-    if(order.join("\n") === todoOrder.join("\n")) return;
+    if(order.join("\n") === todoOrder.join("\n")) return false;
     var keys = placeKeys(order, id);
     // 並べ替えでは updatedAt を変えない（返事と同じく、待っている長さの目安を残す）。
-    Promise.all(Object.keys(keys).map(function(k){ return col.doc(k).update({userRank: keys[k]}); })).then(function(){ say("Moved. Your order stays until you choose Claude's order."); }, function(err){
+    Promise.all(Object.keys(keys).map(function(k){
+      var patch = {userRank: keys[k]};
+      if(k === id && extra) Object.keys(extra).forEach(function(f){ patch[f] = extra[f]; });
+      return col.doc(k).update(patch);
+    })).then(function(){ say(extra ? "Moved back to TODO at that place." : "Moved. Your order stays until you choose Claude's order."); }, function(err){
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
     });
+    return true;
   }
   document.getElementById("order-reset").addEventListener("click", function(){
     if(!col || !items) return;
@@ -520,8 +530,11 @@ body.dragging .drop.over{border-color:var(--you)}
       var id = dragId, hold = zone.getAttribute("data-hold") === "1", target = dropAt;
       dropAt = null; clearDropMark();
       if(!id || !items[id]) return;
-      // 保留との間を移すときは、保留を切り替える。TODO の中で落としたときは、並べ替える。
-      if(!!items[id].hold !== hold){ setHold(null, id, hold); return; }
+      // 保留との間を移すときは、保留を切り替える。保留から TODO の行の上か下に落としたときは、その位置に戻す。TODO の中で落としたときは、並べ替える。
+      if(!!items[id].hold !== hold){
+        if(hold || !reorder(id, target, {hold: false, remindAt: ""})) setHold(null, id, hold);
+        return;
+      }
       if(!hold) reorder(id, target);
     });
   });
@@ -584,7 +597,8 @@ body.dragging .drop.over{border-color:var(--you)}
       if(c === "you"){
         todoOrder = list.map(function(p){ return p[0]; });
         var bar = document.getElementById("order-bar");
-        var moved = list.some(function(p){ return isNum(p[1].userRank); });
+        // 保留中の項目も「Use Claude's order」で戻すので、保留中の項目の手の順番も数える。
+        var moved = groups.you.concat(held).some(function(p){ return isNum(p[1].userRank); });
         if(moved) bar.removeAttribute("hidden"); else bar.setAttribute("hidden", "");
         bar.hidden = !moved;
       }
