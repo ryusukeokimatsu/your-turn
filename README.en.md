@@ -21,7 +21,11 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-After installing, run `/your-turn:setup` in the Claude Code desktop app. The decision board and parallel worker sessions run in desktop app sessions.
+After installing, run `/your-turn:setup` in the Claude Code desktop app.
+
+The decision board and parallel worker sessions run in desktop app sessions.
+
+To also operate it from your phone, see [Operating from Your Phone](docs/daily-guide.en.md#tips-operating-from-your-phone).
 
 ## Docs
 
