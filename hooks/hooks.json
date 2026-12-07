@@ -1,5 +1,5 @@
 {
-  "description": "YOUR TURN!!! session profile pointer, deterministic stop-rule gate, board write guard, skill reading nudge, and promotion PR guard",
+  "description": "YOUR TURN!!! session profile pointer, deterministic stop-rule gate, board write guard, and skill reading nudge",
   "hooks": {
     "SessionStart": [
       {
@@ -45,11 +45,6 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/flow-build/scripts/promotion-guard.sh\"",
             "timeout": 10
           }
         ]
