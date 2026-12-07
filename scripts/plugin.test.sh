@@ -434,8 +434,8 @@ import glob, os, re, sys
 root_dir = sys.argv[1]
 errs = []
 doc_caps = {
-    "README.md": 41,
-    "README.en.md": 41,
+    "README.md": 45,
+    "README.en.md": 45,
     "docs/daily-guide.md": 38,
     "docs/daily-guide.en.md": 38,
     "docs/configuration.md": 110,
