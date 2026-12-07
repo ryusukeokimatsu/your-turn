@@ -30,7 +30,7 @@ license: MIT
   - **「今どうなってる？」**（読み取り専用）: ボードもセッションも一切書き換えず、今の確認待ち・待ち状況だけを報告する
   - **「整理して」**（整理のみ・再収集なし）: 外部ツールの再巡回は省き、前日以前の DONE 項目の退避と完了済み子セッションのアーカイブ（いつでも復元可）だけを行う
   - **リンクや頼まれごとをそのまま貼る**: スレッドや記事の URL を貼って「確認して」「メモに残して」と伝えれば、裏取りして判断が要るものはボードへ、記録は Issue やメモへ振り分ける
-  - **スマホから回す**: スマホの `claude.ai` や Claude アプリからボードに回答でき、Mac 側で Remote Control（`claude rc` / `claude --rc`）を有効にすれば外出先からも進められる
+  - **スマホから回す**: ボードにはスマホの `claude.ai` や Claude アプリから回答できる。Mac で Remote Control（`claude rc` / `claude --rc`）を有効にして始めたセッションは、外出先からもスマホの Claude アプリで同じセッションとして操作できる
   - **「答えた」**: ボードで選んで `Save reply` した回答をまとめて進める（補足なしの `Won't do` / `Already done` はボタンを押すだけで完了）
 - **コマンド**
   - `/your-turn:setup` — 使うツール・読む範囲・既存スキルとの組み合わせを設定・変更する
@@ -49,7 +49,7 @@ license: MIT
   - **"What's the status?"** (read-only): Report pending items and blockers without modifying the board or archiving sessions
   - **"Clean up board"** (clean up only, no re-fetch): Skip external scanning and only archive prior-day DONE items and completed worker sessions (restorable anytime)
   - **Paste any link or note in chat**: Share a thread, PR, or article URL ("check this", "save this to notes") — AI investigates it, routes decisions to the board, and proposes where to record notes or follow-ups
-  - **Drive from mobile**: Open and answer the board from `claude.ai` or the Claude app on your phone, paired with Remote Control (`claude rc` / `claude --rc`) on your Mac
+  - **Drive from mobile**: Open and answer the board from `claude.ai` or the Claude app on your phone. A session you start on your Mac with Remote Control (`claude rc` / `claude --rc`) can be operated as the same session from the Claude app on your phone while you are away
   - **"Replied"**: Execute all saved replies from the board (`Won't do` / `Already done` without a note complete immediately on click)
 - **Commands**
   - `/your-turn:setup` — Configure or update connectors, reading scopes, and skill coexistence
