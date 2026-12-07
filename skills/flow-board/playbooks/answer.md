@@ -16,3 +16,11 @@
 6. 進めた項目が DONE になり（PR のマージ完了や「やらない」等）、Claude Code のデスクトップアプリで `list_sessions` と `archive_session` が使え、その仕事のために立てたリンク済みの作業セッションが残っていれば、`list_sessions` でそのセッションが作業中でも別の確認待ちでもなく残作業が無いことを確かめたうえで `archive_session`（`unarchive_session` でいつでも復元可能）でアーカイブする。ツールが使えない環境では飛ばし、完全削除（`delete_session`）は行わない。
 7. 進めた結果（アーカイブした作業セッションがあればその名前も）を、項目ごとに会話で報告する。返事のない項目には触れない。
 8. 返事で決まったことは、[../references/stop-rules.md](../references/stop-rules.md) の「会話で決まったこと」（principles スキルの `references/records.md`）に従って置き場に残す案を出す。ボードの返事は、置き場の代わりにしない。
+
+## 返事の扱い
+
+ボードの返事の扱いは、ここに書く。ほかの手順とスキルは、ここを指す。
+
+- 項目を書き換える直前に、その項目を読み直す。まだ進めていない返事があれば、集める手順では、その項目を変えずに報告に出す（[collect.md](collect.md) の「ボードの更新」）。ほかの手順では、その返事を先に進める。
+- ページは、`handledAt` が `repliedAt` 以降の返事を処理済みとして扱う。進めた返事があれば `handledAt` にその `repliedAt` を、無ければ読み直した `handledAt`（無ければ空の文字列）を入れる。
+- `ask`・`column`・`choices` を変える書き込みに `handledAt` を入れ忘れることと、今より先の時刻を書くことを、[../scripts/board-guard.sh](../scripts/board-guard.sh) が Claude Code のフックとして止める。入れ方は、そのファイルの冒頭にある。
