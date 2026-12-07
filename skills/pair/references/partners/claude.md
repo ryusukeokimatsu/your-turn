@@ -1,6 +1,6 @@
 # Claude（Anthropic）
 
-pair の相手として Claude のモデルを呼ぶときの呼び方。どの用途で選ぶかは、[SKILL.md](../../SKILL.md) の「相手の一覧」にある。
+pair の相手として Claude のモデルを呼ぶときの呼び方。どの用途で選ぶかは、[SKILL.md](../../SKILL.md) の「相手を選ぶ」にある。
 
 ## モデル
 
