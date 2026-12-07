@@ -2248,6 +2248,7 @@ def main() -> int:
 
     blocked = []
     must_deny = False
+    unspecific = False
     for h in hits:
         if h.get("chainedGrant"):
             blocked.append(
@@ -2289,8 +2290,9 @@ def main() -> int:
                 extra_note = "（作業リポジトリ・push 先・ローカル ref を一意に特定できません。対象リポジトリ直下で `origin` の実在ブランチ宛てに単独で実行してください）"
             else:
                 extra_note = ""
-            if raw_hint.startswith(("gh-pr-merge:", "gh-pr-merge-current:", "gh-pr-current:", "gh-graphql-merge")):
+            if raw_hint.startswith(("gh-pr-merge", "gh-pr-current:", "gh-graphql-merge")):
                 must_deny = True
+                unspecific = True
             blocked.append(
                 f"- `{h['label']}` (`--action {h['action']} --target \"{display_hint}\"`){extra_note}: 有効な一回限り承認レコードがありません。"
             )
@@ -2298,7 +2300,13 @@ def main() -> int:
     if not blocked:
         return 0
 
-    if must_deny:
+    if must_deny and not unspecific:
+        reason = (
+            "停止ルールの決定的ゲート（stop-gate.sh）が、承認レコードの発行と同じ Bash 呼び出しに含まれる操作を止めました。画面での許可にも回せません。\n"
+            + "\n".join(blocked)
+            + f"\nユーザーの返事を確認した手順で、`python3 \"{approval_py}\" grant` で承認レコードを発行してから、別の呼び出しで実行してください。"
+        )
+    elif must_deny:
         reason = (
             "停止ルールの決定的ゲート（stop-gate.sh）が、対象と版を特定できない操作を止めました。画面での許可にも回せません。\n"
             + "\n".join(blocked)

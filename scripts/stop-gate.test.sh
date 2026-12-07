@@ -105,6 +105,7 @@ check "下書き作成専用 MCP（slack_send_message_draft）は止めない" \
 
 # 3. 承認なしの merge・force push・デプロイ・外部投稿（ラッパ・グローバルフラグ・結合短縮フラグ・コマンド置換含む）を毎回 ask する
 check "承認なしの gh pr merge 42 -R acme/app は deny する" "$(run_bash_gate "gh pr merge 42 -R acme/app --squash")" "deny"
+check "ブランチ名で指定した SHA 無しの gh pr merge も deny する" "$(run_bash_gate "gh pr merge feat/x -R acme/app --squash")" "deny"
 check "承認なしでも対象と SHA を指定した gh pr merge は ask する" "$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" "ask"
 check "シェルへのヒアドキュメント bash <<EOF ... gh pr merge（SHA 付き）... EOF も ask する" \
   "$(run_bash_gate $'bash <<EOF\ngh pr merge 42 -R acme/app --squash --match-head-commit '"$SHA_42"$'\nEOF')" "ask"
