@@ -453,10 +453,6 @@ for fn in ("docs/configuration.en.md", "docs/uninstall.en.md"):
 # A-4: FAQ 文書（較正の初出定義、共存範囲の正確な記述）と help の .your-turn 非失敗確認
 if not ("終了コード" in help_txt and "failed" in help_txt and "non-failing" in help_txt):
     errs.append("help:missing-non-failing-team-check")
-for fn in ("docs/faq.md", "docs/faq.en.md"):
-    fp = os.path.join(root_dir, fn)
-    if not os.path.isfile(fp):
-        errs.append(f"{fn}:missing")
 faq_ja = open(os.path.join(root_dir, "docs/faq.md"), encoding="utf-8").read()
 faq_en = open(os.path.join(root_dir, "docs/faq.en.md"), encoding="utf-8").read()
 if "ぶつかりません。" in faq_ja or not ("壊すことはありません" in faq_ja and "棚卸し" in faq_ja):
