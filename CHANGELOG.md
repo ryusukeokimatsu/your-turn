@@ -2,6 +2,15 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [2.8.7] - 2026-12-07
+
+### 追加・変更
+- **`flow-retro` に期間別の判断の仕事の成果表を追加**（`skills/flow-retro/scripts/outcomes.py`・`skills/flow-retro/SKILL.md`・`docs/output-formats*.md`・`docs/internals*.md`）: 返事履歴・`reversals.py` の判定 JSON・較正ダイジェストから、種類別の判断件数・採用率・撤回件数と撤回率・難しい判断の件数・扱った文脈の数・まとめ答えの規模を期間ごとに `decision-outcomes.json` と `decision-outcomes.md` へ出力する手順を、手順 7 に追加しました。生の返事本文や案件 ID は出力しません。
+- **`flow-retro` に撤回の原因分類を追加**（`skills/flow-retro/scripts/reversals.py`・`skills/flow-retro/scripts/calibration.py`・`skills/flow-retro/SKILL.md`・`docs/output-formats*.md`・`docs/uninstall*.md`）: 手順 3 で撤回と確定した項目に、人が原因を 1 つ（判断ミス・材料ミス・状況変化）付けるようにしました。`reversals.py --cause <項目ID>=<原因>` で `reversals.json` に残り、`calibration-digest.json` に期間ごとの件数（`reversalCauses`）として引き継がれます。成果表への内訳表示はありません。
+- **`setup`・`self-check`・`help` に必須ツールと使う連携の機械確認を追加**（`skills/setup/scripts/self-check.sh`・`skills/setup/SKILL.md`・`skills/help/SKILL.md`・`docs/configuration*.md`・`docs/troubleshooting*.md`）: `self-check.sh --prereq-only` で必須ツールと `gh` の認証、`profile.md` で有効にした連携だけを確かめ、不足には直し方を `[承認後実行可]` と `[本人操作・完了待ち]` に分けて出します。`setup` は手順 1 の最初にこの確認を行い、`help` の設定状況にも不足を表示します。
+- **FAQ に 4 問を追加**（`docs/faq.md`・`docs/faq.en.md`）: 保護レベル、委任の強さ、`help` と `self-check` の違い、`setup` の再実行の 4 問を日英に足し、14 問にしました。
+- **`README` 日英の先頭に shields.io バッジを追加**（`README.md`・`README.en.md`）。
+
 ## [2.8.6] - 2026-12-07
 
 ### 変更・追加
