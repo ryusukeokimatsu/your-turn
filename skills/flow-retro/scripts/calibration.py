@@ -467,11 +467,6 @@ def cmd_digest(args: argparse.Namespace) -> int:
         },
         "prunedMechanisms": [str(x) for x in (args.pruned or [])],
     }
-    causes = stats.get("reversalCauses")
-    if isinstance(causes, dict):
-        entry["reversalCauses"] = {
-            k: int(causes.get(k) or 0) for k in ("judgment", "information", "circumstance", "unclassified")
-        }
 
     periods: List[Dict[str, object]] = [
         p for p in (existing.get("periods") or []) if isinstance(p, dict) and p.get("period") != args.period  # type: ignore[union-attr]

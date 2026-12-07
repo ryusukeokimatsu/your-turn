@@ -99,8 +99,8 @@ check "ダイジェストは生履歴を含めず採用率・撤回率・未検�
 
 jq '. + {"reversalCauses": {"judgment": 1, "information": 0, "circumstance": 2, "unclassified": 1, "extra": 9}}' "$WORK/stats1.json" >"$WORK/stats2.json"
 python3 "$SCRIPT" digest --record --out "$WORK/digest.json" --period "2026-11-30..2026-12-13" --stats "$WORK/stats2.json" >/dev/null
-check "撤回の原因の件数を期間ごとに 4 つのキーだけで引き継ぎ、原因の無い期間には記録しない" \
-  "$(jq -r '"\(.periods[1].reversalCauses | to_entries | map("\(.key)=\(.value)") | join(","))-\(.periods[0] | has("reversalCauses"))"' "$WORK/digest.json")" \
-  "judgment=1,information=0,circumstance=2,unclassified=1-false"
+check "撤回の原因は記録だけにし、件数をダイジェストに引き継がない" \
+  "$(jq -r '[.periods[] | has("reversalCauses")] | map(tostring) | join(",")' "$WORK/digest.json")" \
+  "false,false"
 
 exit "$FAILED"
