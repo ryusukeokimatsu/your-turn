@@ -65,7 +65,7 @@ out="$(run "$(call s4 "$batch")")"
 check "batch の中の 1 件でも止める" "$(decision "$out")" deny
 check "止めた項目の ID を理由に書く" "$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out" | grep -c '^- ng:')" 1
 
-for field in reply replyNote repliedAt replies; do
+for field in reply replyNote repliedAt replies userRank; do
   data="$(jq -nc --arg key "$field" '{($key): null}')"
   request="$(call s11 "$(one update "$data")")"
   check "$field を書くと止める" "$(decision "$(run "$request")")" deny
