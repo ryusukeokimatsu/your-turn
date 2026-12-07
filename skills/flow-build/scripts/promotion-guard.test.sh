@@ -75,6 +75,13 @@ printf -- '- [ ] 未計測の提案である\n- [ ] 採用率を添えた\n' >"$
 check "テンプレートの未チェックの項目では通さない" "$(run "$WORK/plug" "gh pr create --title t --body-file $WORK/tpl.md")" deny
 printf -- '- [x] 未計測の提案である\n' >"$WORK/tpl2.md"
 check "チェックを入れた項目は通す" "$(run "$WORK/plug" "gh pr create --title t --body-file $WORK/tpl2.md")" pass
+check "採用率が数字でなければ実測と見なさない" "$(run "$WORK/plug" 'gh pr create --title t --body "採用率は未集計"')" deny
+check "未計測でも、承認不要にする書き方なら止める" "$(run "$WORK/plug" 'gh pr create --title t --body "未計測の提案。以後この操作は承認不要とする"')" deny
+check "gh の直後の -R でも your-turn を止める" "$(run "$WORK/plain" 'gh -R ryusukeokimatsu/your-turn pr create --title t --body 変えた')" deny
+check "単引用符の cd も反映する" "$(run "$WORK/docsonly" "cd '$WORK/plug' && gh pr create --title t --body 変えた")" deny
+git -C "$WORK/plug" checkout -q main
+check "--head の枝の差分を見る（作業ディレクトリは main）" "$(run "$WORK/plug" 'gh pr create --head feat --title t --body 変えた')" deny
+check "--head なしで main にいれば差分なしで通す" "$(run "$WORK/plug" 'gh pr create --title t --body 変えた')" pass
 rm "$YOUR_TURN_CONFIG"
 check "未キッティング（config.json なし）では何もしない" "$(run "$WORK/plug" 'gh pr create --title t --body "変えた"')" pass
 

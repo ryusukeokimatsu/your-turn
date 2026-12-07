@@ -32,15 +32,17 @@ kind="$(printf '%s' "$cmd" | perl -0777 -ne '
   s/\x27[^\x27]*\x27//g; s/"(?:\\.|[^"\\])*"//g;
   for (split /[;&|\n()]+/) {
     s/^\s+//; s/^(?:\w+=\S*\s+)*//;
-    if (/^gh\s+pr\s+(?:create|new)(?:\s|$)/) { print "create\n"; last }
-    if (/^gh\s+pr\s+edit(?:\s|$)/) { print "edit\n"; last }
+    if (/^gh(?:\s+(?:-R|--repo)[\s=]\S+)?\s+pr\s+(?:create|new)(?:\s|$)/) { print "create\n"; last }
+    if (/^gh(?:\s+(?:-R|--repo)[\s=]\S+)?\s+pr\s+edit(?:\s|$)/) { print "edit\n"; last }
   }' 2>/dev/null | head -n 1)"
 [ -n "$kind" ] || exit 0
 BODY_FLAG='(^|[[:space:]])(--body|-b|--body-file|-F)([[:space:]=]|$)'
 if [ "$kind" = edit ] && ! grep -qE "$BODY_FLAG" <<<"$cmd"; then exit 0; fi
 
+headref="$(sed -n -E 's/.*(^|[[:space:]])(--head|-H)[[:space:]=]+([^[:space:]"'"'"':]+).*/\3/p' <<<"$cmd" | head -n 1)"
+[ -n "$headref" ] && git -C "$cwd" rev-parse --verify --quiet "$headref^{commit}" >/dev/null 2>&1 || headref=HEAD
 # 作業ディレクトリ: コマンドの先頭の cd <dir> && を反映する
-cdir="$(sed -n -E 's/^[[:space:]]*cd[[:space:]]+"?([^[:space:]";&|]+)"?[[:space:]]*(&&|;).*/\1/p' <<<"$cmd" | head -n 1)"
+cdir="$(sed -n -E 's/^[[:space:]]*cd[[:space:]]+["'"'"']?([^[:space:]"'"'"';&|]+)["'"'"']?[[:space:]]*(&&|;).*/\1/p' <<<"$cmd" | head -n 1)"
 if [ -n "$cdir" ]; then
   case "$cdir" in "~"*) cdir="$HOME${cdir#\~}" ;; esac
   case "$cdir" in /*) ;; *) cdir="$cwd/$cdir" ;; esac
@@ -75,7 +77,7 @@ if [ "$foreign" = 1 ]; then
   case "${repo_lc##*/}" in your-turn) hit="${repo_flag}（差分は読めない）" ;; *) exit 0 ;; esac
 else
   root="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" || exit 0
-  files="$(git -C "$cwd" diff --name-only "$ref...HEAD" 2>/dev/null)" || exit 0
+  files="$(git -C "$cwd" diff --name-only "$ref...$headref" 2>/dev/null)" || exit 0
   [ -n "$files" ] || exit 0
   hit="$(grep -E '^\.your-turn/' <<<"$files" | head -n 1)"
   if [ -z "$hit" ] && [ -f "$root/.claude-plugin/plugin.json" ]; then
@@ -103,10 +105,12 @@ deny() {
   exit 0
 }
 HEAD_MSG="この PR は、共通の既定（${hit} など）を変えるのに、"
-if ! grep -qE '未計測の提案|採用率' <<<"$text"; then
-  deny "${HEAD_MSG}本文に、試した結果の数字（対象、件数と期間、採用率と撤回）も「未計測の提案」の明記もありません。個人の profile.md で試した数字を添えるか、「未計測の提案」と書いて効きの数え方と外す条件を添えてください（CONTRIBUTING.md の 2、flow-board の references/stop-rules.md の「仕組みを共通の既定へ上げる変更」）。"
+MEASURED='採用率[^[:cntrl:]]{0,20}[0-9０-９]'
+LOOSEN='緩め|承認(を待たず|なし|不要)|聞かずに(行|進)'
+if ! grep -qE "$MEASURED|未計測の提案" <<<"$text"; then
+  deny "${HEAD_MSG}本文に、試した結果の数字（対象、件数と期間、採用率と撤回。採用率は数字で）も「未計測の提案」の明記もありません。個人の profile.md で試した数字を添えるか、「未計測の提案」と書いて効きの数え方と外す条件を添えてください（CONTRIBUTING.md の 2、flow-board の references/stop-rules.md の「仕組みを共通の既定へ上げる変更」）。"
 fi
-if grep -qE '止まる条件を緩め' <<<"$text" && ! grep -qE '採用率' <<<"$text"; then
-  deny "${HEAD_MSG}止まる条件を緩める変更と書いてありますが、採用率の数字がありません。止まる条件を緩める変更は、未計測では出せません（CONTRIBUTING.md の 2）。実測値を添えるか、緩める部分を外してください。"
+if grep -qE "$LOOSEN" <<<"$text" && ! grep -qE "$MEASURED" <<<"$text"; then
+  deny "${HEAD_MSG}止まる条件を緩める（承認を待たずに行う操作を増やす）ように読める本文ですが、採用率の数字がありません。この種の変更は未計測では出せません（CONTRIBUTING.md の 2）。実測値（採用率と撤回）を数字で添えるか、緩める部分を外してください。緩める変更ではないなら、「緩め」「承認なし」などの言い回しを避けて書いてください。"
 fi
 exit 0
