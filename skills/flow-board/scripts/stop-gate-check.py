@@ -2368,8 +2368,8 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
             issue_ref = str(tool_input.get("id") or tool_input.get("issueId") or tool_input.get("issue_id") or "").strip()
             st_val = str(tool_input.get("state") or tool_input.get("status") or "").strip().lower()
             if ("save_issue" in tl and not issue_ref) or st_val in ("done", "canceled", "cancelled", "completed"):
-                # 既存の Issue の変更は Issue の ID で照合する。ツール名を対象に残すと、ツール名で出した承認がどの Issue にも効く。
-                issue_targets = ([t for t in targets if t != tool_name] + [issue_ref]) if issue_ref else targets
+                # 既存の Issue の変更は Issue の ID だけで照合する。ツール名を残すとツール名の承認がどの Issue にも効き、url などのほかの欄を残すとその欄に書いた別の Issue の承認が使われる。
+                issue_targets = [issue_ref] if issue_ref else targets
                 hits.append({"action": "external_post", "label": f"{tool_name} (create/Done/Canceled)", "targets": issue_targets, "chainedGrant": False})
         elif re.search(r"calendar.*(create_event|update_event|patch_event)", tl) and isinstance(tool_input, dict) and tool_input.get("attendees"):
             hits.append({"action": "external_post", "label": f"{tool_name} (with attendees)", "targets": targets, "chainedGrant": False})

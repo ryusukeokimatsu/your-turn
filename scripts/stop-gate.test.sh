@@ -273,6 +273,9 @@ check "Linear ボード承認項目から発行した ABC-298 トークンで、
 python3 "$APPR" grant --action external_post --target "mcp__claude_ai_Linear__save_issue" --chat-approved --source "tool-name token" >/dev/null
 check "ツール名で出した承認では、既存の Issue を Done にする save_issue は通らない" \
   "$(run_mcp_gate "mcp__claude_ai_Linear__save_issue" '{"id":"ABC-300","state":"Done"}')" "deny"
+python3 "$APPR" grant --action external_post --target "ABC-298" --from-board "$WORK/issue-ABC-298-done.json" >/dev/null
+check "ABC-298 の承認は、id が別の Issue で issueId や url に ABC-298 を添えた save_issue（Done）には使われない" \
+  "$(run_mcp_gate "mcp__claude_ai_Linear__save_issue" '{"id":"ABC-999","issueId":"ABC-298","url":"https://example.com/linear/ABC-298","state":"Done"}')" "deny"
 
 cat >"$WORK/pr-acme-app-50.json" <<'EOF'
 {"url":"https://github.com/acme/app/pull/50","choices":["切り出して起票する"],"reply":"切り出して起票する","repliedAt":"2026-12-06T06:02:00Z","handledAt":""}
