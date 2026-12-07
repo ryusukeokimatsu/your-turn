@@ -38,6 +38,7 @@ import argparse
 import datetime
 import glob
 import json
+import math
 import os
 import sys
 
@@ -53,8 +54,8 @@ def check_rank(item_id, change):
     """rank は数か null、rankReason は改行の無い 1 行で、rank を書くときは空にしない。"""
     if "rank" in change:
         r = change["rank"]
-        if r is not None and (isinstance(r, bool) or not isinstance(r, (int, float))):
-            sys.exit(f"{item_id}: rank は数か null で書く（{r!r}）")
+        if r is not None and (isinstance(r, bool) or not isinstance(r, (int, float)) or not math.isfinite(r)):
+            sys.exit(f"{item_id}: rank は有限の数か null で書く（{r!r}）")
         if r is not None and not str(change.get("rankReason") or "").strip():
             sys.exit(f"{item_id}: rank を書くときは、どの事実で上にしたかを rankReason に 1 行で書く")
     if "rankReason" in change:

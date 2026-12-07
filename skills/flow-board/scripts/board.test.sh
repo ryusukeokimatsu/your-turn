@@ -139,6 +139,10 @@ echo '{"pr-a-1": {"rank": "1", "rankReason": "x"}}' >"$WORK/rank-str.json"
 check "rank が数でなければ止まる" "$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/rank-str.json" 2>&1; echo "exit=$?")" 'exit=1' yes
 echo '{"pr-a-1": {"rank": 1, "rankReason": "1 行目\n2 行目"}}' >"$WORK/rank-nl.json"
 check "rankReason に改行があれば止まる" "$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/rank-nl.json" 2>&1; echo "exit=$?")" 'exit=1' yes
+for bad in NaN Infinity -Infinity; do
+  echo "{\"pr-a-1\": {\"rank\": $bad, \"rankReason\": \"x\"}}" >"$WORK/rank-inf.json"
+  check "rank が $bad なら止まる" "$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/rank-inf.json" 2>&1; echo "exit=$?")" 'exit=1' yes
+done
 echo '{"pr-a-1": {"rank": null, "rankReason": ""}}' >"$WORK/rank-null.json"
 check "rank を null にして順番を外せる" "$(python3 "$SCRIPT" writes --board "$B" --changes "$WORK/rank-null.json" | jq -c '.[0].data.rank')" 'null' yes
 
