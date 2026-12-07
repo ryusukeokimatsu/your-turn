@@ -95,6 +95,9 @@ if [ -n "$bf" ]; then
 $(cat "$bf")"
 fi
 
+# テンプレートの未チェックの項目（- [ ] ...）は、書いたことにならない
+text="$(grep -vE '^[[:space:]]*[-*][[:space:]]+\[ \]' <<<"$text")"
+
 deny() {
   jq -nc --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
   exit 0

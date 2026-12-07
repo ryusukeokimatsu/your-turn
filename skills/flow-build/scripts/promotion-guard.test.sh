@@ -71,6 +71,10 @@ check "--repo=owner/repo の形でも止める" "$(run "$WORK/plain" 'gh pr crea
 check "-R で your-turn を指し、本文に明記があれば通す" "$(run "$WORK/plain" 'gh pr create -R ryusukeokimatsu/your-turn --title t --body "未計測の提案"')" pass
 check "-R で your-turn 以外を指すなら対象にしない" "$(run "$WORK/plain" 'gh pr create -R someone/other --title t --body "変えた"')" pass
 check "cd で作業ディレクトリを変えた gh pr create も見る" "$(run "$WORK/docsonly" "cd $WORK/plug && gh pr create --title t --body 変えた")" deny
+printf -- '- [ ] 未計測の提案である\n- [ ] 採用率を添えた\n' >"$WORK/tpl.md"
+check "テンプレートの未チェックの項目では通さない" "$(run "$WORK/plug" "gh pr create --title t --body-file $WORK/tpl.md")" deny
+printf -- '- [x] 未計測の提案である\n' >"$WORK/tpl2.md"
+check "チェックを入れた項目は通す" "$(run "$WORK/plug" "gh pr create --title t --body-file $WORK/tpl2.md")" pass
 rm "$YOUR_TURN_CONFIG"
 check "未キッティング（config.json なし）では何もしない" "$(run "$WORK/plug" 'gh pr create --title t --body "変えた"')" pass
 
