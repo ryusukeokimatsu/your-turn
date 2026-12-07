@@ -546,6 +546,33 @@ __assert("Claude の順に戻したあとの並びと、戻すボタンを隠す
 __DOCS["r-w"].userAfter = "r-a"; __DOCS["r-w"].userMovedAt = T0;
 __emitSnap();
 __assert("TODO 以外の項目だけに手の位置があっても、Claude の順に戻すボタンを出す", __BY_ID["order-bar"].hidden, "false");
+// 落とす先の行を通ってから自分の行に戻して落としても、何も変えない
+__DOCS = {
+  "s-a": {title: "A", column: "you", ask: "a", rank: 1, updatedAt: "2026-12-01T00:00:00Z"},
+  "s-b": {title: "B", column: "you", ask: "b", rank: 2, updatedAt: "2026-12-01T00:00:00Z"},
+  "s-c": {title: "C", column: "you", ask: "c", rank: 3, userAfter: "s-a", userMovedAt: T0, updatedAt: "2026-12-01T00:00:00Z"},
+  "s-d": {title: "D", column: "you", ask: "d", rank: 4, updatedAt: "2026-12-01T00:00:00Z"}
+};
+__emitSnap();
+__assert("自分の行に戻す試しの前の並び", __todoTitles().join(","), "A,C,B,D");
+var dSum = __walk(__todoRow("D"), function(x){ return x.tagName === "SUMMARY"; })[0];
+dSum.trigger("dragstart");
+__todoRow("A").trigger("dragover", {clientY: 0, preventDefault: function(){}});
+__todoRow("D").trigger("dragover", {clientY: 0, preventDefault: function(){}});
+before = __PATCHES.length;
+__BY_ID["col-you"].trigger("drop");
+dSum.trigger("dragend");
+__assert("ほかの行を通ってから自分の行に戻して落とすと、何も書かない", __PATCHES.length - before, "0");
+
+// 保留にした項目のすぐ後ろに置いていた項目は、保留にした項目といっしょに動かない
+before = __PATCHES.length;
+__buttons(__todoRow("A"), "Put on hold")[0].trigger("click");
+var pa = __PATCHES.slice(before);
+__assert("保留にすると、その項目をすぐ上に置いていた項目に、保留にした項目のすぐ上を書く",
+  pa.map(function(x){ return x.id + ":" + JSON.stringify(x.patch); }).join(","), 's-c:{"userAfter":""},s-a:{"hold":true,"remindAt":""}');
+__assert("保留にしたあとの並びで、すぐ後ろに置いていた項目は元の位置に残る", __todoTitles().join(","), "C,B,D");
+__buttons(__BY_ID["col-hold"].children.filter(function(li){ return /\bitem\b/.test(li.className); })[0], "Back to TODO")[0].trigger("click");
+__assert("保留を外しても、すぐ後ろに置いていた項目は付いてこない", __todoTitles().join(","), "C,A,B,D");
 __OUT.push("DONE\tcompleted\tyes\tyes");
 
 if(typeof process !== "undefined" && process.stdout){

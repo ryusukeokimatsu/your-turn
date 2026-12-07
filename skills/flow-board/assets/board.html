@@ -320,7 +320,9 @@ body.dragging .drop.over{border-color:var(--you)}
       sum.addEventListener("dragend", function(){ dragId = null; dropAt = null; li.classList.remove("dragging"); document.body.classList.remove("dragging"); Array.prototype.forEach.call(document.querySelectorAll(".drop.over"), function(x){ x.classList.remove("over"); }); clearDropMark(); });
       // TODO の中で、どの行の上か下に落とすかを覚えて、線で見せる。
       li.addEventListener("dragover", function(e){
-        if(!dragId || dragId === id || d.hold) return;
+        if(!dragId) return;
+        // 自分の行と保留の行の上では、落とす先を忘れる（元の場所に戻して落としたら、何も変えない）。
+        if(dragId === id || d.hold){ clearDropMark(); dropAt = null; return; }
         var r = li.getBoundingClientRect ? li.getBoundingClientRect() : null;
         var after = !!r && e.clientY > r.top + r.height / 2;
         clearDropMark();
@@ -496,10 +498,20 @@ body.dragging .drop.over{border-color:var(--you)}
     });
   }
 
+  // TODO から外れる項目（id）をすぐ上に置いていた項目に、id のいまのすぐ上を書く書き込みを writes に足す（外れた項目といっしょに動かないため）。
+  function unanchor(id, writes){
+    var was = todoOrder.indexOf(id);
+    if(was < 0) return writes;
+    var above = was > 0 ? todoOrder[was - 1] : "";
+    todoOrder.forEach(function(k){ if(k !== id && manual(items[k]) && items[k].userAfter === id) writes[k] = {userAfter: above}; });
+    return writes;
+  }
   // 保留の出し入れ。並び順を動かさないため、updatedAt は変えない。
   function setHold(btn, id, hold){
     if(!col) return;
     if(btn) btn.disabled = true;
+    var writes = hold ? unanchor(id, {}) : {};
+    Object.keys(writes).forEach(function(k){ col.doc(k).update(writes[k]); });
     col.doc(id).update({hold: hold, remindAt: ""}).then(function(){ say(hold ? "Put on hold." : "Moved back to TODO."); }, function(err){
       if(btn) btn.disabled = false;
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
@@ -512,19 +524,14 @@ body.dragging .drop.over{border-color:var(--you)}
     Array.prototype.forEach.call(document.querySelectorAll(".drop-before, .drop-after"), function(x){ x.classList.remove("drop-before"); x.classList.remove("drop-after"); });
   }
   // 動かした項目（id）を、落とした先（target）に置く。extra は、動かした項目の書き込みに足す欄（保留から戻すときの hold と remindAt）。
-  // 書くのは、動かした項目と、動かした項目をすぐ上に置いていた項目だけ。あとの項目には、動かす前のすぐ上の項目を書き直す（いっしょに動かないため）。
+  // 書くのは、動かした項目と、動かした項目をすぐ上に置いていた項目だけ（unanchor）。
   function reorder(id, target, extra){
     if(!col || !target || target.id === id || todoOrder.indexOf(target.id) < 0) return false;
     var order = todoOrder.filter(function(x){ return x !== id; });
     var pos = order.indexOf(target.id) + (target.after ? 1 : 0);
     order.splice(pos, 0, id);
     if(order.join("\n") === todoOrder.join("\n")) return false;
-    var now = new Date().toISOString(), writes = {};
-    var was = todoOrder.indexOf(id);
-    if(was >= 0){
-      var above = was > 0 ? todoOrder[was - 1] : "";
-      todoOrder.forEach(function(k){ if(k !== id && manual(items[k]) && items[k].userAfter === id) writes[k] = {userAfter: above}; });
-    }
+    var now = new Date().toISOString(), writes = unanchor(id, {});
     writes[id] = {userAfter: pos > 0 ? order[pos - 1] : "", userMovedAt: now};
     if(extra) Object.keys(extra).forEach(function(f){ writes[id][f] = extra[f]; });
     // 並べ替えでは updatedAt を変えない（返事と同じく、待っている長さの目安を残す）。
@@ -541,7 +548,8 @@ body.dragging .drop.over{border-color:var(--you)}
     });
   });
   Array.prototype.forEach.call(document.querySelectorAll(".drop"), function(zone){
-    zone.addEventListener("dragover", function(e){ if(!dragId) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; zone.classList.add("over"); });
+    zone.addEventListener("dragover", function(e){ if(!dragId) return; e.preventDefault();
+      if(zone.getAttribute("data-hold") === "1"){ clearDropMark(); dropAt = null; } e.dataTransfer.dropEffect = "move"; zone.classList.add("over"); });
     zone.addEventListener("dragleave", function(e){ if(!zone.contains(e.relatedTarget)) zone.classList.remove("over"); });
     zone.addEventListener("drop", function(e){
       e.preventDefault(); zone.classList.remove("over");

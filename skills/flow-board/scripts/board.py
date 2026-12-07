@@ -19,7 +19,7 @@
       変更に書いた欄だけを書き込む。書き出しに無い ID は、set で新しく作る。
       updatedAt は --now（無ければ今の時刻）。ただし、既存の項目に rank と rankReason（TODO の並べる順と、その理由）
       だけを書く変更では、updatedAt を書き込まない（並べ直しで、待っている長さの目安を消さないため）。
-      rank は数か null、rankReason は改行の無い 1 行で、rank を書くときは rankReason も書く。ユーザーが手で並べ替えた
+      rank は数か null、rankReason は改行の無い 1 行で、rank を書くときは rankReason も書く。ユーザーが
       手で並べた位置は、返事の欄と同じく書き込みに入れない。
       変更のファイルは {"<項目の ID>": {"column": ..., "ask": ..., ...}, ...} の JSON である。
       変更の "handled" は、書き込む欄ではなく指示である。true なら、書き出したときの項目の repliedAt を
