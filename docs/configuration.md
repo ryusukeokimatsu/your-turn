@@ -9,11 +9,11 @@
 ### 前提環境
 
 - **Claude Code**: 別セッション起動と Artifact ツールを使うためデスクトップアプリを推奨。Artifact 非対応環境では会話への Markdown 出力で動作する
-- **必須コマンド**: `jq`, `perl`, `shasum`, `python3`
-- **任意の外部連携**:
-  - **GitHub CLI**: PR や GitHub Issues を読む場合に `gh auth login` 済みの `gh` を使う
-  - **MCP 連携**: Linear、Slack、Chatwork、Google Calendar などを接続状態または `profile.md` に従って読む
-  - **外部モデル CLI**: `pair` を有効化した場合のみ Codex CLI や Antigravity CLI `agy` を呼ぶ。既定では無効であり、`~/.claude/settings.json` の `permissions.deny` でも遮断できる
+- **必須ツール**: `jq`, `perl`, `shasum`, `python3`, および `gh auth login` で認証済みの `gh`
+- **使う連携ごとの前提**: `profile.md` で有効にした連携についてのみ必要となり、使わない連携は不要
+  - **MCP 連携**: `Linear`, `Jira`, `Notion`, `Slack`, `Chatwork`, `Discord`, `Teams`, `Google Calendar`, `Outlook` のうち使うものの MCP サーバー接続と本人ログイン
+  - **外部モデル CLI**: `profile.md` の `外部モデル（pair）` を `使う` にした場合のみ `codex` または `agy` と本人ログインが必要。既定では無効であり、`~/.claude/settings.json` の `permissions.deny` でも遮断できる
+  - **ローカルの置き場**: `profile.md` で `なし` 以外を指定した場合のみ、`メモの置き場` と `振り返りの置き場` のフォルダが必要
 
 ### 作られるもの
 

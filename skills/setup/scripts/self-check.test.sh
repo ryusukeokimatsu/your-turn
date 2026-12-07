@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# setup の自己点検スクリプト（self-check.sh）のテスト。
+# setup の自己点検スクリプト（self-check.sh）および前提条件正本突き合わせのテスト。
 #   bash skills/setup/scripts/self-check.test.sh
 set -u
 unset CDPATH
@@ -23,20 +23,35 @@ check() {
   fi
 }
 
+# ホストや CI ランナーの gh ログイン状態に依存しない決定的なモック gh を用意
+mkdir -p "$WORK/mock-bin" "$WORK/plain-repo/.git"
+cat >"$WORK/mock-bin/gh" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
+  [ "${MOCK_GH_UNAUTH:-0}" = "1" ] && exit 1
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "$WORK/mock-bin/gh"
+
 run_check() {
-  YOUR_TURN_CONFIG_DIR="$1" CLAUDE_PLUGIN_ROOT="${3:-$ROOT}" "${TEST_BASH:-bash}" "$SCRIPT" --project "${2:-$WORK/plain-repo}" 2>&1
+  local cfg_dir="$1"
+  local proj_dir="${2:-$WORK/plain-repo}"
+  local plug_root="${3:-$ROOT}"
+  shift $(( $# >= 3 ? 3 : $# ))
+  PATH="$WORK/mock-bin:$PATH" YOUR_TURN_CONFIG_DIR="$cfg_dir" CLAUDE_PLUGIN_ROOT="$plug_root" \
+    "${TEST_BASH:-bash}" "$SCRIPT" --project "$proj_dir" "$@" 2>&1
   echo "rc=$?"
 }
-
-mkdir -p "$WORK/plain-repo/.git"
 
 # 1. 引数エラー
 "${TEST_BASH:-bash}" "$SCRIPT" --project >/dev/null 2>&1
 check "--project の値抜けは rc=2 を返す" "$?" "2"
 
-# 2. 未セットアップ（ファイル無し）は NG（rc=1）
+# 2. 未セットアップ（通常モード・ファイル無し）は NG（rc=1）
 out_missing="$(run_check "$WORK/no-cfg")"
-check "未セットアップでは NG と rc=1 を返す" \
+check "未セットアップ（通常モード）では NG と rc=1 を返す" \
   "$(grep -c '^\[NG\]' <<<"$out_missing" | awk '{print ($1>=1)?"yes":"no"}')-$(tail -n 1 <<<"$out_missing")" "yes-rc=1"
 
 # 3. 壊れた config.json・未知トップレベルキー・requiredSkills 不正・空 profile.md・不正 boardUrl
@@ -97,12 +112,27 @@ for bad_url_json in '{"boardUrl":false}' '{"boardUrl":null}' '{"boardUrl":"https
   check "不正な boardUrl (${bad_url_json}) を NG にする" "$(tail -n 1 <<<"$out_badurl")" "rc=1"
 done
 
-# 4. 正常な設定（boardUrl あり）は全項目 OK で rc=0
-mkdir -p "$WORK/good-cfg"
+# 4. 正常な設定（boardUrl あり・使わない連携は未導入でも要求されない）は全項目 OK で rc=0
+mkdir -p "$WORK/good-cfg" "$WORK/no-pair-bin"
+for base_cmd in bash sh dirname basename sed grep awk tr cat head wc sort find jq perl shasum python3 git; do
+  real_p="$(command -v "$base_cmd" 2>/dev/null || true)"
+  [ -n "$real_p" ] && ln -sf "$real_p" "$WORK/no-pair-bin/$base_cmd"
+done
+ln -sf "$WORK/mock-bin/gh" "$WORK/no-pair-bin/gh"
+
 printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"}\n' >"$WORK/good-cfg/config.json"
-printf '# profile\n- 課題の置き場: GitHub Issues\n- 会話の口調: 標準\n' >"$WORK/good-cfg/profile.md"
-out_good="$(run_check "$WORK/good-cfg")"
-check "正常設定（boardUrl あり）では NG 0 件・WARN 0 件・rc=0 になる" \
+cat >"$WORK/good-cfg/profile.md" <<'EOF'
+# profile
+- 課題の置き場: GitHub Issues
+- 連絡ツール: なし
+- 予定ツール: なし
+- メモの置き場: なし
+- 振り返りの置き場: なし
+- 外部モデル（pair）: 使わない
+- 会話の口調: 標準
+EOF
+out_good="$(PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/good-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SCRIPT" --project "$WORK/plain-repo" --active-mcp none 2>&1; echo "rc=$?")"
+check "正常設定（使わない MCP・外部 CLI が一切無い環境）でも使う連携のみ確認し NG 0・WARN 0・rc=0 になる" \
   "$(grep -c '^\[NG\]' <<<"$out_good")-$(grep -c '^\[WARN\]' <<<"$out_good")-$(tail -n 1 <<<"$out_good")" "0-0-rc=0"
 check "正常設定でフック登録と単体実行 OK が出る" \
   "$(grep -c '^\[OK\][[:space:]]*フック登録と単体実行:' <<<"$out_good")" "1"
@@ -122,7 +152,7 @@ out_legacy="$(run_check "$WORK/chat-cfg")"
 check "boardUrl 空でも profile.md に旧 URL があれば旧 URL の WARN を出す" \
   "$(grep -c 'legacy-123' <<<"$out_legacy")-$(tail -n 1 <<<"$out_legacy")" "1-rc=0"
 
-# 6. Agent Skills 単体導入（.claude-plugin 無し）は WARN・rc=0、壊れた Plugin（plugin.json あり・hooks 無し／空 hooks.json）は NG・rc=1
+# 6. Agent Skills 単体導入（.claude-plugin 無し）は WARN・rc=0、壊れた Plugin は NG・rc=1
 mkdir -p "$WORK/standalone-root/skills/setup/scripts"
 out_standalone="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/standalone-root")"
 check "Agent Skills 単体導入（plugin.json 無し）ではフック不在を WARN にし rc=0 で通す" \
@@ -173,5 +203,157 @@ ln -s "../README.md" "$WORK/inrepo-escape/.your-turn/stop-rules.md"
 out_inrepo_escape="$(run_check "$WORK/good-cfg" "$WORK/inrepo-escape")"
 check "リポジトリ内でも .your-turn/ 外を指す stop-rules.md の symlink は無視する" \
   "$(grep -c '\.your-turn/stop-rules\.md' <<<"$out_inrepo_escape")" "0"
+
+# 8. --prereq-only（setup 初期段階: config.json / profile.md 未作成でも前提条件だけを機械確認）
+out_prereq_ok="$(run_check "$WORK/no-cfg" "$WORK/plain-repo" "$ROOT" --prereq-only)"
+check "--prereq-only は未セットアップでも必須ツール・gh 認証が揃っていれば NG 0・rc=0 を返す" \
+  "$(grep -c '^\[NG\]' <<<"$out_prereq_ok")-$(grep -c '必須コマンド' <<<"$out_prereq_ok")-$(grep -c 'gh auth status' <<<"$out_prereq_ok")-$(tail -n 1 <<<"$out_prereq_ok")" "0-1-1-rc=0"
+
+# 9. 必須コマンド欠落（jq 無し）・gh 未導入・gh 未ログイン時の「何が・なぜ・直し方（承認後実行可 vs 本人操作・完了待ち）」
+mkdir -p "$WORK/no-jq-bin" "$WORK/no-gh-bin"
+for c in "$WORK/no-pair-bin"/*; do
+  bn="$(basename "$c")"
+  [ "$bn" != "jq" ] && ln -sf "$c" "$WORK/no-jq-bin/$bn"
+  [ "$bn" != "gh" ] && ln -sf "$c" "$WORK/no-gh-bin/$bn"
+done
+out_no_jq="$(PATH="$WORK/no-jq-bin" YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SCRIPT" --prereq-only --project "$WORK/plain-repo" 2>&1; echo "rc=$?")"
+check "jq 欠落時に何が・なぜ必要かと導入コマンド・[承認後実行可] を出して rc=1 にする" \
+  "$(grep -c '^\[NG\].*jq' <<<"$out_no_jq")-$(grep -c '承認後実行可' <<<"$out_no_jq")-$(grep -c 'install' <<<"$out_no_jq" | awk '{print ($1>=1)?"yes":"no"}')-$(tail -n 1 <<<"$out_no_jq")" "1-1-yes-rc=1"
+
+out_no_gh="$(PATH="$WORK/no-gh-bin" YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SCRIPT" --prereq-only --project "$WORK/plain-repo" 2>&1; echo "rc=$?")"
+check "gh 未導入時に導入コマンド [承認後実行可] とログイン [本人操作・完了待ち] の両方を案内して rc=1 にする" \
+  "$(grep -c '^\[NG\].*(gh)' <<<"$out_no_gh")-$(grep -c '承認後実行可' <<<"$out_no_gh")-$(grep -c '本人操作・完了待ち' <<<"$out_no_gh")-$(grep -c 'gh auth login' <<<"$out_no_gh")-$(tail -n 1 <<<"$out_no_gh")" "1-1-1-1-rc=1"
+
+out_unauth_gh="$(MOCK_GH_UNAUTH=1 run_check "$WORK/good-cfg" "$WORK/plain-repo" "$ROOT")"
+check "gh 導入済み・未ログイン時に [本人操作・完了待ち] gh auth login を案内し自動実行可能とは書かず rc=1 にする" \
+  "$(grep -c '^\[NG\].*未ログイン' <<<"$out_unauth_gh")-$(grep -c '本人操作・完了待ち' <<<"$out_unauth_gh")-$(grep -c '承認後実行可.*gh auth login' <<<"$out_unauth_gh")-$(tail -n 1 <<<"$out_unauth_gh")" "1-1-0-rc=1"
+
+# 10. 使う連携ごとの確認（選択した MCP・pair CLI・ローカル置き場のみ検査し、未使用連携は検査しない）
+mkdir -p "$WORK/conn-cfg"
+printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"}\n' >"$WORK/conn-cfg/config.json"
+cat >"$WORK/conn-cfg/profile.md" <<EOF
+# profile
+- 課題の置き場: Linear
+- 連絡ツール: Slack
+- 予定ツール: Google Calendar
+- メモの置き場: $WORK/missing-notes
+- 振り返りの置き場: なし
+- 外部モデル（pair）: 使う
+EOF
+
+out_conn_missing="$(PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/conn-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SCRIPT" --project "$WORK/plain-repo" --active-mcp none 2>&1; echo "rc=$?")"
+check "使う連携（Linear・Slack・Google Calendar・pair・メモ置き場）の不足だけを検出し未使用連携（Chatwork・Jira・Outlook 等）は要求しない" \
+  "$(grep -c '^\[NG\].*Linear' <<<"$out_conn_missing")-$(grep -c '^\[NG\].*Slack' <<<"$out_conn_missing")-$(grep -c '^\[NG\].*Google Calendar' <<<"$out_conn_missing")-$(grep -c '^\[NG\].*pair' <<<"$out_conn_missing")-$(grep -c '^\[WARN\].*メモの置き場.*mkdir -p' <<<"$out_conn_missing")-$(grep -cE 'Chatwork|Jira|Notion|Discord|Teams|Outlook' <<<"$out_conn_missing")-$(tail -n 1 <<<"$out_conn_missing")" \
+  "1-1-1-1-1-0-rc=1"
+
+mkdir -p "$WORK/missing-notes"
+printf '#!/bin/sh\nexit 0\n' >"$WORK/no-pair-bin/codex"
+chmod +x "$WORK/no-pair-bin/codex"
+out_conn_ok="$(PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/conn-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SCRIPT" --project "$WORK/plain-repo" --active-mcp "claude_ai_Linear,claude_ai_Slack,claude_ai_Google_Calendar" 2>&1; echo "rc=$?")"
+check "使う連携がすべて接続・導入済みになれば全項目 OK・rc=0 になる" \
+  "$(grep -c '^\[NG\]' <<<"$out_conn_ok")-$(grep -c '^\[WARN\]' <<<"$out_conn_ok")-$(grep -c '^\[OK\].*Linear' <<<"$out_conn_ok")-$(grep -c '^\[OK\].*Slack' <<<"$out_conn_ok")-$(grep -c '^\[OK\].*Google Calendar' <<<"$out_conn_ok")-$(grep -c '^\[OK\].*pair' <<<"$out_conn_ok")-$(tail -n 1 <<<"$out_conn_ok")" \
+  "0-0-1-1-1-1-rc=0"
+
+# 10b. 実運用の profile.md 表記（バッククォート＋括弧補足、日本語助詞直結、pair の OR 判定、outlook_calendar と Google Calendar の非混同、非 GitHub 構成での --prereq-only 一貫性）
+mkdir -p "$WORK/real-style-cfg" "$WORK/notes-a"
+printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"}\n' >"$WORK/real-style-cfg/config.json"
+cat >"$WORK/real-style-cfg/profile.md" <<EOF
+# profile
+- 課題の置き場: Linearのみ（業務）
+- 連絡ツール: SlackとChatwork
+- 予定ツール: Google Calendar（今日の予定）
+- メモの置き場: \`$WORK/notes-a\`（業務）、\`$WORK/notes-b\`（個人）
+- 振り返りの置き場: \`$WORK/retro-dir\`（対応表は \`$WORK/rules.md\`）
+- 外部モデル（pair）: 使う（Codex / Gemini 等。\`agy\` の許可 JSON は \`$WORK/agy.json\`）
+EOF
+
+out_real_style="$(MOCK_GH_UNAUTH=1 PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/real-style-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SCRIPT" --prereq-only --project "$WORK/plain-repo" --active-mcp "linear,slack,chatwork,outlook_calendar" 2>&1; echo "rc=$?")"
+check "括弧補足付きパス・日本語助詞直結・pair OR 判定・outlook_calendar 非混同・非 GitHub での gh WARN が正確に動く" \
+  "$(grep -c '^\[OK\].*Linear' <<<"$out_real_style")-$(grep -c '^\[OK\].*Slack' <<<"$out_real_style")-$(grep -c '^\[OK\].*Chatwork' <<<"$out_real_style")-$(grep -c '^\[NG\].*Google Calendar' <<<"$out_real_style")-$(grep -c '^\[OK\].*pair' <<<"$out_real_style")-$(grep -c '^\[OK\].*notes-a）$' <<<"$out_real_style")-$(grep -c '^\[WARN\].*notes-b）' <<<"$out_real_style")-$(grep -c 'rules\.md' <<<"$out_real_style")-$(grep -c '^\[WARN\].*(gh)' <<<"$out_real_style")-$(tail -n 1 <<<"$out_real_style")" \
+  "1-1-1-1-1-1-1-0-1-rc=1"
+
+# 11. 正本（self-check.sh の PREREQ_* 宣言）と docs/configuration.md・docs/configuration.en.md・setup/SKILL.md・help/SKILL.md の双方向突き合わせ
+prereq_sync_check="$(python3 - "$ROOT" <<'PY'
+import os, re, sys
+
+root = sys.argv[1]
+errs = []
+
+sc_txt = open(os.path.join(root, "skills", "setup", "scripts", "self-check.sh"), encoding="utf-8").read()
+
+def extract_var(name: str):
+    m = re.search(rf'^{name}="([^"]+)"', sc_txt, flags=re.M)
+    if not m:
+        errs.append(f"self-check.sh:missing-{name}")
+        return set()
+    return {tok.replace("__", " ") for tok in m.group(1).split() if tok}
+
+req_cmds = extract_var("PREREQ_REQUIRED_CMDS")
+req_auth = extract_var("PREREQ_REQUIRED_AUTH_CMDS")
+mcp_conns = extract_var("PREREQ_MCP_CONNECTORS")
+pair_clis = extract_var("PREREQ_PAIR_CLIS")
+local_scopes_ja = extract_var("PREREQ_LOCAL_SCOPES_JA")
+local_scopes_en = extract_var("PREREQ_LOCAL_SCOPES_EN")
+
+# self-check.sh 内部の MCP_DEFS 実装リストとも完全一致することを検証
+mcp_impl = set(re.findall(r'^\s*\("([^"]+)",\s*\(', sc_txt, flags=re.M))
+if mcp_impl != mcp_conns:
+    errs.append(f"self-check.sh:MCP_DEFS-drift({sorted(mcp_impl ^ mcp_conns)})")
+
+canonical_ja = req_cmds | req_auth | mcp_conns | pair_clis | local_scopes_ja
+canonical_en = req_cmds | req_auth | mcp_conns | pair_clis | local_scopes_en
+
+def parse_prereq_section(doc_path: str, start_h3: str, end_h3: str):
+    txt = open(doc_path, encoding="utf-8").read()
+    m = re.search(rf"^### {re.escape(start_h3)}\n(.*?)\n^### {re.escape(end_h3)}\b", txt, flags=re.M | re.S)
+    if not m:
+        return None, ""
+    sec = m.group(1)
+    # 抽出対象: 文書中のバッククォート要素から設定ファイル名（profile.md / ~/.claude/settings.json / permissions.deny / gh auth login 等）を除いた前提識別子集合
+    ignored = {"profile.md", "~/.claude/settings.json", "permissions.deny", "gh auth login", "外部モデル（pair）", "使う", "なし", "none"}
+    tokens = {t for t in re.findall(r"\x60([^\x60]+)\x60", sec) if t not in ignored}
+    return tokens, sec
+
+ja_tokens, ja_sec = parse_prereq_section(
+    os.path.join(root, "docs", "configuration.md"), "前提環境", "作られるもの"
+)
+en_tokens, en_sec = parse_prereq_section(
+    os.path.join(root, "docs", "configuration.en.md"), "Environment Prerequisites", "Created Resources"
+)
+
+if ja_tokens is None:
+    errs.append("docs/configuration.md:missing-section")
+elif ja_tokens != canonical_ja:
+    only_code = sorted(canonical_ja - ja_tokens)
+    only_doc = sorted(ja_tokens - canonical_ja)
+    errs.append(f"docs/configuration.md:mismatch(only_code={only_code},only_doc={only_doc})")
+
+if en_tokens is None:
+    errs.append("docs/configuration.en.md:missing-section")
+elif en_tokens != canonical_en:
+    only_code = sorted(canonical_en - en_tokens)
+    only_doc = sorted(en_tokens - canonical_en)
+    errs.append(f"docs/configuration.en.md:mismatch(only_code={only_code},only_doc={only_doc})")
+
+if "gh auth login" not in ja_sec or "gh auth login" not in en_sec:
+    errs.append("docs/configuration:missing-gh-auth-login")
+
+# 変異検証: 文書に未登録ツール `curl` が足された場合や `Slack` が消えた場合に不一致として検出できること
+if ja_tokens is not None:
+    assert (ja_tokens | {"curl"}) != canonical_ja
+    assert (ja_tokens - {"Slack"}) != canonical_ja
+
+setup_txt = open(os.path.join(root, "skills", "setup", "SKILL.md"), encoding="utf-8").read()
+if not ("--prereq-only" in setup_txt and "本人" in setup_txt and "解決する" in setup_txt and "前提条件の確認結果の要約" in setup_txt):
+    errs.append("setup/SKILL.md:missing-prereq-flow")
+
+help_txt = open(os.path.join(root, "skills", "help", "SKILL.md"), encoding="utf-8").read()
+if not ("--prereq-only" in help_txt and "前提条件" in help_txt and "Prerequisites" in help_txt):
+    errs.append("help/SKILL.md:missing-prereq-status")
+
+print(",".join(errs) if errs else "ok")
+PY
+)"
+check "self-check.sh の確認対象一覧と docs/configuration(.en).md・setup・help の記述が双方向で一致している" "$prereq_sync_check" "ok"
 
 exit "$FAILED"
