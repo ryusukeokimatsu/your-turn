@@ -33,6 +33,29 @@ MECHANICAL_WORDS_RE = re.compile(
 )
 
 
+# 撤回の原因。キーは JSON に残す値、値は --cause で受け付ける呼び名。
+REVERSAL_CAUSES = {
+    "judgment": "判断ミス",
+    "information": "材料ミス",
+    "circumstance": "状況変化",
+}
+
+
+def parse_cause_args(raw: List[str]) -> Tuple[Dict[str, str], str]:
+    """`--cause <項目ID>=<分類>` を {ID: 原因のキー} にする。分類は呼び名とキーのどちらでもよい。"""
+    by_name = {name: key for key, name in REVERSAL_CAUSES.items()}
+    by_name.update({key: key for key in REVERSAL_CAUSES})
+    out: Dict[str, str] = {}
+    for item in raw:
+        rid, sep, cause = str(item).partition("=")
+        rid, cause = rid.strip(), cause.strip()
+        if not sep or not rid or cause not in by_name:
+            names = "|".join(REVERSAL_CAUSES.values())
+            return {}, f"--cause は <項目ID>=<{names}> の形で指定してください: {item}"
+        out[rid] = by_name[cause]
+    return out, ""
+
+
 def parse_window_from_profile(profile_path: str) -> Optional[int]:
     if not profile_path or not os.path.isfile(profile_path):
         return None
@@ -418,6 +441,22 @@ def run_reversals(args: argparse.Namespace) -> int:
                 }
             )
 
+    causes, cause_err = parse_cause_args(args.cause or [])
+    if cause_err:
+        print(cause_err, file=sys.stderr)
+        return 2
+    known_ids = {item["id"] for item in confirmed_list + candidate_list}
+    unknown = sorted(set(causes) - known_ids)
+    if unknown:
+        print(f"--cause の項目 ID が、確定した撤回にも曖昧な撤回候補にもありません: {', '.join(unknown)}", file=sys.stderr)
+        return 2
+    cause_counts: Dict[str, int] = {c: 0 for c in REVERSAL_CAUSES}
+    cause_counts["unclassified"] = sum(1 for item in confirmed_list if item["id"] not in causes)
+    for item in confirmed_list + candidate_list:
+        if item["id"] in causes:
+            item["cause"] = causes[item["id"]]
+            cause_counts[causes[item["id"]]] += 1
+
     past_periods = []
     if args.digest and os.path.isfile(os.path.expanduser(args.digest)):
         with open(os.path.expanduser(args.digest), encoding="utf-8") as f:
@@ -437,6 +476,8 @@ def run_reversals(args: argparse.Namespace) -> int:
         "ambiguousCandidates": candidate_list,
         "pastDigestPeriodsCount": len(past_periods),
     }
+    if causes:
+        payload["reversalCauses"] = cause_counts
 
     if args.json:
         out_p = os.path.abspath(os.path.expanduser(args.json))
@@ -596,6 +637,7 @@ def main() -> int:
     p.add_argument("--today", default="")
     p.add_argument("--digest", default="")
     p.add_argument("--json", default="")
+    p.add_argument("--cause", action="append", default=[], help="人が確定した撤回の原因 <項目ID>=<判断ミス|材料ミス|状況変化>（複数指定可）")
     args = p.parse_args()
 
     if args.prose_audit:
