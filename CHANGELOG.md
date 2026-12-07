@@ -2,6 +2,13 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [2.8.9] - 2026-12-07
+
+### 変更
+- **停止ゲートが Linear の `save_issue` の Done/Canceled を Issue の ID で照合するよう変更**（`skills/flow-board/scripts/stop-gate-check.py`）: Linear の `save_issue` は Issue の ID を `id` で渡しますが、これまで照合の対象に入っていませんでした。このため、ボードの項目の承認（`ABC-298` など）が照合されず、ツール名で出し直した承認がどの Issue の Done にも効いていました。Issue の ID（`id`・`issueId`・`issue_id`）があるときは、照合の対象をその Issue の ID だけにしました。ID の無い新規作成は、これまでどおりツール名で照合します。これに合わせて、ボードに `_receipt` が空の項目として出ないようにしました。
+- **スマホから操作する手順の説明を Remote Control の流れに変更**（`docs/daily-guide.md`・`docs/daily-guide.en.md`・`README.md`・`README.en.md`・`skills/help/SKILL.md`）: パソコンで `claude rc` を実行してできたセッションを、スマホの Claude アプリから操作する流れに説明を直しました。README の「導入」から、この説明（daily-guide の Tips）へのリンクを足しました。
+- **ボードのレシート行を 2 行の表示に変更**（`skills/flow-board/assets/board.html`）: 1 行目に「Synced 2 h ago — found → on board:」と数の意味を示し、2 行目に発生源ごとの「見つけた数 → ボードに載せた数」を並べるようにしました。未確認の発生源は、これまでどおり赤い `name: unverified (reason)` で出ます。画面幅が狭いときは、2 行目が発生源の区切りで折り返します。
+
 ## [2.8.8] - 2026-12-07
 
 ### 変更
