@@ -1902,7 +1902,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             and m_post.group(4)
                             and re.search(r"/issues/\d+$", endpoint_norm, re.I)
                             and not (was_obfuscated or non_default_api_host or input_files)
-                            and not any(bt.partition("=")[0].strip().lower().startswith("state") for bt in raw_field_texts + typed_field_texts)
+                            and all(bt.partition("=")[0].strip() in ("body", "title", "assignees", "labels", "milestone") for bt in raw_field_texts + typed_field_texts)
                         ):
                             o, r, pnum, inum = m_post.groups()
                             num = pnum or inum
@@ -2290,7 +2290,7 @@ def main() -> int:
                 extra_note = "（作業リポジトリ・push 先・ローカル ref を一意に特定できません。対象リポジトリ直下で `origin` の実在ブランチ宛てに単独で実行してください）"
             else:
                 extra_note = ""
-            if raw_hint.startswith(("gh-pr-merge", "gh-pr-current:", "gh-graphql-merge")):
+            if raw_hint.startswith(("gh-pr-merge:", "gh-pr-merge-arg:", "gh-pr-merge-current:", "gh-pr-current:", "gh-graphql-merge")):
                 must_deny = True
                 unspecific = True
             blocked.append(

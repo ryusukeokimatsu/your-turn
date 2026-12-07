@@ -94,6 +94,8 @@ check "通常の git push origin feat/x は止めない" "$(run_bash_gate "git p
 check "gh pr create --draft は止めない" "$(run_bash_gate "gh pr create --draft --title t --body b")" "allow"
 check "REST で担当 Issue の本文を直す gh api -X PATCH repos/acme/app/issues/5 は止めない" "$(run_bash_gate "gh api -X PATCH repos/acme/app/issues/5 -f body=x")" "allow"
 check "REST で Issue を閉じる gh api -X PATCH repos/acme/app/issues/5 -f state=closed は ask する" "$(run_bash_gate "gh api -X PATCH repos/acme/app/issues/5 -f state=closed")" "ask"
+check "REST の Issue PATCH でフィールド名をシェル変数にしたもの（-f \"\$K=closed\"）は ask する" "$(run_bash_gate "K=state; gh api -X PATCH repos/acme/app/issues/5 -f \"\$K=closed\"")" "ask"
+check "リポジトリ名が gh-pr-merge で始まっていても、対象の明確な gh pr comment は ask する" "$(run_bash_gate "gh pr comment 42 -R gh-pr-merge-tools/app -b hello")" "ask"
 check "REST の Issue コメント投稿 gh api -X POST repos/acme/app/issues/5/comments は ask する" "$(run_bash_gate "gh api -X POST repos/acme/app/issues/5/comments -f body=x")" "ask"
 check "未提出レビューへのコメント（add_comment_to_pending_review）は止めない" \
   "$(run_mcp_gate "mcp__claude_ai_github__add_comment_to_pending_review" '{"owner":"acme","repo":"app","pullNumber":1,"path":"a","body":"b"}')" "allow"
