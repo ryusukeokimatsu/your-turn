@@ -74,6 +74,9 @@ reply_contract_ok = reply_fields.issubset(forbidden) and all(
     re.search(r"\b" + re.escape(k) + r"\b", js) for k in reply_fields
 )
 clear_contract_ok = {"choices", "links", "detail", "hold", "remindAt", "doneBy"}.issubset(clear_keys)
+# 並べ順: ページが読む rank・rankReason は Claude が書き、聞き方が変われば空にする。userRank はユーザーが書く欄なので Claude は書かない
+rank_contract_ok = ({"rank", "rankReason"}.issubset(clear_keys) and "userRank" in forbidden
+                    and all(re.search(r"\b" + k + r"\b", js) for k in ("rank", "rankReason", "userRank")))
 
 tags_m = re.search(r"var\s+TAGS\s*=\s*\{([\s\S]*?)\};", js)
 tag_keys = set(re.findall(r'"([^"]+)"\s*:', tags_m.group(1))) if tags_m else set()
@@ -87,6 +90,7 @@ print("cols=" + ",".join(cols))
 print("unsafe=" + (",".join(unsafe) if unsafe else "none"))
 print("reply_contract=" + ("ok" if reply_contract_ok else "ng"))
 print("clear_contract=" + ("ok" if clear_contract_ok else "ng"))
+print("rank_contract=" + ("ok" if rank_contract_ok else "ng"))
 print("rec_contract=" + ("ok" if rec_contract_ok else "ng"))
 PY
 )"
@@ -98,6 +102,7 @@ check "COLS が you,waiting,done の 3 列である" "$(val_of cols)" "you,waiti
 check "innerHTML 等の危険な DOM 挿入を使わない" "$(val_of unsafe)" "none"
 check "返事欄 4 キーが board.py の FORBIDDEN に含まれ JS 側でも使われている" "$(val_of reply_contract)" "ok"
 check "聞き方のクリア対象欄が board.py の CLEAR と整合する" "$(val_of clear_contract)" "ok"
+check "rank・rankReason が board.py の CLEAR に、userRank が FORBIDDEN にあり、JS 側でも使われている" "$(val_of rank_contract)" "ok"
 check "おすすめ見出し語が collect.py と一致する" "$(val_of rec_contract)" "ok"
 
 # --- 2. ミニ DOM ハーネスによるデータ変換・状態遷移の実働検証
@@ -200,6 +205,8 @@ var __DROPS = [
 __mk("span", "status");
 __mk("div", "receipt", {"hidden": ""});
 __mk("span", "n-you");
+__mk("div", "order-bar", {"hidden": ""});
+__mk("button", "order-reset");
 __mk("span", "n-hold");
 __mk("div", "hold-sep");
 __mk("span", "n-waiting");
@@ -416,6 +423,82 @@ var pUndo = __PATCHES[__PATCHES.length - 1];
 __assert("Undo reply で処理済みの handledAt まで巻き戻り未処理返信が消える",
   [pUndo.id, pUndo.patch.reply, pUndo.patch.repliedAt, pUndo.patch.replies.length].join("|"),
   "replied-1||2026-12-06T01:00:00Z|1");
+// --- 並べ順: userRank か rank の小さい順、どちらも無い項目はそのあとに updatedAt の新しい順
+function __todoTitles(){
+  return __BY_ID["col-you"].children.filter(function(li){ return /\bitem\b/.test(li.className); })
+    .map(function(li){ return __walk(li, function(x){ return /\bwhat\b/.test(x.className || ""); })[0].textContent; });
+}
+function __todoRow(title){
+  return __BY_ID["col-you"].children.filter(function(li){ return /\bitem\b/.test(li.className) && li.textContent.indexOf(title) === 0; })[0];
+}
+function __why(title){
+  var w = __walk(__todoRow(title), function(x){ return /\bwhy\b/.test(x.className || ""); });
+  return w.length ? w[0].textContent : "(none)";
+}
+function __drag(title, ontoTitle, after){
+  var src = __todoRow(title), dst = __todoRow(ontoTitle);
+  __walk(src, function(x){ return x.tagName === "SUMMARY"; })[0].trigger("dragstart");
+  if(after) dst.getBoundingClientRect = function(){ return {top: 0, height: 10}; };
+  dst.trigger("dragover", {clientY: after ? 9 : 0, preventDefault: function(){}});
+  __BY_ID["col-you"].trigger("drop");
+  __walk(src, function(x){ return x.tagName === "SUMMARY"; })[0].trigger("dragend");
+}
+__DOCS = {
+  "r-a": {title: "A", column: "you", ask: "a", rank: 2, rankReason: "#297 のマージ待ちで、prod への反映が止まっている", updatedAt: "2026-12-01T00:00:00Z"},
+  "r-b": {title: "B", column: "you", ask: "b", rank: 1, rankReason: "今日 15 時の会議で決める", updatedAt: "2026-11-01T00:00:00Z"},
+  "r-c": {title: "C", column: "you", ask: "c", updatedAt: "2026-12-05T00:00:00Z"},
+  "r-d": {title: "D", column: "you", ask: "d", updatedAt: "2026-12-04T00:00:00Z"},
+  "r-e": {title: "E", column: "you", ask: "e", rank: 3, rankReason: "待って 10 日", userRank: 1.5, updatedAt: "2026-10-01T00:00:00Z"},
+  "r-w": {title: "W", column: "waiting", ask: "w", rank: 1, updatedAt: "2026-12-01T00:00:00Z"},
+  "r-x": {title: "X", column: "waiting", ask: "x", updatedAt: "2026-12-06T00:00:00Z"}
+};
+__emitSnap();
+__assert("TODO は userRank か rank の小さい順、無い項目はあとに updatedAt の新しい順で出す", __todoTitles().join(","), "B,E,A,C,D");
+__assert("WAITING は rank に関係なく updatedAt の新しい順のまま",
+  __BY_ID["col-waiting"].children.map(function(li){ return li.textContent.charAt(0); }).join(","), "X,W");
+__assert("順番の理由を、することの下に 1 行で出す", __why("A"), "Why here: #297 のマージ待ちで、prod への反映が止まっている");
+__assert("手で動かした項目は、そうと分かるようにし、Claude の理由も添える", __why("E"), "Moved by you \u00b7 Claude: 待って 10 日");
+__assert("理由の無い項目には理由の行を出さない", __why("C"), "(none)");
+__assert("手で動かした項目があると、Claude の順に戻すボタンを出す", __BY_ID["order-bar"].hidden, "false");
+
+var before = __PATCHES.length;
+__drag("D", "A", false);
+var pd = __PATCHES.slice(before);
+__assert("順番の無い項目を順番のある 2 つの間に落とすと、その項目だけに間の数の userRank を入れ、updatedAt は変えない",
+  pd.map(function(x){ return x.id + "=" + x.patch.userRank + ":" + (x.patch.updatedAt === undefined); }).join(","), "r-d=1.75:true");
+__assert("落としたあとの並びに、手で動かした位置が出る", __todoTitles().join(","), "B,E,D,A,C");
+
+before = __PATCHES.length;
+__drag("B", "C", true);
+var pb = __PATCHES.slice(before);
+__assert("順番の無い項目の下に落とすと、間の順番の無い項目にも続きの数を入れる",
+  pb.map(function(x){ return x.id + "=" + x.patch.userRank; }).sort().join(","), "r-b=4,r-c=3");
+__assert("順番の無い項目の下に落としたあとの並び", __todoTitles().join(","), "E,D,A,C,B");
+
+before = __PATCHES.length;
+__drag("A", "E", false);
+__assert("いちばん上に落とすと、直後の項目の数より 1 小さい数にする",
+  __PATCHES.slice(before).map(function(x){ return x.id + "=" + x.patch.userRank; }).join(","), "r-a=0.5");
+
+before = __PATCHES.length;
+__drag("A", "E", false);
+__assert("同じ位置に落としても書かない", __PATCHES.length - before, "0");
+
+__DOCS["r-f"] = {title: "F", column: "you", ask: "f", rank: 5, updatedAt: "2026-12-01T00:00:00Z"};
+__DOCS["r-g"] = {title: "G", column: "you", ask: "g", rank: 5, updatedAt: "2026-11-01T00:00:00Z"};
+__emitSnap();
+before = __PATCHES.length;
+__drag("C", "G", false);
+var pt = __PATCHES.slice(before);
+__assert("前後の数が同じで間を取れないときは、出している順のとおりに 1 から付け直す",
+  pt.length + "|" + __todoTitles().join(","), "7|A,E,D,B,F,C,G");
+
+before = __PATCHES.length;
+__BY_ID["order-reset"].trigger("click");
+var pr = __PATCHES.slice(before);
+__assert("Claude の順に戻すと、userRank をすべて null にする",
+  pr.length + "|" + pr.every(function(x){ return x.patch.userRank === null && Object.keys(x.patch).length === 1; }), "7|true");
+__assert("Claude の順に戻したあとの並びと、戻すボタンを隠す", __todoTitles().join(",") + "|" + __BY_ID["order-bar"].hidden, "B,A,E,F,G,C,D|true");
 __OUT.push("DONE\tcompleted\tyes\tyes");
 
 if(typeof process !== "undefined" && process.stdout){
