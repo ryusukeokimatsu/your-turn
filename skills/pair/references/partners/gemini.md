@@ -21,8 +21,8 @@ pair の相手として Gemini を呼ぶときの呼び方。どの用途で選�
 
 | 主担当 | 用途 | コマンド |
 |---|---|---|
-| どちらでも | 実装・調査 | `cd <repo> && agy -p "$(cat <prompt>)" --mode accept-edits --sandbox --settings <pair>/assets/agy-build.json --output-format json < /dev/null > <out>` |
-| どちらでも | レビュー | `cd <repo> && agy -p "$(cat <prompt>)" --sandbox --settings <pair>/assets/agy-review.json --output-format json < /dev/null > <out>` |
+| どちらでも | 実装・調査 | `cd <repo> && agy -p "$(cat <prompt>)" --model <役割のモデル> --mode accept-edits --sandbox --settings <pair>/assets/agy-build.json --output-format json < /dev/null > <out>` |
+| どちらでも | レビュー | `cd <repo> && agy -p "$(cat <prompt>)" --model <役割のモデル> --sandbox --settings <pair>/assets/agy-review.json --output-format json < /dev/null > <out>` |
 
 - `~/.config/your-turn/profile.md` にリポジトリや言語別の許可設定ファイルの指定があれば、実装・調査の `--settings` には既定の `agy-build.json` の代わりにそのファイルを渡す。
 
