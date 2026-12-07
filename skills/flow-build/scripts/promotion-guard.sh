@@ -90,7 +90,7 @@ fi
 # 題名やほかの引数にある語では通さない
 text="$(printf '%s' "$cmd" | perl -0777 -ne '
   if (/(?:^|\s)(?:--body|-b)(?:[\s=])(.*)\z/s) { $b = $1; $b =~ s/(?:^|\s)(?:--title|-t|--label|-l|--milestone|-m|--project|-p|--reviewer|-r|--assignee|-a)(?:[\s=])(?:"(?:\\.|[^"\\])*"|\x27[^\x27]*\x27|\S+)//g; print $b }' 2>/dev/null)"
-bf="$(sed -n -E 's/.*(^|[[:space:]])(--body-file|-F)[[:space:]=]+([^[:space:]"'"'"']+).*/\3/p' <<<"$cmd" | head -n 1)"
+bf="$(sed -n -E 's/.*(^|[[:space:]])(--body-file|-F)[[:space:]=]+["'"'"']?([^[:space:]"'"'"']+).*/\3/p' <<<"$cmd" | head -n 1)"
 if [ -n "$bf" ]; then
   case "$bf" in /*) ;; *) bf="$cwd/$bf" ;; esac
   [ -f "$bf" ] && text="$text
@@ -98,14 +98,14 @@ $(cat "$bf")"
 fi
 
 # テンプレートの未チェックの項目（- [ ] ...）は、書いたことにならない
-text="$(grep -vE '^[[:space:]]*[-*][[:space:]]+\[ \]' <<<"$text")"
+text="$(grep -vE '^[[:space:]"'"'"']*[-*][[:space:]]+\[ \]' <<<"$text") || true)"
 
 deny() {
   jq -nc --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
   exit 0
 }
 HEAD_MSG="この PR は、共通の既定（${hit} など）を変えるのに、"
-MEASURED='(採用率|導入前)[^[:cntrl:]]{0,20}[0-9０-９]'
+MEASURED='(採用率|導入前)[^0-9]{0,60}[0-9]'
 LOOSEN='緩め|承認(を待たず|なし|不要)|聞かずに(行|進)'
 if ! grep -qE "$MEASURED|未計測の提案" <<<"$text"; then
   deny "${HEAD_MSG}本文に、試した結果の数字（対象、件数と期間、採用率と撤回。採用率は数字で）も「未計測の提案」の明記もありません。個人の profile.md で試した数字を添えるか、「未計測の提案」と書いて効きの数え方と外す条件を添えてください（CONTRIBUTING.md の 2、flow-board の references/stop-rules.md の「仕組みを共通の既定へ上げる変更」）。"
