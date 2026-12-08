@@ -7,10 +7,10 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 ### 変更
 - **停止ゲートが、承認の記録が無い操作を拒否せず、画面で確認するように変更**（`skills/flow-board/scripts/stop-gate-check.py`・`skills/flow-board/scripts/approval.py`・`hooks/stop-gate.sh`・`docs/internals*.md`）: これまで、承認の記録が無い merge・force push・デプロイ・外部投稿などは `deny` で止めていました。本版からは `permissionDecision: "ask"` を返し、Claude Code の確認画面で人が許可できます。`claude -p` では確認画面を出せないため、`ask` は拒否と同じ結果になり、コマンドは実行されません。版（head の SHA）を特定できない PR の merge は、これまでどおり `deny` です。
 - **停止ゲートの検出を縮小**（`skills/flow-board/scripts/stop-gate-check.py`）: ローカルの `git merge` の検出、REST での Issue 本文の PATCH、未提出のレビューへのコメントの分類を外し、重複していた判定の関数を消しました。外した操作は、停止ゲートでは止まらなくなります。
-- **「個人で緩めない」を、チームの止まる条件だけに変更**（`skills/flow-board/references/stop-rules.md`・`hooks/session-start.sh`・`skills/flow-board/SKILL.md`・`skills/setup/SKILL.md`・`docs/`）: これまで、同梱の 4 条件とチームの条件の両方を、個人の `profile.md` で緩めないとしていました。本版からは、緩められないのはチームの `.your-turn/stop-rules.md` の条件だけです。同梱の 4 条件は、引き続き積み上げの下限です。
+- **「個人で緩めない」を、チームの止まる条件だけに変更**（`skills/flow-board/references/stop-rules.md`・`hooks/session-start.sh`・`skills/flow-board/SKILL.md`・`skills/setup/SKILL.md`・`skills/setup/scripts/migrate-defaults.py`・`docs/`）: これまで、同梱の 4 条件とチームの条件の両方を、個人の `profile.md` で緩めないとしていました。本版からは、緩められないのはチームの `.your-turn/stop-rules.md` の条件だけです。同梱の 4 条件は、引き続き積み上げの下限です。
 - **公開の既定に置く条件を、守る 4 つのためのものに限定**（`CONTRIBUTING.md`・`skills/flow-retro/SKILL.md`・`skills/flow-board/references/stop-rules.md`・`skills/setup/SKILL.md`）: 寄稿の数字の要件を「あると採否の助けになる」程度にし、計測日の登録と pstack の参照を、必須から外しました。効きを数えると決めた直しだけ、数える日を `waitFor` に書きます。
 - **`pair` に、役割の表と役割ごとのモデルの表を追加**（`skills/pair/SKILL.md`・`skills/pair/references/partners/codex.md`・`skills/pair/references/partners/gemini.md`・`skills/flow-build/SKILL.md`）: 仕事を役割に当て、役割を相手に当てる手順を入れました。レビュー役を別の会社にする決まり、呼ぶセッションと窓口の例外、呼べないときの扱い、使い捨て作業ツリーでの検証を含みます。役割ごとのモデルは、相手ごとの呼び方のファイルの表に置きます。従来の「相手を選ぶ」の節は、この表にまとめました。
-- **ボードの返事の扱いと置き場の決まりを 1 か所に集約**（`skills/flow-board/playbooks/answer.md`・`skills/principles/references/records.md`）: 返事の扱いを `answer.md` の「返事の扱い」に、残す先の表と archive の決まりを `records.md` に寄せました。文書の文言を固定していた `plugin.test.sh` の検査 3 件は外しました。
+- **ボードの返事の扱いと置き場の決まりを 1 か所に集約**（`skills/flow-board/playbooks/answer.md`・`skills/principles/references/records.md`）: 返事の扱いを `answer.md` の「返事の扱い」に、残す先の表と archive の決まりを `records.md` に寄せました。文書の形を固定していた `plugin.test.sh` の検査 3 件（画像参照と孤児アセット、docs の行数上限、FAQ の問数と setup の棚卸しの確認）は外しました。
 
 ## [2.9.0] - 2026-12-07
 
