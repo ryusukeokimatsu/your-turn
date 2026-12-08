@@ -9,11 +9,13 @@ from typing import Any, Dict, List, Optional
 FULL_HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
 
 
-DEFAULT_GH_META_TIMEOUT = 3
+DEFAULT_GH_META_TIMEOUT = 3.0
 MAX_COMPARE_FILES = 100
+GIT_PURE_PREFIX = ["git", "--no-replace-objects", "-c", "core.attributesFile=/dev/null", "-c", "merge.renormalize=false"]
+VALID_COMPARE_STATUSES = {"added", "modified", "removed", "renamed", "copied", "changed"}
 
 
-def gh(args: List[str], timeout: int = 120) -> Optional[str]:
+def gh(args: List[str], timeout: float = 120.0) -> Optional[str]:
     """gh を実行して標準出力を返す。失敗時は None。"""
     try:
         r = subprocess.run(["gh"] + args, capture_output=True, text=True, timeout=timeout)
@@ -29,23 +31,27 @@ def _rem_timeout(deadline: Optional[float], default: float = DEFAULT_GH_META_TIM
     return max(0.0, min(default, rem))
 
 
-def fetch_pr_head_sha(owner: str, repo: str, num: str, timeout: int = DEFAULT_GH_META_TIMEOUT) -> str:
+def fetch_pr_head_sha(owner: str, repo: str, num: str, timeout: float = DEFAULT_GH_META_TIMEOUT) -> str:
     """GitHub 上の現在の PR head SHA（40〜64 桁 16 進）を返す。取得不可なら空文字。"""
     out = gh(["api", f"repos/{owner}/{repo}/pulls/{num}", "--jq", ".head.sha"], timeout=timeout)
     sha = (out or "").strip().lower()
     return sha if FULL_HEX_OID_RE.fullmatch(sha) else ""
 
 
-def _git_out(repo_dir: str, args: List[str], timeout: int = 3) -> Optional[str]:
+def _git_out(repo_dir: str, args: List[str], timeout: float = 3.0) -> Optional[str]:
+    if timeout <= 0.05:
+        return None
     try:
-        r = subprocess.run(["git", "-C", repo_dir] + args, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(GIT_PURE_PREFIX + ["-C", repo_dir] + args, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout if r.returncode == 0 else None
 
 
-def fetch_pr_meta(owner: str, repo: str, num: str, timeout: int = DEFAULT_GH_META_TIMEOUT) -> Dict[str, str]:
+def fetch_pr_meta(owner: str, repo: str, num: str, timeout: float = DEFAULT_GH_META_TIMEOUT) -> Dict[str, str]:
     """PR の現在 headSha / baseRef / baseSha / baseRepo を単一 API 呼び出しで返す。取得不可項目は空文字。"""
+    if timeout <= 0.05:
+        return {}
     jq_expr = '{headSha: (.head.sha // ""), baseRef: (.base.ref // ""), baseSha: (.base.sha // ""), baseRepo: (.base.repo.full_name // "")} | tojson'
     raw = gh(["api", f"repos/{owner}/{repo}/pulls/{num}", "--jq", jq_expr], timeout=timeout)
     if not raw:
@@ -70,63 +76,56 @@ def fetch_pr_meta(owner: str, repo: str, num: str, timeout: int = DEFAULT_GH_MET
     return out
 
 
-def _resolve_local_base_commit(repo_dir: str, base_ref: str) -> str:
-    if not base_ref:
-        return ""
-    for cand in (f"refs/remotes/origin/{base_ref}", f"origin/{base_ref}", f"refs/heads/{base_ref}", base_ref):
-        out = _git_out(repo_dir, ["rev-parse", "--verify", f"{cand}^{{commit}}"])
-        if out and FULL_HEX_OID_RE.fullmatch(out.strip()):
-            return out.strip().lower()
-    return ""
-
-
 def _local_pure_base_merge(
     repo_dir: str,
     approved_sha: str,
     current_sha: str,
-    base_ref: str,
     current_base_sha: str = "",
+    deadline: Optional[float] = None,
 ) -> Optional[bool]:
-    if not repo_dir:
+    if not repo_dir or not FULL_HEX_OID_RE.fullmatch(current_base_sha):
         return None
-    cur_type = (_git_out(repo_dir, ["cat-file", "-t", current_sha]) or "").strip()
-    app_type = (_git_out(repo_dir, ["cat-file", "-t", approved_sha]) or "").strip()
-    if cur_type != "commit" or app_type != "commit":
-        return None
+    base_commit = current_base_sha.lower()
 
-    if current_base_sha:
-        base_type = (_git_out(repo_dir, ["cat-file", "-t", current_base_sha]) or "").strip()
-        if base_type != "commit":
-            return None
-        base_commit = current_base_sha.lower()
-    else:
-        base_commit = _resolve_local_base_commit(repo_dir, base_ref)
-        if not base_commit:
-            return None
+    def gt() -> float:
+        return _rem_timeout(deadline, 3.0)
+
+    cur_type = (_git_out(repo_dir, ["cat-file", "-t", current_sha], timeout=gt()) or "").strip()
+    app_type = (_git_out(repo_dir, ["cat-file", "-t", approved_sha], timeout=gt()) or "").strip()
+    base_type = (_git_out(repo_dir, ["cat-file", "-t", base_commit], timeout=gt()) or "").strip()
+    if cur_type != "commit" or app_type != "commit" or base_type != "commit":
+        return None
 
     cur = current_sha.lower()
     app = approved_sha.lower()
     seen = set()
     for _ in range(8):
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
         if cur in seen:
             return False
         seen.add(cur)
-        parents_raw = (_git_out(repo_dir, ["rev-list", "--parents", "-n", "1", cur]) or "").strip().split()
+        parents_raw = (_git_out(repo_dir, ["rev-list", "--parents", "-n", "1", cur], timeout=gt()) or "").strip().split()
         if len(parents_raw) != 3:
             return False
         _, p1, p2 = [x.lower() for x in parents_raw]
+        t_anc = gt()
+        if t_anc <= 0.05:
+            return False
         try:
             anc = subprocess.run(
-                ["git", "-C", repo_dir, "merge-base", "--is-ancestor", p2, base_commit],
+                GIT_PURE_PREFIX + ["-C", repo_dir, "merge-base", "--is-ancestor", p2, base_commit],
                 capture_output=True,
-                timeout=3,
+                timeout=t_anc,
             )
         except (OSError, subprocess.TimeoutExpired):
             return False
         if anc.returncode != 0:
             return False
-        merged_tree = (_git_out(repo_dir, ["merge-tree", "--write-tree", p1, p2]) or "").strip().splitlines()
-        cur_tree = (_git_out(repo_dir, ["rev-parse", f"{cur}^{{tree}}"]) or "").strip()
+        merged_tree = (_git_out(repo_dir, ["merge-tree", "--write-tree", p1, p2], timeout=gt()) or "").strip().splitlines()
+        cur_tree = (_git_out(repo_dir, ["rev-parse", f"{cur}^{{tree}}"], timeout=gt()) or "").strip()
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
         if not merged_tree or not cur_tree or merged_tree[0].strip().lower() != cur_tree.lower():
             return False
         if p1 == app:
@@ -135,7 +134,7 @@ def _local_pure_base_merge(
     return False
 
 
-def _extract_compare_files(raw_json: Optional[str]) -> Optional[set]:
+def _extract_compare_files(raw_json: Optional[str]) -> Optional[tuple]:
     if not raw_json:
         return None
     try:
@@ -144,21 +143,38 @@ def _extract_compare_files(raw_json: Optional[str]) -> Optional[set]:
         return None
     if not isinstance(obj, dict):
         return None
+    cmp_status = obj.get("status")
+    if cmp_status is not None and cmp_status not in ("ahead", "identical"):
+        return None
     files = obj.get("files")
     if not isinstance(files, list) or len(files) >= MAX_COMPARE_FILES:
         return None
     sigs = set()
+    touched_paths = set()
+    seen_filenames = set()
     for f in files:
         if not isinstance(f, dict):
             return None
-        fn = str(f.get("filename") or "")
-        st = str(f.get("status") or "")
-        sha = str(f.get("sha") or "")
-        prev = str(f.get("previous_filename") or "")
-        if not fn or not st or (st != "removed" and not sha):
+        fn = f.get("filename")
+        st = f.get("status")
+        sha = f.get("sha") or ""
+        prev = f.get("previous_filename") or ""
+        if not isinstance(fn, str) or not fn or not isinstance(st, str) or st not in VALID_COMPARE_STATUSES:
             return None
+        if not isinstance(sha, str) or not isinstance(prev, str):
+            return None
+        if fn in seen_filenames:
+            return None
+        seen_filenames.add(fn)
+        if st != "removed" and not sha:
+            return None
+        if st == "renamed" and not prev:
+            return None
+        touched_paths.add(fn)
+        if prev:
+            touched_paths.add(prev)
         sigs.add((fn, st, sha, prev))
-    return sigs
+    return sigs, touched_paths
 
 
 def verify_pure_base_merge(
@@ -180,37 +196,39 @@ def verify_pure_base_merge(
     recorded_base = (base_ref or "").strip()
     if not FULL_HEX_OID_RE.fullmatch(app) or not FULL_HEX_OID_RE.fullmatch(cur) or not recorded_base:
         return False
+    if deadline is not None and time.monotonic() >= deadline:
+        return False
 
     cur_base_ref = (current_base_ref or "").strip()
     cur_base_sha = (current_base_sha or "").strip().lower()
     cur_base_repo = (base_repo or "").strip().lower()
     if not cur_base_ref:
         t = _rem_timeout(deadline)
-        if t <= 0.1:
+        if t <= 0.05:
             return False
-        meta = fetch_pr_meta(owner, repo, pr_num, timeout=max(1, int(t)))
+        meta = fetch_pr_meta(owner, repo, pr_num, timeout=t)
         cur_base_ref = str(meta.get("baseRef") or "").strip()
         cur_base_sha = str(meta.get("baseSha") or cur_base_sha).strip().lower()
         cur_base_repo = str(meta.get("baseRepo") or cur_base_repo).strip().lower()
-    if not cur_base_ref or cur_base_ref != recorded_base:
+    if not cur_base_ref or cur_base_ref != recorded_base or not FULL_HEX_OID_RE.fullmatch(cur_base_sha):
         return False
-    if cur_base_repo and cur_base_repo != f"{owner}/{repo}".lower():
+    if cur_base_repo != f"{owner}/{repo}".lower():
         return False
     if app == cur:
         return True
 
-    local_res = _local_pure_base_merge(repo_dir, app, cur, recorded_base, current_base_sha=cur_base_sha)
+    local_res = _local_pure_base_merge(repo_dir, app, cur, current_base_sha=cur_base_sha, deadline=deadline)
     if local_res is not None:
         return local_res
 
-    if not FULL_HEX_OID_RE.fullmatch(cur_base_sha):
-        return False
-
     def gh_step(args: List[str]) -> Optional[str]:
         t = _rem_timeout(deadline)
-        if t <= 0.1:
+        if t <= 0.05:
             return None
-        return gh(args, timeout=max(1, int(t)))
+        res = gh(args, timeout=t)
+        if deadline is not None and time.monotonic() >= deadline:
+            return None
+        return res
 
     commit_raw = gh_step(["api", f"repos/{owner}/{repo}/commits/{cur}"])
     if not commit_raw:
@@ -234,11 +252,17 @@ def verify_pure_base_merge(
     if not FULL_HEX_OID_RE.fullmatch(mb):
         return False
 
-    base_files = _extract_compare_files(gh_step(["api", f"repos/{owner}/{repo}/compare/{mb}...{p2}?per_page=100"]))
-    cur_files = _extract_compare_files(gh_step(["api", f"repos/{owner}/{repo}/compare/{app}...{cur}?per_page=100"]))
-    if base_files is None or cur_files is None:
+    pr_cmp = _extract_compare_files(gh_step(["api", f"repos/{owner}/{repo}/compare/{mb}...{app}?per_page=100"]))
+    base_cmp = _extract_compare_files(gh_step(["api", f"repos/{owner}/{repo}/compare/{mb}...{p2}?per_page=100"]))
+    cur_cmp = _extract_compare_files(gh_step(["api", f"repos/{owner}/{repo}/compare/{app}...{cur}?per_page=100"]))
+    if pr_cmp is None or base_cmp is None or cur_cmp is None:
         return False
-    return cur_files == base_files
+    pr_sigs, pr_paths = pr_cmp
+    base_sigs, base_paths = base_cmp
+    cur_sigs, _cur_paths = cur_cmp
+    if not pr_paths.isdisjoint(base_paths):
+        return False
+    return cur_sigs == base_sigs
 
 
 class GitHubBoardProvider:

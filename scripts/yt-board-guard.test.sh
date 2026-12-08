@@ -151,6 +151,12 @@ D_REC_URL_ONLY_IN_SRC='{"column":"you","handledAt":"","detail":"おすすめ: �
 check "おすすめ: 読んだもの欄の URL だけで具体根拠が無い TODO は止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_URL_ONLY_IN_SRC")")")")" deny
 D_REC_MD_BOLD='{"column":"you","handledAt":"","detail":"- **おすすめ**: マージする"}'
 check "おすすめ: Markdown 箇条書き太字の見出しでも根拠が無ければ止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_MD_BOLD")")")")" deny
+D_REC_ATX='{"column":"you","handledAt":"","detail":"## おすすめ: マージする"}'
+check "おすすめ: ATX 見出し ## おすすめ でも根拠が無ければ止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_ATX")")")")" deny
+D_REC_URL_FRAG='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n読んだもの: https://github.com/o/r/blob/main/a.py#L10"}'
+check "おすすめ: 行番号フラグメント付き URL のみの読んだもの欄は根拠無しで止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_URL_FRAG")")")")" deny
+D_REC_LNK_URL_EV='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n根拠: https://github.com/o/r/pull/3","links":[{"label":"PR","url":"https://github.com/o/r/pull/3"}]}'
+check "おすすめ: links + URL だけの根拠欄は止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK_URL_EV")")")")" deny
 check "おすすめ: 英語見出しで本文の resource には誤一致せず止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_NG")")")")" deny
 check "おすすめ: Sources: の同じ行が空で次行があるときも止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_EMPTY")")")")" deny
 check "おすすめ: 空文字だけの links は通さない" "$(decision "$(run "$(call s15 "$(one update "$D_REC_BAD_LNK")")")")" deny

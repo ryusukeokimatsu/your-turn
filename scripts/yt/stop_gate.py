@@ -14,6 +14,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from urllib.parse import unquote, urlparse
 
 from yt.approval import (
@@ -49,6 +50,8 @@ AWS_VALUED_OPTS = {
     "--cli-read-timeout",
     "--cli-connect-timeout",
     "--cli-binary-format",
+    "--cli-error-format",
+    "--cli-pager",
     "--query",
     "--cli-input-json",
     "--cli-input-yaml",
@@ -2239,6 +2242,11 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                     op_rem, _ = strip_leading_opts(rem[1:], AWS_VALUED_OPTS)
                     if op_rem and op_rem[0] in AWS_DEPLOY_ACTIONS.get(svc, ()):
                         matched_aws = (svc, op_rem[0])
+                    elif svc in AWS_DEPLOY_ACTIONS and any(t.startswith("-") for t in rem[1:]):
+                        for tok in op_rem[1:]:
+                            if tok in AWS_DEPLOY_ACTIONS[svc]:
+                                matched_aws = (svc, tok)
+                                break
                 if matched_aws is None and any(t.startswith("-") for t in toks[1:]):
                     for idx, tok in enumerate(toks[1:], start=1):
                         if tok in AWS_DEPLOY_ACTIONS:
@@ -2246,6 +2254,13 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             if after_svc and after_svc[0] in AWS_DEPLOY_ACTIONS[tok]:
                                 matched_aws = (tok, after_svc[0])
                                 break
+                            if any(t.startswith("-") for t in toks[idx + 1 :]):
+                                for op_cand in after_svc[1:]:
+                                    if op_cand in AWS_DEPLOY_ACTIONS[tok]:
+                                        matched_aws = (tok, op_cand)
+                                        break
+                                if matched_aws is not None:
+                                    break
                 if matched_aws is not None:
                     hits.append(
                         {
@@ -2261,8 +2276,11 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                 if rem and rem[0] == "publish":
                     hits.append({"action": "deploy", "label": f"{prog} publish", "targets": [f"{prog}:{real_cwd}", real_cwd], "chainedGrant": has_grant})
 
+        last_toks = token_entries[-1][0] if token_entries else []
+        last_is_non_cd = bool(last_toks and os.path.basename(last_toks[0]) not in ("cd", "chdir", "pushd", "popd", "exit", "return"))
         for h in hits:
             h["nonCdCmds"] = non_cd_cmds
+            h["trailingCmd"] = (non_cd_cmds > 1) or (not last_is_non_cd)
 
     elif tool_name.startswith("mcp__"):
         tl = tool_name.lower()
@@ -2346,6 +2364,7 @@ def _try_reserve_record(
     pr_meta_fetcher: PrMetaFetcher,
     pure_base_merge_verifier: PureBaseMergeVerifier,
     repo_dir: str,
+    deadline: float,
 ):
     try:
         return reserve_record(
@@ -2358,6 +2377,7 @@ def _try_reserve_record(
             pr_meta_fetcher=pr_meta_fetcher,
             pure_base_merge_verifier=pure_base_merge_verifier,
             repo_dir=repo_dir,
+            deadline=deadline,
         )
     except Exception:
         return None
@@ -2388,13 +2408,15 @@ def _run(
     if not hits:
         return 0
 
+    deadline = time.monotonic() + 7.0
     has_tu = bool(str(payload.get("tool_use_id") or "").strip())
     inv_id = _invocation_key(payload, fallback_cwd)
     payload_cwd = str(payload.get("cwd") or fallback_cwd or "")
-    is_single_atomic = has_tu and len(hits) == 1 and all(int(h.get("nonCdCmds") or 1) <= 1 for h in hits)
+    is_single_atomic = has_tu and len(hits) == 1 and all(not h.get("trailingCmd") and int(h.get("nonCdCmds") or 1) == 1 for h in hits)
     blocked = []
     must_deny = False
     unspecific = False
+    had_chained_grant = False
     reserved_token_ids = []
     try:
         for h in hits:
@@ -2403,6 +2425,7 @@ def _run(
                     f"- `{h['label']}` ({h['action']}): `yt.py approval`（または承認ディレクトリ操作）と対象コマンドを同じ Bash 呼び出しに含めることはできません。ユーザーの返事を確認した手順で承認レコードを発行してから実行してください。"
                 )
                 must_deny = True
+                had_chained_grant = True
                 continue
             tid = _try_reserve_record(
                 h["action"],
@@ -2413,6 +2436,7 @@ def _run(
                 pr_meta_fetcher=pr_meta_fetcher,
                 pure_base_merge_verifier=pure_base_merge_verifier,
                 repo_dir=payload_cwd,
+                deadline=deadline,
             )
             if tid:
                 reserved_token_ids.append(tid)
@@ -2460,20 +2484,29 @@ def _run(
     if not blocked:
         return 0
 
+    partial_rollback = False
     if reserved_token_ids:
         release_token_ids(reserved_token_ids, force_rollback=True)
+        must_deny = True
+        partial_rollback = True
 
-    if must_deny and not unspecific:
+    if had_chained_grant:
         reason = (
             "停止ルールの決定的ゲート（stop-gate）が、承認レコードの発行と同じ Bash 呼び出しに含まれる操作を止めました。画面での許可にも回せません。\n"
             + "\n".join(blocked)
             + f"\nユーザーの返事を確認した手順で、`python3 -B \"{yt_entry}\" approval grant` で承認レコードを発行してから、別の呼び出しで実行してください。"
         )
-    elif must_deny:
+    elif unspecific:
         reason = (
             "停止ルールの決定的ゲート（stop-gate）が、対象と版を特定できない操作を止めました。画面での許可にも回せません。\n"
             + "\n".join(blocked)
             + f"\n対象と版を指定して実行し直してください。ボードの返事で承認を得ているときは、`python3 -B \"{yt_entry}\" approval grant` で対象の一回限り承認レコードを発行してから実行してください。"
+        )
+    elif partial_rollback:
+        reason = (
+            "停止ルールの決定的ゲート（stop-gate）が、一部の承認のみ揃った複合コマンドを止めました（予約済みトークンは温存済みです。画面での一括許可には回せません）。\n"
+            + "\n".join(blocked)
+            + "\n操作ごとに分割して実行するか、不足分の承認レコードを発行してから実行してください。"
         )
     else:
         reason = (

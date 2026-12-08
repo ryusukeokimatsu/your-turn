@@ -23,6 +23,7 @@ import datetime
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -296,6 +297,17 @@ def _extract_pr_state_sha(raw_state: str) -> str:
     return ""
 
 
+def _extract_pr_state_base(raw_state: str) -> str:
+    """ボード項目の state（'<SHA>:<base>:<draft|ready>'）から base ブランチ名を抽出する。"""
+    s = (raw_state or "").strip()
+    if ":" not in s:
+        return ""
+    parts = s.split(":")
+    if len(parts) >= 2 and HEX_OID_RE.fullmatch(parts[0].strip()):
+        return parts[1].strip()
+    return ""
+
+
 def _sha_compatible(a: str, b: str) -> bool:
     al, bl = a.lower(), b.lower()
     if len(al) == len(bl):
@@ -435,11 +447,13 @@ def normalize_targets(raw: str) -> Set[str]:
 
 
 def _parse_valid_ts(val: object) -> Optional[float]:
+    if isinstance(val, bool):
+        return None
     try:
         ts = float(val)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
-    if ts <= 0 or ts != ts:
+    if not math.isfinite(ts) or ts <= 0:
         return None
     return ts
 
@@ -457,13 +471,13 @@ def _purge_locked(adir: str, now_ts: float) -> None:
             if not isinstance(obj, dict):
                 continue
             exp_ts = _parse_valid_ts(obj.get("expiresAt"))
-            if exp_ts is None or exp_ts < now_ts:
+            if exp_ts is None or exp_ts <= now_ts:
                 os.unlink(p)
                 continue
             # Fail-closed: expired or malformed RESERVED leases are deleted rather than returned to AVAILABLE.
             if obj.get("state") == STATE_RESERVED:
                 lease_ts = _parse_valid_ts(obj.get("leaseUntil"))
-                if lease_ts is None or lease_ts < now_ts:
+                if lease_ts is None or lease_ts <= now_ts:
                     os.unlink(p)
         except Exception:
             pass
@@ -762,18 +776,30 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         sys.exit(f"ボード項目のスコープと --target が一致しません: {sorted(item_scopes)} vs {sorted(req_scopes)}")
 
     board_sha = ""
+    board_base = ""
     saw_matching_reply = False
     replies_arr = item.get("replies")
     if isinstance(replies_arr, list):
         for h in reversed(replies_arr):
             if isinstance(h, dict) and str(h.get("repliedAt") or "").strip() == replied_at:
                 saw_matching_reply = True
-                board_sha = _extract_pr_state_sha(str(h.get("state") or ""))
+                raw_st = str(h.get("state") or "")
+                board_sha = _extract_pr_state_sha(raw_st)
+                board_base = _extract_pr_state_base(raw_st)
                 break
     if not saw_matching_reply:
         for k_sha in ("headRefOid", "state"):
-            board_sha = _extract_pr_state_sha(str(item.get(k_sha) or ""))
+            raw_st = str(item.get(k_sha) or "")
+            board_sha = _extract_pr_state_sha(raw_st)
+            if not board_base:
+                board_base = _extract_pr_state_base(raw_st)
             if board_sha:
+                break
+    if not board_base:
+        for k_base in ("baseRefName", "baseRef"):
+            bval = str(item.get(k_base) or "").strip()
+            if bval:
+                board_base = bval
                 break
 
     canonical_identity = explicit_id or str(item.get("url") or "").strip() or str(item.get("ask") or "").strip() or doc_id
@@ -791,6 +817,7 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         "replayHash": id_digest,
         "logPath": log_path,
         "boardSha": board_sha,
+        "boardBase": board_base,
     }
 
 
@@ -827,10 +854,12 @@ def cmd_grant(
 
     board_info: Optional[Dict[str, str]] = None
     board_sha = ""
+    board_base = ""
     if args.from_board:
         board_info = verify_board_item(os.path.expanduser(args.from_board), adir, args.action, args.target, requested_norm)
         source_str = board_info["source"]
         board_sha = board_info.get("boardSha") or ""
+        board_base = board_info.get("boardBase") or ""
     elif args.chat_approved:
         if not args.source.strip():
             sys.exit("--chat-approved には --source（会話での承認根拠）が必須です")
@@ -856,18 +885,22 @@ def cmd_grant(
             if pr_meta_fetcher is not None:
                 meta = pr_meta_fetcher(o_pr, r_pr, n_pr) or {}
             eff_sha_fetcher = remote_sha_fetcher
-            if eff_sha_fetcher is None and meta.get("headSha"):
+            if meta.get("headSha"):
                 meta_sha = str(meta.get("headSha") or "")
                 eff_sha_fetcher = lambda _o, _r, _n, s=meta_sha: s
             head_sha = resolve_pr_merge_head_sha(o_pr, r_pr, n_pr, board_sha, args.head_sha, remote_sha_fetcher=eff_sha_fetcher)
             requested_norm = {encode_pr_merge_key(pr_slug, n_pr, head_sha)}
             meta_base_ref = str(meta.get("baseRef") or "").strip()
             meta_base_repo = str(meta.get("baseRepo") or "").strip().lower()
+            if board_base and arg_base_ref and board_base != arg_base_ref:
+                sys.exit(f"ボード項目の base ブランチ ({board_base}) と --base-ref ({arg_base_ref}) が一致しません")
+            if board_base and meta_base_ref and board_base != meta_base_ref:
+                sys.exit(f"ボード承認時点の base ブランチ ({board_base}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
             if arg_base_ref and meta_base_ref and meta_base_ref != arg_base_ref:
                 sys.exit(f"指定された --base-ref ({arg_base_ref}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
             if meta_base_repo and meta_base_repo != pr_slug:
                 sys.exit(f"PR の base リポジトリ ({meta_base_repo}) が対象 ({pr_slug}) と一致しません")
-            base_ref = arg_base_ref or meta_base_ref
+            base_ref = arg_base_ref or meta_base_ref or board_base
             base_repo = meta_base_repo or pr_slug
         elif args.head_sha:
             sys.exit("--head-sha は PR の merge 承認（owner/repo#番号 または PR URL）でのみ指定できます")
@@ -991,7 +1024,7 @@ def _snapshot_candidates_locked(
         if rec.get("action") != action:
             continue
         exp_ts = _parse_valid_ts(rec.get("expiresAt"))
-        if exp_ts is None or exp_ts < now_ts:
+        if exp_ts is None or exp_ts <= now_ts:
             continue
 
         if action == "merge" and wanted_pr_merges:
@@ -1052,10 +1085,14 @@ def _verify_pr_merge_candidate(
             meta: Dict[str, str] = {}
             if pr_meta_fetcher is not None:
                 meta = pr_meta_fetcher(owner_p, repo_p, num_p) or {}
+            if time.monotonic() >= deadline:
+                return False
             if not meta.get("headSha") and remote_sha_fetcher is not None:
                 rsha = remote_sha_fetcher(owner_p, repo_p, num_p)
                 if rsha:
                     meta["headSha"] = rsha
+            if time.monotonic() >= deadline:
+                return False
             meta_cache[ck] = meta
         meta = meta_cache[ck]
         remote_sha = str(meta.get("headSha") or "").strip().lower()
@@ -1067,7 +1104,7 @@ def _verify_pr_merge_candidate(
         expected_slug = f"{owner_p}/{repo_p}".lower()
         if cur_base_repo and cur_base_repo != expected_slug:
             continue
-        if rec_base_repo and cur_base_repo and rec_base_repo != cur_base_repo:
+        if rec_base_repo and (not cur_base_repo or rec_base_repo != cur_base_repo):
             continue
         if rec_base:
             if not cur_base or cur_base != rec_base:
@@ -1087,6 +1124,8 @@ def _verify_pr_merge_candidate(
             base_repo=cur_base_repo,
             deadline=deadline,
         ):
+            if time.monotonic() >= deadline:
+                return False
             return True
     return False
 
@@ -1100,7 +1139,11 @@ def _select_verified_paths(
     pr_meta_fetcher: PrMetaFetcher = None,
     pure_base_merge_verifier: PureBaseMergeVerifier = None,
     repo_dir: str = "",
+    deadline: Optional[float] = None,
 ) -> List[str]:
+    eff_deadline = deadline if deadline is not None else (time.monotonic() + 7.0)
+    if time.monotonic() >= eff_deadline:
+        return []
     with _approval_lock(adir):
         now_ts = time.time()
         _purge_locked(adir, now_ts)
@@ -1108,15 +1151,16 @@ def _select_verified_paths(
     if not snap:
         return []
 
-    deadline = time.monotonic() + 7.0
     meta_cache: Dict[Tuple[str, str, str], Dict[str, str]] = {}
     verified: List[str] = []
     for _crt, path, rec, pr_reqs in snap:
+        if time.monotonic() >= eff_deadline:
+            break
         if _verify_pr_merge_candidate(
             rec,
             pr_reqs,
             meta_cache,
-            deadline,
+            eff_deadline,
             remote_sha_fetcher,
             pr_meta_fetcher,
             pure_base_merge_verifier,
@@ -1137,6 +1181,7 @@ def reserve_record(
     pr_meta_fetcher: PrMetaFetcher = None,
     pure_base_merge_verifier: PureBaseMergeVerifier = None,
     repo_dir: str = "",
+    deadline: Optional[float] = None,
 ) -> Optional[str]:
     if action not in VALID_ACTIONS:
         return None
@@ -1146,6 +1191,7 @@ def reserve_record(
     wanted, wanted_pr_merges = _build_wanted(action, targets, head_sha=head_sha)
     if not wanted and not wanted_pr_merges:
         return None
+    eff_deadline = deadline if deadline is not None else (time.monotonic() + 7.0)
     verified_paths = _select_verified_paths(
         adir,
         action,
@@ -1155,8 +1201,9 @@ def reserve_record(
         pr_meta_fetcher=pr_meta_fetcher,
         pure_base_merge_verifier=pure_base_merge_verifier,
         repo_dir=repo_dir,
+        deadline=eff_deadline,
     )
-    if not verified_paths:
+    if not verified_paths or time.monotonic() >= eff_deadline:
         return None
 
     eff_lease = max(MIN_LEASE_SECONDS, int(lease_seconds or DEFAULT_LEASE_SECONDS))
@@ -1175,7 +1222,7 @@ def reserve_record(
             if not isinstance(chosen_rec, dict) or (chosen_rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
                 continue
             exp_ts = _parse_valid_ts(chosen_rec.get("expiresAt"))
-            if exp_ts is None or exp_ts < now_ts:
+            if exp_ts is None or exp_ts <= now_ts:
                 continue
             chosen_rec["state"] = STATE_RESERVED
             chosen_rec["reservedAt"] = now_ts
@@ -1261,7 +1308,7 @@ def release_reserved(
                 continue
             exp_ts = _parse_valid_ts(rec.get("expiresAt"))
             lease_ts = _parse_valid_ts(rec.get("leaseUntil"))
-            if exp_ts is None or exp_ts < now_ts or lease_ts is None or lease_ts < now_ts:
+            if exp_ts is None or exp_ts <= now_ts or lease_ts is None or lease_ts <= now_ts:
                 try:
                     os.unlink(p)
                 except OSError:
@@ -1300,6 +1347,7 @@ def consume_record(
     pr_meta_fetcher: PrMetaFetcher = None,
     pure_base_merge_verifier: PureBaseMergeVerifier = None,
     repo_dir: str = "",
+    deadline: Optional[float] = None,
     emit_stdout: bool = False,
 ) -> int:
     if action not in VALID_ACTIONS:
@@ -1310,6 +1358,7 @@ def consume_record(
     wanted, wanted_pr_merges = _build_wanted(action, targets, head_sha=head_sha)
     if not wanted and not wanted_pr_merges:
         return 1
+    eff_deadline = deadline if deadline is not None else (time.monotonic() + 7.0)
     verified_paths = _select_verified_paths(
         adir,
         action,
@@ -1319,8 +1368,9 @@ def consume_record(
         pr_meta_fetcher=pr_meta_fetcher,
         pure_base_merge_verifier=pure_base_merge_verifier,
         repo_dir=repo_dir,
+        deadline=eff_deadline,
     )
-    if not verified_paths:
+    if not verified_paths or time.monotonic() >= eff_deadline:
         return 1
     with _approval_lock(adir):
         now_ts = time.time()
@@ -1336,7 +1386,7 @@ def consume_record(
             if not isinstance(chosen_rec, dict) or (chosen_rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
                 continue
             exp_ts = _parse_valid_ts(chosen_rec.get("expiresAt"))
-            if exp_ts is None or exp_ts < now_ts:
+            if exp_ts is None or exp_ts <= now_ts:
                 continue
             try:
                 os.unlink(chosen_path)

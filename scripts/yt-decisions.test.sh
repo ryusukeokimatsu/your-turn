@@ -143,4 +143,18 @@ check "新着追加後の cursor 基準 summary は追加分 1 件だけを集�
   "$(jq -r '[.total, .adopted, .adoptionRate] | join("-")' <<<"$sum_new")" \
   "1-1-100.0"
 
+# M4: save_retro_state はロック内で最新状態をマージし古い書き込み順序でもキー和集合と最大カーソルを失わない
+merge_ok="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/state" <<'PY'
+import sys
+from yt import decisions
+
+sdir = sys.argv[1]
+decisions.save_retro_state("2026-12-05T00:00:00Z", summarized_keys=["k2\x002026-12-05T00:00:00Z"], out_dir=sdir)
+decisions.save_retro_state("2026-12-04T00:00:00Z", summarized_keys=["k1\x002026-12-04T00:00:00Z"], out_dir=sdir)
+st = decisions.load_retro_state(out_dir=sdir)
+print(st["last_retro_at"] + "|" + str(all(k in st["summarized_keys"] for k in ("k1\x002026-12-04T00:00:00Z", "k2\x002026-12-05T00:00:00Z"))))
+PY
+)"
+check "save_retro_state がロック内マージで最大カーソルとキー和集合を保持する" "$merge_ok" "2026-12-05T00:00:00Z|True"
+
 exit "$FAILED"

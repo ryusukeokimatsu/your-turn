@@ -168,22 +168,31 @@ def save_retro_state(
     sdir = _resolve_state_dir(out_dir)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
     path = os.path.join(sdir, "retro-state.json")
-    cur = load_retro_state(out_dir=sdir)
-    if last_retro_at:
-        cur["last_retro_at"] = last_retro_at
-    if summarized_keys is not None:
-        cur["summarized_keys"] = sorted(set(str(k) for k in summarized_keys if str(k)))
-    fd, tmp = tempfile.mkstemp(prefix=".retro-state.", suffix=".tmp", dir=sdir)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(cur, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except Exception:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    lock_path = os.path.join(sdir, ".decisions.lock")
+    with open(lock_path, "a+", encoding="utf-8") as lock_f:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        try:
+            cur = load_retro_state(out_dir=sdir)
+            existing_cursor = str(cur.get("last_retro_at") or "").strip()
+            if last_retro_at:
+                cur["last_retro_at"] = max(existing_cursor, last_retro_at) if existing_cursor else last_retro_at
+            if summarized_keys is not None:
+                merged_keys = {str(k) for k in (cur.get("summarized_keys") or []) if isinstance(k, str) and k}
+                merged_keys.update(str(k) for k in summarized_keys if str(k))
+                cur["summarized_keys"] = sorted(merged_keys)
+            fd, tmp = tempfile.mkstemp(prefix=".retro-state.", suffix=".tmp", dir=sdir)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(cur, f, ensure_ascii=False, indent=2)
+                    f.write("\n")
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, path)
+            except Exception:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+                raise
+        finally:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
 
 def _decision_key(row: Dict[str, Any]) -> str:

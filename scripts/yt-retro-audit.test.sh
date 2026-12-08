@@ -50,7 +50,7 @@ EOF
 
 cat >"$WORK/projects/p1/s1.jsonl" <<'EOF'
 {"type":"system","subtype":"init","mcp_servers":[{"name":"init_unused"}],"tools":["mcp__github__get_pull_request"]}
-{"type":"assistant","timestamp":"2026-12-05T01:00:00Z","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"your-turn:alpha"}},{"type":"tool_use","name":"mcp__github__get_pull_request","input":{}},{"type":"tool_use","name":"mcp__ad_hoc__call","input":{}},{"type":"tool_use","name":"Bash","input":{"command":"git status -sb"}},{"type":"tool_use","name":"Bash","input":{"command":"pytest tests/unit --cov"}}]}}
+{"type":"assistant","timestamp":"2026-12-05T01:00:00Z","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"your-turn:alpha"}},{"type":"tool_use","name":"mcp__github__get_pull_request","input":{}},{"type":"tool_use","name":"mcp__ad_hoc__call","input":{}},{"type":"tool_use","name":"Bash","input":{"command":"git status -sb"}},{"type":"tool_use","name":"Bash","input":{"command":"echo \"a; git status\""}},{"type":"tool_use","name":"Bash","input":{"command":"pytest tests/unit --cov"}}]}}
 EOF
 
 out_json="$(python3 -B "$YT" retro audit --since 2026-12-01 --projects "$WORK/projects" --skills "$WORK/skills" --claude-json "$WORK/claude.json" --mcp-json "$WORK/mcp.json" --settings "$WORK/settings.json" --json)"

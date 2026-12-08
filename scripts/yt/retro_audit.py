@@ -6,6 +6,7 @@ import glob
 import json
 import os
 import re
+import shlex
 import sys
 from typing import Any, Dict, List, Optional, Set
 
@@ -69,6 +70,30 @@ def _read_allow_rules(settings_path: str) -> List[str]:
     return [str(x).strip() for x in allow if isinstance(x, str) and x.strip()]
 
 
+def _split_bash_segments(cmd: str) -> List[str]:
+    if not cmd or not cmd.strip():
+        return []
+    try:
+        lex = shlex.shlex(cmd, posix=True, punctuation_chars=";|&()\n")
+        lex.whitespace = " \t\r"
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return []
+    segs: List[str] = []
+    cur: List[str] = []
+    for tok in tokens:
+        if tok in ("(", ")") or (tok and set(tok) <= {";", "|", "&", "\n"}):
+            if cur:
+                segs.append(" ".join(cur))
+                cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        segs.append(" ".join(cur))
+    return segs
+
+
 def _bash_rule_matched(pattern: str, observed_commands: List[str]) -> bool:
     pat = pattern.strip()
     if not pat:
@@ -78,20 +103,19 @@ def _bash_rule_matched(pattern: str, observed_commands: List[str]) -> bool:
         if not prefix:
             return bool(observed_commands)
         for cmd in observed_commands:
-            for seg in re.split(r"\|\||&&|[|;\n]", cmd):
-                s = seg.strip()
+            for s in _split_bash_segments(cmd):
                 if s == prefix or s.startswith(prefix + " ") or s.startswith(prefix + "\t"):
                     return True
         return False
     if "*" in pat or "?" in pat:
         for cmd in observed_commands:
-            for seg in re.split(r"\|\||&&|[|;\n]", cmd):
-                if fnmatch.fnmatchcase(seg.strip(), pat):
+            for s in _split_bash_segments(cmd):
+                if fnmatch.fnmatchcase(s, pat):
                     return True
         return False
     for cmd in observed_commands:
-        for seg in re.split(r"\|\||&&|[|;\n]", cmd):
-            if seg.strip() == pat:
+        for s in _split_bash_segments(cmd):
+            if s == pat:
                 return True
     return False
 

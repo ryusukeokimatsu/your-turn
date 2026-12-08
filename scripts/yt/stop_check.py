@@ -14,10 +14,15 @@ from typing import Dict, Iterator, List, Optional, Tuple
 
 from yt.config import config_paths, state_dir
 
-SEGMENT_SEPS = {"&&", "||", ";", "|", "&", "\n"}
+SEGMENT_SEP_CHARS = {";", "|", "&", "\n"}
 ENV_PREFIX_BINS = {"env", "command", "builtin", "nohup", "sudo"}
 GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
-NON_COMMIT_FLAGS = {"--dry-run", "--short", "--porcelain", "--long", "--status", "-h", "--help"}
+COMMIT_VALUE_OPTS = {
+    "-m", "--message", "-F", "--file", "-C", "--reuse-message", "-c", "--reedit-message",
+    "--fixup", "--squash", "--author", "--date", "-t", "--template", "-o", "--cleanup",
+    "-u", "--untracked-files", "--trailer", "--pathspec-from-file",
+}
+NON_COMMIT_FLAGS = {"--dry-run", "--short", "--porcelain", "-h", "--help"}
 SESSION_TTL_SECONDS = 7 * 86400
 
 
@@ -80,7 +85,7 @@ def _split_segments(command: str) -> List[List[str]]:
     segs: List[List[str]] = []
     cur: List[str] = []
     for tok in tokens:
-        if tok in SEGMENT_SEPS or tok in ("(", ")"):
+        if tok in ("(", ")") or (tok and set(tok) <= SEGMENT_SEP_CHARS):
             if cur:
                 segs.append(cur)
                 cur = []
@@ -150,7 +155,20 @@ def extract_git_commit_dirs(command: str, base_cwd: str) -> List[str]:
             break
         if j < len(seg) and seg[j] == "commit":
             rest = seg[j + 1 :]
-            if not any(tok in NON_COMMIT_FLAGS for tok in rest):
+            has_dry = False
+            k = 0
+            while k < len(rest):
+                opt = rest[k]
+                if opt == "--":
+                    break
+                if opt in NON_COMMIT_FLAGS:
+                    has_dry = True
+                    break
+                if opt in COMMIT_VALUE_OPTS and k + 1 < len(rest):
+                    k += 2
+                    continue
+                k += 1
+            if not has_dry:
                 commit_dirs.append(os.path.realpath(repo_dir))
     return commit_dirs
 
@@ -188,6 +206,44 @@ def _git_head_branch_ref(repo_dir: str) -> str:
     return ref if ref.startswith("refs/heads/") else ""
 
 
+def _recent_committed_branch_refs(repo_dir: str, now_ts: float) -> List[str]:
+    refs: List[str] = []
+    try:
+        r = subprocess.run(
+            ["git", "-C", repo_dir, "for-each-ref", "--format=%(refname)", "refs/heads"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        if r.returncode != 0:
+            return []
+        for bref in r.stdout.splitlines():
+            bref = bref.strip()
+            if not bref:
+                continue
+            lg = subprocess.run(
+                ["git", "-C", repo_dir, "log", "-g", "-n", "1", "--format=%ct%x09%gs", bref],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if lg.returncode != 0 or not lg.stdout.strip():
+                continue
+            first = lg.stdout.strip().splitlines()[0]
+            if "\t" not in first:
+                continue
+            ts_s, subj = first.split("\t", 1)
+            try:
+                ts_val = float(ts_s.strip())
+            except ValueError:
+                continue
+            if now_ts - ts_val <= 30.0 and subj.strip().startswith("commit"):
+                refs.append(bref)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return refs
+
+
 def _normalize_repo_map(raw_repos: object) -> Dict[str, List[str]]:
     out: Dict[str, List[str]] = {}
     if isinstance(raw_repos, dict):
@@ -217,15 +273,21 @@ def record_commit_from_post(payload: Dict[str, object], fallback_cwd: str = "") 
     if not dirs:
         return 0
 
+    now_ts = time.time()
     found: Dict[str, List[str]] = {}
     for d in dirs:
         top = _git_toplevel(d)
         if not top:
             continue
-        bref = _git_head_branch_ref(top)
+        brefs = _recent_committed_branch_refs(top, now_ts)
+        if not brefs:
+            hb = _git_head_branch_ref(top)
+            if hb:
+                brefs = [hb]
         refs = found.setdefault(top, [])
-        if bref and bref not in refs:
-            refs.append(bref)
+        for bref in brefs:
+            if bref and bref not in refs:
+                refs.append(bref)
     if not found:
         return 0
 

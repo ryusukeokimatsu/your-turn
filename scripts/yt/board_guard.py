@@ -13,11 +13,12 @@ from yt.config import board_guard_state_dir, resolve_board_id
 SKEW_SECONDS = 120
 FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "userAfter", "userMovedAt")
 RECOMMEND_RE = re.compile(
-    r"(?:^|\n)[ \t\-*>]*(?:\*\*)?(?:おすすめ|推奨|[Rr]ecommended|[Rr]ecommendation)(?:\*\*)?[ \t]*[:：]"
+    r"(?:^|\n)[ \t>]*(?:#{1,6}[ \t]+|[-*][ \t]+)?(?:\*\*)?(?:おすすめ|推奨|[Rr]ecommended|[Rr]ecommendation)(?:\*\*)?[ \t]*[:：]"
 )
-SOURCE_RE = re.compile(r"(?:^|\n)[ \t\-*>]*(?:読んだもの|原典|出典|[Ss]ources?)[ \t]*[:：][ \t]*[^\n\s]")
+SOURCE_RE = re.compile(r"(?:^|\n)[ \t>]*(?:#{1,6}[ \t]+|[-*][ \t]+)?(?:読んだもの|原典|出典|[Ss]ources?)[ \t]*[:：][ \t]*[^\n\s]")
+URL_STRIP_RE = re.compile(r"https?://[^\s<>\"']+")
 EVIDENCE_RE = re.compile(
-    r"(?:^|\n)[ \t\-*>]*(?:根拠|事実|理由|確認(?:結果)?|[Ee]vidence|[Ff]acts?|[Rr]easons?|[Bb]asis)[ \t]*[:：][ \t]*[^\n\s]"
+    r"(?:^|\n)[ \t>]*(?:#{1,6}[ \t]+|[-*][ \t]+)?(?:根拠|事実|理由|確認(?:結果)?|[Ee]vidence|[Ff]acts?|[Rr]easons?|[Bb]asis)[ \t]*[:：][ \t]*[^\n\s]"
     r"|(?<![A-Za-z0-9])#[0-9]+\b"
     r"|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+\b"
     r"|[A-Za-z0-9_.-]+\.[A-Za-z0-9_]+:[0-9]+\b"
@@ -174,7 +175,8 @@ def run() -> int:
         wait_for_str = str(d.get("waitFor") or "").strip() if d.get("waitFor") is not None else ""
         if col == "you" and len(wait_for_str) == 0 and isinstance(detail, str) and RECOMMEND_RE.search(detail):
             has_source = bool(SOURCE_RE.search(detail)) or _has_https_link(d.get("links"))
-            has_evidence = bool(EVIDENCE_RE.search(detail))
+            detail_no_urls = URL_STRIP_RE.sub("", detail)
+            has_evidence = bool(EVIDENCE_RE.search(detail_no_urls))
             if not (has_source and has_evidence):
                 hard_problems.append(
                     f"- {doc_id}: detail におすすめがあるのに、原典（読んだもの / Sources / links）と具体的な根拠（ファイル:行・PR/Issue番号・コマンド出力・根拠: …）の両方が揃っていない。links に URL を置くだけでも通らないため、detail に確認した原典と具体的根拠を書く"
