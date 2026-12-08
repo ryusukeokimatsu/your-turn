@@ -15,7 +15,7 @@ Teams share baseline stop rules and engineering principles, never a shared board
    - **`.your-turn/principles/`**: Team engineering principles stored as one `.md` file per topic
 2. **Preserve precedence and monotonic safety floors**:
    - Overall precedence for principles and preferences is Personal `~/.config/your-turn/profile.md` > Team `.your-turn/` > Bundled defaults
-   - Stop rules stack monotonically: Bundled 4 conditions ⊆ Team `.your-turn/stop-rules.md` ⊆ Personal additions. `.your-turn/stop-rules.md` never relaxes the 4 bundled conditions, and personal `profile.md` settings never relax team stop conditions. [internals.en.md](internals.en.md) defines the enforcement boundary
+   - Stop rules stack monotonically: Bundled 4 conditions ⊆ Team `.your-turn/stop-rules.md` ⊆ Personal additions. Personal `profile.md` settings never relax team stop conditions. [internals.en.md](internals.en.md) defines the enforcement boundary
    - `session-start.sh` injects `.your-turn/` rules at session start, and `skill-nudge.sh` prompts agents to read them before editing repository files
 3. **Onboard team members**:
    - Members run the install commands in [README.en.md](../README.en.md#install). `/your-turn:setup` detects `.your-turn/` automatically and finishes with default selections

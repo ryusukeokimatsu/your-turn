@@ -15,7 +15,7 @@
    - **`.your-turn/principles/`**: チームの設計・実装原則を 1 テーマ 1 ファイルの `.md` で置く
 2. **優先順位と安全の下限を守る**:
    - 原則と設定の優先順位は、個人設定 `~/.config/your-turn/profile.md` ＞ チーム初期値 `.your-turn/` ＞ 同梱デフォルトの順になる
-   - 止まる条件は、同梱の 4 条件 ⊆ チームの `.your-turn/stop-rules.md` ⊆ 個人の追加条件の単調増加の下限として積み上げる。`.your-turn/stop-rules.md` は同梱の 4 条件を緩めず、個人の `profile.md` はチームの停止条件を緩めない。強制境界の内訳は [internals.md](internals.md) が定義している
+   - 止まる条件は、同梱の 4 条件 ⊆ チームの `.your-turn/stop-rules.md` ⊆ 個人の追加条件の単調増加の下限として積み上げる。個人の `profile.md` はチームの停止条件を緩めない。強制境界の内訳は [internals.md](internals.md) が定義している
    - `session-start.sh` がセッション開始時に `.your-turn/` を自動注入し、`skill-nudge.sh` がファイル編集前に該当ファイルの読み込みを促す
 3. **メンバーを案内する**:
    - メンバーは [README.md](../README.md#導入) の導入手順を実行する。`/your-turn:setup` が `.your-turn/` を自動検出するため、既定値のまま完了する

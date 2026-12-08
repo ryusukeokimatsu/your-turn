@@ -64,7 +64,7 @@ sr_raw = os.path.join(yt_raw, "stop-rules.md")
 sr_real = os.path.realpath(sr_raw)
 if os.path.isfile(sr_raw) and os.path.isfile(sr_real) and sr_real.startswith(yt_real + os.sep):
     lines.append(
-        f"チームの止まる条件（下限）: {repo}/.your-turn/stop-rules.md（同梱の 4 つの止まる条件を下限として保ったまま、このリポジトリ固有の止まる条件を追加・具体化する。同梱の 4 条件もチームの止まる条件も、個人の profile.md で緩めない）"
+        f"チームの止まる条件（下限）: {repo}/.your-turn/stop-rules.md（同梱の 4 つの止まる条件を下限として保ったまま、このリポジトリ固有の止まる条件を追加・具体化する。チームの止まる条件は、個人の profile.md で緩めない）"
     )
 
 p_raw = os.path.join(yt_raw, "principles")
@@ -125,7 +125,7 @@ TONE_LINE="$(perl -CSD -Mutf8 -e '
 ' "$PROFILE" 2>/dev/null || true)"
 
 CTX="YOUR TURN!!! 運用プロフィール: ${PROFILE}（関連スキルの実行前に未読なら読む）
-止まる条件と記録の既定: ${STOP_RULES}（判断が要る操作や、会話で渡されたリンク・気づきの残し方は未読なら読む。同梱の 4 条件を下限とし、profile.md の委任の強さ・優先規則は追加の制約として重ね、緩めない）"
+止まる条件と記録の既定: ${STOP_RULES}（判断が要る操作や、会話で渡されたリンク・気づきの残し方は未読なら読む。同梱の 4 条件を下限とし、profile.md の委任の強さ・優先規則は追加の制約として重ねる）"
 if [ -n "$TEAM_LINES" ]; then
   CTX="${CTX}
 ${TEAM_LINES}"
