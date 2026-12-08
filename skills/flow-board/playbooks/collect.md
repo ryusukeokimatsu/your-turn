@@ -62,7 +62,7 @@
 | まだ進めていない返事がある（`repliedAt` があり、`handledAt` がそれより前か、ない） | 変えない。返事が残っていることを報告に出す |
 | 上のどれでもない | 列か `ask` が変わるときは、今の状態に合わせて聞き方を書き直す。列も `ask` も変わらなければ、変わった内容だけを反映する |
 
-新規・既存の項目は、`python3 scripts/board.py writes --board <書き出したフォルダ> --changes <変更のファイル>` の出力と、今回の収集結果を記録した証跡レシート `python3 scripts/board.py receipt --board <書き出したフォルダ> --sources <レシート JSON>`（各発生源の `name`・`status`［`ok` / `unverified` / `skipped`］・`checkedAt`・`found`・`placed`・失敗時の `reason` を記録。セッション中に次の 3 条件「①6 か月後も成り立つ、②将来のエージェントの行動が変わる、③使ったスキル（発火すべきだったスキルの `description` 調整を含む）にルーティングできる」を満たす学び候補が出たときだけ `--learning <学び候補 JSON>` で `Accepted` / `Rejected`［理由必須］ / `Backlog` を添える。窓口でスキル自体は変えない）を合わせて `write_db` の batch の `writes` に渡す。変更に含める欄と `handledAt` の決め方は、[SKILL.md](../SKILL.md) の「項目の書き方」に従う。
+新規・既存の項目は、`python3 scripts/board.py writes --board <書き出したフォルダ> --changes <変更のファイル>` の出力と、今回の収集結果を記録した証跡レシート `python3 scripts/board.py receipt --board <書き出したフォルダ> --sources <レシート JSON>`（各発生源の `name`・`status`［`ok` / `unverified` / `skipped`］・`checkedAt`・`found`・`placed`・失敗時の `reason` を記録）を合わせて `write_db` の batch の `writes` に渡す。変更に含める欄と `handledAt` の決め方は、[SKILL.md](../SKILL.md) の「項目の書き方」に従う。
 
 `source` が `board` の項目のうち、対象が集まらなくなったもの（マージされた、閉じられた、返信した、レビューした）は、元の置き場と紐づく Issue の残作業を確かめ、[SKILL.md](../SKILL.md) の「項目の書き方」に従って残作業が無ければ DONE に移し（`ask` に理由を書く）、残作業があれば次の TODO または WAITING に更新する。`source` が `board` でない項目（作業のセッションが書いた項目や、元の置き場を持たず会話から直接載せた `chat-*` の項目）は、対象を集めていなければ変えない。ただし、WAITING の項目は次の決まりで読み直す。
 
@@ -128,5 +128,3 @@ DONE の項目が画面に出るのは、DONE にした日のあいだだけで�
 ```
 
 AI に任せられる作業は、手順が明確で判断を含まない作業（ビルドエラー解決、テスト追加、ドラフト作成、整合性チェック等）とする。
-
-出典: レシートへの学び候補抽出（3 条件フィルタと `Accepted` / 理由付き `Rejected` / `Backlog` の 3 値区分）は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/reflect/SKILL.md` を参考にした。

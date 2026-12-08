@@ -332,7 +332,7 @@ for fn in svg_names:
 print(",".join(problems) if problems else "ok")
 PY
 )"
-check "images/lifecycle-*.svg（日・英）が妥当な XML でありテキスト幅が枠内に収まる" "$svg_check" "ok"
+check "images/lifecycle-ja-*.svg が妥当な XML でありテキスト幅が枠内に収まる" "$svg_check" "ok"
 
 assets_and_index_check="$(python3 - "$ROOT" <<'PY'
 import glob, os, re, sys

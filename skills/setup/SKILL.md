@@ -1,6 +1,6 @@
 ---
 name: setup
-description: YOUR TURN!!! の初回キッティングと設定の更新を行う。全項目に既定値を与えて最初のボード作成と自己点検まで迷わず到達させ、使うツール・読む範囲・既存スキルやチーム初期値との組み合わせを ~/.config/your-turn/ に保存する。「YOUR TURN!!! をセットアップして」「キッティングして」「使うツールを変えたい」と言われたとき、または未設定時の初回案内から起動。
+description: YOUR TURN!!! の初回キッティングと設定の更新を行う。全項目に既定値を与えて最初のボード作成と自己点検まで迷わず到達させ、使うツール・読む範囲・既存スキルとの組み合わせを ~/.config/your-turn/ に保存する。「YOUR TURN!!! をセットアップして」「キッティングして」「使うツールを変えたい」と言われたとき、または未設定時の初回案内から起動。
 license: MIT
 ---
 
@@ -20,7 +20,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
    - 接続済みの MCP（Linear、Slack、Chatwork、Google Calendar、Outlook 等）と `gh auth status`、既存のスキル・Plugin（`~/.claude/skills/`、`~/.agents/skills/`、`~/.claude/settings.json` の `enabledPlugins` と `hooks`）を確かめる（コードの PR / Issue を使わない管理職・非エンジニア環境でも、Slack・Chatwork・Linear・カレンダーを標準の収集対象としてそのまま選べる）。
    - **保護レベルと既存フックの棚卸し（「いまの設定状況」に含める）**: 現在の実行環境で停止ゲート（`stop-gate.sh`）とフック（`board-guard.sh`・`session-start.sh`）が実際に効いているか（Claude Code Plugin として有効か、`/plugin disable` で停止中か、Codex・Antigravity・単体スキル環境で未動作か）を確かめる。あわせて `~/.claude/settings.json`（および作業リポジトリの `.claude/settings.json`・`.claude/settings.local.json`）の `hooks` と `~/.claude/hooks/` を読み取り専用で調べ、調査報告（「いまの設定状況」）に次の 2 点を必ず含める（自動での削除・書き換え・競合解決は行わない）。
      1. **保護レベル**: 現在の実行環境で停止ゲートとフックが実際に効いているかに加え、**Codex・Antigravity 単体ではフック不在であること**、および **実行時 fail-open の検知は `self-check` の範囲外であること** を同じ表示で明示する。
-     2. **既存フックの一覧と干渉候補の指摘**: 登録されている既存フックの一覧（イベント・matcher・スクリプト）と、YOUR TURN!!! の動作と干渉しうる物（`Artifact`・`Bash`・`Edit|Write`・`mcp__*` に対する `deny` 系・承認要求系のフック、および旧版の重複フック）の指摘。
+     2. **既存フックの一覧と干渉候補の指摘**: 登録されている既存フックの一覧（イベント・matcher・スクリプト）と、YOUR TURN!!! の動作と干渉しうる物（`Artifact`・`Bash`・`mcp__*` に対する `deny` 系・承認要求系のフック、および旧版の重複フック）の指摘。
    - **既存スキルへの散文棚卸しの提案（自動実行はしない）**: `~/.claude/skills/` や `~/.agents/skills/` に `your-turn` 以外の既存個人スキルが見つかった場合は、その場での `reversals.py --prose-audit` の自動実行はしない（）。代わりに「既存スキルへの散文棚卸し（`python3 <このスキルのフォルダ>/../flow-retro/scripts/reversals.py --prose-audit --skills <個人スキルフォルダ>`）の実施」を **ボード TODO 1 件**（会話出力モードでは会話の TODO 候補 1 件）として載せることを提案する。棚卸しから出た直しの効きを数えると決めたときは、`waitFor` に計測日を登録する。
 
    | 項目 | 既定値 | 後から変える場所（今決めなくてよいもの） |
@@ -88,4 +88,4 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
    - 新規作成時および（手順 2 で口調を変更しなかった）更新時の最後に、手順 4 の完了案内に添えて、任意の 1 問として会話の口調（`標準` / `ギャル口調`［IQ が高くて明るい技術好きギャル。日本語ではタメ口・一人称「うち」、英語でも明るくフランクで結論ファーストにし絵文字を使う。コード・PR・Issue・連絡ツール・文書・他エージェント依頼文は標準文体］ / `カスタム（好みの口調）`）を提示する。
    - 無回答のまま別の作業に移った場合は現在保存されている値（新規作成時は手順 4 で書き出した `標準` または `なし（CLAUDE.md に従う）`、更新時は既存の値）をそのまま保って完了とし、回答で別の口調が選ばれたときだけ `profile.md` の既存の口調行（`- 会話の口調:` または `- Conversation tone:`。行が無ければ新規追加）をその場で更新する。
 
-出典: 世代マーカーによる既定値移行・単一ノブ・ワークスペース履歴からの推定条件は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/setup-pstack/SKILL.md` と `skills/automate-me/SKILL.md` を参考にした。
+出典: 世代マーカーによる既定値移行・単一ノブは pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/setup-pstack/SKILL.md` を参考にした。

@@ -9,7 +9,6 @@ This repository includes content adapted from the following third-party project:
 - **License:** MIT License
 - **Applicable files:** (each file states its source in its `出典:` line)
   - `skills/flow-board/SKILL.md`
-  - `skills/flow-board/playbooks/collect.md`
   - `skills/flow-board/references/stop-rules.md`
   - `skills/flow-board/worker.md`
   - `skills/flow-build/SKILL.md`

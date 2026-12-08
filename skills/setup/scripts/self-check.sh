@@ -14,7 +14,6 @@ PREREQ_REQUIRED_AUTH_CMDS="gh"
 PREREQ_MCP_CONNECTORS="Linear Jira Notion Slack Chatwork Discord Teams Google__Calendar Outlook"
 PREREQ_PAIR_CLIS="codex agy"
 PREREQ_LOCAL_SCOPES_JA="メモの置き場 振り返りの置き場"
-PREREQ_LOCAL_SCOPES_EN="Notes__folder Retrospectives__folder"
 
 PROJECT_DIR=""
 PREREQ_ONLY=0
@@ -124,7 +123,7 @@ cmd_why() {
   case "$1" in
     jq)      printf '全フック（session-start / stop-gate / board-guard）と設定検証の JSON 解析に必要です' ;;
     perl)    printf '停止ゲートとフックでの正規表現・タイムアウト処理に必要です' ;;
-    shasum)  printf 'ルール束スナップショットの SHA-256 整合検証に必要です' ;;
+    shasum)  printf 'ボード書き込みガード（board-guard.sh）の SHA-256 ハッシュ計算に必要です' ;;
     python3) printf 'ボード整形（board.py）・承認トークン検証（approval.py）・設定移行・集計スクリプトに必要です' ;;
     *)       printf 'YOUR TURN!!! の基本動作に必要です' ;;
   esac
@@ -275,7 +274,7 @@ if profile_path and os.path.isfile(profile_path):
                 local_dirs.append(("メモの置き場", p, "メモの「次にすること」をボードに集めるために必要です"))
         elif key in ("振り返りの置き場",) or kl == "retrospectives folder":
             for p in extract_local_paths(val):
-                local_dirs.append(("振り返りの置き場", p, "flow-retro の振り返り記録・較正ダイジェスト・成果表を保存するために必要です"))
+                local_dirs.append(("振り返りの置き場", p, "flow-retro の振り返り記録を保存するために必要です"))
 
 if extra_conns:
     for tok in re.split(r"[、,]", extra_conns):
@@ -478,7 +477,7 @@ elif command -v jq >/dev/null 2>&1; then
     if [ -n "$missing_hooks" ]; then
       ng "hooks.json が参照するスクリプトが不足しています: ${missing_hooks}"
     elif [ "$cfg_valid" -eq 1 ] && [ "$profile_valid" -eq 1 ]; then
-      hook_out="$(YOUR_TURN_CONFIG="$CONFIG_FILE" YOUR_TURN_CONFIG_DIR="$CONFIG_DIR" YOUR_TURN_PROJECT_DIR="$PROJECT_DIR" CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" \
+      hook_out="$(YOUR_TURN_CONFIG="$CONFIG_FILE" YOUR_TURN_CONFIG_DIR="$CONFIG_DIR" CLAUDE_PLUGIN_ROOT="$PLUGIN_ROOT" \
         bash "$SESSION_START" <<<'{"session_id":"selfcheck"}' 2>/dev/null || true)"
       if [ "$(jq -r '.hookSpecificOutput.hookEventName // empty' <<<"$hook_out" 2>/dev/null)" = "SessionStart" ]; then
         ok "フック登録と単体実行: hooks.json の全イベント配線（停止ゲート stop-gate.sh を含む）と session-start.sh 単体出力を確認（実効は Claude Code Plugin 有効時のみ。Codex・Antigravity 単体ではフック不在／実行時 fail-open の検知は self-check の範囲外）"
@@ -491,7 +490,7 @@ elif command -v jq >/dev/null 2>&1; then
   fi
 fi
 
-# 4. ボード設定とチーム初期値
+# 4. ボード設定
 if [ "$cfg_valid" -eq 1 ]; then
   if [ -z "$board_url" ]; then
     legacy_url=""
