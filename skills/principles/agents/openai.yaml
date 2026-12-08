@@ -1,4 +1,0 @@
-interface:
-  display_name: "Principles"
-  short_description: "仕事・設計・実装を始める前に、場面に当たる原則だけを選んで読む索引"
-  default_prompt: "$principles の索引から、今回の作業に当たる原則を読んで進めてください。"

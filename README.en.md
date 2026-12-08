@@ -30,15 +30,14 @@ To also operate it from your phone, see [Operating from Your Phone](docs/daily-g
 ## Docs
 
 - [docs/daily-guide.en.md](docs/daily-guide.en.md) — One-Page Guide: Daily use
-- [docs/configuration.en.md](docs/configuration.en.md) — Reference Guide: Configuration
-- [docs/troubleshooting.en.md](docs/troubleshooting.en.md) — Reference Guide: Troubleshooting
-- [docs/team-rollout.en.md](docs/team-rollout.en.md) — Reference Guide: Team rollout
-- [docs/uninstall.en.md](docs/uninstall.en.md) — Reference Guide: Update, export & uninstall
-- [docs/faq.en.md](docs/faq.en.md) — Reference Guide: FAQ
-- [docs/internals.en.md](docs/internals.en.md) — Detail Guide: Internals
-- [docs/output-formats.en.md](docs/output-formats.en.md) — Detail Guide: Output formats
-- [docs/lifecycle.en.md](docs/lifecycle.en.md) — Detail Guide: Item lifecycle
-- [docs/skills.en.md](docs/skills.en.md) — Skills: Bundled skills & roles
+- [docs/configuration.md](docs/configuration.md) — Reference Guide: Configuration (Japanese)
+- [docs/troubleshooting.md](docs/troubleshooting.md) — Reference Guide: Troubleshooting (Japanese)
+- [docs/uninstall.md](docs/uninstall.md) — Reference Guide: Update, export & uninstall (Japanese)
+- [docs/faq.md](docs/faq.md) — Reference Guide: FAQ (Japanese)
+- [docs/internals.md](docs/internals.md) — Detail Guide: Internals (Japanese)
+- [docs/output-formats.md](docs/output-formats.md) — Detail Guide: Output formats (Japanese)
+- [docs/lifecycle.md](docs/lifecycle.md) — Detail Guide: Item lifecycle (Japanese)
+- [docs/skills.md](docs/skills.md) — Skills: Bundled skills & roles (Japanese)
 
 ## License
 

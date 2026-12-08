@@ -38,7 +38,7 @@ cat >"$WORK/gen1.md" <<'EOF'
 - 会話の口調: 既定（ギャル口調）
 - 撤回判定ウィンドウ: 既定（30日）
 - 優先する規則: 既定の stop-rules.md
-- スキルの拡張・差し替え（writing・principles の追加基準など）: extend writing (~/.agents/writing)
+- スキルの拡張・差し替え（principles の追加基準など）: extend principles (~/.agents/principles)
 - その他の個人運用:
   - PR には必ずスクショを貼る
 
@@ -102,24 +102,7 @@ python3 "$SCRIPT" "$WORK/gal-keep.md" --apply --tone gal >/dev/null
 check "--tone gal 指定時は旧既定口調を明示の「ギャル口調」へ移行する" \
   "$(grep -c '^- 会話の口調: ギャル口調$' "$WORK/gal-keep.md")" "1"
 
-# 5. 複数リポジトリ（repo-a / repo-b）を交互に点検しても誤報せず、実際の更新・削除だけを検出する
-mkdir -p "$WORK/repo-a/.git" "$WORK/repo-a/.your-turn" "$WORK/repo-b/.git" "$WORK/repo-b/.your-turn"
-printf '# team A v1\n' >"$WORK/repo-a/.your-turn/stop-rules.md"
-printf '# team B v1\n' >"$WORK/repo-b/.your-turn/stop-rules.md"
-python3 "$SCRIPT" "$WORK/custom.md" --apply --project "$WORK/repo-a" >/dev/null
-python3 "$SCRIPT" "$WORK/custom.md" --apply --project "$WORK/repo-b" >/dev/null
-recheck_a="$(python3 "$SCRIPT" "$WORK/custom.md" --apply --project "$WORK/repo-a")"
-check "複数リポジトリを交互に実行しても変更が無ければ変更なしになる" \
-  "$(grep -c '変更なし' <<<"$recheck_a")" "1"
-
-printf '# team A v2\n' >"$WORK/repo-a/.your-turn/stop-rules.md"
-upd_a="$(python3 "$SCRIPT" "$WORK/custom.md" --apply --project "$WORK/repo-a")"
-rm -f "$WORK/repo-a/.your-turn/stop-rules.md"
-del_a="$(python3 "$SCRIPT" "$WORK/custom.md" --apply --project "$WORK/repo-a")"
-check "チーム .your-turn/ の更新および削除の双方を検出し個人の選択を保持する" \
-  "$(grep -c 'チーム初期値（\.your-turn/）の変更を検出' <<<"$upd_a")-$(grep -c -- '-> なし' <<<"$del_a")-$(grep -c '慎重' "$WORK/custom.md")" "1-1-1"
-
-# 6. 箇条書きの後ろにあるマーカーでも行ずれせず、将来世代（世代 3）を下げない
+# 5. 箇条書きの後ろにあるマーカーでも行ずれせず、将来世代（世代 3）を下げない
 cat >"$WORK/after-rules.md" <<'EOF'
 # YOUR TURN!!! 運用プロフィール
 ## Rules

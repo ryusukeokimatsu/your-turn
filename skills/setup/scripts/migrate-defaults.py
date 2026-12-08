@@ -4,22 +4,18 @@
 出典: pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は skills/principles/references/pstack-LICENSE.txt）の skills/setup-pstack/SKILL.md を参考にした。
 
 使い方:
-    python3 skills/setup/scripts/migrate-defaults.py <profile.md> [--apply] [--tone auto|standard|gal|keep] [--project <dir>] [--json]
+    python3 skills/setup/scripts/migrate-defaults.py <profile.md> [--apply] [--tone auto|standard|gal|keep] [--json]
 
 動作:
 - 世代マーカー `<!-- your-turn-defaults: N -->`（または `# defaults: N`）を認識する。
   マーカーが無い既存ファイルは世代 1（v2.5.x〜v2.6.0 初期）として扱う。
 - 旧世代の既定値のまま手が入っていない項目だけを現行世代（世代 2）の既定値へ置換し、
   利用者が選んだ値・独自の見出し・コードブロック内の記述はすべて保持する。
-- リポジトリ別の `.your-turn/` ハッシュは `~/.local/state/your-turn/team-defaults.json`
-  （`YOUR_TURN_STATE_DIR` で変更可）にリポジトリ単位で記録し、複数リポジトリを併用しても
-  全リポジトリ共通の `profile.md` が揺れないようにする。
 - `--apply` 時はシンボリックリンク先と元のファイル権限（パーミッション）を維持したまま原子的に書き換える。
 - 2 回続けて実行しても 2 回目は変更ゼロで収束する（冪等）。
 """
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -29,10 +25,8 @@ from typing import Dict, List, Optional, Tuple
 
 CURRENT_GEN = 2
 
-MARKER_HTML_RE = re.compile(
-    r"^\s*<!--\s*your-turn-defaults:\s*(\d+)(?:\s+team:([0-9a-f]+))?\s*-->\s*$"
-)
-MARKER_HASH_RE = re.compile(r"^\s*#\s*defaults:\s*(\d+)(?:\s+team:([0-9a-f]+))?\s*$")
+MARKER_HTML_RE = re.compile(r"^\s*<!--\s*your-turn-defaults:\s*(\d+)\s*-->\s*$")
+MARKER_HASH_RE = re.compile(r"^\s*#\s*defaults:\s*(\d+)\s*$")
 FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
 HEADING_RE = re.compile(r"^##\s+(.*?)\s*$")
 BULLET_RE = re.compile(
@@ -56,111 +50,12 @@ OLD_PRIO_JA = {
     "既定（stop-rules.md）",
     "既定(stop-rules.md)",
 }
-NEW_PRIO_JA = "既定（同梱 stop-rules.md と .your-turn/stop-rules.md を下限とする）"
+NEW_PRIO_JA = "既定（同梱 stop-rules.md を下限とする）"
 OLD_PRIO_EN = {"none", "default", "stop-rules.md", "default (stop-rules.md)"}
-NEW_PRIO_EN = "default (bundled stop-rules.md and .your-turn/stop-rules.md as safety floors)"
+NEW_PRIO_EN = "default (bundled stop-rules.md as safety floor)"
 
-DEFAULT_DELEGATION_JA = "標準（4 条件＋チーム下限で止まり、draft PR や bot 対応は自動で進める）"
+DEFAULT_DELEGATION_JA = "標準（4 条件を下限として止まり、draft PR や bot 対応は自動で進める）"
 DEFAULT_PAIR_JA = "使わない"
-
-
-def find_repo_root(start_dir: str) -> Optional[str]:
-    if not start_dir:
-        return None
-    d = os.path.abspath(start_dir)
-    while not os.path.isdir(d) and d not in ("/", "."):
-        d = os.path.dirname(d)
-    if not os.path.isdir(d):
-        return None
-    d = os.path.realpath(d)
-    while True:
-        if os.path.exists(os.path.join(d, ".git")):
-            return d
-        if d == "/":
-            break
-        d = os.path.dirname(d)
-    return None
-
-
-def compute_team_hash(repo_root: Optional[str]) -> Optional[str]:
-    if not repo_root:
-        return None
-    repo = os.path.realpath(repo_root)
-    yt_raw = os.path.join(repo, ".your-turn")
-    if os.path.islink(yt_raw) or not os.path.isdir(yt_raw):
-        return None
-    yt_real = os.path.realpath(yt_raw)
-    if yt_real != os.path.join(repo, ".your-turn"):
-        return None
-
-    entries: List[Tuple[str, bytes]] = []
-    sr_raw = os.path.join(yt_raw, "stop-rules.md")
-    sr_real = os.path.realpath(sr_raw)
-    if os.path.isfile(sr_raw) and os.path.isfile(sr_real) and sr_real.startswith(yt_real + os.sep):
-        with open(sr_real, "rb") as f:
-            entries.append(("stop-rules.md", f.read()))
-
-    p_raw = os.path.join(yt_raw, "principles")
-    if not os.path.islink(p_raw) and os.path.isdir(p_raw):
-        p_real = os.path.realpath(p_raw)
-        if p_real == os.path.join(yt_real, "principles"):
-            for root, dirs, files in os.walk(p_raw):
-                if os.path.relpath(root, p_raw).count(os.sep) >= 3:
-                    dirs[:] = []
-                for fn in sorted(files):
-                    if not fn.endswith(".md"):
-                        continue
-                    cand = os.path.join(root, fn)
-                    rp = os.path.realpath(cand)
-                    if os.path.isfile(rp) and rp.startswith(p_real + os.sep):
-                        rel = "principles/" + os.path.relpath(cand, p_raw).replace(os.sep, "/")
-                        with open(rp, "rb") as f:
-                            entries.append((rel, f.read()))
-
-    if not entries:
-        return None
-    h = hashlib.sha256()
-    for rel, data in sorted(entries, key=lambda x: x[0]):
-        h.update(rel.encode("utf-8") + b"\0" + data + b"\0")
-    return h.hexdigest()[:12]
-
-
-def state_file_path() -> str:
-    state_dir = os.environ.get("YOUR_TURN_STATE_DIR") or os.path.join(
-        os.path.expanduser("~"), ".local", "state", "your-turn"
-    )
-    return os.path.join(state_dir, "team-defaults.json")
-
-
-def load_team_state() -> Dict[str, str]:
-    p = state_file_path()
-    if not os.path.isfile(p):
-        return {}
-    try:
-        with open(p, encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict):
-            return {str(k): str(v) for k, v in data.items() if isinstance(v, str)}
-    except Exception:
-        pass
-    return {}
-
-
-def save_team_state(state: Dict[str, str]) -> None:
-    p = state_file_path()
-    d = os.path.dirname(p)
-    os.makedirs(d, mode=0o700, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=".team-defaults.", suffix=".tmp", dir=d)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(state, f, ensure_ascii=False, indent=2, sort_keys=True)
-            f.write("\n")
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, p)
-    except Exception:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
-        raise
 
 
 def strip_backticks(val: str) -> str:
@@ -297,7 +192,7 @@ def migrate_text(
                 preserved.append({"key": key, "value": val_clean})
                 if gen_before < 2 and val_clean not in (NEW_PRIO_JA, NEW_PRIO_EN):
                     notes.append(
-                        "v2.7.0 から「優先する規則」は同梱 4 条件を下限とする追加制約として重なります（チームの .your-turn/stop-rules.md は緩められません）。"
+                        "v2.7.0 から「優先する規則」は同梱 4 条件を下限とする追加制約として重なります。"
                     )
             continue
 
@@ -424,10 +319,6 @@ def format_report(res: Dict[str, object], applied: bool) -> str:
     lines.append(
         f"既定値の移行（{mode}）: 世代 {res['generation_before']} -> {res['generation_after']}"
     )
-    if res["team_updated"]:
-        lines.append(
-            f"- チーム初期値（.your-turn/）の変更を検出: {res['team_before'] or 'なし'} -> {res['team_after'] or 'なし'}（個人の選択はすべて保持）"
-        )
     for item in res["replaced"]:  # type: ignore[attr-defined]
         lines.append(f"- {verb_rep}: {item['key']}: {item['before']} -> {item['after']}")
     for item in res["added"]:  # type: ignore[attr-defined]
@@ -470,7 +361,6 @@ def main() -> int:
         default="auto",
         help="Target value when migrating unmodified generation-1 tone default",
     )
-    parser.add_argument("--project", default="", help="Project directory to inspect .your-turn/")
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     args = parser.parse_args()
 
@@ -490,42 +380,15 @@ def main() -> int:
         )
         return 2
 
-    repo_root = find_repo_root(args.project) if args.project else None
-    team_state = load_team_state() if repo_root else {}
-    team_before = team_state.get(repo_root) if repo_root else None
-    team_after = compute_team_hash(repo_root) if repo_root else None
-    team_state_dirty = False
-    team_updated = False
+    res["changed"] = bool(res["profile_changed"])
 
-    if repo_root is not None:
-        if team_before is None and team_after is not None:
-            team_state[repo_root] = team_after
-            team_state_dirty = True
-            if int(res["generation_before"]) >= CURRENT_GEN:  # type: ignore[arg-type]
-                team_updated = True
-        elif team_before is not None and team_after != team_before:
-            team_updated = True
-            team_state_dirty = True
-            if team_after is None:
-                team_state.pop(repo_root, None)
-            else:
-                team_state[repo_root] = team_after
-
-    res["team_before"] = team_before
-    res["team_after"] = team_after
-    res["team_updated"] = team_updated
-    res["changed"] = bool(res["profile_changed"] or team_updated)
-
-    if args.apply:
-        if res["profile_changed"]:
-            write_preserving_link_and_mode(args.profile, str(res["new_text"]))
-        if team_state_dirty:
-            save_team_state(team_state)
+    if args.apply and res["profile_changed"]:
+        write_preserving_link_and_mode(args.profile, str(res["new_text"]))
 
     out_payload = {
-        k: v for k, v in res.items() if k not in ("new_text", "legacy_team_in_marker")
+        k: v for k, v in res.items() if k not in ("new_text",)
     }
-    out_payload["applied"] = bool(args.apply and (res["profile_changed"] or team_state_dirty))
+    out_payload["applied"] = bool(args.apply and res["profile_changed"])
     if args.json:
         print(json.dumps(out_payload, ensure_ascii=False, indent=2))
     else:

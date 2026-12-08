@@ -1,7 +1,0 @@
-interface:
-  display_name: "push のあとのレビューと CI への対応"
-  short_description: "PR に push したあと、bot のレビューと CI を待って対応する"
-  default_prompt: "$flow-pr-fixを使って、次の PR のレビューと CI に対応してください: "
-
-policy:
-  allow_implicit_invocation: true

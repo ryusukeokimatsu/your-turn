@@ -33,12 +33,6 @@ for dir in "$root"/*/; do
   grep -m1 '^# ' "$skill" | grep -q "^# ${name}（.*）\$" || ng "$skill: 見出しが「# ${name}（何をするか）」で始まっていない"
   case "$name" in flow-*) grep -q '^## 手順$' "$skill" || ng "$skill: 「## 手順」が無い" ;; esac
 
-  yaml="$dir/agents/openai.yaml"
-  if [ -f "$yaml" ]; then
-    grep -qE "^  default_prompt: .*\\\$${name}([^a-z0-9-]|$)" "$yaml" || ng "$yaml: default_prompt に \$${name} が無い"
-  else
-    ng "$yaml が無い"
-  fi
 
   # 相対リンクの先があるか、かつスキルフォルダの外へ ../ で出ていないか
   while IFS= read -r md; do

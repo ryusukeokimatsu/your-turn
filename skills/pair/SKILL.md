@@ -46,13 +46,12 @@ license: MIT
 
 相手を足す・入れ替える・順位を変えるときに直すのは、この表と、相手ごとの呼び方のファイルである（手順は「相手を足す・替えるとき」）。順位は数字が小さいほど先に選ぶ。
 
-| 相手 | 会社 | 実装・調査 | レビュー | 文書のレビュー | 止めるコマンド | 呼び方 |
-|---|---|---|---|---|---|---|
-| Codex | OpenAI | 1 | ○ | | `codex exec` | [references/partners/codex.md](references/partners/codex.md) |
-| Claude | Anthropic | 2 | ○ | 2 | | [references/partners/claude.md](references/partners/claude.md) |
-| Gemini | Google | 3 | ○ | 1 | `agy -p`、`agy --print`、`agy --prompt` | [references/partners/gemini.md](references/partners/gemini.md) |
+| 相手 | 会社 | 実装・調査 | レビュー | 文書のレビュー | 呼び方 |
+|---|---|---|---|---|---|
+| Codex | OpenAI | 1 | ○ | | [references/partners/codex.md](references/partners/codex.md) |
+| Claude | Anthropic | 2 | ○ | 2 | [references/partners/claude.md](references/partners/claude.md) |
+| Gemini | Google | 3 | ○ | 1 | [references/partners/gemini.md](references/partners/gemini.md) |
 
-- 「止めるコマンド」は、Claude Code のフック（`writing` スキルの `scripts/skill-nudge.sh`）が、pair を読まずに相手を呼ぼうとしたときに止めるコマンドである。フックはこの列を読む。コマンドは 1 つずつ `` ` `` で囲み、囲みの外の「、」で区切る。`-` で始まる語（オプション）は前にほかの引数を挟んでも（`=` 区切りでも）当たり、そのほかの語はすぐ前の語に続いたときだけ当たる。Claude Code の中から呼ばない相手は空にする。
 - 自分の行の呼び方のファイルは、パターンを決める前に読む。
 - 相手を呼ぶ前に、その相手の呼び方のファイルを読む。モデルの使い分け、実装とレビューのコマンド、その相手に固有の失敗のしかたは、そこにある。
 
@@ -86,8 +85,7 @@ license: MIT
 ## 相手を足す・替えるとき
 
 1. 呼び方のファイルを `references/partners/<相手>.md` に作る。モデルとその使い分け、主担当ごとの実装・調査とレビューのコマンド、固有の失敗のしかたを書く。コマンドは、動かして確かめた形だけを書く。
-2. 「相手の一覧」に 1 行足し、順位、○、止めるコマンドを決める。入れ替えるときは、外す相手の行と、その相手だけが使うファイル（呼び方のファイル、`assets/` の許可のファイルなど）を消し、「役割に当てる」の表の相手と代わりの相手も直す。
-3. `bash skills/writing/scripts/skill-nudge.test.sh` を回す。一覧の止めるコマンドを 1 つずつ止められるかと、列の書き方を確かめる。
+2. 「相手の一覧」に 1 行足し、順位・○を決める。入れ替えるときは、外す相手の行と、その相手だけが使うファイル（呼び方のファイル、`assets/` の許可のファイルなど）を消し、「役割に当てる」の表の相手と代わりの相手も直す。
 
 ## 実装を受け取ったとき
 
@@ -105,7 +103,7 @@ license: MIT
 ## 往復の続け方
 
 - レビューの議論の往復回数は固定しない（実装の再検証の上限は上の「実装を受け取ったとき」の 3 回に従う）。指摘が残っていて、往復で収束しそうなら続け、なくなったら止める。1 往復で済むなら 1 往復でよい。
-- 同じ論点が 3 往復で決着しなければ、そこで止める。論点が、止まってユーザーに聞く基準（flow-board スキルの `references/stop-rules.md` の 4 条件、作業リポジトリの `.your-turn/stop-rules.md`、または `~/.config/your-turn/profile.md` の優先規則）に当たるときは、双方の主張と根拠を添えてユーザーに判断を求める。当たらないときは、主担当が決め、双方の主張と決めた理由を受け取りで報告する。
+- 同じ論点が 3 往復で決着しなければ、そこで止める。論点が、止まってユーザーに聞く基準（flow-board スキルの `references/stop-rules.md` の 4 条件、または `~/.config/your-turn/profile.md` の優先規則）に当たるときは、双方の主張と根拠を添えてユーザーに判断を求める。当たらないときは、主担当が決め、双方の主張と決めた理由を受け取りで報告する。
 
 ## 報告
 

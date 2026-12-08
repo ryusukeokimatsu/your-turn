@@ -131,38 +131,11 @@ if [ -f "$SS" ]; then
   check "英単語先頭の gal（Gallant 等）をギャル口調と誤判定しない" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c '技術が好きなギャル')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c 'Gallant butler')" "0-1"
 
-  # --- チーム初期値（.your-turn/）の検出と下限保証の注入
-  mkdir -p "$WORK/plain-proj/.git"
+  # --- SessionStart の下限保証注入
   printf '# profile\n- 会話の口調: 標準\n' >"$WORK/cfg/profile.md"
-  out_no_team="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<"{\"session_id\":\"s1\",\"cwd\":\"$WORK/plain-proj\"}")"
-  check ".your-turn/ の無いリポジトリではチーム初期値行を注入せず、同梱 4 条件の下限維持は明示する" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_no_team" 2>/dev/null | grep -c '\.your-turn/')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_no_team" 2>/dev/null | grep -c '同梱の 4 条件を下限とし、profile\.md の委任の強さ・優先規則は追加の制約として重ねる')" "0-1"
-
-  mkdir -p "$WORK/team-proj/.git" "$WORK/team-proj/.your-turn/principles" "$WORK/team-proj/pkg/sub" "$WORK/outside-secret"
-  printf '# team stop rules\n' >"$WORK/team-proj/.your-turn/stop-rules.md"
-  printf '# team principle\n' >"$WORK/team-proj/.your-turn/principles/auth.md"
-  printf '# ja principle\n' >"$WORK/team-proj/.your-turn/principles/認証境界.md"
-  printf '# outside leak\n' >"$WORK/outside-secret/leak.md"
-  ln -s "$WORK/outside-secret/leak.md" "$WORK/team-proj/.your-turn/principles/leak.md"
-  out_team="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<"{\"session_id\":\"s1\",\"cwd\":\"$WORK/team-proj/pkg/sub\"}")"
-  check "サブディレクトリの cwd からでも .your-turn/stop-rules.md と正当な原則ファイル名（日本語名含む）だけを注入し外部 symlink は除外する" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c "$WORK/team-proj/.your-turn/stop-rules.md")-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c 'チームの止まる条件は、個人の profile\.md で緩めない')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c 'auth\.md, 認証境界\.md')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c 'leak\.md')" "1-1-1-0"
-
-  # リポジトリ外を指す symlink は注入しないこと
-  mkdir -p "$WORK/ext-escape/.git" "$WORK/ext-escape/.your-turn"
-  printf '# outside\n' >"$WORK/outside-secret/stop-rules.md"
-  ln -s "$WORK/outside-secret/stop-rules.md" "$WORK/ext-escape/.your-turn/stop-rules.md"
-  out_esc="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<"{\"session_id\":\"s1\",\"cwd\":\"$WORK/ext-escape\"}")"
-  check "リポジトリ外を指す .your-turn/stop-rules.md の symlink は注入しない" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_esc" 2>/dev/null | grep -c 'チームの止まる条件')" "0"
-
-  # git worktree 形式（.git がディレクトリではなくファイル）でも検出できること
-  mkdir -p "$WORK/wt-proj/.your-turn"
-  printf 'gitdir: /tmp/fake-gitdir\n' >"$WORK/wt-proj/.git"
-  printf '# wt stop rules\n' >"$WORK/wt-proj/.your-turn/stop-rules.md"
-  out_wt="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<"{\"session_id\":\"s1\",\"cwd\":\"$WORK/wt-proj\"}")"
-  check "git worktree（.git がファイル）でも .your-turn/stop-rules.md を検出する" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_wt" 2>/dev/null | grep -c "$WORK/wt-proj/.your-turn/stop-rules.md")" "1"
+  out_floor="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+  check "SessionStart が同梱 4 条件の下限維持を注入する" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_floor" 2>/dev/null | grep -c '同梱の 4 条件を下限とし、profile\.md の委任の強さ・優先規則は追加の制約として重ねる')" "1"
 fi
 
 # --- CI と仕様文の整合検査
@@ -226,23 +199,13 @@ doc_files = [
     "docs/daily-guide.md",
     "docs/daily-guide.en.md",
     "docs/configuration.md",
-    "docs/configuration.en.md",
     "docs/troubleshooting.md",
-    "docs/troubleshooting.en.md",
-    "docs/team-rollout.md",
-    "docs/team-rollout.en.md",
     "docs/uninstall.md",
-    "docs/uninstall.en.md",
     "docs/faq.md",
-    "docs/faq.en.md",
     "docs/internals.md",
-    "docs/internals.en.md",
     "docs/output-formats.md",
-    "docs/output-formats.en.md",
     "docs/lifecycle.md",
-    "docs/lifecycle.en.md",
     "docs/skills.md",
-    "docs/skills.en.md",
 ]
 missing = []
 for fn in doc_files:
@@ -274,7 +237,7 @@ arch_ptrs="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
 root = sys.argv[1]
 bad = []
-for fn in ("docs/internals.md", "docs/internals.en.md"):
+for fn in ("docs/internals.md",):
     p = os.path.join(root, fn)
     with open(p, encoding="utf-8") as f:
         s = f.read()
@@ -284,7 +247,7 @@ for fn in ("docs/internals.md", "docs/internals.en.md"):
 print(",".join(bad) if bad else "ok")
 PY
 )"
-check "docs/internals.md / docs/internals.en.md の強制手段ポインタがすべて実在する" "$arch_ptrs" "ok"
+check "docs/internals.md の強制手段ポインタがすべて実在する" "$arch_ptrs" "ok"
 
 failopen_claim="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
@@ -292,9 +255,7 @@ root = sys.argv[1]
 bad = []
 for fn, pat in (
     ("docs/internals.md", r"fail-open\s*とし[、,]\s*\x60?self-check"),
-    ("docs/internals.en.md", r"fail\s*open\s+and\s+are\s+caught\s+by\s+\x60?self-check"),
     ("docs/troubleshooting.md", r"fail-open\s*とし[、,]\s*\x60?self-check"),
-    ("docs/troubleshooting.en.md", r"fail\s*open\s+and\s+are\s+caught\s+by\s+\x60?self-check"),
 ):
     txt = open(os.path.join(root, fn), encoding="utf-8").read()
     if re.search(pat, txt, re.I):
@@ -325,7 +286,7 @@ import os, sys, unicodedata, xml.etree.ElementTree as ET
 root_dir = sys.argv[1]
 problems = []
 svg_names = (
-    "lifecycle-ja-light.svg", "lifecycle-ja-dark.svg", "lifecycle-en-light.svg", "lifecycle-en-dark.svg",
+    "lifecycle-ja-light.svg", "lifecycle-ja-dark.svg",
 )
 for fn in svg_names:
     p = os.path.join(root_dir, "images", fn)
@@ -386,7 +347,7 @@ for fn in ("README.md", "README.en.md"):
     txt = open(os.path.join(root_dir, fn), encoding="utf-8").read()
     if "images/hero.png" not in txt:
         errs.append(f"{fn}:missing-hero-ref")
-for lc_fn, svg_prefix in (("docs/lifecycle.md", "lifecycle-ja-"), ("docs/lifecycle.en.md", "lifecycle-en-")):
+for lc_fn, svg_prefix in (("docs/lifecycle.md", "lifecycle-ja-"),):
     ltxt = open(os.path.join(root_dir, lc_fn), encoding="utf-8").read()
     for variant in ("dark.svg", "light.svg"):
         if f"../images/{svg_prefix}{variant}" not in ltxt:
@@ -445,50 +406,18 @@ for fn, kw in (
     txt = open(os.path.join(root_dir, fn), encoding="utf-8").read()
     if kw not in txt:
         errs.append(f"{fn}:missing-hook-exclusion")
-for fn in ("docs/configuration.en.md", "docs/uninstall.en.md"):
-    txt = open(os.path.join(root_dir, fn), encoding="utf-8").read().lower()
-    if "personal hook" not in txt:
-        errs.append(f"{fn}:missing-hook-exclusion")
 
-# A-4: FAQ 文書（較正の初出定義、共存範囲の正確な記述）と help の .your-turn 非失敗確認
-if not ("終了コード" in help_txt and "failed" in help_txt and "non-failing" in help_txt):
-    errs.append("help:missing-non-failing-team-check")
+# A-4: FAQ 文書（較正の初出定義、共存範囲の正確な記述）
 faq_ja = open(os.path.join(root_dir, "docs/faq.md"), encoding="utf-8").read()
-faq_en = open(os.path.join(root_dir, "docs/faq.en.md"), encoding="utf-8").read()
 if "ぶつかりません。" in faq_ja or not ("壊すことはありません" in faq_ja and "棚卸し" in faq_ja):
     errs.append("docs/faq.md:inaccurate-conflict-answer")
 if "較正の資産" in faq_ja or "見直す仕組みである「較正」" not in faq_ja:
     errs.append("docs/faq.md:undefined-calibration")
-if "\nNo. Plugin hooks" in faq_en or not ("will not overwrite or break" in faq_en and "inventory" in faq_en):
-    errs.append("docs/faq.en.md:inaccurate-conflict-answer")
-if "calibration assets" in faq_en.lower() or "calibration — the process that revises" not in faq_en.lower():
-    errs.append("docs/faq.en.md:undefined-calibration")
 
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "保護レベル可視化・setup 棚卸し・snapshot 個人フック除外・FAQ（日・英）の記述が揃っている" "$visibility_and_faq_check" "ok"
-
-outcomes_contract_check="$(python3 - "$ROOT" <<'PY'
-import os, sys
-root_dir = sys.argv[1]
-errs = []
-retro_txt = open(os.path.join(root_dir, "skills", "flow-retro", "SKILL.md"), encoding="utf-8").read()
-if not ("scripts/outcomes.py" in retro_txt and "decision-outcomes.json" in retro_txt and "decision-outcomes.md" in retro_txt):
-    errs.append("flow-retro:missing-outcomes-step")
-for rel in ("skills/flow-retro/scripts/outcomes.py", "skills/flow-retro/scripts/outcomes.test.sh"):
-    if not os.path.isfile(os.path.join(root_dir, rel)):
-        errs.append(f"{rel}:missing")
-for fn in ("docs/output-formats.md", "docs/output-formats.en.md"):
-    txt = open(os.path.join(root_dir, fn), encoding="utf-8").read()
-    if "decision-outcomes.json" not in txt or "判断の仕事の成果表" not in txt:
-        errs.append(f"{fn}:missing-outcomes-doc")
-    if "ミス" in txt or "コンテキストスイッチ" in txt or "context-switch" in txt.lower():
-        errs.append(f"{fn}:forbidden-term")
-print(",".join(errs) if errs else "ok")
-PY
-)"
-check "判断の仕事の成果表（outcomes.py・テスト・flow-retro 手順・出力形式日英）が揃っている" "$outcomes_contract_check" "ok"
+check "保護レベル可視化・setup 棚卸し・個人フック除外・FAQ の記述が揃っている" "$visibility_and_faq_check" "ok"
 
 # --- 全シェルスクリプトの CDPATH 解除検査（最初の cd より前に unset CDPATH があること）と相対パス実行
 missing_cdpath="$(python3 - "$ROOT" <<'PY'
@@ -515,17 +444,16 @@ print(",".join(bad) if bad else "none")
 PY
 )"
 check "リポジトリ内の全シェルスクリプトで最初の cd より前に unset CDPATH がある" "$missing_cdpath" "none"
-mkdir -p "$WORK/sc-cfg" "$WORK/sc-proj/.your-turn" "$WORK/sc-bin"
+mkdir -p "$WORK/sc-cfg" "$WORK/sc-proj" "$WORK/sc-bin"
 printf '#!/bin/sh\nexit 0\n' >"$WORK/sc-bin/gh"
 chmod +x "$WORK/sc-bin/gh"
 printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"}\n' >"$WORK/sc-cfg/config.json"
 printf '# profile\n- 課題の置き場: GitHub Issues\n' >"$WORK/sc-cfg/profile.md"
 git -C "$WORK/sc-proj" init -q --template=""
-printf '# team stop rules\n' >"$WORK/sc-proj/.your-turn/stop-rules.md"
 sc_out="$(cd "$WORK" && PATH="$WORK/sc-bin:$PATH" YOUR_TURN_CONFIG_DIR="$WORK/sc-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" CDPATH=. "${TEST_BASH:-bash}" "$ROOT/skills/setup/scripts/self-check.sh" --project sc-proj 2>&1)"
 sc_rc=$?
 check "CDPATH=. 環境での相対パス実行（check-skills.sh・check-third-party-notices.test.sh・self-check.sh --project）が通る" \
-  "$( (cd "$ROOT" && CDPATH=. "${TEST_BASH:-bash}" scripts/check-skills.sh >/dev/null 2>&1 && CDPATH=. "${TEST_BASH:-bash}" scripts/check-third-party-notices.test.sh >/dev/null 2>&1) && [ "$sc_rc" = "0" ] && grep -qF ".your-turn/stop-rules.md" <<<"$sc_out" && echo ok || echo "ng(rc=$sc_rc)" )" "ok"
+  "$( (cd "$ROOT" && CDPATH=. "${TEST_BASH:-bash}" scripts/check-skills.sh >/dev/null 2>&1 && CDPATH=. "${TEST_BASH:-bash}" scripts/check-third-party-notices.test.sh >/dev/null 2>&1) && [ "$sc_rc" = "0" ] && echo ok || echo "ng(rc=$sc_rc)" )" "ok"
 
 # --- スキル整合性検査
 check "check-skills.sh が通る" "$(bash "$ROOT/scripts/check-skills.sh" >/dev/null 2>&1 && echo ok || echo ng)" "ok"

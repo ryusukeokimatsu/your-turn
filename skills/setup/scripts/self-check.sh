@@ -2,13 +2,13 @@
 #
 # setup の初期段階・完了時、および /your-turn:help で実行する自己点検スクリプト。
 # 必須ツール（jq / perl / shasum / python3 / gh と認証状態）・使う連携ごとの前提・設定ファイル・フック配線・
-# チーム初期値・ボード URL を検査し、[OK] / [WARN] / [NG] を一覧表示する。[NG] が 1 件でもあれば終了コード 1 を返す。
+# ボード URL を検査し、[OK] / [WARN] / [NG] を一覧表示する。[NG] が 1 件でもあれば終了コード 1 を返す。
 #   bash skills/setup/scripts/self-check.sh [--project <ディレクトリ>] [--prereq-only]
 #                                           [--active-mcp <カンマ区切り|none>] [--connectors <カンマ区切り>]
 set -u
 unset CDPATH
 
-# 前提条件の正本定義（docs/configuration.md・docs/configuration.en.md の「前提環境」節と self-check.test.sh で双方向照合）
+# 前提条件の正本定義（docs/configuration.md の「前提環境」節と self-check.test.sh で双方向照合）
 PREREQ_REQUIRED_CMDS="jq perl shasum python3"
 PREREQ_REQUIRED_AUTH_CMDS="gh"
 PREREQ_MCP_CONNECTORS="Linear Jira Notion Slack Chatwork Discord Teams Google__Calendar Outlook"
@@ -122,9 +122,9 @@ pkg_install_hint() {
 
 cmd_why() {
   case "$1" in
-    jq)      printf '全フック（session-start / stop-gate / board-guard / skill-nudge）と設定検証の JSON 解析に必要です' ;;
+    jq)      printf '全フック（session-start / stop-gate / board-guard）と設定検証の JSON 解析に必要です' ;;
     perl)    printf '停止ゲートとフックでの正規表現・タイムアウト処理に必要です' ;;
-    shasum)  printf 'チーム初期値やルール束スナップショットの SHA-256 整合検証に必要です' ;;
+    shasum)  printf 'ルール束スナップショットの SHA-256 整合検証に必要です' ;;
     python3) printf 'ボード整形（board.py）・承認トークン検証（approval.py）・設定移行・集計スクリプトに必要です' ;;
     *)       printf 'YOUR TURN!!! の基本動作に必要です' ;;
   esac
@@ -418,26 +418,22 @@ elif command -v jq >/dev/null 2>&1; then
   if ! jq -s -e 'length == 1 and (.[0] | type == "object")' "$CONFIG_FILE" >/dev/null 2>&1; then
     ng "config.json の JSON 構文が不正です: ${CONFIG_FILE}"
   else
-    bad_top_count="$(jq -r '[keys[] | select(. != "boardUrl" and . != "requiredSkills")] | length' "$CONFIG_FILE" 2>/dev/null || echo 0)"
-    bad_top="$(jq -r '[keys[] | select(. != "boardUrl" and . != "requiredSkills") | @json] | join(", ")' "$CONFIG_FILE" 2>/dev/null)"
     bad_url_type="$(jq -r 'if has("boardUrl") and (.boardUrl | type) != "string" then (.boardUrl | type) else empty end' "$CONFIG_FILE" 2>/dev/null)"
     bad_req="$(jq -r '
       if has("requiredSkills") then
         if (.requiredSkills | type) != "object" then "requiredSkills(object以外)"
         else
           (.requiredSkills | to_entries[] |
-            if (.key != "writing" and .key != "principles" and .key != "pair") then (.key | @json)
+            if (.key != "principles" and .key != "pair") then (.key | @json)
             elif (.value | type) != "array" or ([.value[] | select(type != "string" or length == 0)] | length) > 0 then "\(.key)(空でない文字列配列以外)"
             else empty end)
         end
       else empty end
     ' "$CONFIG_FILE" 2>/dev/null | tr '\n' ' ')"
-    if [ "${bad_top_count:-0}" -gt 0 ]; then
-      ng "config.json に未対応のキーがあります: ${bad_top}（使えるキーは boardUrl と requiredSkills のみ）"
-    elif [ -n "$bad_url_type" ]; then
+    if [ -n "$bad_url_type" ]; then
       ng "config.json の boardUrl は文字列で指定してください（現在: ${bad_url_type}）"
     elif [ -n "${bad_req// /}" ]; then
-      ng "config.json の requiredSkills が不正です: ${bad_req% }（指定できるカテゴリは writing・principles・pair の文字列配列のみ）"
+      ng "config.json の requiredSkills が不正です: ${bad_req% }（指定できるカテゴリは principles・pair の文字列配列のみ）"
     else
       cfg_valid=1
       board_url="$(jq -r 'if has("boardUrl") then .boardUrl else "" end' "$CONFIG_FILE" 2>/dev/null)"
@@ -471,11 +467,8 @@ elif command -v jq >/dev/null 2>&1; then
     (.hooks.SessionStart[0].matcher == "startup|resume|clear|compact")
     and ([.hooks.SessionStart[] | select(.matcher == "startup|resume|clear|compact") | .hooks[].command] | any(contains("session-start.sh")))
     and ([.hooks.PreToolUse[] | select(.matcher == "^Artifact$") | .hooks[].command] | any(contains("board-guard.sh") and contains("write")))
-    and ([.hooks.PreToolUse[] | select(.matcher == "Edit|Write") | .hooks[].command] | any(contains("skill-nudge.sh") and contains("edit")))
     and ([.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command] | any(contains("stop-gate.sh")))
-    and ([.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command] | any(contains("skill-nudge.sh") and contains("bash")))
     and ([.hooks.PreToolUse[] | select(.matcher == "^mcp__.*") | .hooks[].command] | any(contains("stop-gate.sh")))
-    and ([.hooks.PostToolUse[] | select(.matcher == "Skill|Read") | .hooks[].command] | any(contains("skill-nudge.sh") and contains("read")))
   ' "$HOOKS_JSON" >/dev/null 2>&1; then
     ng "hooks.json の登録内容が不正または不足しています: ${HOOKS_JSON}"
   else
@@ -514,43 +507,6 @@ if [ "$cfg_valid" -eq 1 ]; then
     ok "ボード URL: ${board_url}（Claude Code セッション内では read_db で到達も確認してください）"
   else
     ng "ボード URL の形式が不正です（空白を含まない https://<host>/<path> で指定してください）: ${board_url}"
-  fi
-fi
-
-if [ -n "$repo_root" ] && command -v python3 >/dev/null 2>&1; then
-  found_team="$(python3 - "$repo_root" <<'PY' 2>/dev/null || true
-import os, sys
-repo = os.path.realpath(sys.argv[1])
-yt_raw = os.path.join(repo, ".your-turn")
-yt_real = os.path.realpath(yt_raw)
-found = []
-if not os.path.islink(yt_raw) and os.path.isdir(yt_raw) and yt_real == os.path.join(repo, ".your-turn"):
-    sr = os.path.join(yt_raw, "stop-rules.md")
-    if os.path.isfile(sr) and os.path.isfile(os.path.realpath(sr)) and os.path.realpath(sr).startswith(yt_real + os.sep):
-        found.append(sr)
-    pdir = os.path.join(yt_raw, "principles")
-    pdir_real = os.path.realpath(pdir)
-    if not os.path.islink(pdir) and os.path.isdir(pdir) and pdir_real == os.path.join(yt_real, "principles"):
-        has_md = False
-        for root, dirs, files in os.walk(pdir):
-            if os.path.relpath(root, pdir).count(os.sep) >= 3:
-                dirs[:] = []
-            for fn in files:
-                rp = os.path.realpath(os.path.join(root, fn))
-                if fn.endswith(".md") and rp.startswith(pdir_real + os.sep) and os.path.isfile(rp):
-                    has_md = True
-                    break
-            if has_md:
-                break
-        if has_md:
-            found.append(pdir)
-print(", ".join(found))
-PY
-)"
-  if [ -n "$found_team" ]; then
-    ok "チーム初期値: 検出（${found_team}）"
-  else
-    ok "チーム初期値: 指定なし（同梱の既定ルールを使用）"
   fi
 fi
 

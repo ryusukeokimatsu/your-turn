@@ -122,7 +122,6 @@ body.dragging .drop.over{border-color:var(--you)}
   //   state: 項目を書いたときの対象の版。PR は「head のコミットの SHA の先頭 7 桁:base のブランチ名:draft か ready」、
   //          Issue は updatedAt、Slack は問いかけの発言の ts。
   //   waitFor: 待ちの項目で、待つ対象（URL、Issue の ID、セッションの ID、日付）と、それに何が起きたら動かすか。
-  //   remindAt: 保留を解く日（YYYY-MM-DD。画面で保留・解除・済みにすると空に戻る）。
   //   hold: TODO の項目を ON HOLD に出すときは true。ユーザーも画面で切り替える（ドラッグか、ボタン）。
   //   rank: TODO の中のおすすめの順番（数。小さいほど上）。集める手順で、TODO の項目すべてに 1 から付け直す。付けない項目は、順番のある項目のあとに updatedAt の新しい順で出す。
   //   rankReason: その順番にした理由を、どの事実で上にしたかで 1 行（改行なし）。することの下に薄く出す。rank を書くときは必ず書く。
@@ -482,7 +481,7 @@ body.dragging .drop.over{border-color:var(--you)}
       replies: history(d).concat([{repliedAt: at, reply: reply, replyNote: note, state: d.state || "",
         detail: d.detail || "", choices: Array.isArray(d.choices) ? d.choices : []}])};
     if(w){
-      patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false; patch.remindAt = "";
+      patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false;
     }
     delete drafts[id];
     delete opened[id]; // 答えた項目は閉じて、REPLIED か DONE に移す。
@@ -512,7 +511,7 @@ body.dragging .drop.over{border-color:var(--you)}
     if(btn) btn.disabled = true;
     var writes = hold ? unanchor(id, {}) : {};
     Object.keys(writes).forEach(function(k){ col.doc(k).update(writes[k]); });
-    col.doc(id).update({hold: hold, remindAt: ""}).then(function(){ say(hold ? "Put on hold." : "Moved back to TODO."); }, function(err){
+    col.doc(id).update({hold: hold}).then(function(){ say(hold ? "Put on hold." : "Moved back to TODO."); }, function(err){
       if(btn) btn.disabled = false;
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
     });
@@ -523,7 +522,7 @@ body.dragging .drop.over{border-color:var(--you)}
   function clearDropMark(){
     Array.prototype.forEach.call(document.querySelectorAll(".drop-before, .drop-after"), function(x){ x.classList.remove("drop-before"); x.classList.remove("drop-after"); });
   }
-  // 動かした項目（id）を、落とした先（target）に置く。extra は、動かした項目の書き込みに足す欄（保留から戻すときの hold と remindAt）。
+  // 動かした項目（id）を、落とした先（target）に置く。extra は、動かした項目の書き込みに足す欄（保留から戻すときの hold）。
   // 書くのは、動かした項目と、動かした項目をすぐ上に置いていた項目だけ（unanchor）。
   function reorder(id, target, extra){
     if(!col || !target || target.id === id || todoOrder.indexOf(target.id) < 0) return false;
@@ -558,7 +557,7 @@ body.dragging .drop.over{border-color:var(--you)}
       if(!id || !items[id]) return;
       // 保留との間を移すときは、保留を切り替える。保留から TODO の行の上か下に落としたときは、その位置に戻す。TODO の中で落としたときは、並べ替える。
       if(!!items[id].hold !== hold){
-        if(hold || !reorder(id, target, {hold: false, remindAt: ""})) setHold(null, id, hold);
+        if(hold || !reorder(id, target, {hold: false})) setHold(null, id, hold);
         return;
       }
       if(!hold) reorder(id, target);
