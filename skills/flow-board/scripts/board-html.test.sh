@@ -133,6 +133,8 @@ function __El(tag){
   this.rel = "";
   this.title = "";
   this._text = "";
+  this._focusCount = 0;
+  this.focus = function(){ this._focusCount++; };
   var self = this;
   this.classList = {
     add: function(c){
@@ -162,8 +164,8 @@ Object.defineProperty(__El.prototype, "textContent", {
   }
 });
 __El.prototype.appendChild = function(c){ this.children.push(c); return c; };
-__El.prototype.setAttribute = function(k, v){ this.attrs[k] = String(v); };
-__El.prototype.removeAttribute = function(k){ delete this.attrs[k]; };
+__El.prototype.setAttribute = function(k, v){ this.attrs[k] = String(v); if(k === "hidden") this.hidden = true; };
+__El.prototype.removeAttribute = function(k){ delete this.attrs[k]; if(k === "hidden") this.hidden = false; };
 __El.prototype.getAttribute = function(k){ return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; };
 __El.prototype.addEventListener = function(ev, fn){ (this.listeners[ev] = this.listeners[ev] || []).push(fn); };
 __El.prototype.trigger = function(ev, arg){
@@ -204,6 +206,9 @@ var __DROPS = [
   __mk("ul", "col-hold", {className: "drop", "data-hold": "1"})
 ];
 __mk("span", "status");
+__mk("button", "help-toggle", {"aria-expanded": "false", "aria-controls": "help-drawer"});
+__mk("aside", "help-drawer", {"hidden": ""});
+__mk("button", "help-close");
 __mk("div", "receipt", {"hidden": ""});
 __mk("span", "n-you");
 __mk("div", "order-bar", {"hidden": ""});
@@ -231,6 +236,7 @@ __GLOBAL.document = {
   createElement: function(tag){ return new __El(tag); },
   createTextNode: function(s){ var t = new __El("#text"); t._text = String(s); return t; },
   addEventListener: function(ev, fn){ (this.listeners[ev] = this.listeners[ev] || []).push(fn); },
+  trigger: function(ev, arg){ (this.listeners[ev] || []).slice().forEach(function(fn){ fn(arg); }); },
   querySelectorAll: function(sel){
     if(sel === ".drop") return __DROPS.slice();
     if(sel === ".fold[data-key]") return __FOLDS.slice();
@@ -573,6 +579,107 @@ __assert("保留にすると、その項目をすぐ上に置いていた項目�
 __assert("保留にしたあとの並びで、すぐ後ろに置いていた項目は元の位置に残る", __todoTitles().join(","), "C,B,D");
 __buttons(__BY_ID["col-hold"].children.filter(function(li){ return /\bitem\b/.test(li.className); })[0], "Back to TODO")[0].trigger("click");
 __assert("保留を外しても、すぐ後ろに置いていた項目は付いてこない", __todoTitles().join(","), "C,A,B,D");
+
+// --- Help ドロワー（静的ヘルプ開閉・キーボード操作・再描画保持・テキスト入力中の ? 無視）
+__assert("Help ドロワーは初期状態で閉じている",
+  String(__BY_ID["help-drawer"].hidden) + "|" + __BY_ID["help-toggle"].getAttribute("aria-expanded"), "true|false");
+__BY_ID["help-toggle"].trigger("click");
+__assert("Help ボタンでドロワーが開き aria-expanded が true になる",
+  String(__BY_ID["help-drawer"].hidden) + "|" + __BY_ID["help-toggle"].getAttribute("aria-expanded"), "false|true");
+__emitSnap();
+__assert("onSnapshot 再描画後も Help ドロワーの開閉状態を維持する",
+  String(__BY_ID["help-drawer"].hidden), "false");
+__BY_ID["help-close"].trigger("click");
+__assert("Close ボタンで Help ドロワーが閉じる",
+  String(__BY_ID["help-drawer"].hidden) + "|" + __BY_ID["help-toggle"].getAttribute("aria-expanded"), "true|false");
+__GLOBAL.document.activeElement = new __El("textarea");
+__GLOBAL.document.trigger("keydown", {key: "?"});
+__assert("textarea 入力中の ? キーでは Help ドロワーを開かない",
+  String(__BY_ID["help-drawer"].hidden), "true");
+__GLOBAL.document.activeElement = null;
+__GLOBAL.document.trigger("keydown", {key: "?"});
+__assert("非入力中の ? キーで Help ドロワーが開く",
+  String(__BY_ID["help-drawer"].hidden), "false");
+__GLOBAL.document.trigger("keydown", {key: "Escape"});
+__assert("Escape キーで開いている Help ドロワーが閉じる",
+  String(__BY_ID["help-drawer"].hidden) + "|" + __BY_ID["help-toggle"].getAttribute("aria-expanded"), "true|false");
+
+// --- おすすめ一致・非おすすめ選択時の理由チップと placeholder 補助（focus 強制なし）
+__DOCS = {
+  "ov-1": {
+    title: "PR #99",
+    column: "you",
+    ask: "どうする？",
+    detail: "おすすめ: **マージする**\n根拠: CI green",
+    choices: ["マージする", "修正を頼む", "待つ"],
+    updatedAt: nowIso
+  },
+  "ov-en": {
+    title: "PR #100",
+    column: "you",
+    ask: "Ship?",
+    detail: "Recommended: Approve and merge",
+    choices: ["Approve", "Approve and merge"],
+    updatedAt: nowIso
+  },
+  "ov-norec": {
+    title: "Slack #1",
+    column: "you",
+    ask: "どう返す？",
+    detail: "事実のみ記載",
+    choices: ["OK", "後で確認"],
+    updatedAt: nowIso
+  }
+};
+__emitSnap();
+var ovRow = __todoRow("PR #99");
+var recBtns = __walk(ovRow, function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
+__assert("おすすめ選択肢に data-rec=1 が付き文言は変わらない",
+  recBtns.length + "|" + (recBtns[0] ? recBtns[0].textContent : ""), "1|マージする");
+var enRecBtns = __walk(__todoRow("PR #100"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
+__assert("英語版でも最長一致（Approve and merge）を優先して識別する",
+  enRecBtns.length + "|" + (enRecBtns[0] ? enRecBtns[0].textContent : ""), "1|Approve and merge");
+
+var ovTa = __walk(ovRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
+var ovChips = __walk(ovRow, function(x){ return /\breason-chips\b/.test(x.className || ""); })[0];
+__buttons(ovRow, "マージする")[0].trigger("click");
+__assert("おすすめ選択肢を選んだときは理由チップを出さず既定 placeholder を保つ",
+  String(ovChips.hidden) + "|" + (ovTa.placeholder.indexOf("different choice") >= 0), "true|false");
+
+__buttons(ovRow, "修正を頼む")[0].trigger("click");
+__assert("おすすめ以外を選んだときは理由チップを表示し placeholder を補助文に変え focus() を呼ばない",
+  String(ovChips.hidden) + "|" + (ovTa.placeholder.indexOf("different choice") >= 0) + "|" + ovTa._focusCount, "false|true|0");
+
+__emitSnap();
+var ovRowAfter = __todoRow("PR #99");
+var ovChipsAfter = __walk(ovRowAfter, function(x){ return /\breason-chips\b/.test(x.className || ""); })[0];
+__assert("onSnapshot 再描画後も非おすすめ選択時の理由チップ表示が維持される",
+  String(ovChipsAfter.hidden), "false");
+
+var scopeChip = __buttons(ovRowAfter, "Scope or timing")[0];
+var ovTaAfter = __walk(ovRowAfter, function(x){ return x.tagName === "TEXTAREA"; })[0];
+scopeChip.trigger("click");
+scopeChip.trigger("click");
+__assert("理由チップを押すと重複なしで textarea に入り強制 focus() しない",
+  ovTaAfter.value + "|" + ovTaAfter._focusCount, "Scope or timing|0");
+
+__buttons(ovRowAfter, "マージする")[0].trigger("click");
+__assert("おすすめ選択肢へ戻すと理由チップを隠し既定 placeholder に戻る",
+  String(ovChipsAfter.hidden) + "|" + (ovTaAfter.placeholder.indexOf("different choice") >= 0), "true|false");
+
+__buttons(ovRowAfter, "修正を頼む")[0].trigger("click");
+before = __PATCHES.length;
+__buttons(ovRowAfter, "Save reply")[0].trigger("click");
+var pOv = __PATCHES[__PATCHES.length - 1];
+__assert("チップで入力した補足が Save reply で replyNote と履歴に保存される",
+  pOv.id + "|" + pOv.patch.reply + "|" + pOv.patch.replyNote + "|" + pOv.patch.replies[0].replyNote,
+  "ov-1|修正を頼む|Scope or timing|Scope or timing");
+
+var noRecRow = __todoRow("Slack #1");
+var noRecChips = __walk(noRecRow, function(x){ return /\breason-chips\b/.test(x.className || ""); });
+__buttons(noRecRow, "OK")[0].trigger("click");
+__assert("おすすめが無い項目では理由チップを作らない", noRecChips.length, "0");
+
 __OUT.push("DONE\tcompleted\tyes\tyes");
 
 if(typeof process !== "undefined" && process.stdout){
