@@ -157,4 +157,31 @@ PY
 )"
 check "save_retro_state がロック内マージで最大カーソルとキー和集合を保持する" "$merge_ok" "2026-12-05T00:00:00Z|True"
 
+# M6: UTC 基準比較（オフセット混在時も文字列順ではなく瞬間比較でカーソルとフィルタを扱う）
+tz_res="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/tz-state" <<'PY'
+import json, os, sys
+from yt import decisions
+
+tdir = sys.argv[1]
+os.makedirs(tdir, exist_ok=True)
+open(os.path.join(tdir, "decisions-2026-12.jsonl"), "w", encoding="utf-8").write(
+    "\n".join([
+        json.dumps({"id": "t1", "ask": "a", "reply": "r1", "recommended": "r1", "adopted": True, "repliedAt": "2026-12-09T01:00:00+09:00"}),
+        json.dumps({"id": "t2", "ask": "b", "reply": "r2", "recommended": "r2", "adopted": False, "repliedAt": "2026-12-08T20:00:00Z"}),
+    ]) + "\n"
+)
+decisions.save_retro_state("2026-12-09T01:00:00+09:00", out_dir=tdir)
+decisions.save_retro_state("2026-12-08T20:00:00Z", out_dir=tdir)
+st = decisions.load_retro_state(out_dir=tdir)
+
+import io, contextlib
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    decisions.main_summary(["--since", "2026-12-08T18:00:00Z", "--state-dir", tdir, "--json"])
+cnt = json.loads(buf.getvalue())["total"]
+print(f"{st['last_retro_at']}|{cnt}")
+PY
+)"
+check "M6: UTC 瞬間比較により +09:00 と Z の混在でもカーソル最大値と --since 境界を誤らない" "$tz_res" "2026-12-08T20:00:00Z|1"
+
 exit "$FAILED"

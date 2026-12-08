@@ -12,13 +12,16 @@ from yt.config import board_guard_state_dir, resolve_board_id
 
 SKEW_SECONDS = 120
 FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "userAfter", "userMovedAt")
+HEADING_PREFIX = r"(?:^|\n)[ \t>]*(?:(?:#{1,6}|[-*+]|\d+[.)])[ \t]+)?[*_]{0,2}"
 RECOMMEND_RE = re.compile(
-    r"(?:^|\n)[ \t>]*(?:#{1,6}[ \t]+|[-*][ \t]+)?(?:\*\*)?(?:おすすめ|推奨|[Rr]ecommended|[Rr]ecommendation)(?:\*\*)?[ \t]*[:：]"
+    HEADING_PREFIX + r"(?:おすすめ|推奨|[Rr]ecommended|[Rr]ecommendation)[*_]{0,2}(?:[ \t]*[:：]|[ \t]*\n+[ \t]*[^\n#\s])"
 )
-SOURCE_RE = re.compile(r"(?:^|\n)[ \t>]*(?:#{1,6}[ \t]+|[-*][ \t]+)?(?:読んだもの|原典|出典|[Ss]ources?)[ \t]*[:：][ \t]*[^\n\s]")
-URL_STRIP_RE = re.compile(r"https?://[^\s<>\"']+")
+SOURCE_RE = re.compile(
+    HEADING_PREFIX + r"(?:読んだもの|原典|出典|[Ss]ources?)[*_]{0,2}[ \t]*[:：][ \t]*[^\n\s]"
+)
+URL_STRIP_RE = re.compile(r"<?https?://[^\s<>\"']+>?")
 EVIDENCE_RE = re.compile(
-    r"(?:^|\n)[ \t>]*(?:#{1,6}[ \t]+|[-*][ \t]+)?(?:根拠|事実|理由|確認(?:結果)?|[Ee]vidence|[Ff]acts?|[Rr]easons?|[Bb]asis)[ \t]*[:：][ \t]*[^\n\s]"
+    HEADING_PREFIX + r"(?:根拠|事実|理由|確認(?:結果)?|[Ee]vidence|[Ff]acts?|[Rr]easons?|[Bb]asis)[*_]{0,2}[ \t]*[:：][ \t]*[^\n\s]"
     r"|(?<![A-Za-z0-9])#[0-9]+\b"
     r"|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+\b"
     r"|[A-Za-z0-9_.-]+\.[A-Za-z0-9_]+:[0-9]+\b"

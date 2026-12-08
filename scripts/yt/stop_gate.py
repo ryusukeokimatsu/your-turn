@@ -60,6 +60,19 @@ AWS_VALUED_OPTS = {
     "--max-items",
     "--starting-token",
 }
+AWS_BOOL_OPTS = {
+    "--debug",
+    "--no-verify-ssl",
+    "--no-paginate",
+    "--no-cli-pager",
+    "--cli-auto-prompt",
+    "--no-cli-auto-prompt",
+    "--no-sign-request",
+    "--version",
+    "-v",
+    "--help",
+    "-h",
+}
 
 SHELL_BINS = {"sh", "bash", "zsh", "dash", "ksh"}
 SHELL_KEYWORDS = {"{", "}", "then", "do", "else", "elif", "fi", "done", "esac", "if", "while", "until", "for", "case", "select", "!"}
@@ -637,7 +650,7 @@ def collect_all_token_lists(root_cmd: str, initial_cwd: str):
                     toks = []
 
             if toks:
-                all_toks.append((toks, set(eff_cwds), dict(env_vars), git_tainted or state_taint, via_xargs))
+                all_toks.append((toks, set(eff_cwds), dict(env_vars), git_tainted or state_taint, via_xargs or (depth > 0)))
             for ns in nested:
                 queue.append((ns, depth + 1, set(child_cwds), child_taint))
 
@@ -716,6 +729,33 @@ def strip_leading_opts(args, opts_with_val):
             continue
         break
     return args[i:], captured
+
+
+def _parse_aws_opts(args):
+    i = 0
+    saw_unknown = False
+    while i < len(args):
+        t = args[i]
+        if t == "--":
+            return args[i + 1 :], saw_unknown
+        if t in AWS_VALUED_OPTS:
+            if i + 1 < len(args):
+                i += 2
+            else:
+                i += 1
+            continue
+        if any(t.startswith(o + "=") for o in AWS_VALUED_OPTS):
+            i += 1
+            continue
+        if t in AWS_BOOL_OPTS or any(t.startswith(o + "=") for o in AWS_BOOL_OPTS):
+            i += 1
+            continue
+        if t.startswith("-"):
+            saw_unknown = True
+            i += 1
+            continue
+        break
+    return args[i:], saw_unknown
 
 
 def parse_git_invocation(toks, env_vars: dict, cand_cwds: set = None):
@@ -2235,26 +2275,26 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                     hits.append({"action": "deploy", "label": f"gcloud {rem[0]} deploy", "targets": [f"gcloud:{real_cwd}", real_cwd], "chainedGrant": has_grant})
 
             elif prog == "aws":
-                rem, _ = strip_leading_opts(toks[1:], AWS_VALUED_OPTS)
+                rem, saw_unknown_pre = _parse_aws_opts(toks[1:])
                 matched_aws = None
                 if rem:
                     svc = rem[0]
-                    op_rem, _ = strip_leading_opts(rem[1:], AWS_VALUED_OPTS)
+                    op_rem, saw_unknown_op = _parse_aws_opts(rem[1:])
                     if op_rem and op_rem[0] in AWS_DEPLOY_ACTIONS.get(svc, ()):
                         matched_aws = (svc, op_rem[0])
-                    elif svc in AWS_DEPLOY_ACTIONS and any(t.startswith("-") for t in rem[1:]):
+                    elif svc in AWS_DEPLOY_ACTIONS and saw_unknown_op:
                         for tok in op_rem[1:]:
                             if tok in AWS_DEPLOY_ACTIONS[svc]:
                                 matched_aws = (svc, tok)
                                 break
-                if matched_aws is None and any(t.startswith("-") for t in toks[1:]):
+                if matched_aws is None and saw_unknown_pre:
                     for idx, tok in enumerate(toks[1:], start=1):
                         if tok in AWS_DEPLOY_ACTIONS:
-                            after_svc, _ = strip_leading_opts(toks[idx + 1 :], AWS_VALUED_OPTS)
+                            after_svc, saw_unknown_after = _parse_aws_opts(toks[idx + 1 :])
                             if after_svc and after_svc[0] in AWS_DEPLOY_ACTIONS[tok]:
                                 matched_aws = (tok, after_svc[0])
                                 break
-                            if any(t.startswith("-") for t in toks[idx + 1 :]):
+                            if saw_unknown_after:
                                 for op_cand in after_svc[1:]:
                                     if op_cand in AWS_DEPLOY_ACTIONS[tok]:
                                         matched_aws = (tok, op_cand)
@@ -2262,11 +2302,17 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                                 if matched_aws is not None:
                                     break
                 if matched_aws is not None:
+                    resolved_aws = sorted({c for c in (cand_cwds or {real_cwd}) if c})
+                    if len(resolved_aws) == 1 and "" not in (cand_cwds or set()):
+                        aws_cwd = resolved_aws[0]
+                        aws_tgts = [f"aws:{aws_cwd}", aws_cwd]
+                    else:
+                        aws_tgts = [f"aws-unresolved:{real_cwd}"]
                     hits.append(
                         {
                             "action": "deploy",
                             "label": f"aws {matched_aws[0]} {matched_aws[1]}",
-                            "targets": [f"aws:{real_cwd}", real_cwd],
+                            "targets": aws_tgts,
                             "chainedGrant": has_grant,
                         }
                     )
@@ -2278,8 +2324,11 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
 
         last_toks = token_entries[-1][0] if token_entries else []
         last_is_non_cd = bool(last_toks and os.path.basename(last_toks[0]) not in ("cd", "chdir", "pushd", "popd", "exit", "return"))
+        any_via_wrapper = bool(extract_substitutions(command_str)) or any(_vw for _tl, _scwds, _env, _gt, _vw in token_entries)
         for h in hits:
             h["nonCdCmds"] = non_cd_cmds
+            h["totalEntries"] = len(token_entries)
+            h["viaWrapper"] = any_via_wrapper
             h["trailingCmd"] = (non_cd_cmds > 1) or (not last_is_non_cd)
 
     elif tool_name.startswith("mcp__"):
@@ -2404,15 +2453,25 @@ def _run(
     if not isinstance(payload, dict):
         return 0
 
+    deadline = time.monotonic() + 7.0
     hits = detect_hits(payload, fallback_cwd, appr_dir)
     if not hits:
         return 0
 
-    deadline = time.monotonic() + 7.0
     has_tu = bool(str(payload.get("tool_use_id") or "").strip())
     inv_id = _invocation_key(payload, fallback_cwd)
     payload_cwd = str(payload.get("cwd") or fallback_cwd or "")
-    is_single_atomic = has_tu and len(hits) == 1 and all(not h.get("trailingCmd") and int(h.get("nonCdCmds") or 1) == 1 for h in hits)
+    is_single_atomic = (
+        has_tu
+        and len(hits) == 1
+        and all(
+            not h.get("trailingCmd")
+            and not h.get("viaWrapper")
+            and int(h.get("nonCdCmds") or 1) == 1
+            and int(h.get("totalEntries") or 1) == 1
+            for h in hits
+        )
+    )
     blocked = []
     must_deny = False
     unspecific = False
@@ -2478,17 +2537,24 @@ def _run(
             )
     except Exception:
         if reserved_token_ids:
-            release_token_ids(reserved_token_ids, force_rollback=True)
+            try:
+                release_token_ids(reserved_token_ids, force_rollback=True)
+            except Exception:
+                pass
         raise
 
     if not blocked:
         return 0
 
     partial_rollback = False
+    recovered_n = 0
     if reserved_token_ids:
-        release_token_ids(reserved_token_ids, force_rollback=True)
         must_deny = True
         partial_rollback = True
+        try:
+            recovered_n = release_token_ids(reserved_token_ids, force_rollback=True)
+        except Exception:
+            recovered_n = 0
 
     if had_chained_grant:
         reason = (
@@ -2504,7 +2570,7 @@ def _run(
         )
     elif partial_rollback:
         reason = (
-            "停止ルールの決定的ゲート（stop-gate）が、一部の承認のみ揃った複合コマンドを止めました（予約済みトークンは温存済みです。画面での一括許可には回せません）。\n"
+            f"停止ルールの決定的ゲート（stop-gate）が、一部の承認のみ揃った複合コマンドを止めました（予約 {len(reserved_token_ids)} 件中 {recovered_n} 件を回収・温存しました。画面での一括許可には回せません）。\n"
             + "\n".join(blocked)
             + "\n操作ごとに分割して実行するか、不足分の承認レコードを発行してから実行してください。"
         )

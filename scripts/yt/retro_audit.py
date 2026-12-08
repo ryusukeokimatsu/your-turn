@@ -6,7 +6,6 @@ import glob
 import json
 import os
 import re
-import shlex
 import sys
 from typing import Any, Dict, List, Optional, Set
 
@@ -73,24 +72,70 @@ def _read_allow_rules(settings_path: str) -> List[str]:
 def _split_bash_segments(cmd: str) -> List[str]:
     if not cmd or not cmd.strip():
         return []
-    try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=";|&()\n")
-        lex.whitespace = " \t\r"
-        lex.whitespace_split = True
-        tokens = list(lex)
-    except ValueError:
-        return []
     segs: List[str] = []
-    cur: List[str] = []
-    for tok in tokens:
-        if tok in ("(", ")") or (tok and set(tok) <= {";", "|", "&", "\n"}):
-            if cur:
-                segs.append(" ".join(cur))
-                cur = []
-        else:
-            cur.append(tok)
-    if cur:
-        segs.append(" ".join(cur))
+    buf: List[str] = []
+    quote: Optional[str] = None
+    escape = False
+    i = 0
+    n = len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if quote == "'":
+            buf.append(ch)
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if escape:
+            buf.append(ch)
+            escape = False
+            i += 1
+            continue
+        if ch == "\\":
+            if i + 1 < n and cmd[i + 1] == "\n":
+                i += 2
+                continue
+            buf.append(ch)
+            escape = True
+            i += 1
+            continue
+        if quote == '"':
+            buf.append(ch)
+            if ch == '"':
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "#" and (not buf or buf[-1].isspace()):
+            while i < n and cmd[i] != "\n":
+                i += 1
+            continue
+        if ch in (";", "|", "&", "\n", "(", ")"):
+            seg = "".join(buf).strip()
+            if seg:
+                segs.append(seg)
+            buf = []
+            if ch in (";", "|", "&") and i + 1 < n and cmd[i + 1] == ch:
+                i += 2
+            else:
+                i += 1
+            continue
+        if ch in (" ", "\t", "\r"):
+            if buf and buf[-1] != " ":
+                buf.append(" ")
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    if quote is not None:
+        return []
+    seg = "".join(buf).strip()
+    if seg:
+        segs.append(seg)
     return segs
 
 

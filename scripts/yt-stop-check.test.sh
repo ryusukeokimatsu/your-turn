@@ -102,4 +102,36 @@ git -C "$WORK/repo" push -q origin main
 res_pushed="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s1", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
 check "push 後は上流なしローカル専用リポがあっても allow する" "${res_pushed:-allow}" "allow"
 
+# M4: -o --dry-run / --long --dry-run は非記録、-am "--dry-run" は記録、別 worktree ブランチを混同しない
+git -C "$WORK/repo" push -q origin main
+printf 'm4a\n' >>"$WORK/repo/a.txt"
+git -C "$WORK/repo" commit -q -am "unpushed-o-check"
+jq -nc --arg cw "$WORK/repo" '{session_id:"s-o", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -o a.txt --dry-run; git commit --long --dry-run"}}' |
+  python3 -B "$YT" hook stop-gate-post >/dev/null
+res_o_dry="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-o", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "M4: git commit -o --dry-run / --long --dry-run は非コミット扱い" "${res_o_dry:-allow}" "allow"
+
+jq -nc --arg cw "$WORK/repo" '{session_id:"s-am", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"--dry-run\""}}' |
+  python3 -B "$YT" hook stop-gate-post >/dev/null
+res_am_drymsg="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-am", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "M4: 連結短オプション -am \"--dry-run\" の引数を --dry-run と誤認せず記録・block する" "$res_am_drymsg" "block"
+git -C "$WORK/repo" push -q origin main
+
+# 別 worktree に未 push コミットがあっても現 worktree (HEAD) のみにスコープする
+git -C "$WORK/repo" worktree add -q -b wt-branch "$WORK/wt-other" HEAD
+git -C "$WORK/wt-other" config commit.gpgsign false
+printf 'wt1\n' >>"$WORK/wt-other/a.txt"
+git -C "$WORK/wt-other" commit -q -am "wt unpushed"
+git -C "$WORK/wt-other" push -q -u origin wt-branch
+printf 'wt2\n' >>"$WORK/wt-other/a.txt"
+git -C "$WORK/wt-other" commit -q -am "wt unpushed 2"
+
+printf 'm4b\n' >>"$WORK/repo/a.txt"
+git -C "$WORK/repo" commit -q -am "main commit"
+jq -nc --arg cw "$WORK/repo" '{session_id:"s-wt", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"main commit\""}}' |
+  python3 -B "$YT" hook stop-gate-post >/dev/null
+git -C "$WORK/repo" push -q origin main
+res_wt_iso="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-wt", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "M4: 別 worktree の未 push コミットは現 worktree の HEAD 追跡に含めない" "${res_wt_iso:-allow}" "allow"
+
 exit "$FAILED"

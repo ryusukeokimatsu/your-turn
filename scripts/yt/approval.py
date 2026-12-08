@@ -67,15 +67,37 @@ REJECT_OR_HOLD_RE = re.compile(
 
 
 @contextmanager
-def _approval_lock(adir: str) -> Iterator[None]:
+def _approval_lock(adir: str, deadline: Optional[float] = None) -> Iterator[None]:
     os.makedirs(adir, mode=0o700, exist_ok=True)
     lock_path = os.path.join(adir, ".approval.lock")
     with open(lock_path, "a+", encoding="utf-8") as lock_f:
-        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        if deadline is None:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        else:
+            while True:
+                try:
+                    fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("approval lock deadline exceeded")
+                    time.sleep(0.01)
         try:
             yield
         finally:
             fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+
+
+def _call_pr_fetcher(fn: Callable[..., object], owner: str, repo: str, num: str, deadline: Optional[float]) -> object:
+    rem = 3.0 if deadline is None else min(3.0, deadline - time.monotonic())
+    if deadline is not None and rem <= 0.05:
+        return None
+    try:
+        return fn(owner, repo, num, timeout=rem)
+    except TypeError as exc:
+        if "timeout" in str(exc):
+            return fn(owner, repo, num)
+        raise
 
 
 def _write_json_atomic(path: str, data: Dict[str, object]) -> None:
@@ -451,7 +473,7 @@ def _parse_valid_ts(val: object) -> Optional[float]:
         return None
     try:
         ts = float(val)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(ts) or ts <= 0:
         return None
@@ -790,10 +812,11 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
     if not saw_matching_reply:
         for k_sha in ("headRefOid", "state"):
             raw_st = str(item.get(k_sha) or "")
-            board_sha = _extract_pr_state_sha(raw_st)
+            if not board_sha:
+                board_sha = _extract_pr_state_sha(raw_st)
             if not board_base:
                 board_base = _extract_pr_state_base(raw_st)
-            if board_sha:
+            if board_sha and board_base:
                 break
     if not board_base:
         for k_base in ("baseRefName", "baseRef"):
@@ -881,27 +904,44 @@ def cmd_grant(
             o_pr, r_pr, n_pr = pr_parsed
             pr_slug = f"{o_pr}/{r_pr}".lower()
             pr_ref = f"{pr_slug}#{n_pr}"
+            grant_deadline = time.monotonic() + 10.0
             meta: Dict[str, str] = {}
             if pr_meta_fetcher is not None:
-                meta = pr_meta_fetcher(o_pr, r_pr, n_pr) or {}
-            eff_sha_fetcher = remote_sha_fetcher
-            if meta.get("headSha"):
-                meta_sha = str(meta.get("headSha") or "")
-                eff_sha_fetcher = lambda _o, _r, _n, s=meta_sha: s
-            head_sha = resolve_pr_merge_head_sha(o_pr, r_pr, n_pr, board_sha, args.head_sha, remote_sha_fetcher=eff_sha_fetcher)
+                raw_meta = _call_pr_fetcher(pr_meta_fetcher, o_pr, r_pr, n_pr, grant_deadline)
+                if isinstance(raw_meta, dict):
+                    meta = {str(k): str(v) for k, v in raw_meta.items() if v is not None}
+                meta_head = str(meta.get("headSha") or "").strip().lower()
+                meta_base_ref = str(meta.get("baseRef") or "").strip()
+                meta_base_repo = str(meta.get("baseRepo") or "").strip().lower()
+                if not FULL_HEX_OID_RE.fullmatch(meta_head) or not meta_base_ref or not meta_base_repo:
+                    sys.exit(
+                        f"PR {pr_ref} の必須メタデータ（headSha / baseRef / baseRepo）を取得できないため発行を中止しました（fail closed）。"
+                    )
+                if meta_base_repo != pr_slug:
+                    sys.exit(f"PR の base リポジトリ ({meta_base_repo}) が対象 ({pr_slug}) と一致しません")
+                head_sha = resolve_pr_merge_head_sha(
+                    o_pr,
+                    r_pr,
+                    n_pr,
+                    board_sha,
+                    args.head_sha,
+                    remote_sha_fetcher=lambda _o, _r, _n, s=meta_head: s,
+                )
+            else:
+                head_sha = resolve_pr_merge_head_sha(
+                    o_pr, r_pr, n_pr, board_sha, args.head_sha, remote_sha_fetcher=remote_sha_fetcher
+                )
+                meta_base_ref = ""
+                meta_base_repo = ""
             requested_norm = {encode_pr_merge_key(pr_slug, n_pr, head_sha)}
-            meta_base_ref = str(meta.get("baseRef") or "").strip()
-            meta_base_repo = str(meta.get("baseRepo") or "").strip().lower()
             if board_base and arg_base_ref and board_base != arg_base_ref:
                 sys.exit(f"ボード項目の base ブランチ ({board_base}) と --base-ref ({arg_base_ref}) が一致しません")
             if board_base and meta_base_ref and board_base != meta_base_ref:
                 sys.exit(f"ボード承認時点の base ブランチ ({board_base}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
             if arg_base_ref and meta_base_ref and meta_base_ref != arg_base_ref:
                 sys.exit(f"指定された --base-ref ({arg_base_ref}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
-            if meta_base_repo and meta_base_repo != pr_slug:
-                sys.exit(f"PR の base リポジトリ ({meta_base_repo}) が対象 ({pr_slug}) と一致しません")
-            base_ref = arg_base_ref or meta_base_ref or board_base
-            base_repo = meta_base_repo or pr_slug
+            base_ref = meta_base_ref or arg_base_ref or board_base
+            base_repo = meta_base_repo or (pr_slug if base_ref else "")
         elif args.head_sha:
             sys.exit("--head-sha は PR の merge 承認（owner/repo#番号 または PR URL）でのみ指定できます")
     elif args.head_sha:
@@ -1077,6 +1117,8 @@ def _verify_pr_merge_candidate(
         return True
     rec_base = str(rec.get("baseRef") or "").strip()
     rec_base_repo = str(rec.get("baseRepo") or "").strip().lower()
+    if not rec_base or not rec_base_repo:
+        return False
     for owner_p, repo_p, num_p, rec_sha, cmd_sha in pr_reqs:
         if time.monotonic() >= deadline:
             return False
@@ -1084,11 +1126,14 @@ def _verify_pr_merge_candidate(
         if ck not in meta_cache:
             meta: Dict[str, str] = {}
             if pr_meta_fetcher is not None:
-                meta = pr_meta_fetcher(owner_p, repo_p, num_p) or {}
+                raw_meta = _call_pr_fetcher(pr_meta_fetcher, owner_p, repo_p, num_p, deadline)
+                if isinstance(raw_meta, dict):
+                    meta = {str(k): str(v) for k, v in raw_meta.items() if v is not None}
             if time.monotonic() >= deadline:
                 return False
-            if not meta.get("headSha") and remote_sha_fetcher is not None:
-                rsha = remote_sha_fetcher(owner_p, repo_p, num_p)
+            if pr_meta_fetcher is None and not meta.get("headSha") and remote_sha_fetcher is not None:
+                raw_sha = _call_pr_fetcher(remote_sha_fetcher, owner_p, repo_p, num_p, deadline)
+                rsha = str(raw_sha or "").strip().lower()
                 if rsha:
                     meta["headSha"] = rsha
             if time.monotonic() >= deadline:
@@ -1102,12 +1147,17 @@ def _verify_pr_merge_candidate(
         cur_base_sha = str(meta.get("baseSha") or "").strip().lower()
         cur_base_repo = str(meta.get("baseRepo") or "").strip().lower()
         expected_slug = f"{owner_p}/{repo_p}".lower()
-        if cur_base_repo and cur_base_repo != expected_slug:
+        if rec_base_repo != expected_slug:
             continue
-        if rec_base_repo and (not cur_base_repo or rec_base_repo != cur_base_repo):
-            continue
-        if rec_base:
+        if pr_meta_fetcher is not None:
+            if not cur_base_repo or cur_base_repo != expected_slug or cur_base_repo != rec_base_repo:
+                continue
             if not cur_base or cur_base != rec_base:
+                continue
+        else:
+            if cur_base_repo and (cur_base_repo != expected_slug or cur_base_repo != rec_base_repo):
+                continue
+            if cur_base and cur_base != rec_base:
                 continue
         if remote_sha == rec_sha:
             return True
@@ -1144,11 +1194,16 @@ def _select_verified_paths(
     eff_deadline = deadline if deadline is not None else (time.monotonic() + 7.0)
     if time.monotonic() >= eff_deadline:
         return []
-    with _approval_lock(adir):
-        now_ts = time.time()
-        _purge_locked(adir, now_ts)
-        snap = _snapshot_candidates_locked(adir, action, wanted, wanted_pr_merges, now_ts)
-    if not snap:
+    try:
+        with _approval_lock(adir, deadline=eff_deadline):
+            if time.monotonic() >= eff_deadline:
+                return []
+            now_ts = time.time()
+            _purge_locked(adir, now_ts)
+            snap = _snapshot_candidates_locked(adir, action, wanted, wanted_pr_merges, now_ts)
+    except TimeoutError:
+        return []
+    if not snap or time.monotonic() >= eff_deadline:
         return []
 
     meta_cache: Dict[Tuple[str, str, str], Dict[str, str]] = {}
@@ -1207,33 +1262,40 @@ def reserve_record(
         return None
 
     eff_lease = max(MIN_LEASE_SECONDS, int(lease_seconds or DEFAULT_LEASE_SECONDS))
-    with _approval_lock(adir):
-        now_ts = time.time()
-        _purge_locked(adir, now_ts)
-        inv_id = invocation_id.strip() or f"inv-{os.getpid()}-{int(now_ts * 1000)}"
-        for chosen_path in verified_paths:
-            if not os.path.isfile(chosen_path):
-                continue
-            try:
-                with open(chosen_path, encoding="utf-8") as f:
-                    chosen_rec = json.load(f)
-            except Exception:
-                continue
-            if not isinstance(chosen_rec, dict) or (chosen_rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
-                continue
-            exp_ts = _parse_valid_ts(chosen_rec.get("expiresAt"))
-            if exp_ts is None or exp_ts <= now_ts:
-                continue
-            chosen_rec["state"] = STATE_RESERVED
-            chosen_rec["reservedAt"] = now_ts
-            chosen_rec["leaseUntil"] = now_ts + eff_lease
-            chosen_rec["invocationId"] = inv_id
-            chosen_rec["releasable"] = bool(releasable)
-            try:
-                _write_json_atomic(chosen_path, chosen_rec)
-            except OSError:
+    try:
+        with _approval_lock(adir, deadline=eff_deadline):
+            if time.monotonic() >= eff_deadline:
                 return None
-            return str(chosen_rec.get("id") or os.path.splitext(os.path.basename(chosen_path))[0])
+            now_ts = time.time()
+            _purge_locked(adir, now_ts)
+            inv_id = invocation_id.strip() or f"inv-{os.getpid()}-{int(now_ts * 1000)}"
+            for chosen_path in verified_paths:
+                if time.monotonic() >= eff_deadline:
+                    return None
+                if not os.path.isfile(chosen_path):
+                    continue
+                try:
+                    with open(chosen_path, encoding="utf-8") as f:
+                        chosen_rec = json.load(f)
+                except Exception:
+                    continue
+                if not isinstance(chosen_rec, dict) or (chosen_rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
+                    continue
+                exp_ts = _parse_valid_ts(chosen_rec.get("expiresAt"))
+                if exp_ts is None or exp_ts <= now_ts:
+                    continue
+                chosen_rec["state"] = STATE_RESERVED
+                chosen_rec["reservedAt"] = now_ts
+                chosen_rec["leaseUntil"] = now_ts + eff_lease
+                chosen_rec["invocationId"] = inv_id
+                chosen_rec["releasable"] = bool(releasable)
+                try:
+                    _write_json_atomic(chosen_path, chosen_rec)
+                except OSError:
+                    return None
+                return str(chosen_rec.get("id") or os.path.splitext(os.path.basename(chosen_path))[0])
+    except TimeoutError:
+        return None
     return None
 
 
@@ -1372,29 +1434,36 @@ def consume_record(
     )
     if not verified_paths or time.monotonic() >= eff_deadline:
         return 1
-    with _approval_lock(adir):
-        now_ts = time.time()
-        _purge_locked(adir, now_ts)
-        for chosen_path in verified_paths:
-            if not os.path.isfile(chosen_path):
-                continue
-            try:
-                with open(chosen_path, encoding="utf-8") as f:
-                    chosen_rec = json.load(f)
-            except Exception:
-                continue
-            if not isinstance(chosen_rec, dict) or (chosen_rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
-                continue
-            exp_ts = _parse_valid_ts(chosen_rec.get("expiresAt"))
-            if exp_ts is None or exp_ts <= now_ts:
-                continue
-            try:
-                os.unlink(chosen_path)
-            except OSError:
+    try:
+        with _approval_lock(adir, deadline=eff_deadline):
+            if time.monotonic() >= eff_deadline:
                 return 1
-            if emit_stdout:
-                print(json.dumps({"consumed": chosen_rec.get("id"), "source": chosen_rec.get("source")}, ensure_ascii=False))
-            return 0
+            now_ts = time.time()
+            _purge_locked(adir, now_ts)
+            for chosen_path in verified_paths:
+                if time.monotonic() >= eff_deadline:
+                    return 1
+                if not os.path.isfile(chosen_path):
+                    continue
+                try:
+                    with open(chosen_path, encoding="utf-8") as f:
+                        chosen_rec = json.load(f)
+                except Exception:
+                    continue
+                if not isinstance(chosen_rec, dict) or (chosen_rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
+                    continue
+                exp_ts = _parse_valid_ts(chosen_rec.get("expiresAt"))
+                if exp_ts is None or exp_ts <= now_ts:
+                    continue
+                try:
+                    os.unlink(chosen_path)
+                except OSError:
+                    return 1
+                if emit_stdout:
+                    print(json.dumps({"consumed": chosen_rec.get("id"), "source": chosen_rec.get("source")}, ensure_ascii=False))
+                return 0
+    except TimeoutError:
+        return 1
     return 1
 
 

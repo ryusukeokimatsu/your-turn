@@ -1,18 +1,40 @@
 """GitHub 連携パック（gh CLI 呼び出し・PR 監視・ボード照会プロバイダ）。"""
 import json
+import os
 import re
 import subprocess
 import sys
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 FULL_HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
 
 
 DEFAULT_GH_META_TIMEOUT = 3.0
-MAX_COMPARE_FILES = 100
-GIT_PURE_PREFIX = ["git", "--no-replace-objects", "-c", "core.attributesFile=/dev/null", "-c", "merge.renormalize=false"]
-VALID_COMPARE_STATUSES = {"added", "modified", "removed", "renamed", "copied", "changed"}
+GIT_PURE_PREFIX = [
+    "git",
+    "--no-replace-objects",
+    "-c",
+    "core.attributesFile=/dev/null",
+    "-c",
+    "attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "-c",
+    "merge.renormalize=false",
+]
+VALID_TREE_TYPES = {"blob", "commit", "tree"}
+
+
+def _pure_git_env() -> Dict[str, str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_ATTR_NOSYSTEM")
+        and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+    }
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = "/dev/null"
+    env["GIT_CONFIG_COUNT"] = "0"
+    return env
 
 
 def gh(args: List[str], timeout: float = 120.0) -> Optional[str]:
@@ -42,7 +64,7 @@ def _git_out(repo_dir: str, args: List[str], timeout: float = 3.0) -> Optional[s
     if timeout <= 0.05:
         return None
     try:
-        r = subprocess.run(GIT_PURE_PREFIX + ["-C", repo_dir] + args, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(GIT_PURE_PREFIX + ["-C", repo_dir] + args, capture_output=True, text=True, env=_pure_git_env(), timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout if r.returncode == 0 else None
@@ -86,9 +108,43 @@ def _local_pure_base_merge(
     if not repo_dir or not FULL_HEX_OID_RE.fullmatch(current_base_sha):
         return None
     base_commit = current_base_sha.lower()
+    pure_env = _pure_git_env()
 
     def gt() -> float:
         return _rem_timeout(deadline, 3.0)
+
+    # ローカル設定の merge.<name>.driver や .git/info/attributes が merge 属性を定義していれば API 検証へ逃がす
+    t_drv = gt()
+    if t_drv <= 0.05:
+        return None
+    try:
+        drv_r = subprocess.run(
+            GIT_PURE_PREFIX + ["-C", repo_dir, "config", "--get-regexp", r"^merge\..*\.driver$"],
+            capture_output=True,
+            text=True,
+            env=pure_env,
+            timeout=t_drv,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if drv_r.returncode != 1:
+        return None
+
+    info_attr_raw = (_git_out(repo_dir, ["rev-parse", "--git-path", "info/attributes"], timeout=gt()) or "").strip()
+    if not info_attr_raw:
+        return None
+    info_attr_path = info_attr_raw if os.path.isabs(info_attr_raw) else os.path.join(repo_dir, info_attr_raw)
+    if os.path.exists(info_attr_path):
+        try:
+            with open(info_attr_path, encoding="utf-8", errors="replace") as af:
+                for line in af:
+                    s = line.strip()
+                    if not s or s.startswith("#"):
+                        continue
+                    if re.search(r"(?:^|\s|[!-])merge(?:=|\s|$)", s):
+                        return None
+        except OSError:
+            return None
 
     cur_type = (_git_out(repo_dir, ["cat-file", "-t", current_sha], timeout=gt()) or "").strip()
     app_type = (_git_out(repo_dir, ["cat-file", "-t", approved_sha], timeout=gt()) or "").strip()
@@ -116,6 +172,7 @@ def _local_pure_base_merge(
             anc = subprocess.run(
                 GIT_PURE_PREFIX + ["-C", repo_dir, "merge-base", "--is-ancestor", p2, base_commit],
                 capture_output=True,
+                env=pure_env,
                 timeout=t_anc,
             )
         except (OSError, subprocess.TimeoutExpired):
@@ -134,47 +191,76 @@ def _local_pure_base_merge(
     return False
 
 
-def _extract_compare_files(raw_json: Optional[str]) -> Optional[tuple]:
+TreeLeaves = Dict[str, Tuple[str, str, str]]
+
+
+def _fetch_tree_map(owner: str, repo: str, ref_sha: str, gh_step: Any) -> Optional[TreeLeaves]:
+    raw_json = gh_step(["api", f"repos/{owner}/{repo}/git/trees/{ref_sha}?recursive=1"])
     if not raw_json:
         return None
     try:
         obj = json.loads(raw_json)
     except ValueError:
         return None
-    if not isinstance(obj, dict):
+    if not isinstance(obj, dict) or bool(obj.get("truncated")):
         return None
-    cmp_status = obj.get("status")
-    if cmp_status is not None and cmp_status not in ("ahead", "identical"):
+    tree = obj.get("tree")
+    if not isinstance(tree, list):
         return None
-    files = obj.get("files")
-    if not isinstance(files, list) or len(files) >= MAX_COMPARE_FILES:
-        return None
-    sigs = set()
-    touched_paths = set()
-    seen_filenames = set()
-    for f in files:
-        if not isinstance(f, dict):
+    leaves: TreeLeaves = {}
+    seen_trees: Set[str] = set()
+    for entry in tree:
+        if not isinstance(entry, dict):
             return None
-        fn = f.get("filename")
-        st = f.get("status")
-        sha = f.get("sha") or ""
-        prev = f.get("previous_filename") or ""
-        if not isinstance(fn, str) or not fn or not isinstance(st, str) or st not in VALID_COMPARE_STATUSES:
+        path = entry.get("path")
+        typ = entry.get("type")
+        mode = entry.get("mode")
+        oid = entry.get("sha")
+        if not isinstance(path, str) or not path or path.startswith("/") or "\x00" in path or ".." in path.split("/"):
             return None
-        if not isinstance(sha, str) or not isinstance(prev, str):
+        if not isinstance(typ, str) or typ not in VALID_TREE_TYPES:
             return None
-        if fn in seen_filenames:
+        if not isinstance(mode, str) or not mode or not isinstance(oid, str) or not FULL_HEX_OID_RE.fullmatch(oid):
             return None
-        seen_filenames.add(fn)
-        if st != "removed" and not sha:
+        if typ == "tree":
+            if path in seen_trees or path in leaves:
+                return None
+            seen_trees.add(path)
+            continue
+        if path in leaves or path in seen_trees:
             return None
-        if st == "renamed" and not prev:
-            return None
-        touched_paths.add(fn)
-        if prev:
-            touched_paths.add(prev)
-        sigs.add((fn, st, sha, prev))
-    return sigs, touched_paths
+        leaves[path] = (mode, typ, oid.lower())
+    return leaves
+
+
+def _tree_delta(before: TreeLeaves, after: TreeLeaves) -> Dict[str, Optional[Tuple[str, str, str]]]:
+    delta: Dict[str, Optional[Tuple[str, str, str]]] = {}
+    for p in set(before) | set(after):
+        b_v = before.get(p)
+        a_v = after.get(p)
+        if b_v != a_v:
+            delta[p] = a_v
+    return delta
+
+
+def _parent_dirs(paths: Set[str]) -> Set[str]:
+    parents: Set[str] = set()
+    for p in paths:
+        idx = p.find("/")
+        while idx != -1:
+            parents.add(p[:idx])
+            idx = p.find("/", idx + 1)
+    return parents
+
+
+def _paths_overlap_or_df(paths_a: Set[str], paths_b: Set[str]) -> bool:
+    if not paths_a.isdisjoint(paths_b):
+        return True
+    if not _parent_dirs(paths_a).isdisjoint(paths_b):
+        return True
+    if not _parent_dirs(paths_b).isdisjoint(paths_a):
+        return True
+    return False
 
 
 def verify_pure_base_merge(
@@ -252,17 +338,18 @@ def verify_pure_base_merge(
     if not FULL_HEX_OID_RE.fullmatch(mb):
         return False
 
-    pr_cmp = _extract_compare_files(gh_step(["api", f"repos/{owner}/{repo}/compare/{mb}...{app}?per_page=100"]))
-    base_cmp = _extract_compare_files(gh_step(["api", f"repos/{owner}/{repo}/compare/{mb}...{p2}?per_page=100"]))
-    cur_cmp = _extract_compare_files(gh_step(["api", f"repos/{owner}/{repo}/compare/{app}...{cur}?per_page=100"]))
-    if pr_cmp is None or base_cmp is None or cur_cmp is None:
+    mb_map = _fetch_tree_map(owner, repo, mb, gh_step)
+    app_map = _fetch_tree_map(owner, repo, app, gh_step)
+    p2_map = _fetch_tree_map(owner, repo, p2, gh_step)
+    cur_map = _fetch_tree_map(owner, repo, cur, gh_step)
+    if mb_map is None or app_map is None or p2_map is None or cur_map is None:
         return False
-    pr_sigs, pr_paths = pr_cmp
-    base_sigs, base_paths = base_cmp
-    cur_sigs, _cur_paths = cur_cmp
-    if not pr_paths.isdisjoint(base_paths):
+
+    pr_delta = _tree_delta(mb_map, app_map)
+    base_delta = _tree_delta(mb_map, p2_map)
+    if _paths_overlap_or_df(set(pr_delta), set(base_delta)):
         return False
-    return cur_sigs == base_sigs
+    return _tree_delta(app_map, cur_map) == base_delta
 
 
 class GitHubBoardProvider:

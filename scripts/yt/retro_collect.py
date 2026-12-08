@@ -227,11 +227,33 @@ def doc_replies(doc_id, data):
 
 def recommended(detail, choices):
     """detail の「おすすめ」（推奨・Recommended・Recommendation）の行が挙げる答え。行の中でいちばん前に出る答えを、同じ位置なら長いほうを取る。"""
-    for line in detail.splitlines():
-        m = re.match(r"[\s\-*]*(?:おすすめ|推奨|Recommended|Recommendation)[*\s]*[:：]", line, re.I)
-        if not m:
-            continue
-        rest = line[m.end():]
+    lines = detail.splitlines()
+    for idx, line in enumerate(lines):
+        m = re.match(
+            r"^\s*(?:>\s*)*(?:(?:#{1,6}|[-*+]|\d+[.)])\s+)?[*_]{0,2}(?:おすすめ|推奨|Recommended|Recommendation)[*_]{0,2}\s*[:：](.*)$",
+            line,
+            re.I,
+        )
+        rest = ""
+        if m:
+            rest = m.group(1)
+        else:
+            mh = re.match(
+                r"^\s*(?:>\s*)*(?:(?:#{1,6}|[-*+]|\d+[.)])\s+|[*_]{1,2})(?:おすすめ|推奨|Recommended|Recommendation)[*_]{0,2}\s*$",
+                line,
+                re.I,
+            )
+            if not mh:
+                continue
+        if not rest.strip():
+            for nxt in lines[idx + 1 :]:
+                s = nxt.strip()
+                if not s:
+                    continue
+                if re.match(r"^#{1,6}\s", s):
+                    break
+                rest = nxt
+                break
         hits = [(rest.find(c), -len(c), c) for c in choices if c and c in rest]
         if hits:
             return min(hits)[2]

@@ -55,6 +55,45 @@ def _month_key(replied_at: str) -> str:
     return "unknown"
 
 
+def _parse_iso_utc(raw: str) -> Optional[datetime.datetime]:
+    s = (raw or "").strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        s = s + "T00:00:00+00:00"
+    elif s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc)
+
+
+def _ts_gt(a: str, b: str) -> bool:
+    da, db = _parse_iso_utc(a), _parse_iso_utc(b)
+    if da is not None and db is not None:
+        return da > db
+    return a > b
+
+
+def _ts_ge(a: str, b: str) -> bool:
+    da, db = _parse_iso_utc(a), _parse_iso_utc(b)
+    if da is not None and db is not None:
+        return da >= db
+    return a >= b
+
+
+def _ts_max(a: str, b: str) -> str:
+    if not a:
+        return b
+    if not b:
+        return a
+    return a if _ts_ge(a, b) else b
+
+
 def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -> int:
     """Append unseen board decisions (excluding Already done / 済んだ) into decisions-YYYY-MM.jsonl."""
     sdir = _resolve_state_dir(out_dir)
@@ -175,7 +214,7 @@ def save_retro_state(
             cur = load_retro_state(out_dir=sdir)
             existing_cursor = str(cur.get("last_retro_at") or "").strip()
             if last_retro_at:
-                cur["last_retro_at"] = max(existing_cursor, last_retro_at) if existing_cursor else last_retro_at
+                cur["last_retro_at"] = _ts_max(existing_cursor, last_retro_at)
             if summarized_keys is not None:
                 merged_keys = {str(k) for k in (cur.get("summarized_keys") or []) if isinstance(k, str) and k}
                 merged_keys.update(str(k) for k in summarized_keys if str(k))
@@ -230,7 +269,7 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
             sys.exit("--since は YYYY-MM-DD（または ISO8601）で指定してください")
         rows = [
             r for r in all_rows
-            if (str(r.get("repliedAt") or "")[:10] >= since if len(since) == 10 else str(r.get("repliedAt") or "") >= since)
+            if _ts_ge(str(r.get("repliedAt") or ""), since)
         ]
         window_label = f"{since} 以降"
     elif has_summarized_keys:
@@ -239,7 +278,7 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
     else:
         rows = [
             r for r in all_rows
-            if not cursor or str(r.get("repliedAt") or "") > cursor
+            if not cursor or _ts_gt(str(r.get("repliedAt") or ""), cursor)
         ]
         window_label = f"{cursor} より後" if cursor else "全期間"
 
@@ -252,11 +291,12 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
         merged_keys = set(existing_keys)
         if cursor and not has_summarized_keys:
             for r in all_rows:
-                if str(r.get("repliedAt") or "") <= cursor:
+                if not _ts_gt(str(r.get("repliedAt") or ""), cursor):
                     merged_keys.add(_decision_key(r))
         merged_keys.update(_decision_key(r) for r in rows)
-        row_max = max((str(r.get("repliedAt") or "") for r in rows), default="")
-        new_cursor = max(cursor, row_max) if row_max else cursor
+        new_cursor = cursor
+        for r in rows:
+            new_cursor = _ts_max(new_cursor, str(r.get("repliedAt") or ""))
         save_retro_state(new_cursor, summarized_keys=sorted(merged_keys), out_dir=sdir)
 
     if args.json:

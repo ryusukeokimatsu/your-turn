@@ -158,6 +158,21 @@ check "おすすめ: 行番号フラグメント付き URL のみの読んだも
 D_REC_LNK_URL_EV='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n根拠: https://github.com/o/r/pull/3","links":[{"label":"PR","url":"https://github.com/o/r/pull/3"}]}'
 check "おすすめ: links + URL だけの根拠欄は止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK_URL_EV")")")")" deny
 check "おすすめ: 英語見出しで本文の resource には誤一致せず止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_NG")")")")" deny
+D_REC_ANGLE_URL='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n読んだもの: <https://example.com/a.py:12>\n根拠: <https://example.com/a.py:12>"}'
+check "M3: 山括弧付き URL <https://.../a.py:12> の残留文字列で根拠偽装を通さない" "$(decision "$(run "$(call s14 "$(one update "$D_REC_ANGLE_URL")")")")" deny
+D_REC_ATX_NL='{"column":"you","handledAt":"","detail":"## おすすめ\n承認する"}'
+check "M2: 見出し ## おすすめ の次行おすすめも根拠必須で止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_ATX_NL")")")")" deny
+D_REC_NUM='{"column":"you","handledAt":"","detail":"1. **おすすめ**: 承認する"}'
+check "M2: 番号付き太字見出し 1. **おすすめ** も根拠必須で止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_NUM")")")")" deny
+rc_parity="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
+from yt.retro_collect import recommended
+a = recommended("1. *おすすめ*: 案B\n", ["案A", "案B"])
+b = recommended("## おすすめ\n案B\n", ["案A", "案B"])
+c = recommended("Recommended:\nOption A", ["Option A", "Option B"])
+print(f"{a}|{b}|{c}")
+PY
+)"
+check "M2: retro_collect.recommended が番号付き・見出し・次行パターンでも board_guard と整合する" "$rc_parity" "案B|案B|Option A"
 check "おすすめ: Sources: の同じ行が空で次行があるときも止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_EMPTY")")")")" deny
 check "おすすめ: 空文字だけの links は通さない" "$(decision "$(run "$(call s15 "$(one update "$D_REC_BAD_LNK")")")")" deny
 check "おすすめ: 英語見出しで Sources があれば通す" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_OK")")")")" none

@@ -85,4 +85,15 @@ check "audit 実行後も settings.json を一切書き換えない（読み取�
   "$(cat "$WORK/settings.json")" \
   "$settings_before"
 
+split_res="$(PYTHONPATH="$ROOT/scripts" python3 -B - <<'PY'
+from yt import retro_audit as ra
+segs = ra._split_bash_segments("echo ';'; git status && echo 'a | b'")
+m1 = ra._bash_rule_matched("echo ';'", ["echo ';'"])
+m2 = ra._bash_rule_matched("git status", ["echo 'git status'"])
+m3 = ra._bash_rule_matched("git status", ["echo ';'; git status"])
+print(f"{len(segs)}|{segs[0]}|{m1}-{m2}-{m3}")
+PY
+)"
+check "M5: クオートを壊さず ';' 分割と過剰一致を防止する" "$split_res" "3|echo ';'|True-False-True"
+
 exit "$FAILED"

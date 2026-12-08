@@ -19,10 +19,11 @@ ENV_PREFIX_BINS = {"env", "command", "builtin", "nohup", "sudo"}
 GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
 COMMIT_VALUE_OPTS = {
     "-m", "--message", "-F", "--file", "-C", "--reuse-message", "-c", "--reedit-message",
-    "--fixup", "--squash", "--author", "--date", "-t", "--template", "-o", "--cleanup",
+    "--fixup", "--squash", "--author", "--date", "-t", "--template", "--cleanup",
     "-u", "--untracked-files", "--trailer", "--pathspec-from-file",
 }
-NON_COMMIT_FLAGS = {"--dry-run", "--short", "--porcelain", "-h", "--help"}
+COMMIT_SHORT_VALUE_CHARS = {"m", "F", "C", "c", "t", "u"}
+NON_COMMIT_FLAGS = {"--dry-run", "--short", "--porcelain", "--long", "-h", "--help"}
 SESSION_TTL_SECONDS = 7 * 86400
 
 
@@ -164,8 +165,28 @@ def extract_git_commit_dirs(command: str, base_cwd: str) -> List[str]:
                 if opt in NON_COMMIT_FLAGS:
                     has_dry = True
                     break
-                if opt in COMMIT_VALUE_OPTS and k + 1 < len(rest):
-                    k += 2
+                if opt in COMMIT_VALUE_OPTS:
+                    if k + 1 < len(rest):
+                        k += 2
+                    else:
+                        k += 1
+                    continue
+                if opt.startswith("--") and any(opt.startswith(o + "=") for o in COMMIT_VALUE_OPTS if o.startswith("--")):
+                    k += 1
+                    continue
+                if opt.startswith("-") and not opt.startswith("--") and len(opt) > 2:
+                    consumed_next = False
+                    for idx_c, ch in enumerate(opt[1:]):
+                        if ch in COMMIT_SHORT_VALUE_CHARS:
+                            if idx_c == len(opt) - 2 and k + 1 < len(rest):
+                                consumed_next = True
+                            break
+                        if ch == "h":
+                            has_dry = True
+                            break
+                    if has_dry:
+                        break
+                    k += 2 if consumed_next else 1
                     continue
                 k += 1
             if not has_dry:
@@ -208,37 +229,62 @@ def _git_head_branch_ref(repo_dir: str) -> str:
 
 def _recent_committed_branch_refs(repo_dir: str, now_ts: float) -> List[str]:
     refs: List[str] = []
+    seen_refs = set()
+    head_ref = _git_head_branch_ref(repo_dir)
+    cur_branch = head_ref[len("refs/heads/") :] if head_ref.startswith("refs/heads/") else ""
+    branch_exists_cache: Dict[str, bool] = {}
+    if cur_branch:
+        branch_exists_cache[cur_branch] = True
+
+    def _is_branch(bname: str) -> bool:
+        if not bname:
+            return False
+        if bname in branch_exists_cache:
+            return branch_exists_cache[bname]
+        try:
+            ok = (
+                subprocess.run(
+                    ["git", "-C", repo_dir, "show-ref", "--verify", "--quiet", f"refs/heads/{bname}"],
+                    capture_output=True,
+                    timeout=2,
+                ).returncode
+                == 0
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        branch_exists_cache[bname] = ok
+        return ok
+
     try:
-        r = subprocess.run(
-            ["git", "-C", repo_dir, "for-each-ref", "--format=%(refname)", "refs/heads"],
+        lg = subprocess.run(
+            ["git", "-C", repo_dir, "log", "-g", "-n", "10", "--format=%ct%x09%gs", "HEAD"],
             capture_output=True,
             text=True,
             timeout=3,
         )
-        if r.returncode != 0:
+        if lg.returncode != 0 or not lg.stdout.strip():
             return []
-        for bref in r.stdout.splitlines():
-            bref = bref.strip()
-            if not bref:
+        for ln in lg.stdout.splitlines():
+            if "\t" not in ln:
                 continue
-            lg = subprocess.run(
-                ["git", "-C", repo_dir, "log", "-g", "-n", "1", "--format=%ct%x09%gs", bref],
-                capture_output=True,
-                text=True,
-                timeout=2,
-            )
-            if lg.returncode != 0 or not lg.stdout.strip():
-                continue
-            first = lg.stdout.strip().splitlines()[0]
-            if "\t" not in first:
-                continue
-            ts_s, subj = first.split("\t", 1)
+            ts_s, subj = ln.split("\t", 1)
             try:
                 ts_val = float(ts_s.strip())
             except ValueError:
                 continue
-            if now_ts - ts_val <= 30.0 and subj.strip().startswith("commit"):
-                refs.append(bref)
+            if now_ts - ts_val > 30.0:
+                break
+            subj_s = subj.strip()
+            if subj_s.startswith("commit") and _is_branch(cur_branch):
+                full_ref = f"refs/heads/{cur_branch}"
+                if full_ref not in seen_refs:
+                    seen_refs.add(full_ref)
+                    refs.append(full_ref)
+            else:
+                m_co = re.match(r"^checkout:\s+moving\s+from\s+(\S+)\s+to\s+\S+", subj_s)
+                if m_co:
+                    prev_b = m_co.group(1)
+                    cur_branch = prev_b if _is_branch(prev_b) else ""
     except (OSError, subprocess.TimeoutExpired):
         return []
     return refs
