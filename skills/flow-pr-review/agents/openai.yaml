@@ -1,7 +1,0 @@
-interface:
-  display_name: "PR のレビューの下書き"
-  short_description: "レビューを頼まれた PR を読み、指摘を絞って、レビューの下書きを作る"
-  default_prompt: "$flow-pr-reviewを使って、次の PR のレビューの下書きを作ってください: "
-
-policy:
-  allow_implicit_invocation: true

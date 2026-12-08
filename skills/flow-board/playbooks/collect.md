@@ -62,7 +62,7 @@
 | まだ進めていない返事がある（`repliedAt` があり、`handledAt` がそれより前か、ない） | 変えない。返事が残っていることを報告に出す |
 | 上のどれでもない | 列か `ask` が変わるときは、今の状態に合わせて聞き方を書き直す。列も `ask` も変わらなければ、変わった内容だけを反映する |
 
-新規・既存の項目は、`python3 scripts/board.py writes --board <書き出したフォルダ> --changes <変更のファイル>` の出力と、今回の収集結果を記録した証跡レシート `python3 scripts/board.py receipt --board <書き出したフォルダ> --sources <レシート JSON>`（各発生源の `name`・`status`［`ok` / `unverified` / `skipped`］・`checkedAt`・`found`・`placed`・失敗時の `reason` を記録。セッション中に次の 3 条件「①6 か月後も成り立つ、②将来のエージェントの行動が変わる、③使ったスキル（発火すべきだったスキルの `description` 調整を含む）にルーティングできる」を満たす学び候補が出たときだけ `--learning <学び候補 JSON>` で `Accepted` / `Rejected`［理由必須］ / `Backlog` を添える。窓口でスキル自体は変えない）を合わせて `write_db` の batch の `writes` に渡す。変更に含める欄と `handledAt` の決め方は、[SKILL.md](../SKILL.md) の「項目の書き方」に従う。
+新規・既存の項目は、`python3 scripts/board.py writes --board <書き出したフォルダ> --changes <変更のファイル>` の出力と、今回の収集結果を記録した証跡レシート `python3 scripts/board.py receipt --board <書き出したフォルダ> --sources <レシート JSON>`（各発生源の `name`・`status`［`ok` / `unverified` / `skipped`］・`checkedAt`・`found`・`placed`・失敗時の `reason` を記録）を合わせて `write_db` の batch の `writes` に渡す。変更に含める欄と `handledAt` の決め方は、[SKILL.md](../SKILL.md) の「項目の書き方」に従う。
 
 `source` が `board` の項目のうち、対象が集まらなくなったもの（マージされた、閉じられた、返信した、レビューした）は、元の置き場と紐づく Issue の残作業を確かめ、[SKILL.md](../SKILL.md) の「項目の書き方」に従って残作業が無ければ DONE に移し（`ask` に理由を書く）、残作業があれば次の TODO または WAITING に更新する。`source` が `board` でない項目（作業のセッションが書いた項目や、元の置き場を持たず会話から直接載せた `chat-*` の項目）は、対象を集めていなければ変えない。ただし、WAITING の項目は次の決まりで読み直す。
 
@@ -70,12 +70,11 @@ WAITING の項目は、作ったのがだれかにかかわらず、毎回すべ
 
 - `waitFor`（何が起きたら動かすか）と、元の置き場（`url`、`links`、作業のセッション）を読み、起きていれば、TODO か DONE に移す（連絡ツールのリンクを開く前にも現在の `profile.md` の読む範囲を当て、範囲外にした対象は開かずに今の状態を保つ）
 - `python3 scripts/board-check.py woken --board <書き出したフォルダ>` を回す。待つ対象（`url` と `waitFor`、どちらも無ければ `links` と `detail`）に書いた PR に、項目の `updatedAt` より後に人（bot でも自分でもない人）のレビューかコメントが付いた項目が挙がる。`waitFor` に書いたことにかかわらず、挙がった項目は TODO に移し、だれが何をしたか（approve、コメント）を `ask` に書く
-- `python3 scripts/board-check.py done --board <書き出したフォルダ>` を回す。次の待ちと保留の項目が挙がる
+- `python3 scripts/board-check.py done --board <書き出したフォルダ>` を回す。次の待ちの項目が挙がる
     - 待つ対象（`url` と `waitFor`）の PR がマージされたか、マージされずに閉じた（`links` と `detail` に参考に入れた PR は見ない）。マージされた項目は紐づく Issue の残作業を確かめて（[SKILL.md](../SKILL.md) の「項目の書き方」）残作業が無ければ DONE に移し、閉じた項目はほかの PR で続けるかを確かめてから DONE か TODO に移す
     - `waitFor` の日付を過ぎた（会議を待つ項目）。その会議の記録を読み、片付いていれば DONE に、残っていれば次の置き場（Issue、次の会議の日付）を `waitFor` に書き直すか、TODO に出して聞く
     - `waitFor` の日付を過ぎた（効きを数える日を待つ項目）。`waitFor` の日付を変更に含めて残したまま TODO に出し、`/flow-retro`（Plugin 導入では `/your-turn:flow-retro`）で数えることを書く（flow-retro は、ユーザーが呼んだときだけ起動する。flow-retro は `waitFor` の日付で数える対象を選ぶ）
     - 人のレビューを待つのに、PR にレビューの依頼先が無い。TODO に出して、だれに頼むかを聞く。bot が自動で始めるレビュー（CodeRabbit など）を待つ項目は挙がらない
-    - ON HOLD（TODO で `hold` が true、かつ進めていない返事が無い）のうち、`remindAt` の日付になった項目。`hold` を false、`remindAt` を空文字（`""`）にして TODO に戻す（`remindAt` を残すと次回保留にしたとき即解除されるため）
 - `waitFor` の無い WAITING の項目には、元の置き場から読み取って書く。読み取れなければ、TODO に出して聞く
 - 元の置き場の最後の動きから 3 営業日たっていれば、止まっていることを書いて、TODO に出す（催促するか、やめるかを聞く）
 
@@ -89,7 +88,7 @@ DONE の項目が画面に出るのは、DONE にした日のあいだだけで�
 ボードの更新の書き込みには、この回で TODO に置く項目（WAITING から戻した項目を含み、保留と、進めていない返事のある項目を除く）すべての `rank` と `rankReason` を含める。`rank` は 1 から始まる数で、小さいほど上に出る。毎回、すべてを付け直す。順番は、次の根拠を上から順に当てて決める。上の根拠で差が付けば、下の根拠は見ない。
 
 1. ほかの人や作業を止めているか。ユーザーが答えないとだれかが待つもの（人のレビュー待ち、マージの順番待ち、`blockedBy` で止められている Issue、作業のセッションの確認待ちなど）を上にする。
-2. 期限や日付があるか。Issue の期限、`remindAt`、会議の日が近い順にする。
+2. 期限や日付があるか。Issue の期限、会議の日が近い順にする。
 3. 戻しにくいか、セキュリティに関わるか（本番への反映、脆弱性、権限）。当たるものを上にする。
 4. 待っている長さ。ここまで同じくらいなら、TODO に長く置いてあるほう（`updatedAt` が古いほう）を上にする。`rank` と `rankReason` だけの書き込みでは、`board.py writes` は `updatedAt` を変えない。
 
@@ -129,5 +128,3 @@ DONE の項目が画面に出るのは、DONE にした日のあいだだけで�
 ```
 
 AI に任せられる作業は、手順が明確で判断を含まない作業（ビルドエラー解決、テスト追加、ドラフト作成、整合性チェック等）とする。
-
-出典: レシートへの学び候補抽出（3 条件フィルタと `Accepted` / 理由付き `Rejected` / `Backlog` の 3 値区分）は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/reflect/SKILL.md` を参考にした。

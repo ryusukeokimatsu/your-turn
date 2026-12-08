@@ -54,7 +54,7 @@ out_missing="$(run_check "$WORK/no-cfg")"
 check "未セットアップ（通常モード）では NG と rc=1 を返す" \
   "$(grep -c '^\[NG\]' <<<"$out_missing" | awk '{print ($1>=1)?"yes":"no"}')-$(tail -n 1 <<<"$out_missing")" "yes-rc=1"
 
-# 3. 壊れた config.json・未知トップレベルキー・requiredSkills 不正・空 profile.md・不正 boardUrl
+# 3. 壊れた config.json・拡張トップレベルキー許容・requiredSkills 不正・空 profile.md・不正 boardUrl
 mkdir -p "$WORK/bad-json"
 printf '{broken\n' >"$WORK/bad-json/config.json"
 printf '# profile\n- 課題の置き場: GitHub Issues\n' >"$WORK/bad-json/profile.md"
@@ -69,19 +69,12 @@ out_multi="$(run_check "$WORK/multi-json")"
 check "複数 JSON 値（{} {}）の config.json では NG とフック単体実行 WARN・rc=1 を返す" \
   "$(grep -c 'JSON 構文が不正' <<<"$out_multi")-$(grep -c '^\[WARN\].*フック単体実行:' <<<"$out_multi")-$(tail -n 1 <<<"$out_multi")" "1-1-rc=1"
 
-mkdir -p "$WORK/bad-top"
-printf '{"boardUrl":"","extraKey":1}\n' >"$WORK/bad-top/config.json"
-printf '# profile\n' >"$WORK/bad-top/profile.md"
-out_badtop="$(run_check "$WORK/bad-top")"
-check "未対応トップレベルキーを NG として検出する" \
-  "$(grep -c 'extraKey' <<<"$out_badtop")-$(tail -n 1 <<<"$out_badtop")" "1-rc=1"
-
-mkdir -p "$WORK/ws-top"
-printf '{"boardUrl":""," ":1}\n' >"$WORK/ws-top/config.json"
-printf '# profile\n' >"$WORK/ws-top/profile.md"
-out_wstop="$(run_check "$WORK/ws-top")"
-check "空白文字だけの未対応トップレベルキーも NG として検出する" \
-  "$(grep -c '未対応のキーがあります' <<<"$out_wstop")-$(tail -n 1 <<<"$out_wstop")" "1-rc=1"
+mkdir -p "$WORK/ext-top"
+printf '{"boardUrl":"","packs":{"pair":true}}\n' >"$WORK/ext-top/config.json"
+printf '# profile\n' >"$WORK/ext-top/profile.md"
+out_exttop="$(run_check "$WORK/ext-top")"
+check "追加トップレベルキー（将来の packs 等）を許容する" \
+  "$(tail -n 1 <<<"$out_exttop")" "rc=0"
 
 mkdir -p "$WORK/bad-key"
 printf '{"boardUrl":"","requiredSkills":{"unknown":["x"]}}\n' >"$WORK/bad-key/config.json"
@@ -91,7 +84,7 @@ check "requiredSkills の不正カテゴリを NG として検出する" \
   "$(grep -c 'requiredSkills' <<<"$out_badkey" | awk '{print ($1>=1)?"yes":"no"}')-$(tail -n 1 <<<"$out_badkey")" "yes-rc=1"
 
 mkdir -p "$WORK/empty-elem"
-printf '{"boardUrl":"","requiredSkills":{"writing":[""]}}\n' >"$WORK/empty-elem/config.json"
+printf '{"boardUrl":"","requiredSkills":{"principles":[""]}}\n' >"$WORK/empty-elem/config.json"
 printf '# profile\n' >"$WORK/empty-elem/profile.md"
 out_emptyelem="$(run_check "$WORK/empty-elem")"
 check "requiredSkills に空文字要素がある場合は NG として検出する" \
@@ -176,33 +169,11 @@ check "hooks.json の登録が空（{}）なら NG・rc=1 にする" \
 
 mkdir -p "$WORK/partial-hooks/.claude-plugin" "$WORK/partial-hooks/hooks"
 printf '{"name":"your-turn"}\n' >"$WORK/partial-hooks/.claude-plugin/plugin.json"
-jq 'del(.hooks.PreToolUse[] | select(.matcher == "Edit|Write"))' "$ROOT/hooks/hooks.json" >"$WORK/partial-hooks/hooks/hooks.json"
+jq 'del(.hooks.PreToolUse[] | select(.matcher == "Bash"))' "$ROOT/hooks/hooks.json" >"$WORK/partial-hooks/hooks/hooks.json"
 cp "$ROOT/hooks/session-start.sh" "$WORK/partial-hooks/hooks/session-start.sh"
 out_partial_hooks="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/partial-hooks")"
-check "hooks.json から Edit|Write マッチャが欠落していれば NG・rc=1 にする" \
+check "hooks.json から Bash マッチャが欠落していれば NG・rc=1 にする" \
   "$(grep -c '^\[NG\].*hooks\.json の登録内容が不正' <<<"$out_partial_hooks")-$(tail -n 1 <<<"$out_partial_hooks")" "1-rc=1"
-
-# 7. リポジトリに .your-turn/ があるときは検出し、.your-turn/ 外への symlink は無視する
-mkdir -p "$WORK/team-repo/.git" "$WORK/team-repo/.your-turn/principles" "$WORK/team-repo/sub/dir" "$WORK/outside"
-printf '# team stop rules\n' >"$WORK/team-repo/.your-turn/stop-rules.md"
-printf '# team principle\n' >"$WORK/team-repo/.your-turn/principles/tenant.md"
-out_team="$(run_check "$WORK/good-cfg" "$WORK/team-repo/sub/dir")"
-check "サブディレクトリからでも .your-turn/ の stop-rules と principles を検出する" \
-  "$(grep -c '\.your-turn/stop-rules\.md' <<<"$out_team")-$(grep -c '\.your-turn/principles' <<<"$out_team")-$(tail -n 1 <<<"$out_team")" "1-1-rc=0"
-
-mkdir -p "$WORK/escape-repo/.git" "$WORK/escape-repo/.your-turn"
-printf '# secret\n' >"$WORK/outside/secret.md"
-ln -s "$WORK/outside/secret.md" "$WORK/escape-repo/.your-turn/stop-rules.md"
-out_escape="$(run_check "$WORK/good-cfg" "$WORK/escape-repo")"
-check "リポジトリ外を指す .your-turn/stop-rules.md の symlink は無視する" \
-  "$(grep -c '\.your-turn/stop-rules\.md' <<<"$out_escape")" "0"
-
-mkdir -p "$WORK/inrepo-escape/.git" "$WORK/inrepo-escape/.your-turn"
-printf '# readme\n' >"$WORK/inrepo-escape/README.md"
-ln -s "../README.md" "$WORK/inrepo-escape/.your-turn/stop-rules.md"
-out_inrepo_escape="$(run_check "$WORK/good-cfg" "$WORK/inrepo-escape")"
-check "リポジトリ内でも .your-turn/ 外を指す stop-rules.md の symlink は無視する" \
-  "$(grep -c '\.your-turn/stop-rules\.md' <<<"$out_inrepo_escape")" "0"
 
 # 8. --prereq-only（setup 初期段階: config.json / profile.md 未作成でも前提条件だけを機械確認）
 out_prereq_ok="$(run_check "$WORK/no-cfg" "$WORK/plain-repo" "$ROOT" --prereq-only)"
@@ -272,7 +243,7 @@ check "括弧補足付きパス・日本語助詞直結・pair OR 判定・outlo
   "$(grep -c '^\[OK\].*Linear' <<<"$out_real_style")-$(grep -c '^\[OK\].*Slack' <<<"$out_real_style")-$(grep -c '^\[OK\].*Chatwork' <<<"$out_real_style")-$(grep -c '^\[NG\].*Google Calendar' <<<"$out_real_style")-$(grep -c '^\[OK\].*pair' <<<"$out_real_style")-$(grep -c '^\[OK\].*notes-a）$' <<<"$out_real_style")-$(grep -c '^\[WARN\].*notes-b）' <<<"$out_real_style")-$(grep -c 'rules\.md' <<<"$out_real_style")-$(grep -c '^\[WARN\].*(gh)' <<<"$out_real_style")-$(tail -n 1 <<<"$out_real_style")" \
   "1-1-1-1-1-1-1-0-1-rc=1"
 
-# 11. 正本（self-check.sh の PREREQ_* 宣言）と docs/configuration.md・docs/configuration.en.md・setup/SKILL.md・help/SKILL.md の双方向突き合わせ
+# 11. 正本（self-check.sh の PREREQ_* 宣言）と docs/configuration.md・setup/SKILL.md・help/SKILL.md の双方向突き合わせ
 prereq_sync_check="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
 
@@ -293,7 +264,6 @@ req_auth = extract_var("PREREQ_REQUIRED_AUTH_CMDS")
 mcp_conns = extract_var("PREREQ_MCP_CONNECTORS")
 pair_clis = extract_var("PREREQ_PAIR_CLIS")
 local_scopes_ja = extract_var("PREREQ_LOCAL_SCOPES_JA")
-local_scopes_en = extract_var("PREREQ_LOCAL_SCOPES_EN")
 
 # self-check.sh 内部の MCP_DEFS 実装リストとも完全一致することを検証
 mcp_impl = set(re.findall(r'^\s*\("([^"]+)",\s*\(', sc_txt, flags=re.M))
@@ -301,7 +271,6 @@ if mcp_impl != mcp_conns:
     errs.append(f"self-check.sh:MCP_DEFS-drift({sorted(mcp_impl ^ mcp_conns)})")
 
 canonical_ja = req_cmds | req_auth | mcp_conns | pair_clis | local_scopes_ja
-canonical_en = req_cmds | req_auth | mcp_conns | pair_clis | local_scopes_en
 
 def parse_prereq_section(doc_path: str, start_h3: str, end_h3: str):
     txt = open(doc_path, encoding="utf-8").read()
@@ -317,9 +286,6 @@ def parse_prereq_section(doc_path: str, start_h3: str, end_h3: str):
 ja_tokens, ja_sec = parse_prereq_section(
     os.path.join(root, "docs", "configuration.md"), "前提環境", "作られるもの"
 )
-en_tokens, en_sec = parse_prereq_section(
-    os.path.join(root, "docs", "configuration.en.md"), "Environment Prerequisites", "Created Resources"
-)
 
 if ja_tokens is None:
     errs.append("docs/configuration.md:missing-section")
@@ -328,14 +294,7 @@ elif ja_tokens != canonical_ja:
     only_doc = sorted(ja_tokens - canonical_ja)
     errs.append(f"docs/configuration.md:mismatch(only_code={only_code},only_doc={only_doc})")
 
-if en_tokens is None:
-    errs.append("docs/configuration.en.md:missing-section")
-elif en_tokens != canonical_en:
-    only_code = sorted(canonical_en - en_tokens)
-    only_doc = sorted(en_tokens - canonical_en)
-    errs.append(f"docs/configuration.en.md:mismatch(only_code={only_code},only_doc={only_doc})")
-
-if "gh auth login" not in ja_sec or "gh auth login" not in en_sec:
+if "gh auth login" not in ja_sec:
     errs.append("docs/configuration:missing-gh-auth-login")
 
 # 変異検証: 文書に未登録ツール `curl` が足された場合や `Slack` が消えた場合に不一致として検出できること
@@ -354,6 +313,6 @@ if not ("--prereq-only" in help_txt and "前提条件" in help_txt and "Prerequi
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "self-check.sh の確認対象一覧と docs/configuration(.en).md・setup・help の記述が双方向で一致している" "$prereq_sync_check" "ok"
+check "self-check.sh の確認対象一覧と docs/configuration.md・setup・help の記述が双方向で一致している" "$prereq_sync_check" "ok"
 
 exit "$FAILED"

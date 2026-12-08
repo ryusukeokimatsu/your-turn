@@ -1,4 +1,0 @@
-interface:
-  display_name: "Writing"
-  short_description: "文書・PR 本文・コメントを、読む人の判断に要ることだけで書く基準"
-  default_prompt: "$writing に従って、この文章を作成・見直してください。"

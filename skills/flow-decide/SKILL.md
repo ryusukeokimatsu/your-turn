@@ -7,7 +7,7 @@ license: MIT
 
 # flow-decide（Issue 1 件を、決めて残すところまで進める）
 
-何を作るかを探している Issue（「〜を決める」「〜を確かめる」）1 件を、ユーザーが 1 回答えれば決まる形にして出し、決まった内容を置き場に残す。始める前に未読なら `~/.config/your-turn/profile.md` があれば読み、止まって聞くか聞かずに進めるかは flow-board スキルの `references/stop-rules.md` を下限として、作業リポジトリの `.your-turn/stop-rules.md` と `profile.md` の優先規則を重ねて従う。
+何を作るかを探している Issue（「〜を決める」「〜を確かめる」）1 件を、ユーザーが 1 回答えれば決まる形にして出し、決まった内容を置き場に残す。始める前に未読なら `~/.config/your-turn/profile.md` があれば読み、止まって聞くか聞かずに進めるかは flow-board スキルの `references/stop-rules.md` を下限として、`profile.md` の優先規則を重ねて従う。
 
 作るものが決まっている Issue は、このスキルで進めず、flow-build を使うようユーザーに伝える。
 
@@ -41,6 +41,6 @@ license: MIT
 ## 止まるときと、待つとき
 
 - 決めることが、調べるうちに別の問いに変わったときは、進めずにユーザーへ戻す。
-- 手順 4 の答えと、ほかの人の答えを待つあいだは、Issue の状態を principles の `references/linear.md`（`requiredSkills.principles` で別スキルに差し替えた場合はそのスキルの基準）の In Progress の付け方に従って決め、どこまで進んだか、次の一手、待っているものを Issue のコメントに残す。
+- 手順 4 の答えと、ほかの人の答えを待つあいだは、どこまで進んだか、次の一手、待っているものを Issue のコメントに残す。
 
 出典: 手順 3 の一部は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の Investigation および `skills/principle-exhaust-the-design-space/SKILL.md` を参考にした。

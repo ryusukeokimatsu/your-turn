@@ -32,7 +32,6 @@ claude plugin install your-turn@your-turn
 - [docs/daily-guide.md](docs/daily-guide.md) — 一枚ガイド：日常操作
 - [docs/configuration.md](docs/configuration.md) — 参照ガイド：設定
 - [docs/troubleshooting.md](docs/troubleshooting.md) — 参照ガイド：トラブル対処
-- [docs/team-rollout.md](docs/team-rollout.md) — 参照ガイド：チーム配布
 - [docs/uninstall.md](docs/uninstall.md) — 参照ガイド：更新・持ち出し・外し方
 - [docs/faq.md](docs/faq.md) — 参照ガイド：よくある質問
 - [docs/internals.md](docs/internals.md) — 詳細ガイド：仕組みの内訳

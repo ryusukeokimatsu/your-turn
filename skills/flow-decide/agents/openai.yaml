@@ -1,7 +1,0 @@
-interface:
-  display_name: "Issue を決めて残すまで"
-  short_description: "決める・確かめる Issue 1 件を、選択肢とおすすめを出して、決めた内容を残すところまで進める"
-  default_prompt: "$flow-decideを使って、次の Issue を決めた内容を残すところまで進めてください: "
-
-policy:
-  allow_implicit_invocation: true

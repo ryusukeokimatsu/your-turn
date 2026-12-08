@@ -73,7 +73,7 @@ reply_fields = {"reply", "replyNote", "repliedAt", "replies"}
 reply_contract_ok = reply_fields.issubset(forbidden) and all(
     re.search(r"\b" + re.escape(k) + r"\b", js) for k in reply_fields
 )
-clear_contract_ok = {"choices", "links", "detail", "hold", "remindAt", "doneBy"}.issubset(clear_keys)
+clear_contract_ok = {"choices", "links", "detail", "hold", "doneBy"}.issubset(clear_keys)
 # 並べ順: ページが読む rank・rankReason は Claude が書き、聞き方が変われば空にする。userRank はユーザーが書く欄なので Claude は書かない
 rank_contract_ok = ({"rank", "rankReason"}.issubset(clear_keys) and {"userAfter", "userMovedAt"}.issubset(forbidden)
                     and all(re.search(r"\b" + k + r"\b", js) for k in ("rank", "rankReason", "userAfter", "userMovedAt")))
@@ -315,7 +315,6 @@ __DOCS = {
     title: "保留案件",
     column: "you",
     hold: true,
-    remindAt: "2026-12-10",
     ask: "来週決める",
     updatedAt: nowIso
   },
@@ -408,14 +407,14 @@ __assert("返信保存後は REPLIED に移り TODO 件数が 0 になる", __BY
 var holdRow = __BY_ID["col-hold"].children[0];
 __buttons(holdRow, "Back to TODO")[0].trigger("click");
 var pHold = __PATCHES[__PATCHES.length - 1];
-__assert("保留解除で hold=false かつ古い remindAt を空に戻す", pHold.id + ":" + pHold.patch.hold + ":" + pHold.patch.remindAt, "hold-1:false:");
+__assert("保留解除で hold=false のみを書き込む", pHold.id + ":" + pHold.patch.hold + ":" + Object.keys(pHold.patch).join(","), "hold-1:false:hold");
 
 var unheldRow = __BY_ID["col-you"].children[0];
 __buttons(unheldRow, "Won't do")[0].trigger("click");
 var pClose = __PATCHES[__PATCHES.length - 1];
 __assert("補足なしの Won't do は即 DONE に移し doneBy=user と handledAt を入れる",
-  [pClose.id, pClose.patch.reply, pClose.patch.column, pClose.patch.doneBy, pClose.patch.hold, pClose.patch.remindAt, !!pClose.patch.handledAt].join("|"),
-  "hold-1|やらない|done|user|false||true");
+  [pClose.id, pClose.patch.reply, pClose.patch.column, pClose.patch.doneBy, pClose.patch.hold, !!pClose.patch.handledAt].join("|"),
+  "hold-1|やらない|done|user|false|true");
 
 var repliedRows = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("回答済み案件") >= 0; });
 __buttons(repliedRows[0], "Undo reply")[0].trigger("click");
@@ -514,7 +513,7 @@ __DOCS["r-f"].column = "you";
 __emitSnap();
 
 // 保留から TODO の行の上に落とすと、保留を外し、その位置に戻す
-__DOCS["r-h"] = {title: "H", column: "you", ask: "h", hold: true, remindAt: "2026-12-20", rank: 9, rankReason: "保留", updatedAt: "2026-12-01T00:00:00Z"};
+__DOCS["r-h"] = {title: "H", column: "you", ask: "h", hold: true, rank: 9, rankReason: "保留", updatedAt: "2026-12-01T00:00:00Z"};
 __emitSnap();
 var hRow = __BY_ID["col-hold"].children.filter(function(li){ return /\bitem\b/.test(li.className); })[0];
 __walk(hRow, function(x){ return x.tagName === "SUMMARY"; })[0].trigger("dragstart");
@@ -523,7 +522,7 @@ before = __PATCHES.length;
 __BY_ID["col-you"].trigger("drop");
 var ph = __PATCHES.slice(before);
 __assert("保留から TODO の行の上に落とすと、保留を外し、その位置を同じ書き込みに入れる",
-  ph.map(function(x){ return x.id + ":" + x.patch.hold + ":" + x.patch.remindAt + ":" + x.patch.userAfter; }).join(",") + "|" + __todoTitles().slice(0, 3).join(","), "r-h:false::r-a|A,H,E");
+  ph.map(function(x){ return x.id + ":" + x.patch.hold + ":" + x.patch.userAfter; }).join(",") + "|" + __todoTitles().slice(0, 3).join(","), "r-h:false:r-a|A,H,E");
 
 // ドラッグを取り消したあと、行の上を通らずに落としても、前の落とす先を使わない
 __walk(__todoRow("C"), function(x){ return x.tagName === "SUMMARY"; })[0].trigger("dragstart");
@@ -569,7 +568,7 @@ before = __PATCHES.length;
 __buttons(__todoRow("A"), "Put on hold")[0].trigger("click");
 var pa = __PATCHES.slice(before);
 __assert("保留にすると、その項目をすぐ上に置いていた項目に、保留にした項目のすぐ上を書く",
-  pa.map(function(x){ return x.id + ":" + JSON.stringify(x.patch); }).join(","), 's-c:{"userAfter":""},s-a:{"hold":true,"remindAt":""}');
+  pa.map(function(x){ return x.id + ":" + JSON.stringify(x.patch); }).join(","), 's-c:{"userAfter":""},s-a:{"hold":true}');
 __assert("保留にしたあとの並びで、すぐ後ろに置いていた項目は元の位置に残る", __todoTitles().join(","), "C,B,D");
 __buttons(__BY_ID["col-hold"].children.filter(function(li){ return /\bitem\b/.test(li.className); })[0], "Back to TODO")[0].trigger("click");
 __assert("保留を外しても、すぐ後ろに置いていた項目は付いてこない", __todoTitles().join(","), "C,A,B,D");

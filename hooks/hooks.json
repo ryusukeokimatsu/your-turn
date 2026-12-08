@@ -1,5 +1,5 @@
 {
-  "description": "YOUR TURN!!! session profile pointer, deterministic stop-rule gate, board write guard, and skill reading nudge",
+  "description": "YOUR TURN!!! session profile pointer, deterministic stop-rule gate, and board write guard",
   "hooks": {
     "SessionStart": [
       {
@@ -25,26 +25,11 @@
         ]
       },
       {
-        "matcher": "Edit|Write",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" edit",
-            "timeout": 10
-          }
-        ]
-      },
-      {
         "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/stop-gate.sh\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" bash",
             "timeout": 10
           }
         ]
@@ -55,18 +40,6 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/stop-gate.sh\"",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Skill|Read",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/writing/scripts/skill-nudge.sh\" read",
             "timeout": 10
           }
         ]

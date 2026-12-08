@@ -7,7 +7,7 @@ license: MIT
 
 # flow-pr-fix（push のあとの、bot のレビューと CI への対応）
 
-ユーザーが作成した PR に push したあと、bot のレビューと CI を待って対応する。未読なら `~/.config/your-turn/profile.md` があれば読み、承認が要る操作と承認を待たずに行える操作の区別は flow-board スキルの `references/stop-rules.md` を下限として、作業リポジトリの `.your-turn/stop-rules.md` と `profile.md` の委任の強さ・優先規則を重ねて従う。この手順でいう受け取りは、作業の終わりに、ユーザーか、作業を頼んだセッションに出す報告である。
+ユーザーが作成した PR に push したあと、bot のレビューと CI を待って対応する。未読なら `~/.config/your-turn/profile.md` があれば読み、承認が要る操作と承認を待たずに行える操作の区別は flow-board スキルの `references/stop-rules.md` を下限として、`profile.md` の委任の強さ・優先規則を重ねて従う。この手順でいう受け取りは、作業の終わりに、ユーザーか、作業を頼んだセッションに出す報告である。
 
 対象は、bot（CodeRabbit、Copilot など）のレビューだけである。人のコメントには返信も修正もせず、受け取りで引き継ぐ。
 

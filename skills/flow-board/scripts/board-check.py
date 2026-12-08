@@ -11,12 +11,11 @@
       待ちの項目のうち、待つ対象（url と waitFor、どちらも無ければ links と detail）に書いた PR に、
       項目の updatedAt より後に、人（bot でも自分でもない人）のレビュー・行コメント・PR コメントが付いたものを挙げる。
   board-check.py done --board <フォルダ> [--today YYYY-MM-DD]
-      待ちと保留の項目のうち、次のものを挙げる。済んだ待ち・だれも動かない待ち・期限の来た保留を、AI が覚えていなくても動かせるようにするため。
+      待ちの項目のうち、次のものを挙げる。済んだ待ち・だれも動かない待ちを、AI が覚えていなくても動かせるようにするため。
       - 待つ対象（url と waitFor）に書いた PR がマージされたか、マージされずに閉じたもの。links と detail の PR は見ない
       - waitFor に書いた日付（YYYY-MM-DD）がすべて今日より前のもの（会議や振り返り、効きを数える日を待つ項目）
       - waitFor が人のレビューを待つのに、項目に書いた開いている PR にレビューの依頼先（人もチームも）が無いもの。
         bot（CodeRabbit、Copilot など）が自動で始めるレビューを待つ項目は見ない
-      - ON HOLD（column が you または省略で、hold が true）のうち、remindAt の日付（YYYY-MM-DD）が今日以前になったもの
 
 <フォルダ> は、Artifact の read_db（collection items）に out_dir を付けて書き出したフォルダである。
 中の .json を 1 件 1 項目として読み、ファイル名を項目の ID とする。
@@ -348,33 +347,12 @@ def woken(args):
     print("\n".join(f"- {x}" for x in failed) if failed else "なし")
 
 
-def valid_iso_date(s):
-    if not isinstance(s, str):
-        return None
-    s = s.strip()
-    if not DATE.fullmatch(s):
-        return None
-    try:
-        return datetime.date.fromisoformat(s)
-    except ValueError:
-        return None
-
-
 def done(args):
     board = load_board(args.board)
     today = args.today or datetime.date.today().isoformat()
-    today_date = valid_iso_date(today)
-    found, dated, unassigned, unheld, failed, cache = [], [], [], [], [], {}
+    found, dated, unassigned, failed, cache = [], [], [], [], {}
     for item_id, (item, _) in sorted(board.items()):
-        col = item.get("column") or "you"
-        replied_at = str(item.get("repliedAt") or "")
-        handled_at = str(item.get("handledAt") or "")
-        has_unhandled = bool(replied_at) and (not handled_at or replied_at > handled_at)
-        if col == "you" and item.get("hold") is True and not has_unhandled and today_date is not None:
-            remind_date = valid_iso_date(item.get("remindAt") or "")
-            if remind_date is not None and remind_date <= today_date:
-                unheld.append(f"- {item_id}: 保留の期限 {remind_date.isoformat()} になった")
-        if col != "waiting":
+        if (item.get("column") or "you") != "waiting":
             continue
         wait_for = str(item.get("waitFor", ""))
         dates = DATE.findall(wait_for)
@@ -403,8 +381,6 @@ def done(args):
     print("\n".join(dated) if dated else "なし")
     print("\n## レビューの依頼先が無い待ちの項目")
     print("\n".join(unassigned) if unassigned else "なし")
-    print("\n## 保留の期限が来た項目")
-    print("\n".join(unheld) if unheld else "なし")
     print("\n## 取得できなかったもの")
     print("\n".join(f"- {x}" for x in failed) if failed else "なし")
 

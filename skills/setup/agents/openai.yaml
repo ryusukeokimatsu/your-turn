@@ -1,4 +1,0 @@
-interface:
-  display_name: "Setup"
-  short_description: "YOUR TURN!!! の初回キッティングと連携ツール・既存スキル共存の設定"
-  default_prompt: "$setup に従って、YOUR TURN!!! の初期設定または設定更新を行ってください。"

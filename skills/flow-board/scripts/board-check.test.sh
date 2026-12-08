@@ -168,21 +168,7 @@ echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/23 の bot の�
 echo '{"state":"open","merged_at":null,"requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_23.json"
 
 echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/9 がマージされる","links":["https://github.com/o/r/pull/7"],"detail":"前の PR: https://github.com/o/r/pull/8","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/issue-EX-245.json"
-echo '{"column":"you","hold":true,"remindAt":"2026-12-02","title":"今日解く保留"}' >"$WORK/board2/items/hold-due-today.json"
-echo '{"column":"you","hold":true,"remindAt":"2026-12-01","title":"昨日解く保留"}' >"$WORK/board2/items/hold-overdue.json"
-echo '{"column":"you","hold":true,"remindAt":"2026-12-03","title":"明日以降の保留"}' >"$WORK/board2/items/hold-future.json"
-echo '{"column":"you","hold":false,"remindAt":"2026-12-01","title":"すでに解除済みの項目"}' >"$WORK/board2/items/hold-cleared.json"
-echo '{"column":"you","hold":true,"remindAt":"2026-12-01","repliedAt":"2026-12-02T01:00:00Z","handledAt":"","title":"未処理の返事がある保留"}' >"$WORK/board2/items/hold-unhandled.json"
-echo '{"column":"you","hold":true,"remindAt":"2026-02-31","title":"不正な日付の保留"}' >"$WORK/board2/items/hold-bad-date.json"
-echo '{"column":"you","hold":true,"remindAt":20261201,"title":"数値型の保留"}' >"$WORK/board2/items/hold-num-date.json"
 out="$(python3 "$SCRIPT" done --board "$WORK/board2" --today 2026-12-02)"
-check "保留期限: remindAt が今日の ON HOLD 項目を挙げる" "$out" "hold-due-today: 保留の期限 2026-12-02 になった" yes
-check "保留期限: remindAt を過ぎた ON HOLD 項目を挙げる" "$out" "hold-overdue: 保留の期限 2026-12-01 になった" yes
-check "保留期限: remindAt が明日以降の ON HOLD 項目は挙げない" "$out" "hold-future" no
-check "保留期限: hold が false の項目は挙げない" "$out" "hold-cleared" no
-check "保留期限: 未処理の返事がある ON HOLD 項目は挙げない" "$out" "hold-unhandled" no
-check "保留期限: 不正な日付の remindAt は挙げない" "$out" "hold-bad-date" no
-check "保留期限: YYYY-MM-DD 文字列以外の remindAt は挙げない" "$out" "hold-num-date" no
 check "済んだ待ち: 日付を過ぎた会議の待ちを挙げる" "$out" "note-mtg: 2026-12-01 を過ぎた" yes
 check "済んだ待ち: まだ来ていない日付がある待ちは挙げない" "$out" "note-retro" no
 check "済んだ待ち: レビューの依頼先が無いレビュー待ちを挙げる" "$out" "pr-o-r-17: $U/17 にレビューの依頼先が無い" yes

@@ -1,7 +1,0 @@
-interface:
-  display_name: "ペア作業"
-  short_description: "Claude Code・Codex・Gemini（と別の Claude のモデル）で設計・実装・レビューを分担して進める"
-  default_prompt: "$pairを使って、この変更をペアで進めてください。"
-
-policy:
-  allow_implicit_invocation: true
