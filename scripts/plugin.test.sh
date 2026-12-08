@@ -89,7 +89,7 @@ if [ -f "$YT" ]; then
   check "注入文に profile.md のパスが含まれる" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c "$WORK/cfg/profile.md")" "1"
   check "注入文に stop-rules.md のパスが含まれる" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'skills/flow-board/references/stop-rules.md')" "1"
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'skills/board/references/stop-rules.md')" "1"
   check "口調未指定の profile.md では口調を注入しない" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c '^会話の口調:')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'ギャルの口調')" "0-0"
 
@@ -145,9 +145,15 @@ check "test.yml に macos-latest ジョブがある" \
 SETUP_MD="$ROOT/skills/setup/SKILL.md"
 check "setup に既定値一覧・yt.py setup migrate・自己点検 yt.py setup check・手順 5 の任意口調選択・v2.5.0/2.5.1 一度きり確認がある" \
   "$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=3)?"yes":"no"}')-$(grep -c 'yt\.py setup migrate' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'your-turn-defaults: 2' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '^5\. \*\*最後に会話の口調を任意の 1 問として案内する' "$SETUP_MD" 2>/dev/null)-$(grep -c '新規作成時および（手順 2 で口調を変更しなかった）更新時の最後に' "$SETUP_MD" 2>/dev/null)-$(grep -c '口調行が未記載・空' "$SETUP_MD" 2>/dev/null)-$(grep -c '2 回目以降の `setup` では再確認しない' "$SETUP_MD" 2>/dev/null)" "yes-yes-yes-yes-1-1-1-1"
-RETRO="$ROOT/skills/flow-retro/SKILL.md"
-check "flow-retro の撤回判定ウィンドウが既定 7 日・日英設定変更可・期間未満除外・採用推奨限定になっている" \
+RETRO="$ROOT/skills/retro/SKILL.md"
+check "retro の撤回判定ウィンドウが既定 7 日・日英設定変更可・期間未満除外・採用推奨限定になっている" \
   "$(grep -c '既定は \*\*7 日\*\*' "$RETRO" 2>/dev/null)-$(grep -c '撤回判定ウィンドウ:' "$RETRO" 2>/dev/null)-$(grep -c 'Reversal window:' "$RETRO" 2>/dev/null)-$(grep -c '判定ウィンドウの日数がたっていない返事は、分母に入れず' "$RETRO" 2>/dev/null)-$(grep -c '採用された推奨への撤回チェックにのみ適用し、仕組み・方針の変更' "$RETRO" 2>/dev/null)-$(grep -E -c '(^|[^0-9])30[[:space:]]*日' "$RETRO" 2>/dev/null)" "1-1-1-1-1-0"
+skills_list="$(python3 -B -c 'import os, sys; root=os.path.join(sys.argv[1],"skills"); print(" ".join(sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root,d)))))' "$ROOT")"
+check "同梱スキル一覧が Core 6 + Optional 2 の 8 スキルである" "$skills_list" "board help pair principles retro review setup work"
+check "retro に disable-model-invocation: true がある" \
+  "$(awk '/^---$/{n++; next} n==1' "$RETRO" | grep -c '^disable-model-invocation: true$')" "1"
+check "pair スキル配下に旧具体モデル ID がハードコードされていない" \
+  "$(grep -rnE 'gpt-6\.2-|gemini-4-|claude-opus-5-' "$ROOT/skills/pair" 2>/dev/null | wc -l | tr -d ' ')" "0"
 missing_doc_refs="$(python3 - "$ROOT" <<'PY'
 import os, re, sys, unicodedata
 

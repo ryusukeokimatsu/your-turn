@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # setup の自己点検スクリプト（self-check.sh）および前提条件正本突き合わせのテスト。
-#   bash skills/setup/scripts/self-check.test.sh
+#   bash scripts/yt-setup-check.test.sh
 set -u
 unset CDPATH
 

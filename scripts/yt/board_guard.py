@@ -137,11 +137,11 @@ def run() -> int:
         d = entry["data"]
         if any(k in d for k in FORBIDDEN_USER_FIELDS):
             reply_lines.append(
-                f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies か、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する。書き込みから外す（今ある項目は update で書く。flow-board の scripts/yt.py board writes）"
+                f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies か、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する。書き込みから外す（今ある項目は update で書く。board の scripts/yt.py board writes）"
             )
     if reply_lines:
         _deny(
-            "YOUR TURN!!! への書き込みを止めました（flow-board の「項目の書き方」）。\n"
+            "YOUR TURN!!! への書き込みを止めました（board の「項目の書き方」）。\n"
             + "\n".join(reply_lines)
         )
         return 0
@@ -184,7 +184,7 @@ def run() -> int:
             body = str(d.get("detail") or "").strip() if d.get("detail") is not None else ""
             if ("detail" not in d) or len(body) == 0 or bool(PATH_ONLY_DETAIL_RE.match(body)):
                 hard_problems.append(
-                    f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（flow-board の「項目の書き方」）"
+                    f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（board の「項目の書き方」）"
                 )
 
     if hard_problems:
@@ -215,7 +215,7 @@ def run() -> int:
                 if not isinstance(wf, str) or not WAIT_TARGET_RE.search(wf):
                     wf_disp = "" if wf is None else str(wf)
                     problems.append(
-                        f"- {doc_id}: waitFor に読み直せる対象が無い（{wf_disp}）。待つ PR・Issue の URL か ID、作業のセッションの ID、会議や計測日なら日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く。レビューを待つなら、PR に依頼先が入っていることを確かめる（flow-board の「項目の書き方」）"
+                        f"- {doc_id}: waitFor に読み直せる対象が無い（{wf_disp}）。待つ PR・Issue の URL か ID、作業のセッションの ID、会議や計測日なら日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く。レビューを待つなら、PR に依頼先が入っていることを確かめる（board の「項目の書き方」）"
                     )
 
     if not problems:
@@ -254,7 +254,7 @@ def run() -> int:
         pass
 
     _deny(
-        "YOUR TURN!!! への書き込みを止めました。このままだと、ユーザーの返事が消えて見えるか、根拠の無いおすすめ、古い返事、済んだ待ちが残ります（flow-board の「項目の書き方」）。\n"
+        "YOUR TURN!!! への書き込みを止めました。このままだと、ユーザーの返事が消えて見えるか、根拠の無いおすすめ、古い返事、済んだ待ちが残ります（board の「項目の書き方」）。\n"
         + "\n".join(problems)
         + "\n直して書き込み直してください。同じ中身でもう一度書くと、止めずに通します。"
     )

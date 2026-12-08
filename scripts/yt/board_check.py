@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""YOUR TURN!!! の項目を、元の置き場と突き合わせる。flow-board の集める手順から呼ぶ。
+"""YOUR TURN!!! の項目を、元の置き場と突き合わせる。board の集める手順から呼ぶ。
 
 使い方:
   board-check.py missing --board <フォルダ> [--issues <ファイル>] [--notes <フォルダ> ...]
@@ -232,7 +232,7 @@ def missing(args, github_provider=None):
             found.append(f"- {msg}")
             failed.append(msg)
 
-    # W3: 計測日が到来したのに flow-retro 未実施の項目を missing に混ぜる
+    # W3: 計測日が到来したのに retro 未実施の項目を missing に混ぜる
     today_str = args.today or datetime.date.today().isoformat()
     latest_digest_end = ""
     if args.digest and os.path.isfile(os.path.expanduser(args.digest)):

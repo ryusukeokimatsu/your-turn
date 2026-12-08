@@ -8,7 +8,7 @@
 claude plugin update your-turn@your-turn
 ```
 
-リリースごとに `plugin.json` のバージョンが上がった分を取り込みます。`skills/flow-board/assets/board.html` に画面更新があった場合は、窓口セッションでボードの再公開を行うと新しい画面が反映されます。
+リリースごとに `plugin.json` のバージョンが上がった分を取り込みます。`skills/board/assets/board.html` に画面更新があった場合は、窓口セッションでボードの再公開を行うと新しい画面が反映されます。
 
 ## 返事履歴を持ち出す
 

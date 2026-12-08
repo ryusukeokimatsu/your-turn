@@ -45,7 +45,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
 
 3. **ボードを用意する。**
    - 既存のボード URL が見つかった場合は、手順 2 で自分専用の個人ボードとして確認・承認されたものだけを `config.json` の `boardUrl` に引き継ぐ。
-   - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`flow-board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}}` 付きで自分だけが見られる Artifact として公開する。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
+   - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}}` 付きで自分だけが見られる Artifact として公開する。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
 
 4. **設定を書き出し、自己点検を実行して完了を伝える。**
    - **既存の設定ファイルがある更新時の反映と保護**: すでに `~/.config/your-turn/config.json` や `profile.md` が存在する場合は、下のテンプレートでファイルを丸ごと上書き（`Write`）しない。まず `yt.py setup migrate` に未反映の移行がある場合は `python3 -B <プラグインのルート>/scripts/yt.py setup migrate ~/.config/your-turn/profile.md --apply`（旧既定口調の選択を行った場合は `--tone gal` または `--tone standard` を付与）を実行して、置換・補完・保持された内容をそのまま報告し、続けて手順 2 で利用者が追加で変更すると合意した項目だけを差分編集（`Edit`）する。既存ファイルにある独自の見出し構造・スキル別の個人拡張・その他の個人運用ルールを勝手に削除・要約しない。
@@ -55,6 +55,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
        "boardUrl": "<ボードの URL。無ければ空文字>"
      }
      ```
+     - 任意の機能パックを切り替えるときだけ `packs` オブジェクト（`github`: 既定 `true`、`pair`: 既定 `false`）を書く。`packs.github` が `false` のときは `gh` 確認と GitHub 収集・PR 対応を省略し、`packs.pair` が `false`（または未指定）のときは `pair` スキルの外部モデル CLI を使わず同一社の別サブエージェントのみで判定する。
      - 既存スキルとの `extend`、`replace` があるときだけ `requiredSkills` キーを足す。カテゴリキーは `principles`・`pair` とし、配列の各要素は導入済み Plugin または個人スキルディレクトリ（`~/.claude/skills`・`~/.agents/skills`）に実在するスキル名であることを確かめてから書く。既定のままなら `requiredSkills` 自体を書かない。
    - 新規作成時は `~/.config/your-turn/profile.md` に、世代マーカー（`<!-- your-turn-defaults: 2 -->`）を添えて、AI と人間がそのまま読める箇条書きで書き出す（会話の口調は手順 1 の既定値 `標準` または `なし（CLAUDE.md に従う）` で先に書き出す）。
      ```markdown

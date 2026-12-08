@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # collect.py のテスト。セッションの記録とボードの書き出しを一時フォルダに置いて、返事とスキル使用の拾い方を確かめる。
-#   bash skills/flow-retro/scripts/collect.test.sh
+#   bash scripts/yt-retro-collect.test.sh
 set -u
 unset CDPATH
 
@@ -16,8 +16,8 @@ check() {
   if [ "$r" = "$4" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want $4: $3"; echo "$2" | sed 's/^/  got: /'; FAILED=1; fi
 }
 
-mkdir -p "$WORK/skills/flow-board" "$WORK/projects/p" "$WORK/board/items" "$WORK/board/archive"
-echo '---' >"$WORK/skills/flow-board/SKILL.md"
+mkdir -p "$WORK/skills/board" "$WORK/projects/p" "$WORK/board/items" "$WORK/board/archive"
+echo '---' >"$WORK/skills/board/SKILL.md"
 
 cat >"$WORK/board/items/issue-A-1.json" <<'J'
 {"title":"A","reply":"進める","replyNote":"2 回目","repliedAt":"2026-12-02T01:00:00Z",
@@ -28,7 +28,7 @@ echo '{"title":"B","reply":"やらない","replyNote":"","repliedAt":"2026-12-02
 echo '{"title":"C","reply":"","replyNote":"古い","repliedAt":"2026-11-01T00:00:00Z"}' >"$WORK/board/items/old.json"
 
 cat >"$WORK/projects/p/s.jsonl" <<'J'
-{"type":"assistant","timestamp":"2026-12-02T03:00:00Z","message":{"content":[{"type":"text","text":"前の返答"},{"type":"tool_use","id":"t1","name":"Artifact","input":{"action":"read_db"}},{"type":"tool_use","id":"t2","name":"Skill","input":{"skill":"your-turn:flow-board"}}]}}
+{"type":"assistant","timestamp":"2026-12-02T03:00:00Z","message":{"content":[{"type":"text","text":"前の返答"},{"type":"tool_use","id":"t1","name":"Artifact","input":{"action":"read_db"}},{"type":"tool_use","id":"t2","name":"Skill","input":{"skill":"your-turn:board"}}]}}
 {"type":"user","timestamp":"2026-12-02T03:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"x"}]},"toolUseResult":{"db_read":{"docs":[{"id":"issue-A-1","data":{"title":"A","reply":"","replyNote":"1 回目","repliedAt":"2026-12-02T00:00:00Z"}},{"id":"slack-1","data":{"title":"D","reply":"返す","replyNote":"","repliedAt":"2026-12-02T04:00:00Z"}}]}}}
 {"type":"user","timestamp":"2026-12-02T03:05:00Z","origin":{"kind":"human"},"message":{"content":"さあやるぞ"}}
 J
@@ -46,7 +46,7 @@ check "記録の read_db から拾う" "$replies" '"id": "slack-1"' yes
 check "範囲より前は拾わない" "$replies" '古い' no
 check "同じ項目と repliedAt は 1 件にする" "$(grep -c '1 回目' <<<"$replies")" '1' yes
 check "件数を出す" "$out" 'ボードの返事（--board と、記録の read_db から）: 4 件' yes
-check "Plugin 名前空間付きの Skill 呼び出しもスキル使用セッションに数える" "$out" '| flow-board | 1 | 0 |' yes
+check "Plugin 名前空間付きの Skill 呼び出しもスキル使用セッションに数える" "$out" '| board | 1 | 0 |' yes
 
 cat >"$WORK/board/archive/pr-r-5.json" <<'J'
 {"title":"R","url":"https://github.com/o/r/pull/5","work":"o/r#5","column":"done","detail":"","choices":[],

@@ -16,7 +16,7 @@
   項目の返事の履歴（replies）と、最新の返事（reply・replyNote・repliedAt）の両方を拾う。
 
 スキルを使った跡は、次の 3 つから数える。サブエージェントの記録（subagents/ の下）は、本体と分けて数える。
-- Skill ツールの呼び出し（Plugin 名前空間 your-turn:flow-board 等を含む）
+- Skill ツールの呼び出し（Plugin 名前空間 your-turn:board 等を含む）
 - スキルのファイル（SKILL.md、references/、playbooks/）の読み込み。Read ツールと、Bash の cat・sed・head など
 - ほかのセッションとエージェントへの依頼文（create_session、start_session、send_message、Agent）に書いたスキルの名前
 """

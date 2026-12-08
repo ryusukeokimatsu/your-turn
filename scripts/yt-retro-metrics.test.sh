@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # metrics.py のテスト。セッションの記録を一時フォルダに置いて、物差しの数え方を確かめる。
-#   bash skills/flow-retro/scripts/metrics.test.sh
+#   bash scripts/yt-retro-metrics.test.sh
 set -u
 unset CDPATH
 

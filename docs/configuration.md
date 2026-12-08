@@ -29,8 +29,9 @@
 |---|---|---|---|
 | **連携ツールと読む範囲** | `profile.md` | 接続済みツールから自動選択 | `課題の置き場`・`連絡ツール`・`予定ツール`・`メモの置き場`・`振り返りの置き場` を箇条書きで指定し、使わない項目は `なし` と書く |
 | **会話の口調** | `profile.md` の `- 会話の口調:` | 標準文体で注入なし | `ギャル口調` や好みの口調を記載する。未記入・`標準`・`なし` では口調を注入しない。コード・PR・Issue・文書は常に標準文体になる |
-| **止まる条件と委任の強さ** | `profile.md` の `- 委任の強さ:` と `- 優先する規則:` | [stop-rules.md](../skills/flow-board/references/stop-rules.md) を下限とし、`委任の強さ` は `標準` | `委任の強さ` は `標準`・`慎重`・`最小委任` から選ぶ。`慎重` は PR の draft 解除と Issue 状態変更でも確認し、`最小委任` は push・draft PR 作成・bot 返信でも確認する。`優先する規則` には自分のルールファイルと節名を追加制約として指定する |
+| **止まる条件と委任の強さ** | `profile.md` の `- 委任の強さ:` と `- 優先する規則:` | [stop-rules.md](../skills/board/references/stop-rules.md) を下限とし、`委任の強さ` は `標準` | `委任の強さ` は `標準`・`慎重`・`最小委任` から選ぶ。`慎重` は PR の draft 解除と Issue 状態変更でも確認し、`最小委任` は push・draft PR 作成・bot 返信でも確認する。`優先する規則` には自分のルールファイルと節名を追加制約として指定する |
 | **スキルの基準** | `config.json` の `requiredSkills` と `profile.md` | 同梱の `principles`・`pair` を読ませる | 併用は `["your-turn:principles", "my-plugin:principles"]` のように実在スキル名を並べて追加フォルダを `profile.md` に書く。差し替えは自前スキル名のみを指定し、外部 CLI を禁止する環境では `pair` を空配列にしない |
+| **任意機能パック** | `config.json` の `packs`（`github`・`pair`） | `github: true`、`pair: false` | `packs.github` を `false` にすると GitHub 収集・`gh` 検査を省略する。`packs.pair` を `true` にすると `pair` で外部モデル CLI を候補に入れる |
 | **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | Codex や `agy` を呼ぶ場合は `使う` と書き、`agy --settings` に渡す許可 JSON パスがあれば併記する |
 | **撤回判定ウィンドウ** | `profile.md` の `- 撤回判定ウィンドウ:` | `7日` | 採用した推奨への撤回チェック期間を `14日` のように日数で指定する |
 
@@ -78,11 +79,11 @@
 ### Codex CLI・Antigravity・Agent Skills 単体利用
 
 1. リポジトリをクローンして `skills/*` を既存のスキルと混ざらないようスキル単位でリンクするか、`gh skill install` で導入します。
-   - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、`~/.codex/AGENTS.md` から [stop-rules.md](../skills/flow-board/references/stop-rules.md) を参照させる
+   - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、`~/.codex/AGENTS.md` から [stop-rules.md](../skills/board/references/stop-rules.md) を参照させる
    - **Antigravity**: `~/.gemini/config/skills/` に `your-turn/skills/*` をリンクし、`~/.gemini/config/AGENTS.md` から同じ停止ルールを参照させる
    - **`gh skill` 個別導入**: 既存の同名スキルがないことを確認したうえで次を実行する（ただし `gh skill install` は `skills/*` のみを配置し、リポジトリ最上位の補助 CLI `scripts/yt.py` は含まれないため、補助 CLI・フックを使う場合はプラグイン導入またはリポジトリクローンを併用する）
      ```bash
-     for s in setup help flow-board flow-build flow-decide flow-pr-fix flow-pr-review flow-retro pair principles; do
+     for s in setup help board work retro principles review pair; do
        gh skill install ryusukeokimatsu/your-turn "$s" --agent claude-code --scope user
      done
      ```

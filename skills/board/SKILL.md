@@ -1,10 +1,10 @@
 ---
-name: flow-board
+name: board
 description: YOUR TURN!!!（TODO・WAITING・DONE を並べた 1 枚）に、担当 Issue、レビュー依頼と自分の PR、連絡ツールの頼まれごと、今日の予定、動いているセッションの確認待ち、メモの「次にすること」を集めて載せ、ボードの返事を読んで進め、Issue の作業を別のセッションで始める。「さあやるぞ」「今どうなってる」「ボードを更新して」「ボードを整理して」「ボードに載せて」のようにボードや窓口の操作を頼まれたとき、および窓口セッションで「更新して」「整理して」「答えた」「始めて」「窓口を引き継いで」と言われたときに起動。
 license: MIT
 ---
 
-# flow-board（YOUR TURN!!!）
+# board（YOUR TURN!!!）
 
 複数の案件を並べて進めるときに、ユーザーが見る場所を 1 つにするためのスキル。ユーザーは、ボードの「TODO」を見て、答える。
 
@@ -32,7 +32,7 @@ license: MIT
 |---|---|---|
 | 集めて載せる・整理する | 「さあやるぞ」「更新して」「ボードを更新して」「整理して」と言われたとき、または「今どうなってる？」と状況を聞かれたとき | [playbooks/collect.md](playbooks/collect.md) |
 | 返事を読んで進める | ユーザーが「答えた」と伝えたとき | [playbooks/answer.md](playbooks/answer.md) |
-| 作業のセッションを始める | YOUR TURN!!! を集めたセッションで、ユーザーが「始めて」と言ったとき、始められる仕事があるとき。ほかのセッションで Issue を始めるよう言われたときは、ボードを集めず、そのセッションで flow-build か flow-decide を使う | [playbooks/dispatch.md](playbooks/dispatch.md) |
+| 作業のセッションを始める | YOUR TURN!!! を集めたセッションで、ユーザーが「始めて」と言ったとき、始められる仕事があるとき。ほかのセッションで Issue を始めるよう言われたときは、ボードを集めず、そのセッションで work スキルを使う | [playbooks/dispatch.md](playbooks/dispatch.md) |
 | 自分の項目を書き換える | 作業のセッションが進めている仕事の状態が変わったとき | 下の「自分の項目を書き換える」 |
 | 窓口を切り替える | ユーザーが「窓口を引き継いで」と言ったとき | [playbooks/switch.md](playbooks/switch.md) |
 
@@ -58,7 +58,7 @@ license: MIT
 
 WAITING に置いた PR の動き（人のレビューとコメント、CI の失敗）は、気づくのが遅れやすい。窓口は、次のとおりに見張る。
 
-- `subscribe_pr_activity` を使える窓口は、WAITING に置いた PR のうち、人のレビュー・コメント・マージの判断を待つものを購読する。PR の動きは、会話に届く。人のレビューかコメント、CI の失敗が届いたら、その PR の項目を TODO に移し、だれが何をしたかを `ask` に書く。bot の動きでは項目を動かさない（作業のセッションの flow-pr-fix が対応する）。PR が閉じたら、購読を外す。
+- `subscribe_pr_activity` を使える窓口は、WAITING に置いた PR のうち、人のレビュー・コメント・マージの判断を待つものを購読する。PR の動きは、会話に届く。人のレビューかコメント、CI の失敗が届いたら、その PR の項目を TODO に移し、だれが何をしたかを `ask` に書く。bot の動きでは項目を動かさない（作業のセッションの work（`playbooks/pr-fix.md`）が対応する）。PR が閉じたら、購読を外す。
 - 購読は、1 つの PR につき 1 つのセッションにしか届かない。作業のセッションが同じ PR を購読しているあいだは（結果に、ほかのセッションが見ていると出る）、作業のセッションの報告を待つ。
 - PR の外の待ちで、動かす時刻が決まっているもの（相手が返すと言った日、催促する日）は、`create_trigger` の `run_once_at`（`send_later` でもよい）で、その時刻に窓口に戻す。
 - 購読と起動が使えない環境と、取りこぼしに備えて、集める回の WAITING の読み直し（[playbooks/collect.md](playbooks/collect.md) の `yt.py check woken`・`done`）も続ける。
@@ -80,10 +80,10 @@ WAITING に置いた PR の動き（人のレビューとコメント、CI の�
 - 起票したことで項目を DONE に移すときは、同じ書き込みで、起票した Issue の項目を作る。始められる Issue（[playbooks/dispatch.md](playbooks/dispatch.md) の「準備のできた Issue」）は、TODO に、作業のセッションで始めるかを聞く項目にする。`blockedBy` が残る Issue は WAITING に置き、`waitFor` に `blockedBy` の Issue を書く。親とサブに分けて起票したときは、親の項目 1 件にまとめてよい。
 - 項目には今の状態だけを書く。済んだことと、確かめた経緯は書かない。
 - 列か `ask` を変えるときは、`title`、`ask`、`detail`、`choices`、`links` を今の状態に合わせる。`source`、`state`、`work`、`url`、`session` は今の値を引き継ぐ。`yt.py board writes` は既存の項目で、列か `ask` が変わるときは変更に書かなかった `choices`、`links`、`waitFor`、`detail`、`hold`、`doneBy`、`rank`、`rankReason` を空にする。列も `ask` も変わらなければ、書いた欄だけを書き換える（ユーザーが付けた `hold` などを残すため）。引き続き使う欄は変更に含める。
-- 作業のセッション（flow-build）が作った自分の PR でマージを勧めるのは、書いていないエージェントの判定（flow-build の手順 9）が合格か注意つきの合格で、判定した差分の `patch-id` が今の差分（`gh pr diff <PR の URL> | git patch-id --stable | awk '{print $1}'`。手元にクローンが無くても取れる）と同じときだけにする。判定が無いか、差分が変わっていれば、作業のセッションに判定を取り直させ、それまでは WAITING に置く。判定と `patch-id` は `detail` に書く。
+- 作業のセッション（work）が作った自分の PR でマージを勧めるのは、書いていないエージェントの判定（work の `playbooks/build.md` の手順 9）が合格か注意つきの合格で、判定した差分の `patch-id` が今の差分（`gh pr diff <PR の URL> | git patch-id --stable | awk '{print $1}'`。手元にクローンが無くても取れる）と同じときだけにする。判定が無いか、差分が変わっていれば、作業のセッションに判定を取り直させ、それまでは WAITING に置く。判定と `patch-id` は `detail` に書く。
 - 集める手順で作った項目には `source` に `board` を入れ、ほかの手順やセッションが作った項目（元の置き場を持たず会話から直接載せた `chat-*` の項目を含む）には `source` を入れない（次の集める回で対象不在として自動 DONE にされないようにするため）。作業のセッションが自分の仕事について聞く項目には、`session` にそのセッションの ID を、`state` に聞いたときの対象の版を入れる。その項目への返事は、作業のセッションが自分で読んで進める（[worker.md](worker.md)）。
 - WAITING に移すのは、ユーザーがする手順が残っていないときだけにする。ユーザーがすると言った操作（投稿など）は、済んだと返事が来るまで TODO に置く。
-- WAITING に置く項目には、`waitFor` に、待つ対象と、それに何が起きたら動かすか（bot のレビューの承認、作業のセッションの報告、相手の返事など）を書く。対象は、集める回が読み直せるもの（PR・Issue・文書の URL、Issue の ID か `owner/repo#番号`、作業のセッションの ID）で書く。会議のように読み直す置き場の無い待ちは、その日付（YYYY-MM-DD）を書く。無ければ `yt.py hook board-guard` が止める。`waitFor` を書くときは `column` も書く（`yt.py board writes` は、`column` も `waitFor` も書かない変更では、今の `waitFor` を残す）。人のレビューを待つときは、PR に依頼先が入っていることを確かめてから WAITING に置く。入っていなければ、だれに頼むかを TODO で聞く。bot が自動で始めるレビュー（CodeRabbit など）を待つときは、依頼先を確かめない（bot がその PR を自動でレビューするかは、flow-pr-fix の手順 1 のとおり、リポジトリの設定で確かめる）。
+- WAITING に置く項目には、`waitFor` に、待つ対象と、それに何が起きたら動かすか（bot のレビューの承認、作業のセッションの報告、相手の返事など）を書く。対象は、集める回が読み直せるもの（PR・Issue・文書の URL、Issue の ID か `owner/repo#番号`、作業のセッションの ID）で書く。会議のように読み直す置き場の無い待ちは、その日付（YYYY-MM-DD）を書く。無ければ `yt.py hook board-guard` が止める。`waitFor` を書くときは `column` も書く（`yt.py board writes` は、`column` も `waitFor` も書かない変更では、今の `waitFor` を残す）。人のレビューを待つときは、PR に依頼先が入っていることを確かめてから WAITING に置く。入っていなければ、だれに頼むかを TODO で聞く。bot が自動で始めるレビュー（CodeRabbit など）を待つときは、依頼先を確かめない（bot がその PR を自動でレビューするかは、work の `playbooks/pr-fix.md` の手順 1 のとおり、リポジトリの設定で確かめる）。
 
 ## 自分の項目を書き換える
 

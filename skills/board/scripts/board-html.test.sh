@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # board.html のスキーマ整合・XSS 防止契約の静的検査と、インライン JS の状態遷移テスト。
-#   bash skills/flow-board/scripts/board-html.test.sh
+#   bash skills/board/scripts/board-html.test.sh
 set -u
 unset CDPATH
 

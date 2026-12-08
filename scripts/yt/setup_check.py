@@ -165,7 +165,7 @@ def _check_connectors(
                         local_dirs.append(("メモの置き場", p, "メモの「次にすること」をボードに集めるために必要です"))
                 elif key in ("振り返りの置き場",) or kl == "retrospectives folder":
                     for p in _extract_local_paths(val):
-                        local_dirs.append(("振り返りの置き場", p, "flow-retro の振り返り記録を保存するために必要です"))
+                        local_dirs.append(("振り返りの置き場", p, "retro の振り返り記録を保存するために必要です"))
 
     if extra_conns:
         for tok in re.split(r"[、,]", extra_conns):

@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # board-check.py のテスト。gh を偽物に差し替え、ボードの項目とメモを置いて、出力を確かめる。
-#   bash skills/flow-board/scripts/board-check.test.sh
+#   bash scripts/yt-board-check.test.sh
 set -u
 unset CDPATH
 
@@ -191,10 +191,13 @@ cat >"$WORK/board3/items/_receipt.json" <<'EOF'
 {"sources":[{"name":"GitHub PRs","status":"ok","found":1,"placed":1},{"name":"Slack","status":"unverified","found":0,"placed":0,"reason":"認証切れ"}]}
 EOF
 cat >"$WORK/board3/items/wait-retro-due.json" <<'EOF'
-{"column":"waiting","ask":"新ナッジの効果測定","waitFor":"2026-12-01 に flow-retro で効果を数える"}
+{"column":"waiting","ask":"新ナッジの効果測定（旧スキル名互換）","waitFor":"2026-12-01 に flow-retro で効果を数える"}
+EOF
+cat >"$WORK/board3/items/wait-retro-new.json" <<'EOF'
+{"column":"waiting","ask":"新ナッジの効果測定（新スキル名）","waitFor":"2026-12-01 に retro で効果を数える"}
 EOF
 cat >"$WORK/board3/items/wait-retro-future.json" <<'EOF'
-{"column":"waiting","ask":"将来の計測","waitFor":"2026-12-20 に flow-retro で効果を数える"}
+{"column":"waiting","ask":"将来の計測","waitFor":"2026-12-20 に retro で効果を数える"}
 EOF
 cat >"$WORK/board3/items/wait-normal-mtg.json" <<'EOF'
 {"column":"waiting","ask":"認証の仕組みを相談する MTG","waitFor":"2026-12-01 の定例 MTG"}
@@ -206,7 +209,8 @@ out_w23="$(python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK
 check "エイリアス正規化で github が GitHub PRs レシートと一致する" "$out_w23" "未確認の発生源: github" no
 check "未確認の発生源（Slack 認証切れ）を missing と取得失敗に浮上させる" "$out_w23" "未確認の発生源: Slack（認証切れ）" yes
 check "期待発生源でレシート未記録のもの（Linear）を未確認として浮上させる" "$out_w23" "未確認の発生源: Linear（収集レシートに記録なし）" yes
-check "計測日到来の retro 未実施項目を missing に混ぜる" "$out_w23" "計測日到来（retro 未実施）: wait-retro-due (2026-12-01" yes
+check "計測日到来の retro 未実施項目（旧名 flow-retro 互換）を missing に混ぜる" "$out_w23" "計測日到来（retro 未実施）: wait-retro-due (2026-12-01" yes
+check "計測日到来の retro 未実施項目（新名 retro）を missing に混ぜる" "$out_w23" "計測日到来（retro 未実施）: wait-retro-new (2026-12-01" yes
 check "通常の『仕組み』を含む会議待ちを retro 未実施と誤判定しない" "$out_w23" "wait-normal-mtg" no
 check "まだ計測日が来ていない項目は missing に出さない" "$out_w23" "wait-retro-future" no
 
