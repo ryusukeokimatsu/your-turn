@@ -32,6 +32,6 @@
 
 ## 会話で決まったこと
 
-- 会話で決まったこと、調べもの、気づき、頼まれごとは、そのターンのうちに置き場に残す案を出す。置き場の選び方（Issue、設計の文書、リポジトリ、メモ）と、メモが未指定・`なし`（`none`）のときや課題の置き場が `なし`（`none`）のときのフォールバックは、principles スキルの `references/records.md` に従う。
+- 会話で決まったこと、調べもの、気づき、頼まれごとは、そのターンのうちに置き場に残す案を出す。置き場は、principles スキルの `references/records.md` で決める。
 
 出典: 止まる条件の外で人を止めない理由付けは pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/principle-never-block-on-the-human/SKILL.md` を参考にした。
