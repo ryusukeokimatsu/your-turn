@@ -41,6 +41,13 @@ import math
 import os
 import sys
 
+_SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from yt.config import config_paths
+from yt.decisions import sync_board_decisions
+
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "doneBy": "",
          "rank": None, "rankReason": ""}
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
@@ -95,7 +102,17 @@ def unhandled(item):
              "state": item.get("state", "")}]
 
 
+def _best_effort_sync_decisions(board_dir: str) -> None:
+    if not (os.path.isfile(config_paths()[0]) or os.environ.get("YOUR_TURN_STATE_DIR")):
+        return
+    try:
+        sync_board_decisions([board_dir])
+    except Exception:
+        pass
+
+
 def pending(args):
+    _best_effort_sync_decisions(args.board)
     rows = []
     for item_id, item in load_board(args.board).items():
         if item_id.startswith("_"):
@@ -118,6 +135,7 @@ def waiting(args):
 
 
 def writes(args):
+    _best_effort_sync_decisions(args.board)
     board = load_board(args.board)
     try:
         with open(args.changes, encoding="utf-8") as f:

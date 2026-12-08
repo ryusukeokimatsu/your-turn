@@ -22,6 +22,7 @@
 """
 import argparse
 import collections
+import datetime
 import glob
 import json
 import os
@@ -213,7 +214,7 @@ def doc_replies(doc_id, data):
         unmoved_single = (
             not history
             and (_clean_str(data.get("column")) or "you") == "you"
-            and (not handled_at or ra > handled_at)
+            and (not handled_at or _iso_gt(ra, handled_at))
         )
         rec = recommended(detail, choices) if (in_history or unmoved_single) else ""
         out.append({"id": doc_id, "repliedAt": ra, "reply": reply_s,
@@ -225,13 +226,59 @@ def doc_replies(doc_id, data):
     return out
 
 
+def _parse_iso_utc(raw: str) -> "datetime.datetime | None":
+    s = (raw or "").strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        s = s + "T00:00:00+00:00"
+    elif s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc)
+
+
+def _iso_gt(a: str, b: str) -> bool:
+    da, db = _parse_iso_utc(a), _parse_iso_utc(b)
+    if da is not None and db is not None:
+        return da > db
+    return a > b
+
+
 def recommended(detail, choices):
     """detail の「おすすめ」（推奨・Recommended・Recommendation）の行が挙げる答え。行の中でいちばん前に出る答えを、同じ位置なら長いほうを取る。"""
-    for line in detail.splitlines():
-        m = re.match(r"[\s\-*]*(?:おすすめ|推奨|Recommended|Recommendation)[*\s]*[:：]", line, re.I)
-        if not m:
-            continue
-        rest = line[m.end():]
+    lines = detail.splitlines()
+    for idx, line in enumerate(lines):
+        m = re.match(
+            r"^\s*(?:>\s*)*(?:(?:#{1,6}|[-*+]|\d+[.)])\s+)?[*_]{0,3}(?:おすすめ|推奨|Recommended|Recommendation)[*_]{0,3}\s*(?::|：)(.*)$",
+            line,
+            re.I,
+        )
+        rest = ""
+        if m:
+            rest = m.group(1)
+        else:
+            mh = re.match(
+                r"^\s*(?:>\s*)*(?:(?:#{1,6}|[-*+]|\d+[.)])\s+)?[*_]{0,3}(?:おすすめ|推奨|Recommended|Recommendation)[*_]{0,3}\s*$",
+                line,
+                re.I,
+            )
+            if not mh:
+                continue
+        if not rest.strip():
+            for nxt in lines[idx + 1 :]:
+                s = nxt.strip()
+                if not s:
+                    continue
+                if re.match(r"^#{1,6}\s", s):
+                    break
+                rest = nxt
+                break
         hits = [(rest.find(c), -len(c), c) for c in choices if c and c in rest]
         if hits:
             return min(hits)[2]

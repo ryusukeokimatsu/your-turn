@@ -330,12 +330,18 @@ def _check_hooks_json(hooks_data: Any) -> Optional[str]:
     if not isinstance(hooks, dict):
         return None
 
-    def find_cmd(event: str, matcher: str, subcmd: str) -> Optional[str]:
+    def find_cmd(event: str, matcher: Optional[str], subcmd: str) -> Optional[str]:
         entries = hooks.get(event)
         if not isinstance(entries, list):
             return None
         for ent in entries:
-            if not isinstance(ent, dict) or ent.get("matcher") != matcher:
+            if not isinstance(ent, dict):
+                continue
+            ent_m = ent.get("matcher")
+            if matcher is None:
+                if ent_m not in (None, ""):
+                    continue
+            elif ent_m != matcher:
                 continue
             hook_list = ent.get("hooks")
             if not isinstance(hook_list, list):
@@ -358,6 +364,12 @@ def _check_hooks_json(hooks_data: Any) -> Optional[str]:
         and find_cmd("PreToolUse", "^Artifact$", "board-guard")
         and find_cmd("PreToolUse", "Bash", "stop-gate")
         and find_cmd("PreToolUse", "^mcp__.*", "stop-gate")
+        and find_cmd("PreToolUse", "^(Edit|Write|MultiEdit)$", "path-guard")
+        and find_cmd("PostToolUse", "Bash", "stop-gate-post")
+        and find_cmd("PostToolUse", "^mcp__.*", "stop-gate-post")
+        and find_cmd("PostToolUseFailure", "Bash", "stop-gate-failure")
+        and find_cmd("PostToolUseFailure", "^mcp__.*", "stop-gate-failure")
+        and find_cmd("Stop", None, "stop-check")
     ):
         return ss_cmd
     return None

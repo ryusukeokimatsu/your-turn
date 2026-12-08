@@ -15,25 +15,32 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="group", required=True)
     sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/receipt)", add_help=False)
     sub.add_parser("check", help="ボードと発生源の突き合わせ (missing/woken/done)", add_help=False)
-    sub.add_parser("approval", help="一回限り承認トークン管理 (grant/consume)", add_help=False)
+    sub.add_parser("approval", help="一回限り承認トークン管理 (grant/consume/reserve/commit/release)", add_help=False)
     sub.add_parser("watch-pr", help="PR の動きと CI を監視", add_help=False)
 
-    retro = sub.add_parser("retro", help="振り返り計測 (collect/reversals/metrics)")
+    retro = sub.add_parser("retro", help="振り返り計測 (collect/reversals/metrics/sync-decisions/summary/audit)")
     retro_sub = retro.add_subparsers(dest="retro_cmd", required=True)
     retro_sub.add_parser("collect", help="振り返り材料の収集", add_help=False)
     retro_sub.add_parser("reversals", help="採用率・撤回率・散文棚卸し", add_help=False)
     retro_sub.add_parser("metrics", help="窓口メトリクス集計", add_help=False)
+    retro_sub.add_parser("sync-decisions", help="判断履歴 JSONL の同期", add_help=False)
+    retro_sub.add_parser("summary", help="判断履歴の集計サマリ", add_help=False)
+    retro_sub.add_parser("audit", help="未使用 MCP・スキル・権限ルール棚卸し", add_help=False)
 
     setup = sub.add_parser("setup", help="設定点検と既定値移行 (check/migrate)")
     setup_sub = setup.add_subparsers(dest="setup_cmd", required=True)
     setup_sub.add_parser("check", help="環境・設定の自己点検", add_help=False)
     setup_sub.add_parser("migrate", help="profile.md の世代移行", add_help=False)
 
-    hook = sub.add_parser("hook", help="Claude Code フック実行 (session-start/board-guard/stop-gate)")
+    hook = sub.add_parser("hook", help="Claude Code フック実行")
     hook_sub = hook.add_subparsers(dest="hook_cmd", required=True)
     hook_sub.add_parser("session-start", add_help=False)
     hook_sub.add_parser("board-guard", add_help=False)
+    hook_sub.add_parser("path-guard", add_help=False)
     hook_sub.add_parser("stop-gate", add_help=False)
+    hook_sub.add_parser("stop-gate-post", add_help=False)
+    hook_sub.add_parser("stop-gate-failure", add_help=False)
+    hook_sub.add_parser("stop-check", add_help=False)
     return p
 
 
@@ -80,8 +87,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         from yt import approval
         from yt.packs import github as github_pack
 
-        fetcher = github_pack.fetch_pr_head_sha if pack_enabled("github", default=True) else None
-        return approval.main(rest, remote_sha_fetcher=fetcher)
+        gh_on = pack_enabled("github", default=True)
+        fetcher = github_pack.fetch_pr_head_sha if gh_on else None
+        verifier = github_pack.verify_pure_base_merge if gh_on else None
+        meta_fetcher = github_pack.fetch_pr_meta if gh_on else None
+        return approval.main(
+            rest,
+            remote_sha_fetcher=fetcher,
+            pure_base_merge_verifier=verifier,
+            pr_meta_fetcher=meta_fetcher,
+        )
     if group == "watch-pr":
         return _watch_pr_main(rest)
     if group == "retro":
@@ -101,6 +116,18 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             retro_metrics.main(rem)
             return 0
+        if rc == "sync-decisions":
+            from yt import decisions
+
+            return decisions.main_sync(rem)
+        if rc == "summary":
+            from yt import decisions
+
+            return decisions.main_summary(rem)
+        if rc == "audit":
+            from yt import retro_audit
+
+            return retro_audit.main(rem)
     if group == "setup":
         args, rem = p.parse_known_args(raw)
         sc = args.setup_cmd
@@ -123,12 +150,35 @@ def main(argv: Optional[List[str]] = None) -> int:
             from yt import board_guard
 
             return board_guard.main()
+        if hc == "path-guard":
+            from yt import path_guard
+
+            return path_guard.main()
         if hc == "stop-gate":
             from yt import stop_gate
             from yt.packs import github as github_pack
 
-            fetcher = github_pack.fetch_pr_head_sha if pack_enabled("github", default=True) else None
-            return stop_gate.main(remote_sha_fetcher=fetcher)
+            gh_on = pack_enabled("github", default=True)
+            fetcher = github_pack.fetch_pr_head_sha if gh_on else None
+            verifier = github_pack.verify_pure_base_merge if gh_on else None
+            meta_fetcher = github_pack.fetch_pr_meta if gh_on else None
+            return stop_gate.main(
+                remote_sha_fetcher=fetcher,
+                pure_base_merge_verifier=verifier,
+                pr_meta_fetcher=meta_fetcher,
+            )
+        if hc == "stop-gate-post":
+            from yt import stop_gate
+
+            return stop_gate.main_post()
+        if hc == "stop-gate-failure":
+            from yt import stop_gate
+
+            return stop_gate.main_failure()
+        if hc == "stop-check":
+            from yt import stop_check
+
+            return stop_check.main()
 
     p.error(f"unknown command: {group}")
     return 2

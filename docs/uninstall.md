@@ -26,4 +26,4 @@ python3 -B <your-turnのパス>/scripts/yt.py retro collect --replies-only --boa
 
 1. クラウド上のボードも削除する場合は、先に `~/.config/your-turn/config.json` の `boardUrl` を `claude.ai` で開いて削除します。削除しない場合は再導入時に同じ `boardUrl` から復元できます。
 2. `claude plugin uninstall your-turn@your-turn` を実行し、不要であれば `claude plugin marketplace remove your-turn` も実行します。
-3. ローカル状態もすべて消す場合は `rm -rf ~/.config/your-turn ~/.local/state/your-turn ~/.local/state/board-guard` を実行します。GitHub・Linear・Slack などの発生源にはプラグイン固有の設定や常駐状態は一切残りません。
+3. ローカル状態もすべて消す場合は `rm -rf ~/.config/your-turn ~/.local/state/your-turn ~/.local/state/board-guard` を実行します（`~/.local/state/your-turn/` には承認トークン・判断履歴 `decisions-*.jsonl`・`retro-state.json`・`stop-check/` が入ります）。GitHub・Linear・Slack などの発生源にはプラグイン固有の設定や常駐状態は一切残りません。

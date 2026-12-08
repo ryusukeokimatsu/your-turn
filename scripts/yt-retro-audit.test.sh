@@ -1,0 +1,110 @@
+#!/bin/bash
+# yt retro audit のテスト（0呼び出しMCP・未使用スキル・allowルール形式別の精密照合・期間境界・読み取り専用保証）。
+#   bash scripts/yt-retro-audit.test.sh
+set -u
+unset CDPATH
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+YT="$ROOT/scripts/yt.py"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
+trap 'rm -rf "$WORK"' EXIT
+
+mkdir -p "$WORK/projects/p1" "$WORK/skills/alpha" "$WORK/skills/beta"
+printf '# alpha\n' >"$WORK/skills/alpha/SKILL.md"
+printf '# beta\n' >"$WORK/skills/beta/SKILL.md"
+
+cat >"$WORK/claude.json" <<'EOF'
+{
+  "mcpServers": {"github": {"command": "gh"}},
+  "projects": {"/tmp/p": {"mcpServers": {"unused_proj": {"command": "x"}}}}
+}
+EOF
+cat >"$WORK/mcp.json" <<'EOF'
+{
+  "mcpServers": {"local_unused": {"command": "y"}}
+}
+EOF
+cat >"$WORK/settings.json" <<'EOF'
+{
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git status)",
+      "Bash(pytest * --cov)",
+      "Bash(npm publish:*)",
+      "mcp__github__get_pull_request",
+      "mcp__unused_proj__ping",
+      "Read(/tmp/foo)"
+    ]
+  }
+}
+EOF
+settings_before="$(cat "$WORK/settings.json")"
+
+cat >"$WORK/projects/p1/old.jsonl" <<'EOF'
+{"type":"system","subtype":"init","mcp_servers":[{"name":"out_of_window_old"}]}
+{"type":"assistant","timestamp":"2026-11-01T01:00:00Z","message":{"content":[{"type":"tool_use","name":"mcp__out_of_window_old__ping","input":{}}]}}
+EOF
+
+cat >"$WORK/projects/p1/s1.jsonl" <<'EOF'
+{"type":"system","subtype":"init","mcp_servers":[{"name":"init_unused"}],"tools":["mcp__github__get_pull_request"]}
+{"type":"assistant","timestamp":"2026-12-05T01:00:00Z","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"your-turn:alpha"}},{"type":"tool_use","name":"mcp__github__get_pull_request","input":{}},{"type":"tool_use","name":"mcp__ad_hoc__call","input":{}},{"type":"tool_use","name":"Bash","input":{"command":"git status -sb"}},{"type":"tool_use","name":"Bash","input":{"command":"echo \"a; git status\""}},{"type":"tool_use","name":"Bash","input":{"command":"pytest tests/unit --cov"}}]}}
+EOF
+
+out_json="$(python3 -B "$YT" retro audit --since 2026-12-01 --projects "$WORK/projects" --skills "$WORK/skills" --claude-json "$WORK/claude.json" --mcp-json "$WORK/mcp.json" --settings "$WORK/settings.json" --json)"
+
+FAILED=0
+check() {
+  if [ "$2" = "$3" ]; then
+    echo "ok   $1"
+  else
+    printf 'FAIL %s\n  want: %s\n  got:  %s\n' "$1" "$3" "$2"
+    FAILED=1
+  fi
+}
+
+check "期間内 0 呼び出しの MCP を検出し、期間外 init 専用 out_of_window_old は除外する" \
+  "$(jq -r '.unusedMcps | join(",")' <<<"$out_json")" \
+  "init_unused,local_unused,unused_proj"
+
+check "設定外の観測 MCP（ad_hoc）も mcpCalls 一覧に含める" \
+  "$(jq -r '.mcpCalls.ad_hoc' <<<"$out_json")" \
+  "1"
+
+check "未使用スキル（beta）のみ検出し、alpha を除外する" \
+  "$(jq -r '.unusedSkills | join(",")' <<<"$out_json")" \
+  "beta"
+
+check "exact一致 Bash(git status) と prefix:*・glob と対象外 Read を正しく分類する" \
+  "$(jq -r '[(.staleAllowCandidates | join(",")), (.unclassifiedAllowRules | join(","))] | join("|")' <<<"$out_json")" \
+  "Bash(git status),Bash(npm publish:*),mcp__unused_proj__ping|Read(/tmp/foo)"
+
+check "audit 実行後も settings.json を一切書き換えない（読み取り専用）" \
+  "$(cat "$WORK/settings.json")" \
+  "$settings_before"
+
+split_res="$(PYTHONPATH="$ROOT/scripts" python3 -B - <<'PY'
+from yt import retro_audit as ra
+segs = ra._split_bash_segments("echo ';'; git status && echo 'a | b'")
+m1 = ra._bash_rule_matched("echo ';'", ["echo ';'"])
+m2 = ra._bash_rule_matched("git status", ["echo 'git status'"])
+m3 = ra._bash_rule_matched("git status", ["echo ';'; git status"])
+print(f"{len(segs)}|{segs[0]}|{m1}-{m2}-{m3}")
+PY
+)"
+check "M5: クオートを壊さず ';' 分割と過剰一致を防止する" "$split_res" "3|echo ';'|True-False-True"
+
+heredoc_res="$(PYTHONPATH="$ROOT/scripts" python3 -B - <<'PY'
+from yt import retro_audit as ra
+cmd = "cat <<'EOF'\ngit status\nEOF\necho done"
+segs = ra._split_bash_segments(cmd)
+m_git = ra._bash_rule_matched("git status", [cmd])
+m_echo = ra._bash_rule_matched("echo done", [cmd])
+print(f"{len(segs)}|{m_git}-{m_echo}")
+PY
+)"
+check "R5-L2: ヒアドキュメント本文のコマンド記述を実行済みルールとして誤認しない" "$heredoc_res" "2|False-True"
+
+exit "$FAILED"

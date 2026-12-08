@@ -10,6 +10,7 @@ raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
+export YOUR_TURN_STATE_DIR="$WORK/state"
 FAILED=0
 check() {
   if grep -qF -- "$3" <<<"$2"; then r=yes; else r=no; fi

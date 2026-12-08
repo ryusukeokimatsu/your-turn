@@ -12,8 +12,22 @@ from yt.config import board_guard_state_dir, resolve_board_id
 
 SKEW_SECONDS = 120
 FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "userAfter", "userMovedAt")
-RECOMMEND_RE = re.compile(r"(?:^|\n)[ \t]*(?:おすすめ|推奨|[Rr]ecommended|[Rr]ecommendation)[ \t]*[:：]")
-SOURCE_RE = re.compile(r"(?:^|\n)[ \t]*(?:読んだもの|原典|出典|[Ee]vidence|[Ss]ources?)[ \t]*[:：][ \t]*[^\n\s]")
+HEADING_PREFIX = r"(?:^|\n)[ \t>]*(?:(?:#{1,6}|[-*+]|\d+[.)])[ \t]+)?[*_]{0,3}"
+RECOMMEND_RE = re.compile(
+    HEADING_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))[*_]{0,3}(?:[ \t]*[:：]|[ \t]*\n(?:[ \t]*\n)*[ \t]*[^\n#\s])"
+)
+SOURCE_RE = re.compile(
+    HEADING_PREFIX + r"(?:読んだもの|原典|出典|(?i:sources?))[*_]{0,3}[ \t]*[:：][ \t]*[^\n\s]"
+)
+URL_STRIP_RE = re.compile(r"<?https?://[^\s<>\"']+>?")
+EVIDENCE_RE = re.compile(
+    HEADING_PREFIX + r"(?:根拠|事実|理由|確認(?:結果)?|(?i:evidence|facts?|reasons?|basis))[*_]{0,3}[ \t]*[:：][ \t]*[^\n\s]"
+    r"|(?<![A-Za-z0-9])#[0-9]+\b"
+    r"|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+\b"
+    r"|[A-Za-z0-9_.-]+\.[A-Za-z0-9_]+:[0-9]+\b"
+    r"|(?:[0-9]+行目?|\b[Ll](?:ine)?\s*#?\s*[0-9]+\b)"
+    r"|`[^`\n]+`"
+)
 WAIT_TARGET_RE = re.compile(
     r"https?://|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+|(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#[0-9]+(?:[^A-Za-z0-9]|$)|session_[A-Za-z0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}"
 )
@@ -162,17 +176,14 @@ def run() -> int:
         col = d.get("column") if d.get("column") is not None else "you"
         detail = d.get("detail")
         wait_for_str = str(d.get("waitFor") or "").strip() if d.get("waitFor") is not None else ""
-        if (
-            col == "you"
-            and len(wait_for_str) == 0
-            and isinstance(detail, str)
-            and RECOMMEND_RE.search(detail)
-            and not SOURCE_RE.search(detail)
-            and not _has_https_link(d.get("links"))
-        ):
-            hard_problems.append(
-                f"- {doc_id}: detail におすすめがあるのに、根拠にした原典が無い。原典（ファイル:行、URL、コマンドの出力）を読み、detail に「読んだもの: …」（または Sources: …）と書くか、同じ書き込みの links に入れる"
-            )
+        if col == "you" and len(wait_for_str) == 0 and isinstance(detail, str) and RECOMMEND_RE.search(detail):
+            has_source = bool(SOURCE_RE.search(detail)) or _has_https_link(d.get("links"))
+            detail_no_urls = URL_STRIP_RE.sub("", detail)
+            has_evidence = bool(EVIDENCE_RE.search(detail_no_urls))
+            if not (has_source and has_evidence):
+                hard_problems.append(
+                    f"- {doc_id}: detail におすすめがあるのに、原典（読んだもの / Sources / links）と具体的な根拠（ファイル:行・PR/Issue番号・コマンド出力・根拠: …）の両方が揃っていない。links に URL を置くだけでも通らないため、detail に確認した原典と具体的根拠を書く"
+                )
         ask = d.get("ask")
         if (
             col == "you"

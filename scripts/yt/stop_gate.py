@@ -6,6 +6,7 @@ external_post）に該当する場合、ローカルの一回限り承認レコ�
 承認レコードが無ければ PreToolUse permissionDecision: "ask" の JSON を標準出力に返す（承認レコードの発行と同じ Bash 呼び出しに操作を含めるものは "deny"）。
 """
 
+import hashlib
 import json
 import os
 import re
@@ -13,10 +14,66 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
+from typing import Optional
 from urllib.parse import unquote, urlparse
 
-from yt.approval import RemoteShaFetcher, _normalize_push_url, canonical_force_push_ref, consume_record, encode_git_force_push_key, encode_pr_merge_key
+from yt.approval import (
+    DEFAULT_LEASE_SECONDS,
+    PrMetaFetcher,
+    PureBaseMergeVerifier,
+    RemoteShaFetcher,
+    _normalize_push_url,
+    canonical_force_push_ref,
+    commit_reserved,
+    encode_git_force_push_key,
+    encode_pr_merge_key,
+    release_reserved,
+    release_token_ids,
+    reserve_record,
+)
 from yt.config import approval_dir as resolve_approval_dir, config_paths, plugin_root
+from yt.stop_check import record_commit_from_post
+
+AWS_DEPLOY_ACTIONS = {
+    "cloudformation": {"deploy"},
+    "amplify": {"start-deployment", "create-deployment"},
+    "ecs": {"update-service", "create-service", "deploy"},
+    "lambda": {"update-function-code", "update-function-configuration", "create-function", "publish-version"},
+}
+AWS_VALUED_OPTS = {
+    "--profile",
+    "--region",
+    "--endpoint-url",
+    "--output",
+    "--color",
+    "--ca-bundle",
+    "--cli-read-timeout",
+    "--cli-connect-timeout",
+    "--cli-binary-format",
+    "--cli-error-format",
+    "--cli-pager",
+    "--query",
+    "--cli-input-json",
+    "--cli-input-yaml",
+    "--generate-cli-skeleton",
+    "--page-size",
+    "--max-items",
+    "--starting-token",
+}
+AWS_BOOL_OPTS = {
+    "--debug",
+    "--no-verify-ssl",
+    "--no-paginate",
+    "--no-cli-pager",
+    "--cli-auto-prompt",
+    "--no-cli-auto-prompt",
+    "--no-sign-request",
+    "--version",
+    "-v",
+    "--help",
+    "-h",
+}
 
 SHELL_BINS = {"sh", "bash", "zsh", "dash", "ksh"}
 SHELL_KEYWORDS = {"{", "}", "then", "do", "else", "elif", "fi", "done", "esac", "if", "while", "until", "for", "case", "select", "!"}
@@ -90,6 +147,28 @@ def parse_github_origin_slug(url_str: str) -> str:
     return f"{sm.group(1)}/{sm.group(2)}" if sm else ""
 
 
+_ACTIVE_DEADLINE: Optional[float] = None
+
+
+def _subproc_timeout(default: float = 2.0) -> Optional[float]:
+    if _ACTIVE_DEADLINE is None:
+        return default
+    rem = _ACTIVE_DEADLINE - time.monotonic()
+    if rem <= 0.05:
+        return None
+    return min(default, rem)
+
+
+def _run_subproc(cmd, default_timeout: float = 2.0, text: bool = True):
+    t = _subproc_timeout(default_timeout)
+    if t is None:
+        return None
+    try:
+        return subprocess.run(cmd, capture_output=True, text=text, timeout=t)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
 def origin_slug(repo_dir: str, git_dir: str = "") -> str:
     try:
         cmd = ["git"]
@@ -100,7 +179,9 @@ def origin_slug(repo_dir: str, git_dir: str = "") -> str:
         if not repo_dir and not git_dir:
             return ""
         cmd += ["config", "--get", "remote.origin.url"]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=2)
+        r = _run_subproc(cmd)
+        if r is None:
+            return ""
         url = (r.stdout or "").strip()
     except Exception:
         return ""
@@ -594,7 +675,7 @@ def collect_all_token_lists(root_cmd: str, initial_cwd: str):
                     toks = []
 
             if toks:
-                all_toks.append((toks, set(eff_cwds), dict(env_vars), git_tainted or state_taint, via_xargs))
+                all_toks.append((toks, set(eff_cwds), dict(env_vars), git_tainted or state_taint, via_xargs, via_xargs or (depth > 0)))
             for ns in nested:
                 queue.append((ns, depth + 1, set(child_cwds), child_taint))
 
@@ -673,6 +754,33 @@ def strip_leading_opts(args, opts_with_val):
             continue
         break
     return args[i:], captured
+
+
+def _parse_aws_opts(args):
+    i = 0
+    saw_unknown = False
+    while i < len(args):
+        t = args[i]
+        if t == "--":
+            return args[i + 1 :], saw_unknown
+        if t in AWS_VALUED_OPTS:
+            if i + 1 < len(args):
+                i += 2
+            else:
+                i += 1
+            continue
+        if any(t.startswith(o + "=") for o in AWS_VALUED_OPTS):
+            i += 1
+            continue
+        if t in AWS_BOOL_OPTS or any(t.startswith(o + "=") for o in AWS_BOOL_OPTS):
+            i += 1
+            continue
+        if t.startswith("-"):
+            saw_unknown = True
+            i += 1
+            continue
+        break
+    return args[i:], saw_unknown
 
 
 def parse_git_invocation(toks, env_vars: dict, cand_cwds: set = None):
@@ -778,13 +886,10 @@ def parse_git_invocation(toks, env_vars: dict, cand_cwds: set = None):
                             if gdr:
                                 gd_a = [f"--git-dir={gdr}"]
                         try:
-                            ra = subprocess.run(
+                            ra = _run_subproc(
                                 ["git", "-C", cur_a] + gd_a + ["config", "--get", f"alias.{sub}"],
-                                capture_output=True,
-                                text=True,
-                                timeout=2,
                             )
-                            if ra.returncode == 0 and (ra.stdout or "").strip():
+                            if ra is not None and ra.returncode == 0 and (ra.stdout or "").strip():
                                 alias_val = (ra.stdout or "").strip()
                                 break
                         except Exception:
@@ -862,13 +967,10 @@ def _resolve_rel(base_dir: str, raw_val: str) -> str:
 def _git_dir_owner_worktree(cur_dir: str, gd_resolved: str) -> str:
     """gd_resolved（.git ディレクトリまたは worktree gitdir）が属する作業ツリーまたはリポジトリのルートを返す。"""
     try:
-        r = subprocess.run(
+        r = _run_subproc(
             ["git", "-C", cur_dir, f"--git-dir={gd_resolved}", "rev-parse", "--git-dir"],
-            capture_output=True,
-            text=True,
-            timeout=2,
         )
-        if r.returncode != 0:
+        if r is None or r.returncode != 0:
             return ""
     except Exception:
         return ""
@@ -935,8 +1037,8 @@ def resolve_git_merge_repo(cand_cwds: set, git_tainted: bool, c_dirs: list, git_
                 if wt_resolved:
                     wt_cmd.append(f"--work-tree={wt_resolved}")
                 wt_cmd += ["rev-parse", "--show-toplevel"]
-                r_wt = subprocess.run(wt_cmd, capture_output=True, text=True, timeout=2)
-                actual_top = os.path.realpath((r_wt.stdout or "").strip()) if (r_wt.returncode == 0 and (r_wt.stdout or "").strip()) else ""
+                r_wt = _run_subproc(wt_cmd)
+                actual_top = os.path.realpath((r_wt.stdout or "").strip()) if (r_wt is not None and r_wt.returncode == 0 and (r_wt.stdout or "").strip()) else ""
             except Exception:
                 actual_top = ""
             if not actual_top or actual_top != gd_owner_root:
@@ -945,13 +1047,10 @@ def resolve_git_merge_repo(cand_cwds: set, git_tainted: bool, c_dirs: list, git_
             resolved_pairs.add((gd_owner_root, slug))
         else:
             try:
-                r = subprocess.run(
+                r = _run_subproc(
                     ["git", "-C", cur, "rev-parse", "--show-toplevel"],
-                    capture_output=True,
-                    text=True,
-                    timeout=2,
                 )
-                top = os.path.realpath((r.stdout or "").strip()) if (r.returncode == 0 and (r.stdout or "").strip()) else ""
+                top = os.path.realpath((r.stdout or "").strip()) if (r is not None and r.returncode == 0 and (r.stdout or "").strip()) else ""
             except Exception:
                 top = ""
             if not top:
@@ -1075,14 +1174,10 @@ def parse_git_push_args(rest):
 
 def _apply_git_url_rewrites(raw_url: str, repo_root: str, gd_opt: list) -> str:
     """Git の url.<base>.pushInsteadOf / insteadOf 最長一致規則に従って raw_url を書き換える（-z で空白入りパスも保持）。"""
-    try:
-        r_io = subprocess.run(
-            ["git", "-C", repo_root] + gd_opt + ["config", "-z", "--get-regexp", r"^url\..*\.(push)?insteadof$"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-    except Exception:
+    r_io = _run_subproc(
+        ["git", "-C", repo_root] + gd_opt + ["config", "-z", "--get-regexp", r"^url\..*\.(push)?insteadof$"],
+    )
+    if r_io is None:
         return ""
     raw_out = r_io.stdout or ""
     if not raw_out:
@@ -1143,46 +1238,36 @@ def resolve_git_force_push_repo(
 
     try:
         if not saw_no_follow_tags:
-            r_ft = subprocess.run(
+            r_ft = _run_subproc(
                 ["git", "-C", repo_root] + gd_opt + ["config", "--bool", "--get", "push.followTags"],
-                capture_output=True,
-                text=True,
-                timeout=2,
             )
-            if r_ft.returncode == 0 and (r_ft.stdout or "").strip().lower() == "true":
+            if r_ft is None or (r_ft.returncode == 0 and (r_ft.stdout or "").strip().lower() == "true"):
                 return "", [], "", "", False
         if not saw_no_recurse_sub:
-            r_rs = subprocess.run(
+            r_rs = _run_subproc(
                 ["git", "-C", repo_root] + gd_opt + ["config", "--get", "push.recurseSubmodules"],
-                capture_output=True,
-                text=True,
-                timeout=2,
             )
+            if r_rs is None:
+                return "", [], "", "", False
             rs_val = (r_rs.stdout or "").strip().lower() if r_rs.returncode == 0 else ""
             if rs_val and rs_val not in ("no", "false"):
                 return "", [], "", "", False
             if not rs_val:
-                r_sr = subprocess.run(
+                r_sr = _run_subproc(
                     ["git", "-C", repo_root] + gd_opt + ["config", "--bool", "--get", "submodule.recurse"],
-                    capture_output=True,
-                    text=True,
-                    timeout=2,
                 )
-                if r_sr.returncode == 0 and (r_sr.stdout or "").strip().lower() == "true":
+                if r_sr is None or (r_sr.returncode == 0 and (r_sr.stdout or "").strip().lower() == "true"):
                     return "", [], "", "", False
     except Exception:
         return "", [], "", "", False
 
     try:
-        r_orig = subprocess.run(
+        r_orig = _run_subproc(
             ["git", "-C", repo_root] + gd_opt + ["remote", "get-url", "--push", "--all", "--", "origin"],
-            capture_output=True,
-            text=True,
-            timeout=2,
         )
         orig_urls = (
             list(dict.fromkeys(_normalize_push_url(ln, repo_root) for ln in (r_orig.stdout or "").splitlines() if ln.strip()))
-            if r_orig.returncode == 0
+            if r_orig is not None and r_orig.returncode == 0
             else []
         )
     except Exception:
@@ -1190,14 +1275,10 @@ def resolve_git_force_push_repo(
     local_origin_push_url = orig_urls[0] if len(orig_urls) == 1 else ""
     local_origin_push_slug = parse_github_origin_slug(local_origin_push_url).lower() if local_origin_push_url else ""
 
-    try:
-        r_rem = subprocess.run(
-            ["git", "-C", repo_root] + gd_opt + ["remote", "get-url", "--push", "--all", "--", remote_arg],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-    except Exception:
+    r_rem = _run_subproc(
+        ["git", "-C", repo_root] + gd_opt + ["remote", "get-url", "--push", "--all", "--", remote_arg],
+    )
+    if r_rem is None:
         return "", [], "", "", False
 
     if r_rem.returncode == 0:
@@ -1223,21 +1304,18 @@ def resolve_git_force_push_repo(
 
 def _effective_default_remote(cur: str, gd_opt: list) -> str:
     try:
-        rb = subprocess.run(
+        rb = _run_subproc(
             ["git", "-C", cur] + gd_opt + ["symbolic-ref", "--quiet", "--short", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=2,
         )
-        br = (rb.stdout or "").strip() if rb.returncode == 0 else ""
+        br = (rb.stdout or "").strip() if (rb is not None and rb.returncode == 0) else ""
         if br:
             for k in (f"branch.{br}.pushRemote", "remote.pushDefault", f"branch.{br}.remote"):
-                rc = subprocess.run(["git", "-C", cur] + gd_opt + ["config", "--get", k], capture_output=True, text=True, timeout=2)
-                if rc.returncode == 0 and (rc.stdout or "").strip():
+                rc = _run_subproc(["git", "-C", cur] + gd_opt + ["config", "--get", k])
+                if rc is not None and rc.returncode == 0 and (rc.stdout or "").strip():
                     return (rc.stdout or "").strip()
         else:
-            rc = subprocess.run(["git", "-C", cur] + gd_opt + ["config", "--get", "remote.pushDefault"], capture_output=True, text=True, timeout=2)
-            if rc.returncode == 0 and (rc.stdout or "").strip():
+            rc = _run_subproc(["git", "-C", cur] + gd_opt + ["config", "--get", "remote.pushDefault"])
+            if rc is not None and rc.returncode == 0 and (rc.stdout or "").strip():
                 return (rc.stdout or "").strip()
     except Exception:
         pass
@@ -1272,15 +1350,11 @@ def _has_configured_force_push(cand_cwds: set, c_dirs: list, gd_raw, p_pos: list
             if gd_res:
                 gd_opt = [f"--git-dir={gd_res}"]
         rem_name = p_pos[0] if p_pos else _effective_default_remote(cur, gd_opt)
-        try:
-            r_cfg = subprocess.run(
-                ["git", "-C", cur] + gd_opt + ["config", "-z", "--get-regexp", r"^remote\..*\.(mirror|push)$"],
-                capture_output=True,
-                text=True,
-                timeout=2,
-            )
-        except Exception:
-            continue
+        r_cfg = _run_subproc(
+            ["git", "-C", cur] + gd_opt + ["config", "-z", "--get-regexp", r"^remote\..*\.(mirror|push)$"],
+        )
+        if r_cfg is None:
+            return True
         for rec in (r_cfg.stdout or "").split("\0"):
             if not rec:
                 continue
@@ -1320,7 +1394,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
         has_grant = False
         has_git_config_mutation = bool(re.search(r"(?:^|[\s/])\.git/config\b", command_str))
         non_cd_cmds = 0
-        for tl, _scwds, env_v, _gt, _vx in token_entries:
+        for tl, _scwds, env_v, _gt, _vx, _vw in token_entries:
             if tl and os.path.basename(tl[0]) not in ("cd", "chdir", "pushd", "popd", "exit", "return"):
                 non_cd_cmds += 1
             joined = " ".join([f"{k}={v}" for k, v in env_v.items()] + tl)
@@ -1367,7 +1441,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
             or _strip_unquoted_redirections(command_str) != command_str
         )
 
-        for toks, cand_cwds, env_vars, git_tainted, via_xargs in token_entries:
+        for toks, cand_cwds, env_vars, git_tainted, via_xargs, _via_wrapper in token_entries:
             eff_git_tainted = git_tainted or has_git_config_mutation
             prog = os.path.basename(toks[0])
             if prog not in ("git", "gh") and any(t in ("--help", "-h") for t in toks[1:]):
@@ -1485,51 +1559,40 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             if fp_root and not had_colon and not is_tag_kw:
                                 try:
                                     if is_named_rem:
-                                        r_rp = subprocess.run(
+                                        r_rp = _run_subproc(
                                             ["git", "-C", fp_root] + fp_gd_opt + ["config", "--get-all", f"remote.{remote_arg}.push"],
-                                            capture_output=True,
-                                            text=True,
-                                            timeout=2,
                                         )
-                                        if r_rp.returncode == 0 and (r_rp.stdout or "").strip():
+                                        if r_rp is None or (r_rp.returncode == 0 and (r_rp.stdout or "").strip()):
                                             ref_verified = False
                                     if ref_verified and not dst_ref.startswith("refs/"):
-                                        r_pd = subprocess.run(
+                                        r_pd = _run_subproc(
                                             ["git", "-C", fp_root] + fp_gd_opt + ["config", "--get", "push.default"],
-                                            capture_output=True,
-                                            text=True,
-                                            timeout=2,
                                         )
-                                        pd_val = (r_pd.stdout or "").strip().lower() if r_pd.returncode == 0 else ""
-                                        if pd_val in ("upstream", "tracking"):
-                                            r_bm = subprocess.run(
+                                        if r_pd is None:
+                                            ref_verified = False
+                                        pd_val = (r_pd.stdout or "").strip().lower() if (r_pd is not None and r_pd.returncode == 0) else ""
+                                        if ref_verified and pd_val in ("upstream", "tracking"):
+                                            r_bm = _run_subproc(
                                                 ["git", "-C", fp_root] + fp_gd_opt + ["config", "--get", f"branch.{dst_ref}.merge"],
-                                                capture_output=True,
-                                                text=True,
-                                                timeout=2,
                                             )
-                                            bm_val = (r_bm.stdout or "").strip() if r_bm.returncode == 0 else ""
+                                            if r_bm is None:
+                                                ref_verified = False
+                                            bm_val = (r_bm.stdout or "").strip() if (r_bm is not None and r_bm.returncode == 0) else ""
                                             if bm_val and bm_val != f"refs/heads/{dst_ref}":
                                                 ref_verified = False
-                                        r_sh = subprocess.run(
+                                        r_sh = _run_subproc(
                                             ["git", "-C", fp_root] + fp_gd_opt + ["show-ref", "--verify", "--quiet", f"refs/heads/{dst_ref}"],
-                                            capture_output=True,
-                                            timeout=2,
-                                        )
-                                        r_st = subprocess.run(
+                                        ) if ref_verified else None
+                                        r_st = _run_subproc(
                                             ["git", "-C", fp_root] + fp_gd_opt + ["show-ref", "--verify", "--quiet", f"refs/tags/{dst_ref}"],
-                                            capture_output=True,
-                                            timeout=2,
-                                        )
-                                        if r_sh.returncode != 0 or r_st.returncode == 0:
+                                        ) if ref_verified else None
+                                        if ref_verified and (r_sh is None or r_st is None or r_sh.returncode != 0 or r_st.returncode == 0):
                                             ref_verified = False
                                     elif ref_verified and dst_ref.startswith("refs/"):
-                                        r_sf = subprocess.run(
+                                        r_sf = _run_subproc(
                                             ["git", "-C", fp_root] + fp_gd_opt + ["show-ref", "--verify", "--quiet", dst_ref],
-                                            capture_output=True,
-                                            timeout=2,
                                         )
-                                        if r_sf.returncode != 0:
+                                        if r_sf is None or r_sf.returncode != 0:
                                             ref_verified = False
                                 except Exception:
                                     ref_verified = False
@@ -2192,14 +2255,61 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                     hits.append({"action": "deploy", "label": f"gcloud {rem[0]} deploy", "targets": [f"gcloud:{real_cwd}", real_cwd], "chainedGrant": has_grant})
 
             elif prog == "aws":
-                rem, _ = strip_leading_opts(toks[1:], {"--profile", "--region", "--endpoint-url", "--output"})
-                if len(rem) >= 2 and rem[0] == "cloudformation" and rem[1] == "deploy":
-                    hits.append({"action": "deploy", "label": "aws cloudformation deploy", "targets": [f"aws:{real_cwd}", real_cwd], "chainedGrant": has_grant})
+                rem, saw_unknown_pre = _parse_aws_opts(toks[1:])
+                matched_aws = None
+                if rem:
+                    svc = rem[0]
+                    op_rem, saw_unknown_op = _parse_aws_opts(rem[1:])
+                    if op_rem and op_rem[0] in AWS_DEPLOY_ACTIONS.get(svc, ()):
+                        matched_aws = (svc, op_rem[0])
+                    elif svc in AWS_DEPLOY_ACTIONS and saw_unknown_op:
+                        for tok in op_rem[1:]:
+                            if tok in AWS_DEPLOY_ACTIONS[svc]:
+                                matched_aws = (svc, tok)
+                                break
+                if matched_aws is None and saw_unknown_pre:
+                    for idx, tok in enumerate(toks[1:], start=1):
+                        if tok in AWS_DEPLOY_ACTIONS:
+                            after_svc, saw_unknown_after = _parse_aws_opts(toks[idx + 1 :])
+                            if after_svc and after_svc[0] in AWS_DEPLOY_ACTIONS[tok]:
+                                matched_aws = (tok, after_svc[0])
+                                break
+                            if saw_unknown_after:
+                                for op_cand in after_svc[1:]:
+                                    if op_cand in AWS_DEPLOY_ACTIONS[tok]:
+                                        matched_aws = (tok, op_cand)
+                                        break
+                                if matched_aws is not None:
+                                    break
+                if matched_aws is not None:
+                    resolved_aws = sorted({c for c in (cand_cwds or {real_cwd}) if c})
+                    if len(resolved_aws) == 1 and "" not in (cand_cwds or set()):
+                        aws_cwd = resolved_aws[0]
+                        aws_tgts = [f"aws:{aws_cwd}", aws_cwd]
+                    else:
+                        aws_tgts = [f"aws-unresolved:{real_cwd}"]
+                    hits.append(
+                        {
+                            "action": "deploy",
+                            "label": f"aws {matched_aws[0]} {matched_aws[1]}",
+                            "targets": aws_tgts,
+                            "chainedGrant": has_grant,
+                        }
+                    )
 
             elif prog in ("npm", "cargo"):
                 rem, _ = strip_leading_opts(toks[1:], {"-C", "--prefix", "--manifest-path", "--registry"})
                 if rem and rem[0] == "publish":
                     hits.append({"action": "deploy", "label": f"{prog} publish", "targets": [f"{prog}:{real_cwd}", real_cwd], "chainedGrant": has_grant})
+
+        last_toks = token_entries[-1][0] if token_entries else []
+        last_is_non_cd = bool(last_toks and os.path.basename(last_toks[0]) not in ("cd", "chdir", "pushd", "popd", "exit", "return"))
+        any_via_wrapper = bool(extract_substitutions(command_str)) or any(_vw for _tl, _scwds, _env, _gt, _vx, _vw in token_entries)
+        for h in hits:
+            h["nonCdCmds"] = non_cd_cmds
+            h["totalEntries"] = len(token_entries)
+            h["viaWrapper"] = any_via_wrapper
+            h["trailingCmd"] = (non_cd_cmds > 1) or (not last_is_non_cd)
 
     elif tool_name.startswith("mcp__"):
         tl = tool_name.lower()
@@ -2254,22 +2364,60 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
     return hits
 
 
-def _try_consume_record(action: str, targets: list, remote_sha_fetcher: RemoteShaFetcher) -> bool:
+def _invocation_key(payload: dict, fallback_cwd: str = "") -> str:
+    tu = str(payload.get("tool_use_id") or "").strip()
+    if tu:
+        return f"tu:{tu}"
+    sess = str(payload.get("session_id") or "").strip()
+    raw_cwd = str(payload.get("cwd") or fallback_cwd or os.getcwd())
     try:
-        return (
-            consume_record(
-                action,
-                targets,
-                remote_sha_fetcher=remote_sha_fetcher,
-                emit_stdout=False,
-            )
-            == 0
+        real_cwd = os.path.realpath(raw_cwd)
+    except OSError:
+        real_cwd = raw_cwd
+    tname = str(payload.get("tool_name") or "").strip()
+    tinput = payload.get("tool_input")
+    try:
+        canon_in = json.dumps(tinput, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    except TypeError:
+        canon_in = str(tinput or "")
+    digest = hashlib.sha256(f"{sess}\0{real_cwd}\0{tname}\0{canon_in}".encode("utf-8")).hexdigest()[:24]
+    return f"fp:{digest}"
+
+
+def _try_reserve_record(
+    action: str,
+    targets: list,
+    invocation_id: str,
+    releasable: bool,
+    remote_sha_fetcher: RemoteShaFetcher,
+    pr_meta_fetcher: PrMetaFetcher,
+    pure_base_merge_verifier: PureBaseMergeVerifier,
+    repo_dir: str,
+    deadline: float,
+):
+    try:
+        return reserve_record(
+            action,
+            targets,
+            lease_seconds=DEFAULT_LEASE_SECONDS,
+            invocation_id=invocation_id,
+            releasable=releasable,
+            remote_sha_fetcher=remote_sha_fetcher,
+            pr_meta_fetcher=pr_meta_fetcher,
+            pure_base_merge_verifier=pure_base_merge_verifier,
+            repo_dir=repo_dir,
+            deadline=deadline,
         )
     except Exception:
-        return False
+        return None
 
 
-def _run(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
+def _run(
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
+) -> int:
+    global _ACTIVE_DEADLINE
     cfg_file = config_paths()[0]
     if not os.path.isfile(cfg_file):
         return 0
@@ -2286,25 +2434,46 @@ def _run(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
     if not isinstance(payload, dict):
         return 0
 
-    hits = detect_hits(payload, fallback_cwd, appr_dir)
+    deadline = time.monotonic() + 7.0
+    _ACTIVE_DEADLINE = deadline
+    try:
+        hits = detect_hits(payload, fallback_cwd, appr_dir)
+    finally:
+        _ACTIVE_DEADLINE = None
     if not hits:
         return 0
 
+    has_tu = bool(str(payload.get("tool_use_id") or "").strip())
+    inv_id = _invocation_key(payload, fallback_cwd)
+    payload_cwd = str(payload.get("cwd") or fallback_cwd or "")
     blocked = []
     must_deny = False
     unspecific = False
-    for h in hits:
-        if h.get("chainedGrant"):
-            blocked.append(
-                f"- `{h['label']}` ({h['action']}): `yt.py approval`（または承認ディレクトリ操作）と対象コマンドを同じ Bash 呼び出しに含めることはできません。ユーザーの返事を確認した手順で承認レコードを発行してから実行してください。"
+    had_chained_grant = False
+    reserved_token_ids = []
+    try:
+        for h in hits:
+            if h.get("chainedGrant"):
+                blocked.append(
+                    f"- `{h['label']}` ({h['action']}): `yt.py approval`（または承認ディレクトリ操作）と対象コマンドを同じ Bash 呼び出しに含めることはできません。ユーザーの返事を確認した手順で承認レコードを発行してから実行してください。"
+                )
+                must_deny = True
+                had_chained_grant = True
+                continue
+            tid = _try_reserve_record(
+                h["action"],
+                [str(t) for t in (h.get("targets") or [])],
+                invocation_id=inv_id,
+                releasable=False,
+                remote_sha_fetcher=remote_sha_fetcher,
+                pr_meta_fetcher=pr_meta_fetcher,
+                pure_base_merge_verifier=pure_base_merge_verifier,
+                repo_dir=payload_cwd,
+                deadline=deadline,
             )
-            must_deny = True
-            continue
-        if not _try_consume_record(
-            h["action"],
-            [str(t) for t in (h.get("targets") or [])],
-            remote_sha_fetcher=remote_sha_fetcher,
-        ):
+            if tid:
+                reserved_token_ids.append(tid)
+                continue
             tgts = h.get("targets") or []
             raw_hint = str(tgts[-1] if (len(tgts) >= 2 and str(tgts[0]).startswith("mcp__")) else (tgts[0] if tgts else "<対象>"))
             display_hint = "<owner/repo>@<ブランチ>" if raw_hint.startswith("git-force-push:") else str(h.get("displayHint") or raw_hint)
@@ -2340,21 +2509,46 @@ def _run(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
             blocked.append(
                 f"- `{h['label']}` (`--action {h['action']} --target \"{display_hint}\"`){extra_note}: 有効な一回限り承認レコードがありません。"
             )
+    except Exception:
+        if reserved_token_ids:
+            try:
+                release_token_ids(reserved_token_ids, force_rollback=True, deadline=time.monotonic() + 2.0)
+            except Exception:
+                pass
+        raise
 
     if not blocked:
         return 0
 
-    if must_deny and not unspecific:
+    partial_rollback = False
+    recovered_n = 0
+    if reserved_token_ids:
+        must_deny = True
+        partial_rollback = True
+        rollback_deadline = max(deadline, time.monotonic() + 2.0)
+        try:
+            recovered_n = release_token_ids(reserved_token_ids, force_rollback=True, deadline=rollback_deadline)
+        except Exception:
+            recovered_n = 0
+
+    if had_chained_grant:
         reason = (
             "停止ルールの決定的ゲート（stop-gate）が、承認レコードの発行と同じ Bash 呼び出しに含まれる操作を止めました。画面での許可にも回せません。\n"
             + "\n".join(blocked)
             + f"\nユーザーの返事を確認した手順で、`python3 -B \"{yt_entry}\" approval grant` で承認レコードを発行してから、別の呼び出しで実行してください。"
         )
-    elif must_deny:
+    elif unspecific:
+        rb_note = f"（予約 {len(reserved_token_ids)} 件中 {recovered_n} 件を回収・温存しました）" if partial_rollback else ""
         reason = (
-            "停止ルールの決定的ゲート（stop-gate）が、対象と版を特定できない操作を止めました。画面での許可にも回せません。\n"
+            f"停止ルールの決定的ゲート（stop-gate）が、対象と版を特定できない操作を止めました。画面での許可にも回せません{rb_note}。\n"
             + "\n".join(blocked)
             + f"\n対象と版を指定して実行し直してください。ボードの返事で承認を得ているときは、`python3 -B \"{yt_entry}\" approval grant` で対象の一回限り承認レコードを発行してから実行してください。"
+        )
+    elif partial_rollback:
+        reason = (
+            f"停止ルールの決定的ゲート（stop-gate）が、一部の承認のみ揃った複合コマンドを止めました（予約 {len(reserved_token_ids)} 件中 {recovered_n} 件を回収・温存しました。画面での一括許可には回せません）。\n"
+            + "\n".join(blocked)
+            + "\n操作ごとに分割して実行するか、不足分の承認レコードを発行してから実行してください。"
         )
     else:
         reason = (
@@ -2373,8 +2567,61 @@ def _run(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
     return 0
 
 
-def main(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
+def _read_hook_payload() -> dict:
+    raw_input = sys.stdin.read()
+    if not raw_input.strip():
+        return {}
     try:
-        return _run(remote_sha_fetcher=remote_sha_fetcher)
+        payload = json.loads(raw_input)
+    except Exception:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def main_post() -> int:
+    try:
+        cfg_file = config_paths()[0]
+        if not os.path.isfile(cfg_file):
+            return 0
+        payload = _read_hook_payload()
+        if not payload:
+            return 0
+        inv_id = _invocation_key(payload, os.getcwd())
+        commit_reserved(invocation_id=inv_id, deadline=time.monotonic() + 5.0)
+        record_commit_from_post(payload)
+    except Exception:
+        pass
+    return 0
+
+
+def main_failure() -> int:
+    try:
+        cfg_file = config_paths()[0]
+        if not os.path.isfile(cfg_file):
+            return 0
+        payload = _read_hook_payload()
+        if not payload:
+            return 0
+        tu = str(payload.get("tool_use_id") or "").strip()
+        if not tu:
+            return 0
+        # 外部ツール開始後の PostToolUseFailure は副作用完了の否定にならないため fail-closed で消費（削除）する
+        commit_reserved(invocation_id=f"tu:{tu}", deadline=time.monotonic() + 5.0)
+    except Exception:
+        pass
+    return 0
+
+
+def main(
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
+) -> int:
+    try:
+        return _run(
+            remote_sha_fetcher=remote_sha_fetcher,
+            pure_base_merge_verifier=pure_base_merge_verifier,
+            pr_meta_fetcher=pr_meta_fetcher,
+        )
     except Exception:
         return 0

@@ -37,17 +37,38 @@ if [ "${MOCK_GH_FAIL:-0}" = "1" ]; then
 fi
 if [ "${1:-}" = "api" ]; then
   ep=""
+  jq_arg=""
+  prev=""
   for arg in "${@:2}"; do
+    if [ "$prev" = "--jq" ]; then
+      jq_arg="$arg"
+      prev=""
+      continue
+    fi
     case "$arg" in
+      --jq) prev="--jq" ;;
       -*) ;;
-      repos/*/pulls/*) ep="$arg"; break ;;
+      repos/*) [ -n "$ep" ] || ep="$arg" ;;
     esac
   done
   if [[ "$ep" =~ ^repos/([^/]+)/([^/]+)/pulls/([0-9]+)$ ]] && [ -f "$STATE_FILE" ]; then
     key="$(printf '%s/%s#%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" | tr '[:upper:]' '[:lower:]')"
-    sha="$(jq -r --arg k "$key" '.[$k] // empty' "$STATE_FILE" 2>/dev/null)"
-    if [ -n "$sha" ]; then
-      printf '%s\n' "$sha"
+    val_json="$(jq -c --arg k "$key" '.[$k] // empty' "$STATE_FILE" 2>/dev/null)"
+    if [ -n "$val_json" ]; then
+      if [[ "$jq_arg" == *"baseRef"* ]]; then
+        if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$val_json"; then
+          printf '%s\n' "$val_json"
+        else
+          sha_plain="$(jq -r '.' <<<"$val_json")"
+          jq -nc --arg s "$sha_plain" --arg br "${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" '{headSha: $s, baseRef: "main", baseRepo: $br}'
+        fi
+        exit 0
+      fi
+      if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$val_json"; then
+        jq -r '.headSha // empty' <<<"$val_json"
+      else
+        jq -r '.' <<<"$val_json"
+      fi
       exit 0
     fi
   fi
@@ -408,6 +429,12 @@ check "リポジトリ実パス＋refs/heads/完全修飾発行（\$WORK/repo@re
   "ask-ask-allow-ask"
 rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
 
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": "$SHA_42",
+  "acme/web-app#12": {"headSha": "$SHA_12", "baseRef": "main", "baseRepo": "acme/web-app"}
+}
+EOF
 cat >"$WORK/pr-acme-web-app-12.json" <<'EOF'
 {"id":"pr-acme-web-app-12","url":"https://github.com/acme/web-app/pull/12/","state":"1212121:main:ready","choices":["マージ"],"reply":"マージ","repliedAt":"2026-12-06T06:04:00Z","handledAt":""}
 EOF
@@ -482,5 +509,621 @@ printf '[]\n' >"$WORK/approvals/corrupt-array.json"
 check "承認ディレクトリに配列 JSON が混入しても fail-open せず ask を返す" \
   "$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" "ask"
 rm -f "$WORK/approvals/corrupt-array.json"
+
+# --- PR 5: 2相承認トークン・多段ヒットロールバック・pure-base-merge・AWS デプロイ拡張 ---
+run_hook_tu() {
+  local ev="$1" tu="$2" cmd="$3" cwd="${4:-$WORK/repo}"
+  jq -nc --arg c "$cmd" --arg cw "$cwd" --arg t "$tu" '{session_id:"s1", tool_use_id:$t, cwd:$cw, tool_name:"Bash", tool_input:{command:$c}}' |
+    python3 -B "$YT" hook "$ev"
+}
+
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "2phase ok" --head-sha "$SHA_42" >/dev/null
+d_pre="$(run_hook_tu stop-gate "tu-post-1" "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+state_after_pre="$(python3 -B -c "import glob,json; fs=glob.glob('$WORK/approvals/*.json'); print(json.load(open(fs[0]))['state'] if fs else 'none')")"
+run_hook_tu stop-gate-post "tu-post-1" "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" >/dev/null
+count_after_post="$(ls -1 "$WORK/approvals"/*.json 2>/dev/null | wc -l | tr -d ' ')"
+check "2相トークン: PreToolUse で RESERVED に遷移し PostToolUse で削除され、再試行は ask する" \
+  "${d_pre:-allow}-${state_after_pre}-${count_after_post}-$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" \
+  "allow-RESERVED-0-ask"
+
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "2phase fail closed" --head-sha "$SHA_42" >/dev/null
+d_pre2="$(run_hook_tu stop-gate "tu-fail-1" "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+run_hook_tu stop-gate-failure "tu-fail-1" "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" >/dev/null
+count_after_fail="$(ls -1 "$WORK/approvals"/*.json 2>/dev/null | wc -l | tr -d ' ')"
+check "2相トークン: PostToolUseFailure も外部副作用未完了を保証できないため fail-closed 削除し再試行は ask になる" \
+  "${d_pre2:-allow}-${count_after_fail}-$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" \
+  "allow-0-ask"
+
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B -c "import json,time; open('$WORK/approvals/expired-lease.json','w').write(json.dumps({'id':'expired-lease','action':'deploy','state':'RESERVED','invocationId':'tu:exp','leaseUntil':time.time()-10,'expiresAt':time.time()+600,'normalizedTargets':['aws']}))"
+python3 -B -c "import json,time; open('$WORK/approvals/inf-lease.json','w').write(json.dumps({'id':'inf-lease','action':'deploy','state':'RESERVED','invocationId':'tu:inf','leaseUntil':float('inf'),'expiresAt':time.time()+600,'normalizedTargets':['aws']}))"
+run_hook_tu stop-gate-failure "exp" "aws ecs update-service --cluster c --service s" >/dev/null
+run_hook_tu stop-gate-failure "inf" "aws ecs update-service --cluster c --service s" >/dev/null
+exp_count="$(ls -1 "$WORK/approvals"/*.json 2>/dev/null | wc -l | tr -d ' ')"
+check "2相トークン: leaseUntil 切れや非有限(inf)の RESERVED トークンは release 時も再利用せず fail-closed 削除する" "$exp_count" "0"
+
+# H4: tool_use_id 欠落の PostToolUseFailure は返却せず、CLI commit/release の --invocation-id と --token-id は AND 照合
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+grant_out_h4="$(python3 -B "$YT" approval grant --action deploy --target "aws:$WORK/repo" --chat-approved --source "h4 ok")"
+tid_h4="$(jq -r '.granted' <<<"$grant_out_h4")"
+python3 -B "$YT" approval reserve --action deploy --target "aws:$WORK/repo" --invocation-id "tu:owner-a" >/dev/null
+and_miss_rc=0
+python3 -B "$YT" approval release --invocation-id "tu:owner-b" --token-id "$tid_h4" >/dev/null 2>&1 || and_miss_rc=$?
+jq -nc --arg cw "$WORK/repo" '{session_id:"s1", cwd:$cw, tool_name:"Bash", tool_input:{command:"aws ecs update-service --cluster c --service s"}}' |
+  python3 -B "$YT" hook stop-gate-failure >/dev/null
+state_h4="$(python3 -B -c "import json; print(json.load(open('$WORK/approvals/${tid_h4}.json'))['state'])")"
+and_hit="$(python3 -B "$YT" approval release --invocation-id "tu:owner-a" --token-id "$tid_h4" | jq -r '.released')"
+check "H4: release の invocation+token AND 照合と tool_use_id 欠落時非返却" "${and_miss_rc}-${state_h4}-${and_hit}" "1-RESERVED-1"
+
+# H5: 複合コマンド・後続コマンド付き（aws ... && cd /tmp）は Pre 後の失敗で返却せず fail-closed 削除する
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B "$YT" approval grant --action deploy --target "aws:$WORK/repo" --chat-approved --source "h5 ok" >/dev/null
+d_comp="$(run_hook_tu stop-gate "tu-comp-1" "aws ecs update-service --cluster c --service s && cd /tmp" | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+run_hook_tu stop-gate-failure "tu-comp-1" "aws ecs update-service --cluster c --service s && cd /tmp" >/dev/null
+comp_cnt="$(ls -1 "$WORK/approvals"/*.json 2>/dev/null | wc -l | tr -d ' ')"
+check "H5: 複合・後続コマンドあり時は PostToolUseFailure で再利用させず削除する" \
+  "${d_comp:-allow}-${comp_cnt}-$(run_bash_gate "aws ecs update-service --cluster c --service s")" \
+  "allow-0-ask"
+
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "multi rollback" --head-sha "$SHA_42" >/dev/null
+multi_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42 && gh pr merge 99 -R acme/app --squash --match-head-commit $SHA_42")"
+state_after_multi="$(python3 -B -c "import glob,json; fs=glob.glob('$WORK/approvals/*.json'); print(json.load(open(fs[0]))['state'] if fs else 'none')")"
+check "多段ヒット片側ブロック時: 予約済みトークンをロールバックして deny し、単独実行が allow になる" \
+  "${multi_res}-${state_after_multi}-$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" \
+  "deny-AVAILABLE-allow"
+
+# AWS デプロイ検出拡張（全 10 操作 + 値付き/中間--cli-error-format/未知グローバルオプション）
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+aws_10=""
+for acmd in \
+  "aws cloudformation deploy --stack-name s" \
+  "aws amplify start-deployment --app-id a --branch-name main" \
+  "aws amplify create-deployment --app-id a --branch-name main" \
+  "aws ecs update-service --cluster c --service s" \
+  "aws ecs create-service --cluster c --service s" \
+  "aws ecs deploy --cluster c --service s" \
+  "aws lambda update-function-code --function-name fn --zip-file fileb://a.zip" \
+  "aws lambda update-function-configuration --function-name fn --timeout 5" \
+  "aws lambda create-function --function-name fn" \
+  "aws lambda publish-version --function-name fn" \
+  "aws --ca-bundle /etc/ssl/c.pem --cli-read-timeout 10 --query foo ecs --region us-east-1 --cli-error-format json update-service --cluster c --service s" \
+  "aws ecs --future-opt val update-service --cluster c --service s" \
+  "aws --future-flag val ecs update-service --cluster c --service s"; do
+  aws_10="${aws_10}$(run_bash_gate "$acmd")-"
+done
+check "AWS 全 10 デプロイ操作と値付き/中間--cli-error-format/未知グローバルオプション付き呼出をすべて ask する" \
+  "${aws_10%-}" \
+  "ask-ask-ask-ask-ask-ask-ask-ask-ask-ask-ask-ask-ask"
+python3 -B "$YT" approval grant --action deploy --target "aws:$WORK/repo" --chat-approved --source "aws deploy ok" >/dev/null
+check "aws deploy トークンで --ca-bundle 付きの aws ecs update-service が 1 回だけ通る" \
+  "$(run_bash_gate "aws --ca-bundle /etc/ssl/c.pem --region ap-northeast-1 ecs update-service --cluster c --service s")-$(run_bash_gate "aws ecs update-service --cluster c --service s")" \
+  "allow-ask"
+
+# 実ローカル Git リポジトリでの pure-base-merge（git merge-tree --write-tree）検証と H1 base 変更拒否
+PBM="$WORK/pbm-repo"
+mkdir -p "$PBM"
+git -C "$PBM" init -q --template="" -b main
+git -C "$PBM" config user.name "Test"
+git -C "$PBM" config user.email "test@example.com"
+git -C "$PBM" config commit.gpgsign false
+printf 'base1\n' >"$PBM/base.txt"
+git -C "$PBM" add base.txt && git -C "$PBM" commit -q -m "base1"
+git -C "$PBM" checkout -q -b feat
+printf 'feat1\n' >"$PBM/feat.txt"
+git -C "$PBM" add feat.txt && git -C "$PBM" commit -q -m "feat1"
+SHA_F1="$(git -C "$PBM" rev-parse HEAD)"
+git -C "$PBM" checkout -q main
+printf 'base2\n' >>"$PBM/base.txt"
+git -C "$PBM" commit -q -am "base2"
+SHA_BASE_HEAD="$(git -C "$PBM" rev-parse HEAD)"
+git -C "$PBM" checkout -q feat
+git -C "$PBM" merge -q --no-ff main -m "merge main"
+SHA_PURE="$(git -C "$PBM" rev-parse HEAD)"
+
+# Evil merge（merge-tree と異なるツリーを隠したマージ）
+git -C "$PBM" checkout -q "$SHA_F1"
+git -C "$PBM" merge -q --no-ff --no-commit main
+printf 'sneaky\n' >>"$PBM/feat.txt"
+git -C "$PBM" add feat.txt && git -C "$PBM" commit -q -m "evil merge"
+SHA_EVIL="$(git -C "$PBM" rev-parse HEAD)"
+
+# Non-base rogue branch merge
+git -C "$PBM" checkout -q "$SHA_F1"
+git -C "$PBM" checkout -q -b rogue
+printf 'rogue\n' >"$PBM/rogue.txt"
+git -C "$PBM" add rogue.txt && git -C "$PBM" commit -q -m "rogue"
+git -C "$PBM" checkout -q "$SHA_F1"
+git -C "$PBM" merge -q --no-ff rogue -m "merge rogue"
+SHA_ROGUE="$(git -C "$PBM" rev-parse HEAD)"
+
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_F1", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "pbm ok" --head-sha "$SHA_F1" --base-ref "main" >/dev/null
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_F1", "baseRef": "release-evil", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+retarget_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_F1" "$PBM")"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_EVIL", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+evil_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_EVIL" "$PBM")"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_ROGUE", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+rogue_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_ROGUE" "$PBM")"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_PURE", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+pure_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_PURE" "$PBM")"
+check "pure-base-merge: base 先変更(同一SHA)・evil マージ・非 base マージは ask し、同一 base の純粋マージのみ allow する" \
+  "${retarget_res}-${evil_res}-${rogue_res}-${pure_res}" "ask-ask-ask-allow"
+
+# H1/H2: ボード state の base と現在 PR base が食い違う場合は grant 自体を拒否する + GitHub API フォールバック（disjoint allow / conflict-overwrite reject）
+cat >"$WORK/pr-base-drift.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"${SHA_F1}:main:ready","choices":["マージする"],"reply":"マージする","repliedAt":"2026-12-06T08:00:00Z","handledAt":""}
+EOF
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_F1", "baseRef": "evil-base", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --from-board "$WORK/pr-base-drift.json" >/dev/null 2>&1
+check "ボード項目 state の base(main) と現在 PR base(evil-base) が不一致なら grant を拒否する" "$?" "1"
+
+api_fallback_ok="$(PYTHONPATH="$ROOT/scripts" python3 -B - <<'PY'
+import json
+from yt.packs import github as gp
+
+orig_gh = gp.gh
+APP = "1111111111111111111111111111111111111111"
+P2 = "2222222222222222222222222222222222222222"
+CUR = "3333333333333333333333333333333333333333"
+MB = "4444444444444444444444444444444444444444"
+BSHA = "5555555555555555555555555555555555555555"
+OID_A = "a" * 40
+OID_B = "b" * 40
+OID_C = "c" * 40
+OID_D = "d" * 40
+OID_E = "e" * 40
+
+def make_gh(mb_tree, app_tree, p2_tree, cur_tree, truncated_cur=False):
+    trees = {
+        MB: {"truncated": False, "tree": mb_tree},
+        APP: {"truncated": False, "tree": app_tree},
+        P2: {"truncated": False, "tree": p2_tree},
+        CUR: {"truncated": truncated_cur, "tree": cur_tree},
+    }
+    def fake(args, timeout=120):
+        ep = args[1]
+        if ep == f"repos/acme/app/commits/{CUR}":
+            return json.dumps({"parents": [{"sha": APP}, {"sha": P2}]})
+        if ep == f"repos/acme/app/compare/{P2}...{BSHA}":
+            return "identical"
+        if ep == f"repos/acme/app/compare/{APP}...{P2}":
+            return MB
+        for sha_k, obj in trees.items():
+            if ep == f"repos/acme/app/git/trees/{sha_k}?recursive=1":
+                return json.dumps(obj)
+        return None
+    return fake
+
+mb_base = [{"path": "base.txt", "mode": "100644", "type": "blob", "sha": OID_A}]
+app_feat = mb_base + [{"path": "feat.txt", "mode": "100644", "type": "blob", "sha": OID_B}]
+p2_upd = [{"path": "base.txt", "mode": "100644", "type": "blob", "sha": OID_C}]
+cur_ok = p2_upd + [{"path": "feat.txt", "mode": "100644", "type": "blob", "sha": OID_B}]
+
+gp.gh = make_gh(mb_base, app_feat, p2_upd, cur_ok)
+ok_disjoint = gp.verify_pure_base_merge("acme", "app", "42", APP, CUR, base_ref="main", current_base_ref="main", current_base_sha=BSHA, base_repo="acme/app")
+
+app_conflict = [{"path": "base.txt", "mode": "100644", "type": "blob", "sha": OID_D}]
+gp.gh = make_gh(mb_base, app_conflict, p2_upd, p2_upd)
+bad_overlap = gp.verify_pure_base_merge("acme", "app", "42", APP, CUR, base_ref="main", current_base_ref="main", current_base_sha=BSHA, base_repo="acme/app")
+
+cur_evil = cur_ok + [{"path": "evil.txt", "mode": "100644", "type": "blob", "sha": OID_E}]
+gp.gh = make_gh(mb_base, app_feat, p2_upd, cur_evil)
+bad_evil = gp.verify_pure_base_merge("acme", "app", "42", APP, CUR, base_ref="main", current_base_ref="main", current_base_sha=BSHA, base_repo="acme/app")
+
+gp.gh = make_gh(mb_base, app_feat, p2_upd, cur_ok)
+bad_retarget = gp.verify_pure_base_merge("acme", "app", "42", APP, CUR, base_ref="main", current_base_ref="dev", current_base_sha=BSHA, base_repo="acme/app")
+
+cur_mode_flip = [{"path": "base.txt", "mode": "100755", "type": "blob", "sha": OID_C}, {"path": "feat.txt", "mode": "100644", "type": "blob", "sha": OID_B}]
+gp.gh = make_gh(mb_base, app_feat, p2_upd, cur_mode_flip)
+bad_mode = gp.verify_pure_base_merge("acme", "app", "42", APP, CUR, base_ref="main", current_base_ref="main", current_base_sha=BSHA, base_repo="acme/app")
+
+gp.gh = make_gh(mb_base, app_feat, p2_upd, cur_ok, truncated_cur=True)
+bad_trunc = gp.verify_pure_base_merge("acme", "app", "42", APP, CUR, base_ref="main", current_base_ref="main", current_base_sha=BSHA, base_repo="acme/app")
+
+app_df = mb_base + [{"path": "foo", "mode": "100644", "type": "blob", "sha": OID_B}]
+p2_df = mb_base + [{"path": "foo", "mode": "040000", "type": "tree", "sha": OID_D}, {"path": "foo/bar", "mode": "100644", "type": "blob", "sha": OID_C}]
+cur_df = app_df + [{"path": "foo/bar", "mode": "100644", "type": "blob", "sha": OID_C}]
+gp.gh = make_gh(mb_base, app_df, p2_df, cur_df)
+bad_df = gp.verify_pure_base_merge("acme", "app", "42", APP, CUR, base_ref="main", current_base_ref="main", current_base_sha=BSHA, base_repo="acme/app")
+
+gp.gh = orig_gh
+print(f"{ok_disjoint}-{bad_overlap}-{bad_evil}-{bad_retarget}-{bad_mode}-{bad_trunc}-{bad_df}")
+PY
+)"
+check "pure-base-merge API(Git Trees): disjoint は True、競合・extra・retarget・mode変更・truncated・D/F衝突は False" "$api_fallback_ok" "True-False-False-False-False-False-False"
+
+# Round 4 regression checks (H1-H7, M1)
+# H1: grant fails closed if baseRef/baseRepo missing from pr_meta_fetcher, and stored token missing baseRef/baseRepo fails closed
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_42"}
+}
+EOF
+grant_no_meta_rc=0
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "no meta" --head-sha "$SHA_42" >/dev/null 2>&1 || grant_no_meta_rc=$?
+python3 -B - <<PY
+import json, time
+open("$WORK/approvals/forged-nobase.json", "w").write(json.dumps({
+    "id": "forged-nobase",
+    "action": "merge",
+    "state": "AVAILABLE",
+    "normalizedTargets": ['pr-merge-v1:["acme/app#42","$SHA_42"]'],
+    "expiresAt": time.time() + 600,
+}))
+PY
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_42", "baseRef": "main", "baseRepo": "acme/app"}
+}
+EOF
+forged_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")"
+check "H1: baseRef/baseRepo 欠落時は grant 拒否(1)かつ手動トークンも fail-closed(ask)" "${grant_no_meta_rc}-${forged_res}" "1-ask"
+
+# H2 local: merge.<name>.driver / info/attributes escapes local fast path to API (rejecting evil merge despite local driver=true)
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_F1", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "drv test" --head-sha "$SHA_F1" >/dev/null
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_PURE", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+git -C "$PBM" config merge.evil-driver.driver true
+drv_cfg_escape="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_PURE" "$PBM")"
+git -C "$PBM" config --unset merge.evil-driver.driver || true
+mkdir -p "$PBM/.git/info"
+cat >"$PBM/.git/info/attributes" <<'EOF'
+* merge=ours
+EOF
+drv_attr_escape="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_PURE" "$PBM")"
+rm -f "$PBM/.git/info/attributes"
+check "H2 local: merge.*.driver 単独および info/attributes 単独でもローカル検証を信用せず API フォールバックする" "${drv_cfg_escape}-${drv_attr_escape}" "ask-ask"
+
+# H6: malformed expiresAt (NaN/bool/<=0/overflow) + lock contention deadline fail closed
+h6_ok="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/approvals" <<'PY'
+import fcntl, json, math, os, subprocess, sys, time
+from yt import approval
+
+adir = sys.argv[1]
+os.environ["YOUR_TURN_APPROVAL_DIR"] = adir
+for k in os.listdir(adir):
+    if k.endswith(".json"):
+        os.unlink(os.path.join(adir, k))
+bad_vals = [float("nan"), True, False, 0, -5, "1e309"]
+for i, v in enumerate(bad_vals):
+    raw = json.dumps({"id": f"b{i}", "action": "deploy", "state": "AVAILABLE", "normalizedTargets": ["aws"], "expiresAt": v}, allow_nan=True)
+    open(os.path.join(adir, f"b{i}.json"), "w").write(raw)
+r_none = approval.reserve_record("deploy", ["aws"])
+rem_bad = [f for f in os.listdir(adir) if f.endswith(".json")]
+
+open(os.path.join(adir, "good.json"), "w").write(json.dumps({
+    "id": "good", "action": "deploy", "state": "AVAILABLE", "normalizedTargets": ["aws"], "expiresAt": time.time() + 600
+}))
+r_exp_dl = approval.reserve_record("deploy", ["aws"], deadline=time.monotonic() - 0.1)
+p = subprocess.Popen([sys.executable, "-c", "import fcntl,time,sys; f=open(sys.argv[1],'a+'); fcntl.flock(f.fileno(),fcntl.LOCK_EX); print('locked',flush=True); time.sleep(0.5)", os.path.join(adir, ".approval.lock")], stdout=subprocess.PIPE, text=True)
+p.stdout.readline()
+c_locked = approval.consume_record("deploy", ["aws"], deadline=time.monotonic() + 0.08)
+p.wait(timeout=3)
+print(f"{r_none is None}-{len(rem_bad)}-{r_exp_dl is None}-{c_locked}")
+PY
+)"
+check "H6: NaN/bool/<=0/overflow の expiresAt 破棄 + 期限切れ/ロック競合で fail-closed" "$h6_ok" "True-0-True-1"
+
+# H4: partial rollback fails closed to deny with 0 recovered if release_token_ids raises, plus approval commit AND check
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B "$YT" approval grant --action deploy --target "aws:$WORK/repo" --chat-approved --source "h4 rb" >/dev/null
+h4_ro_out="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/repo" <<'PY'
+import io, json, sys
+from yt import stop_gate
+
+def fail_release(*_a, **_kw):
+    raise OSError("disk full")
+
+stop_gate.release_token_ids = fail_release
+sys.stdin = io.StringIO(json.dumps({
+    "session_id": "s-ro",
+    "tool_use_id": "tu-ro-1",
+    "cwd": sys.argv[1],
+    "tool_name": "Bash",
+    "tool_input": {"command": "aws ecs update-service --cluster c --service s && npm publish"},
+}))
+stop_gate._run()
+PY
+)"
+h4_ro_dec="$(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$h4_ro_out")"
+h4_ro_rec="$(grep -q "0 件を回収" <<<"$h4_ro_out" && echo zero || echo other)"
+check "H4: ロールバック書込失敗時も一括許可(ask)に逃さず deny かつ回収 0 件を報告する" "${h4_ro_dec}-${h4_ro_rec}" "deny-zero"
+
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B "$YT" approval grant --action deploy --target "aws:$WORK/repo" --chat-approved --source "and commit" >/dev/null
+tid_cm="$(run_hook_tu stop-gate "tu-cm-a" "aws ecs update-service --cluster c --service s >/dev/null"; python3 -B -c "import glob,json; print(json.load(open(glob.glob('$WORK/approvals/*.json')[0]))['id'])")"
+cm_miss_rc=0
+python3 -B "$YT" approval commit --invocation-id "tu:tu-cm-b" --token-id "$tid_cm" >/dev/null 2>&1 || cm_miss_rc=$?
+cm_still="$(ls -1 "$WORK/approvals"/*.json 2>/dev/null | wc -l | tr -d ' ')"
+cm_hit="$(python3 -B "$YT" approval commit --invocation-id "tu:tu-cm-a" --token-id "$tid_cm" | jq -r '.committed')"
+check "H4: approval commit も invocation+token AND 照合し不一致では消さない" "${cm_miss_rc}-${cm_still}-${cm_hit}" "1-1-1"
+
+# H5: sh -c nested shell (with or without trailing cd .) is non-releasable
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_42", "baseRef": "main", "baseRepo": "acme/app"}
+}
+EOF
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "h5 wrapper cd" --head-sha "$SHA_42" >/dev/null
+w_pre="$(run_hook_tu stop-gate "tu-wrap-1" "sh -c \"gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42\" && cd ." | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+run_hook_tu stop-gate-failure "tu-wrap-1" "sh -c \"gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42\" && cd ." >/dev/null
+w_cnt="$(ls -1 "$WORK/approvals"/*.json 2>/dev/null | wc -l | tr -d ' ')"
+check "H5: sh -c ラッパ＋後続 cd の failure 時はトークンを返却せず削除する" "${w_pre:-allow}-${w_cnt}-$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" "allow-0-ask"
+
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "h5 wrapper plain" --head-sha "$SHA_42" >/dev/null
+wp_pre="$(run_hook_tu stop-gate "tu-wrap-2" "sh -c \"gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42\"" | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+run_hook_tu stop-gate-failure "tu-wrap-2" "sh -c \"gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42\"" >/dev/null
+wp_cnt="$(ls -1 "$WORK/approvals"/*.json 2>/dev/null | wc -l | tr -d ' ')"
+check "H5: 単独の sh -c ラッパでも failure 時はトークンを返却せず削除する" "${wp_pre:-allow}-${wp_cnt}-$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" "allow-0-ask"
+
+# H7 + M1: aws cd binding and boolean vs valued global option parsing
+EVIL_AWS="$WORK/evil-aws-dir"
+mkdir -p "$EVIL_AWS"
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B "$YT" approval grant --action deploy --target "aws:$WORK/repo" --chat-approved --source "aws cwd" >/dev/null
+evil_aws_res="$(run_bash_gate "cd \"$EVIL_AWS\" && aws ecs update-service --cluster c --service s")"
+check "H7: cd 別ディレクトリ && aws ecs は元の cwd 用トークンを誤消費しない" "$evil_aws_res" "ask"
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+check "M1: aws lambda get-function --function-name publish-version を誤検出しない" "$(run_bash_gate "aws lambda get-function --function-name publish-version")" "allow"
+check "M1: aws --no-cli-pager lambda get-function --function-name publish-version を誤検出しない" "$(run_bash_gate "aws --no-cli-pager lambda get-function --function-name publish-version")" "allow"
+check "M1: aws --no-cli-pager lambda update-function-code は停止対象として検出する" "$(run_bash_gate "aws --no-cli-pager lambda update-function-code --function-name fn")" "ask"
+check "M1: aws --cli-pager cat lambda update-function-code は停止対象として検出する" "$(run_bash_gate "aws --cli-pager cat lambda update-function-code --function-name fn")" "ask"
+
+# Round 5 regression checks
+# H2 (rollback lock contention): release_token_ids bounded deadline still returns deny within timeout
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B "$YT" approval grant --action deploy --target "aws:$WORK/repo" --chat-approved --source "r5 lock rb" >/dev/null
+h2_rb_out="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/approvals" "$WORK/repo" <<'PY'
+import io, json, os, subprocess, sys, time
+from yt import approval, stop_gate
+
+adir, rdir = sys.argv[1], sys.argv[2]
+orig_release = stop_gate.release_token_ids
+p_holder = None
+
+def contend_then_release(tids, force_rollback=False, deadline=None):
+    global p_holder
+    assert deadline is not None
+    p_holder = subprocess.Popen(
+        [sys.executable, "-c", "import fcntl,time,sys; f=open(sys.argv[1],'a+'); fcntl.flock(f.fileno(),fcntl.LOCK_EX); print('locked',flush=True); time.sleep(0.45)", os.path.join(adir, ".approval.lock")],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    p_holder.stdout.readline()
+    return orig_release(tids, force_rollback=force_rollback, deadline=min(deadline, time.monotonic() + 0.12))
+
+stop_gate.release_token_ids = contend_then_release
+t0 = time.monotonic()
+sys.stdin = io.StringIO(json.dumps({
+    "session_id": "s-r5-rb",
+    "tool_use_id": "tu-r5-rb",
+    "cwd": rdir,
+    "tool_name": "Bash",
+    "tool_input": {"command": "aws ecs update-service --cluster c --service s && npm publish"},
+}))
+stop_gate._run()
+elapsed = time.monotonic() - t0
+stop_gate.release_token_ids = orig_release
+if p_holder is not None:
+    p_holder.wait(timeout=4)
+assert elapsed < 4.5, f"took {elapsed}"
+PY
+)"
+h2_rb_dec="$(jq -r '.hookSpecificOutput.permissionDecision // empty' <<<"$h2_rb_out")"
+h2_rb_zero="$(grep -q "0 件を回収" <<<"$h2_rb_out" && echo zero || echo other)"
+check "R5-H2: ロック競合が続く partial rollback でも期限内で deny を返し回収 0 件を報告する" "${h2_rb_dec}-${h2_rb_zero}" "deny-zero"
+
+# H3: merge.default config and GIT_ATTR_SOURCE escape local path to API fallback
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_F1", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "r5 attr" --head-sha "$SHA_F1" >/dev/null
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_PURE", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+git -C "$PBM" config merge.default resolve
+def_escape="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_PURE" "$PBM")"
+git -C "$PBM" config --unset merge.default || true
+r5_attr_src="$(GIT_ATTR_SOURCE="$WORK/fake-attr" PYTHONPATH="$ROOT/scripts" python3 -B - <<'PY'
+from yt.packs import github as gp
+env = gp._pure_git_env()
+print(f"{'GIT_ATTR_SOURCE' in env}-{env.get('GIT_ATTR_NOSYSTEM')}")
+PY
+)"
+check "R5-H3: merge.default 時は API フォールバック(ask)し _pure_git_env が GIT_ATTR_SOURCE を除き GIT_ATTR_NOSYSTEM=1 を強制する" "${def_escape}-${r5_attr_src}" "ask-False-1"
+
+# M6: Git Trees API rejects missing truncated, invalid mode, intra-tree D/F, orphan tree; H4: case-sensitive paths; M5: pr_meta_fetcher=None; L3/L4; Reg-M1
+r5_api_checks="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/approvals" <<'PY'
+import json, os, sys, time
+from yt import approval
+from yt.packs import github as gp
+
+orig_gh = gp.gh
+APP = "1111111111111111111111111111111111111111"
+P2 = "2222222222222222222222222222222222222222"
+CUR = "3333333333333333333333333333333333333333"
+MB = "4444444444444444444444444444444444444444"
+BSHA = "5555555555555555555555555555555555555555"
+O1, O2, O3 = "a" * 40, "b" * 40, "c" * 40
+mb_t = [{"path": "base.txt", "mode": "100644", "type": "blob", "sha": O1}]
+app_t = mb_t + [{"path": "feat.txt", "mode": "100644", "type": "blob", "sha": O2}]
+p2_t = [{"path": "base.txt", "mode": "100644", "type": "blob", "sha": O3}]
+cur_ok = p2_t + [{"path": "feat.txt", "mode": "100644", "type": "blob", "sha": O2}]
+
+def run_tree_case(cur_obj):
+    trees = {
+        MB: {"truncated": False, "tree": mb_t},
+        APP: {"truncated": False, "tree": app_t},
+        P2: {"truncated": False, "tree": p2_t},
+        CUR: cur_obj,
+    }
+    def fake(args, timeout=120):
+        ep = args[1]
+        if ep == f"repos/acme/app/commits/{CUR}":
+            return json.dumps({"parents": [{"sha": APP}, {"sha": P2}]})
+        if ep == f"repos/acme/app/compare/{P2}...{BSHA}":
+            return "identical"
+        if ep == f"repos/acme/app/compare/{APP}...{P2}":
+            return MB
+        for k, v in trees.items():
+            if ep == f"repos/acme/app/git/trees/{k}?recursive=1":
+                return json.dumps(v)
+        return None
+    gp.gh = fake
+    return gp.verify_pure_base_merge("acme", "app", "42", APP, CUR, base_ref="main", current_base_ref="main", current_base_sha=BSHA, base_repo="acme/app")
+
+bad_missing_trunc = run_tree_case({"tree": cur_ok})
+bad_mode = run_tree_case({"truncated": False, "tree": p2_t + [{"path": "feat.txt", "mode": "999999", "type": "blob", "sha": O2}]})
+bad_intra_df = run_tree_case({"truncated": False, "tree": cur_ok + [{"path": "sub", "mode": "100644", "type": "blob", "sha": O1}, {"path": "sub/x", "mode": "100644", "type": "blob", "sha": O2}]})
+bad_orphan_tree = run_tree_case({"truncated": False, "tree": cur_ok + [{"path": "empty_dir", "mode": "040000", "type": "tree", "sha": O1}]})
+gp.gh = orig_gh
+
+# H4 case-sensitive normcase
+orig_nc = os.path.normcase
+os.path.normcase = lambda p: p
+try:
+    t_up = approval.normalize_targets("aws:/tmp/App")
+    t_lo = approval.normalize_targets("aws:/tmp/app")
+    case_disjoint = t_up.isdisjoint(t_lo)
+finally:
+    os.path.normcase = orig_nc
+
+# M5: pr_meta_fetcher=None fails closed even if remote_sha_fetcher matches headSha
+adir = sys.argv[1]
+os.environ["YOUR_TURN_APPROVAL_DIR"] = adir
+for k in os.listdir(adir):
+    if k.endswith(".json"):
+        os.unlink(os.path.join(adir, k))
+m5_rec = {"id": "m5", "action": "merge", "state": "AVAILABLE", "prRef": "acme/app#42", "headSha": APP, "baseRef": "main", "baseRepo": "acme/app", "expiresAt": time.time() + 600}
+res_m5 = approval._verify_pr_merge_candidate(m5_rec, [("acme", "app", "42", APP, APP)], {}, time.monotonic() + 5.0, lambda o, r, n: APP, None, None, "")
+
+# L3: corrupted token does not break valid sibling
+open(os.path.join(adir, "00-corrupt.json"), "w").write(json.dumps({
+    "id": "corrupt", "action": "deploy", "state": "AVAILABLE", "createdAt": "bad-float", "expiresAt": time.time() + 600, "normalizedTargets": ["other"]
+}))
+open(os.path.join(adir, "01-badpr.json"), "w").write(json.dumps({
+    "id": "badpr", "action": "merge", "state": "AVAILABLE", "prRef": "noslash", "headSha": APP, "createdAt": "bad", "expiresAt": time.time() + 600, "normalizedTargets": ["other"]
+}))
+open(os.path.join(adir, "02-valid.json"), "w").write(json.dumps({
+    "id": "valid-dep", "action": "deploy", "state": "AVAILABLE", "createdAt": time.time(), "expiresAt": time.time() + 600, "normalizedTargets": ["aws:/tmp/ok-dir"]
+}))
+res_l3 = approval.reserve_record("deploy", ["aws:/tmp/ok-dir"]) == "valid-dep"
+
+# L4: verify_board_item prioritizes state SHA over headRefOid
+bitem = os.path.join(adir, "bitem.json")
+open(bitem, "w").write(json.dumps({
+    "id": "pr-acme-app-42", "url": "https://github.com/acme/app/pull/42",
+    "state": f"{APP}:main:ready", "headRefOid": CUR,
+    "choices": ["マージする"], "reply": "マージする", "repliedAt": "2026-12-08T00:00:00Z", "handledAt": ""
+}))
+bi = approval.verify_board_item(bitem, adir, "merge", "acme/app#42", approval.validate_merge_target("acme/app#42"))
+
+print(f"{bad_missing_trunc}-{bad_mode}-{bad_intra_df}-{bad_orphan_tree}-{case_disjoint}-{res_m5}-{res_l3}-{bi['boardSha'] == APP}")
+PY
+)"
+check "R5: Git Trees厳格検証・case-sensitiveパス・fetcherなしfail-closed・破損耐性・state優先" \
+  "$r5_api_checks" "False-False-False-False-True-False-True-True"
+
+# Reg-M1: sh -c "git push origin main" must NOT be escalated to force_push
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+check "R5-RegM1: sh -c 内の通常 git push origin main は force_push に誤昇格せず allow する" \
+  "$(run_bash_gate 'sh -c "git push origin main"')" "allow"
+
+# Surgical R5+ fixes: H2 deadline config fail-closed + H3 merge.directoryRenames + H4 legacy rawTarget check
+git -C "$PBM" config merge.directoryRenames true
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_F1", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "dirren" --head-sha "$SHA_F1" >/dev/null
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_PURE", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+dirren_esc="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_PURE" "$PBM")"
+git -C "$PBM" config --unset merge.directoryRenames || true
+check "H3: merge.directoryRenames=true 設定時もローカル検証を信用せず API フォールバックする" "$dirren_esc" "ask"
+
+surg_py="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/approvals" "$WORK/repo" <<'PY'
+import json, os, sys, time
+from yt import approval, stop_gate
+
+adir, rdir = sys.argv[1], sys.argv[2]
+os.environ["YOUR_TURN_APPROVAL_DIR"] = adir
+
+# H2: expired _ACTIVE_DEADLINE forces _has_configured_force_push to fail closed (True)
+stop_gate._ACTIVE_DEADLINE = time.monotonic() - 1.0
+try:
+    h2_exp = stop_gate._has_configured_force_push({rdir}, [], None, [], [])
+finally:
+    stop_gate._ACTIVE_DEADLINE = None
+
+# H4: legacy lowercase token with rawTarget="aws:/tmp/App" rejects wanted=["aws:/tmp/app"] on case-sensitive FS
+for k in os.listdir(adir):
+    if k.endswith(".json"):
+        os.unlink(os.path.join(adir, k))
+open(os.path.join(adir, "legacy-case.json"), "w").write(json.dumps({
+    "id": "legacy-case", "action": "deploy", "state": "AVAILABLE",
+    "rawTarget": "aws:/tmp/App", "normalizedTargets": ["aws:/tmp/app"],
+    "expiresAt": time.time() + 600,
+}))
+orig_nc = os.path.normcase
+os.path.normcase = lambda p: p
+try:
+    h4_legacy_reject = approval.reserve_record("deploy", ["aws:/tmp/app"]) is None
+finally:
+    os.path.normcase = orig_nc
+
+print(f"{h2_exp}-{h4_legacy_reject}")
+PY
+)"
+check "H2/H4: 設定取得期限切れ時の fail-closed(True) と旧小文字トークンの rawTarget 再検査(True)" "$surg_py" "True-True"
 
 exit "$FAILED"

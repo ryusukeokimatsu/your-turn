@@ -18,18 +18,27 @@
 """
 
 import argparse
+from contextlib import contextmanager
 import datetime
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 import tempfile
 import time
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 from urllib.parse import urlparse
+
+from yt.config import approval_dir
+
+DEFAULT_LEASE_SECONDS = 900
+MIN_LEASE_SECONDS = 600
+STATE_AVAILABLE = "AVAILABLE"
+STATE_RESERVED = "RESERVED"
 
 VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post")
 PR_URL_RE = re.compile(r"https://github\.com/([^/\s\"']+)/([^/\s\"']+)/pull/(\d+)(?!\d)")
@@ -57,10 +66,54 @@ REJECT_OR_HOLD_RE = re.compile(
 )
 
 
-def approval_dir() -> str:
-    return os.environ.get("YOUR_TURN_APPROVAL_DIR") or os.path.join(
-        os.path.expanduser("~"), ".local", "state", "your-turn", "approvals"
-    )
+@contextmanager
+def _approval_lock(adir: str, deadline: Optional[float] = None) -> Iterator[None]:
+    os.makedirs(adir, mode=0o700, exist_ok=True)
+    lock_path = os.path.join(adir, ".approval.lock")
+    with open(lock_path, "a+", encoding="utf-8") as lock_f:
+        if deadline is None:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        else:
+            while True:
+                try:
+                    fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("approval lock deadline exceeded")
+                    time.sleep(0.01)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+
+
+def _call_pr_fetcher(fn: Callable[..., object], owner: str, repo: str, num: str, deadline: Optional[float]) -> object:
+    rem = 3.0 if deadline is None else min(3.0, deadline - time.monotonic())
+    if deadline is not None and rem <= 0.05:
+        return None
+    try:
+        return fn(owner, repo, num, timeout=rem)
+    except TypeError as exc:
+        msg = str(exc)
+        if "unexpected keyword argument" in msg and "'timeout'" in msg:
+            return fn(owner, repo, num)
+        raise
+
+
+def _write_json_atomic(path: str, data: Dict[str, object]) -> None:
+    d = os.path.dirname(path)
+    fd, tmp = tempfile.mkstemp(prefix=".appr.", suffix=".tmp", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def parse_iso_dt(s: str) -> Optional[datetime.datetime]:
@@ -250,6 +303,8 @@ def parse_pr_merge_target(raw_target: str) -> Optional[Tuple[str, str, str]]:
 
 
 RemoteShaFetcher = Optional[Callable[[str, str, str], str]]
+PureBaseMergeVerifier = Optional[Callable[..., bool]]
+PrMetaFetcher = Optional[Callable[[str, str, str], Dict[str, str]]]
 
 
 def _extract_pr_state_sha(raw_state: str) -> str:
@@ -262,6 +317,17 @@ def _extract_pr_state_sha(raw_state: str) -> str:
     head_part = s.split(":", 1)[0].strip()
     if ":" in s and HEX_OID_RE.fullmatch(head_part):
         return head_part.lower()
+    return ""
+
+
+def _extract_pr_state_base(raw_state: str) -> str:
+    """ボード項目の state（'<SHA>:<base>:<draft|ready>'）から base ブランチ名を抽出する。"""
+    s = (raw_state or "").strip()
+    if ":" not in s:
+        return ""
+    parts = s.split(":")
+    if len(parts) >= 2 and HEX_OID_RE.fullmatch(parts[0].strip()):
+        return parts[1].strip()
     return ""
 
 
@@ -353,6 +419,28 @@ def parse_git_force_push_target(raw: str, allow_ambiguous_check: bool = False) -
     return _parse_repo_ref_target(raw, _valid_force_push_ref, "git push --force", allow_ambiguous_check)
 
 
+def _norm_local_path(raw_p: str) -> str:
+    return os.path.normcase(os.path.realpath(os.path.expanduser(raw_p)))
+
+
+def _canonical_target_key(raw_key: str) -> str:
+    x = str(raw_key or "")
+    if x.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")):
+        return x
+    if not SCHEME_RE.match(x):
+        tm = TOOL_PREFIX_RE.match(x)
+        if tm:
+            prefix, raw_p = tm.groups()
+            if raw_p.startswith(("/", ".", "~")):
+                return f"{prefix.lower()}:{os.path.normcase(raw_p)}"
+            return f"{prefix.lower()}:{raw_p.lower()}"
+        if (os.path.sep in x or "/" in x or x.startswith((".", "~"))) and not re.fullmatch(
+            r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", x
+        ):
+            return os.path.normcase(x)
+    return x.lower()
+
+
 def normalize_targets(raw: str) -> Set[str]:
     s = (raw or "").strip()
     if not s:
@@ -363,7 +451,15 @@ def normalize_targets(raw: str) -> Set[str]:
     if s.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")):
         return {s}
 
-    out: Set[str] = {s.lower()}
+    tm_local = TOOL_PREFIX_RE.match(s) if not SCHEME_RE.match(s) else None
+    is_tool_local = bool(tm_local and tm_local.group(2).startswith(("/", ".", "~")))
+    is_plain_local = bool(
+        not SCHEME_RE.match(s)
+        and not tm_local
+        and (os.path.sep in s or "/" in s or s.startswith((".", "~")))
+        and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", s)
+    )
+    out: Set[str] = set() if (is_tool_local or is_plain_local) else {s.lower()}
     s_no_slash = s.rstrip("/")
 
     for pm in PR_URL_RE.finditer(s_no_slash):
@@ -383,27 +479,40 @@ def normalize_targets(raw: str) -> Set[str]:
         out.add(f"https://github.com/{o}/{r}/issues/{n}".lower())
 
     if not SCHEME_RE.match(s):
-        tm = TOOL_PREFIX_RE.match(s)
+        tm = tm_local
         if tm:
             prefix, raw_p = tm.groups()
             if raw_p.startswith(("/", ".", "~")):
+                out.add(f"{prefix.lower()}:{os.path.normcase(raw_p)}")
                 try:
-                    rp = os.path.realpath(os.path.expanduser(raw_p)).lower()
-                    out.add(f"{prefix.lower()}:{rp}")
+                    out.add(f"{prefix.lower()}:{_norm_local_path(raw_p)}")
                 except OSError:
                     pass
             else:
                 out.add(f"{prefix.lower()}:{raw_p.lower()}")
-        elif os.path.sep in s or s.startswith(".") or s.startswith("~"):
+        elif os.path.sep in s or "/" in s or s.startswith(".") or s.startswith("~"):
             if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", s):
+                out.add(os.path.normcase(s))
                 try:
-                    out.add(os.path.realpath(os.path.expanduser(s)).lower())
+                    out.add(_norm_local_path(s))
                 except OSError:
                     pass
     return out
 
 
-def purge_expired(adir: str, now_ts: float) -> None:
+def _parse_valid_ts(val: object) -> Optional[float]:
+    if isinstance(val, bool):
+        return None
+    try:
+        ts = float(val)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(ts) or ts <= 0:
+        return None
+    return ts
+
+
+def _purge_locked(adir: str, now_ts: float) -> None:
     if not os.path.isdir(adir):
         return
     for fn in os.listdir(adir):
@@ -413,10 +522,23 @@ def purge_expired(adir: str, now_ts: float) -> None:
         try:
             with open(p, encoding="utf-8") as f:
                 obj = json.load(f)
-            if float(obj.get("expiresAt") or 0) < now_ts:
+            if not isinstance(obj, dict):
+                continue
+            exp_ts = _parse_valid_ts(obj.get("expiresAt"))
+            if exp_ts is None or exp_ts <= now_ts:
                 os.unlink(p)
+                continue
+            # Fail-closed: expired or malformed RESERVED leases are deleted rather than returned to AVAILABLE.
+            if obj.get("state") == STATE_RESERVED:
+                lease_ts = _parse_valid_ts(obj.get("leaseUntil"))
+                if lease_ts is None or lease_ts <= now_ts:
+                    os.unlink(p)
         except Exception:
             pass
+
+
+def purge_expired(adir: str, now_ts: float) -> None:
+    _purge_locked(adir, now_ts)
 
 
 def extract_item_scopes(item: dict, doc_id: str) -> Tuple[Set[str], Set[str]]:
@@ -708,18 +830,31 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         sys.exit(f"ボード項目のスコープと --target が一致しません: {sorted(item_scopes)} vs {sorted(req_scopes)}")
 
     board_sha = ""
+    board_base = ""
     saw_matching_reply = False
     replies_arr = item.get("replies")
     if isinstance(replies_arr, list):
         for h in reversed(replies_arr):
             if isinstance(h, dict) and str(h.get("repliedAt") or "").strip() == replied_at:
                 saw_matching_reply = True
-                board_sha = _extract_pr_state_sha(str(h.get("state") or ""))
+                raw_st = str(h.get("state") or "")
+                board_sha = _extract_pr_state_sha(raw_st)
+                board_base = _extract_pr_state_base(raw_st)
                 break
     if not saw_matching_reply:
-        for k_sha in ("headRefOid", "state"):
-            board_sha = _extract_pr_state_sha(str(item.get(k_sha) or ""))
-            if board_sha:
+        for k_sha in ("state", "headRefOid"):
+            raw_st = str(item.get(k_sha) or "")
+            if not board_sha:
+                board_sha = _extract_pr_state_sha(raw_st)
+            if not board_base:
+                board_base = _extract_pr_state_base(raw_st)
+            if board_sha and board_base:
+                break
+    if not board_base:
+        for k_base in ("baseRefName", "baseRef"):
+            bval = str(item.get(k_base) or "").strip()
+            if bval:
+                board_base = bval
                 break
 
     canonical_identity = explicit_id or str(item.get("url") or "").strip() or str(item.get("ask") or "").strip() or doc_id
@@ -737,6 +872,7 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         "replayHash": id_digest,
         "logPath": log_path,
         "boardSha": board_sha,
+        "boardBase": board_base,
     }
 
 
@@ -747,7 +883,11 @@ def _used_replay_hashes(log_path: str) -> Set[str]:
         return {ln.strip().split("#")[-1] for ln in lf if ln.strip()}
 
 
-def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = None) -> int:
+def cmd_grant(
+    args: argparse.Namespace,
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
+) -> int:
     if args.action not in VALID_ACTIONS:
         sys.exit(f"不正な action: {args.action}")
     if not args.target.strip():
@@ -757,8 +897,6 @@ def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = N
 
     adir = approval_dir()
     os.makedirs(adir, mode=0o700, exist_ok=True)
-    now_ts = time.time()
-    purge_expired(adir, now_ts)
 
     if args.action == "merge":
         requested_norm = validate_merge_target(args.target)
@@ -771,10 +909,12 @@ def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = N
 
     board_info: Optional[Dict[str, str]] = None
     board_sha = ""
+    board_base = ""
     if args.from_board:
         board_info = verify_board_item(os.path.expanduser(args.from_board), adir, args.action, args.target, requested_norm)
         source_str = board_info["source"]
         board_sha = board_info.get("boardSha") or ""
+        board_base = board_info.get("boardBase") or ""
     elif args.chat_approved:
         if not args.source.strip():
             sys.exit("--chat-approved には --source（会話での承認根拠）が必須です")
@@ -782,43 +922,90 @@ def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = N
     else:
         sys.exit("--from-board または --chat-approved のいずれかを指定してください")
 
+    arg_base_ref = (getattr(args, "base_ref", "") or "").strip()
+    if arg_base_ref and args.action != "merge":
+        sys.exit("--base-ref は --action merge でのみ指定できます")
+
     pr_ref = ""
     head_sha = ""
+    base_ref = arg_base_ref
+    base_repo = ""
     if args.action == "merge":
         pr_parsed = parse_pr_merge_target(args.target)
         if pr_parsed:
             o_pr, r_pr, n_pr = pr_parsed
             pr_slug = f"{o_pr}/{r_pr}".lower()
             pr_ref = f"{pr_slug}#{n_pr}"
-            head_sha = resolve_pr_merge_head_sha(o_pr, r_pr, n_pr, board_sha, args.head_sha, remote_sha_fetcher=remote_sha_fetcher)
+            grant_deadline = time.monotonic() + 10.0
+            meta: Dict[str, str] = {}
+            if pr_meta_fetcher is not None:
+                raw_meta = _call_pr_fetcher(pr_meta_fetcher, o_pr, r_pr, n_pr, grant_deadline)
+                if isinstance(raw_meta, dict):
+                    meta = {str(k): str(v) for k, v in raw_meta.items() if v is not None}
+                meta_head = str(meta.get("headSha") or "").strip().lower()
+                meta_base_ref = str(meta.get("baseRef") or "").strip()
+                meta_base_repo = str(meta.get("baseRepo") or "").strip().lower()
+                if not FULL_HEX_OID_RE.fullmatch(meta_head) or not meta_base_ref or not meta_base_repo:
+                    sys.exit(
+                        f"PR {pr_ref} の必須メタデータ（headSha / baseRef / baseRepo）を取得できないため発行を中止しました（fail closed）。"
+                    )
+                if meta_base_repo != pr_slug:
+                    sys.exit(f"PR の base リポジトリ ({meta_base_repo}) が対象 ({pr_slug}) と一致しません")
+                head_sha = resolve_pr_merge_head_sha(
+                    o_pr,
+                    r_pr,
+                    n_pr,
+                    board_sha,
+                    args.head_sha,
+                    remote_sha_fetcher=lambda _o, _r, _n, s=meta_head: s,
+                )
+            else:
+                head_sha = resolve_pr_merge_head_sha(
+                    o_pr, r_pr, n_pr, board_sha, args.head_sha, remote_sha_fetcher=remote_sha_fetcher
+                )
+                meta_base_ref = ""
+                meta_base_repo = ""
             requested_norm = {encode_pr_merge_key(pr_slug, n_pr, head_sha)}
+            if board_base and arg_base_ref and board_base != arg_base_ref:
+                sys.exit(f"ボード項目の base ブランチ ({board_base}) と --base-ref ({arg_base_ref}) が一致しません")
+            if board_base and meta_base_ref and board_base != meta_base_ref:
+                sys.exit(f"ボード承認時点の base ブランチ ({board_base}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
+            if arg_base_ref and meta_base_ref and meta_base_ref != arg_base_ref:
+                sys.exit(f"指定された --base-ref ({arg_base_ref}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
+            base_ref = meta_base_ref or arg_base_ref or board_base
+            base_repo = meta_base_repo or (pr_slug if base_ref else "")
         elif args.head_sha:
             sys.exit("--head-sha は PR の merge 承認（owner/repo#番号 または PR URL）でのみ指定できます")
     elif args.head_sha:
         sys.exit("--head-sha は --action merge でのみ指定できます")
 
-    norm = sorted(requested_norm)
-    token_seed = f"{args.action}\0{args.target}\0{head_sha}\0{now_ts}\0{os.getpid()}"
-    token_id = hashlib.sha256(token_seed.encode("utf-8")).hexdigest()[:20]
-    rec: Dict[str, object] = {
-        "id": token_id,
-        "action": args.action,
-        "rawTarget": args.target.strip(),
-        "normalizedTargets": norm,
-        "source": source_str,
-        "createdAt": now_ts,
-        "expiresAt": now_ts + args.ttl,
-    }
-    if pr_ref and head_sha:
-        rec["prRef"] = pr_ref
-        rec["headSha"] = head_sha
-
-    dst = os.path.join(adir, f"{token_id}.json")
-    lock_path = os.path.join(adir, ".grant.lock")
-
-    def _write_token_and_replay() -> None:
+    def _write_token_and_replay() -> Tuple[str, Dict[str, object]]:
+        now_ts = time.time()
+        _purge_locked(adir, now_ts)
         if board_info is not None and board_info["replayHash"] in _used_replay_hashes(board_info["logPath"]):
             sys.exit(f"この返事からはすでに承認レコードを発行済みです: {board_info['source']}")
+        norm = sorted(requested_norm)
+        token_seed = f"{args.action}\0{args.target}\0{head_sha}\0{now_ts}\0{os.getpid()}"
+        token_id = hashlib.sha256(token_seed.encode("utf-8")).hexdigest()[:20]
+        rec: Dict[str, object] = {
+            "id": token_id,
+            "action": args.action,
+            "state": STATE_AVAILABLE,
+            "rawTarget": args.target.strip(),
+            "normalizedTargets": norm,
+            "source": source_str,
+            "createdAt": now_ts,
+            "expiresAt": now_ts + args.ttl,
+        }
+        if pr_ref and head_sha:
+            rec["prRef"] = pr_ref
+            rec["headSha"] = head_sha
+        if base_ref:
+            rec["baseRef"] = base_ref
+        if base_repo and base_ref:
+            rec["baseRepo"] = base_repo
+
+        dst = os.path.join(adir, f"{token_id}.json")
         fd, tmp = tempfile.mkstemp(prefix=".appr.", suffix=".tmp", dir=adir)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -836,39 +1023,21 @@ def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = N
             if os.path.exists(tmp):
                 os.unlink(tmp)
             raise
+        return token_id, rec
 
-    if board_info is not None:
-        with open(lock_path, "a+", encoding="utf-8") as lock_f:
-            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
-            try:
-                _write_token_and_replay()
-            finally:
-                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
-    else:
-        _write_token_and_replay()
+    with _approval_lock(adir):
+        token_id, _rec = _write_token_and_replay()
 
     out_obj: Dict[str, object] = {"granted": token_id, "action": args.action, "target": args.target.strip()}
     if head_sha:
         out_obj["headSha"] = head_sha
+    if base_ref:
+        out_obj["baseRef"] = base_ref
     print(json.dumps(out_obj, ensure_ascii=False))
     return 0
 
 
-def consume_record(
-    action: str,
-    targets: List[str],
-    head_sha: str = "",
-    remote_sha_fetcher: RemoteShaFetcher = None,
-    emit_stdout: bool = False,
-) -> int:
-    if action not in VALID_ACTIONS:
-        return 1
-    adir = approval_dir()
-    if not os.path.isdir(adir):
-        return 1
-    now_ts = time.time()
-    purge_expired(adir, now_ts)
-
+def _build_wanted(action: str, targets: List[str], head_sha: str = "") -> Tuple[Set[str], List[Tuple[str, str]]]:
     wanted: Set[str] = set()
     wanted_pr_merges: List[Tuple[str, str]] = []
     cli_head_sha = (head_sha or "").strip().lower()
@@ -900,10 +1069,17 @@ def consume_record(
                     wanted.add(encode_git_force_push_key(fp[0], fp[1], fp[2], pu))
                 continue
         wanted |= normalize_targets(ts)
-    if not wanted and not wanted_pr_merges:
-        return 1
+    return wanted, wanted_pr_merges
 
-    candidates: List[tuple] = []
+
+def _snapshot_candidates_locked(
+    adir: str,
+    action: str,
+    wanted: Set[str],
+    wanted_pr_merges: List[Tuple[str, str]],
+    now_ts: float,
+) -> List[Tuple[float, str, Dict[str, object], List[Tuple[str, str, str, str, str]]]]:
+    candidates: List[Tuple[float, str, Dict[str, object], List[Tuple[str, str, str, str, str]]]] = []
     for fn in sorted(os.listdir(adir)):
         if not fn.endswith(".json"):
             continue
@@ -915,13 +1091,12 @@ def consume_record(
             continue
         if not isinstance(rec, dict):
             continue
+        if (rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
+            continue
         if rec.get("action") != action:
             continue
-        try:
-            exp_ts = float(rec.get("expiresAt") or 0)
-        except (TypeError, ValueError):
-            continue
-        if exp_ts < now_ts:
+        exp_ts = _parse_valid_ts(rec.get("expiresAt"))
+        if exp_ts is None or exp_ts <= now_ts:
             continue
 
         if action == "merge" and wanted_pr_merges:
@@ -933,60 +1108,447 @@ def consume_record(
                     if dp is not None:
                         rec_pr, rec_sha = dp
                         break
-            if rec_pr and rec_sha and FULL_HEX_OID_RE.fullmatch(rec_sha):
-                matched_pr_req = False
+            if rec_pr and rec_sha and FULL_HEX_OID_RE.fullmatch(rec_sha) and "#" in rec_pr:
+                pr_reqs: List[Tuple[str, str, str, str, str]] = []
+                slug_p, num_p = rec_pr.split("#", 1)
+                if "/" not in slug_p or not num_p.isdigit():
+                    continue
+                owner_p, repo_p = slug_p.split("/", 1)
                 for req_pr, cmd_sha in wanted_pr_merges:
-                    if req_pr != rec_pr or not FULL_HEX_OID_RE.fullmatch(cmd_sha):
-                        continue
-                    if cmd_sha != rec_sha:
-                        continue
-                    slug_p, num_p = rec_pr.split("#", 1)
-                    owner_p, repo_p = slug_p.split("/", 1)
-                    remote_sha = remote_sha_fetcher(owner_p, repo_p, num_p) if remote_sha_fetcher else ""
-                    if not remote_sha or remote_sha != rec_sha:
-                        continue
-                    matched_pr_req = True
-                    break
-                if matched_pr_req:
-                    candidates.append((float(rec.get("createdAt") or 0), p, rec))
+                    if req_pr == rec_pr and FULL_HEX_OID_RE.fullmatch(cmd_sha):
+                        pr_reqs.append((owner_p, repo_p, num_p, rec_sha, cmd_sha))
+                if pr_reqs:
+                    created_ts = _parse_valid_ts(rec.get("createdAt")) or 0.0
+                    candidates.append((created_ts, p, rec, pr_reqs))
                 continue
 
         nt_raw = rec.get("normalizedTargets")
         if not isinstance(nt_raw, list):
             nt_raw = []
-        rec_targets = {
-            str(x)
-            if str(x).startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:"))
-            else str(x).lower()
-            for x in nt_raw
-        }
-        if rec_targets & wanted:
-            candidates.append((float(rec.get("createdAt") or 0), p, rec))
+        rec_targets = {_canonical_target_key(str(x)) for x in nt_raw}
+        matched_keys = rec_targets & wanted
+        if matched_keys:
+            is_structured_match = any(
+                k.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")) for k in matched_keys
+            )
+            raw_t = str(rec.get("rawTarget") or "").strip()
+            if not is_structured_match and raw_t and not SCHEME_RE.match(raw_t):
+                tm_r = TOOL_PREFIX_RE.match(raw_t)
+                is_raw_local = bool(tm_r and tm_r.group(2).startswith(("/", ".", "~"))) or (
+                    not tm_r
+                    and (os.path.sep in raw_t or "/" in raw_t or raw_t.startswith((".", "~")))
+                    and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", raw_t)
+                )
+                if is_raw_local and not (normalize_targets(raw_t) & wanted):
+                    continue
+            created_ts = _parse_valid_ts(rec.get("createdAt")) or 0.0
+            candidates.append((created_ts, p, rec, []))
 
-    if not candidates:
-        return 1
     candidates.sort(key=lambda x: x[0])
-    _, chosen_path, chosen_rec = candidates[0]
+    return candidates
+
+
+def _verify_pr_merge_candidate(
+    rec: Dict[str, object],
+    pr_reqs: List[Tuple[str, str, str, str, str]],
+    meta_cache: Dict[Tuple[str, str, str], Dict[str, str]],
+    deadline: float,
+    remote_sha_fetcher: RemoteShaFetcher,
+    pr_meta_fetcher: PrMetaFetcher,
+    pure_base_merge_verifier: PureBaseMergeVerifier,
+    repo_dir: str,
+) -> bool:
+    if not pr_reqs:
+        return True
+    rec_base = str(rec.get("baseRef") or "").strip()
+    rec_base_repo = str(rec.get("baseRepo") or "").strip().lower()
+    if not rec_base or not rec_base_repo:
+        return False
+    for owner_p, repo_p, num_p, rec_sha, cmd_sha in pr_reqs:
+        if time.monotonic() >= deadline:
+            return False
+        ck = (owner_p, repo_p, num_p)
+        if ck not in meta_cache:
+            meta: Dict[str, str] = {}
+            if pr_meta_fetcher is not None:
+                raw_meta = _call_pr_fetcher(pr_meta_fetcher, owner_p, repo_p, num_p, deadline)
+                if isinstance(raw_meta, dict):
+                    meta = {str(k): str(v) for k, v in raw_meta.items() if v is not None}
+            if time.monotonic() >= deadline:
+                return False
+            if pr_meta_fetcher is None and not meta.get("headSha") and remote_sha_fetcher is not None:
+                raw_sha = _call_pr_fetcher(remote_sha_fetcher, owner_p, repo_p, num_p, deadline)
+                rsha = str(raw_sha or "").strip().lower()
+                if rsha:
+                    meta["headSha"] = rsha
+            if time.monotonic() >= deadline:
+                return False
+            meta_cache[ck] = meta
+        meta = meta_cache[ck]
+        remote_sha = str(meta.get("headSha") or "").strip().lower()
+        if not remote_sha or cmd_sha != remote_sha:
+            continue
+        cur_base = str(meta.get("baseRef") or "").strip()
+        cur_base_sha = str(meta.get("baseSha") or "").strip().lower()
+        cur_base_repo = str(meta.get("baseRepo") or "").strip().lower()
+        expected_slug = f"{owner_p}/{repo_p}".lower()
+        if rec_base_repo != expected_slug:
+            continue
+        if not cur_base_repo or cur_base_repo != expected_slug or cur_base_repo != rec_base_repo:
+            continue
+        if not cur_base or cur_base != rec_base:
+            continue
+        if remote_sha == rec_sha:
+            return True
+        if pure_base_merge_verifier is not None and pure_base_merge_verifier(
+            owner_p,
+            repo_p,
+            num_p,
+            rec_sha,
+            remote_sha,
+            base_ref=rec_base,
+            repo_dir=repo_dir,
+            current_base_ref=cur_base,
+            current_base_sha=cur_base_sha,
+            base_repo=cur_base_repo,
+            deadline=deadline,
+        ):
+            if time.monotonic() >= deadline:
+                return False
+            return True
+    return False
+
+
+def _select_verified_paths(
+    adir: str,
+    action: str,
+    wanted: Set[str],
+    wanted_pr_merges: List[Tuple[str, str]],
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    repo_dir: str = "",
+    deadline: Optional[float] = None,
+) -> List[str]:
+    eff_deadline = deadline if deadline is not None else (time.monotonic() + 7.0)
+    if time.monotonic() >= eff_deadline:
+        return []
     try:
-        os.unlink(chosen_path)
-    except OSError:
+        with _approval_lock(adir, deadline=eff_deadline):
+            if time.monotonic() >= eff_deadline:
+                return []
+            now_ts = time.time()
+            _purge_locked(adir, now_ts)
+            snap = _snapshot_candidates_locked(adir, action, wanted, wanted_pr_merges, now_ts)
+    except TimeoutError:
+        return []
+    if not snap or time.monotonic() >= eff_deadline:
+        return []
+
+    meta_cache: Dict[Tuple[str, str, str], Dict[str, str]] = {}
+    verified: List[str] = []
+    for _crt, path, rec, pr_reqs in snap:
+        if time.monotonic() >= eff_deadline:
+            break
+        if _verify_pr_merge_candidate(
+            rec,
+            pr_reqs,
+            meta_cache,
+            eff_deadline,
+            remote_sha_fetcher,
+            pr_meta_fetcher,
+            pure_base_merge_verifier,
+            repo_dir,
+        ):
+            verified.append(path)
+    return verified
+
+
+def reserve_record(
+    action: str,
+    targets: List[str],
+    head_sha: str = "",
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    invocation_id: str = "",
+    releasable: bool = True,
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    repo_dir: str = "",
+    deadline: Optional[float] = None,
+) -> Optional[str]:
+    if action not in VALID_ACTIONS:
+        return None
+    adir = approval_dir()
+    if not os.path.isdir(adir):
+        return None
+    wanted, wanted_pr_merges = _build_wanted(action, targets, head_sha=head_sha)
+    if not wanted and not wanted_pr_merges:
+        return None
+    eff_deadline = deadline if deadline is not None else (time.monotonic() + 7.0)
+    verified_paths = _select_verified_paths(
+        adir,
+        action,
+        wanted,
+        wanted_pr_merges,
+        remote_sha_fetcher=remote_sha_fetcher,
+        pr_meta_fetcher=pr_meta_fetcher,
+        pure_base_merge_verifier=pure_base_merge_verifier,
+        repo_dir=repo_dir,
+        deadline=eff_deadline,
+    )
+    if not verified_paths or time.monotonic() >= eff_deadline:
+        return None
+
+    eff_lease = max(MIN_LEASE_SECONDS, int(lease_seconds or DEFAULT_LEASE_SECONDS))
+    try:
+        with _approval_lock(adir, deadline=eff_deadline):
+            if time.monotonic() >= eff_deadline:
+                return None
+            now_ts = time.time()
+            _purge_locked(adir, now_ts)
+            inv_id = invocation_id.strip() or f"inv-{os.getpid()}-{int(now_ts * 1000)}"
+            for chosen_path in verified_paths:
+                if time.monotonic() >= eff_deadline:
+                    return None
+                if not os.path.isfile(chosen_path):
+                    continue
+                try:
+                    with open(chosen_path, encoding="utf-8") as f:
+                        chosen_rec = json.load(f)
+                except Exception:
+                    continue
+                if not isinstance(chosen_rec, dict) or (chosen_rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
+                    continue
+                exp_ts = _parse_valid_ts(chosen_rec.get("expiresAt"))
+                if exp_ts is None or exp_ts <= now_ts:
+                    continue
+                chosen_rec["state"] = STATE_RESERVED
+                chosen_rec["reservedAt"] = now_ts
+                chosen_rec["leaseUntil"] = now_ts + eff_lease
+                chosen_rec["invocationId"] = inv_id
+                chosen_rec["releasable"] = bool(releasable)
+                try:
+                    _write_json_atomic(chosen_path, chosen_rec)
+                except OSError:
+                    return None
+                return str(chosen_rec.get("id") or os.path.splitext(os.path.basename(chosen_path))[0])
+    except TimeoutError:
+        return None
+    return None
+
+
+def commit_reserved(
+    invocation_id: str = "",
+    token_ids: Optional[List[str]] = None,
+    deadline: Optional[float] = None,
+) -> int:
+    adir = approval_dir()
+    if not os.path.isdir(adir):
+        return 0
+    inv = (invocation_id or "").strip()
+    tids = {str(x).strip() for x in (token_ids or []) if str(x).strip()}
+    if not inv and not tids:
+        return 0
+    committed = 0
+    try:
+        with _approval_lock(adir, deadline=deadline):
+            if deadline is not None and time.monotonic() >= deadline:
+                return 0
+            now_ts = time.time()
+            _purge_locked(adir, now_ts)
+            for fn in sorted(os.listdir(adir)):
+                if not fn.endswith(".json"):
+                    continue
+                p = os.path.join(adir, fn)
+                try:
+                    with open(p, encoding="utf-8") as f:
+                        rec = json.load(f)
+                except Exception:
+                    continue
+                if not isinstance(rec, dict) or rec.get("state") != STATE_RESERVED:
+                    continue
+                rid = str(rec.get("id") or os.path.splitext(fn)[0])
+                rinv = str(rec.get("invocationId") or "")
+                id_ok = (not tids) or (rid in tids)
+                inv_ok = (not inv) or (rinv == inv)
+                if id_ok and inv_ok:
+                    try:
+                        os.unlink(p)
+                        committed += 1
+                    except OSError:
+                        pass
+    except TimeoutError:
+        return 0
+    return committed
+
+
+def release_reserved(
+    invocation_id: str = "",
+    token_ids: Optional[List[str]] = None,
+    force_rollback: bool = False,
+    deadline: Optional[float] = None,
+) -> int:
+    adir = approval_dir()
+    if not os.path.isdir(adir):
+        return 0
+    inv = (invocation_id or "").strip()
+    tids = {str(x).strip() for x in (token_ids or []) if str(x).strip()}
+    if not inv and not tids:
+        return 0
+    released = 0
+    try:
+        with _approval_lock(adir, deadline=deadline):
+            if deadline is not None and time.monotonic() >= deadline:
+                return 0
+            now_ts = time.time()
+            _purge_locked(adir, now_ts)
+            for fn in sorted(os.listdir(adir)):
+                if not fn.endswith(".json"):
+                    continue
+                p = os.path.join(adir, fn)
+                try:
+                    with open(p, encoding="utf-8") as f:
+                        rec = json.load(f)
+                except Exception:
+                    continue
+                if not isinstance(rec, dict) or rec.get("state") != STATE_RESERVED:
+                    continue
+                rid = str(rec.get("id") or os.path.splitext(fn)[0])
+                rinv = str(rec.get("invocationId") or "")
+                id_ok = (not tids) or (rid in tids)
+                inv_ok = (not inv) or (rinv == inv)
+                if not (id_ok and inv_ok):
+                    continue
+                exp_ts = _parse_valid_ts(rec.get("expiresAt"))
+                lease_ts = _parse_valid_ts(rec.get("leaseUntil"))
+                if exp_ts is None or exp_ts <= now_ts or lease_ts is None or lease_ts <= now_ts:
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+                    continue
+                if not force_rollback and rec.get("releasable") is False:
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+                    continue
+                rec["state"] = STATE_AVAILABLE
+                rec.pop("reservedAt", None)
+                rec.pop("leaseUntil", None)
+                rec.pop("invocationId", None)
+                rec.pop("releasable", None)
+                try:
+                    _write_json_atomic(p, rec)
+                    released += 1
+                except OSError:
+                    pass
+    except TimeoutError:
+        return 0
+    return released
+
+
+def release_token_ids(
+    token_ids: List[str],
+    force_rollback: bool = False,
+    deadline: Optional[float] = None,
+) -> int:
+    if not token_ids:
+        return 0
+    return release_reserved(token_ids=token_ids, force_rollback=force_rollback, deadline=deadline)
+
+
+def consume_record(
+    action: str,
+    targets: List[str],
+    head_sha: str = "",
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    repo_dir: str = "",
+    deadline: Optional[float] = None,
+    emit_stdout: bool = False,
+) -> int:
+    if action not in VALID_ACTIONS:
         return 1
-    if emit_stdout:
-        print(json.dumps({"consumed": chosen_rec.get("id"), "source": chosen_rec.get("source")}, ensure_ascii=False))
-    return 0
+    adir = approval_dir()
+    if not os.path.isdir(adir):
+        return 1
+    wanted, wanted_pr_merges = _build_wanted(action, targets, head_sha=head_sha)
+    if not wanted and not wanted_pr_merges:
+        return 1
+    eff_deadline = deadline if deadline is not None else (time.monotonic() + 7.0)
+    verified_paths = _select_verified_paths(
+        adir,
+        action,
+        wanted,
+        wanted_pr_merges,
+        remote_sha_fetcher=remote_sha_fetcher,
+        pr_meta_fetcher=pr_meta_fetcher,
+        pure_base_merge_verifier=pure_base_merge_verifier,
+        repo_dir=repo_dir,
+        deadline=eff_deadline,
+    )
+    if not verified_paths or time.monotonic() >= eff_deadline:
+        return 1
+    try:
+        with _approval_lock(adir, deadline=eff_deadline):
+            if time.monotonic() >= eff_deadline:
+                return 1
+            now_ts = time.time()
+            _purge_locked(adir, now_ts)
+            for chosen_path in verified_paths:
+                if time.monotonic() >= eff_deadline:
+                    return 1
+                if not os.path.isfile(chosen_path):
+                    continue
+                try:
+                    with open(chosen_path, encoding="utf-8") as f:
+                        chosen_rec = json.load(f)
+                except Exception:
+                    continue
+                if not isinstance(chosen_rec, dict) or (chosen_rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
+                    continue
+                exp_ts = _parse_valid_ts(chosen_rec.get("expiresAt"))
+                if exp_ts is None or exp_ts <= now_ts:
+                    continue
+                try:
+                    os.unlink(chosen_path)
+                except OSError:
+                    return 1
+                if emit_stdout:
+                    print(json.dumps({"consumed": chosen_rec.get("id"), "source": chosen_rec.get("source")}, ensure_ascii=False))
+                return 0
+    except TimeoutError:
+        return 1
+    return 1
 
 
-def cmd_consume(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = None) -> int:
+def cmd_consume(
+    args: argparse.Namespace,
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+) -> int:
     return consume_record(
         args.action,
         list(args.target or []),
         head_sha=args.head_sha or "",
         remote_sha_fetcher=remote_sha_fetcher,
+        pr_meta_fetcher=pr_meta_fetcher,
+        pure_base_merge_verifier=pure_base_merge_verifier,
+        repo_dir=getattr(args, "repo_dir", "") or "",
         emit_stdout=True,
     )
 
 
-def main(argv: Optional[List[str]] = None, remote_sha_fetcher: RemoteShaFetcher = None) -> int:
+def main(
+    argv: Optional[List[str]] = None,
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
+) -> int:
     p = argparse.ArgumentParser(description="Manage one-time stop-rule approval records")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -997,17 +1559,64 @@ def main(argv: Optional[List[str]] = None, remote_sha_fetcher: RemoteShaFetcher 
     gr.add_argument("--chat-approved", action="store_true")
     gr.add_argument("--source", default="")
     gr.add_argument("--head-sha", default="")
+    gr.add_argument("--base-ref", default="")
     gr.add_argument("--ttl", type=int, default=1800)
 
     cs = sub.add_parser("consume")
     cs.add_argument("--action", required=True, choices=VALID_ACTIONS)
     cs.add_argument("--target", action="append", default=[])
     cs.add_argument("--head-sha", default="")
+    cs.add_argument("--repo-dir", default="")
+
+    rs = sub.add_parser("reserve")
+    rs.add_argument("--action", required=True, choices=VALID_ACTIONS)
+    rs.add_argument("--target", action="append", default=[])
+    rs.add_argument("--head-sha", default="")
+    rs.add_argument("--lease-seconds", type=int, default=DEFAULT_LEASE_SECONDS)
+    rs.add_argument("--invocation-id", default="")
+    rs.add_argument("--repo-dir", default="")
+
+    cm = sub.add_parser("commit")
+    cm.add_argument("--invocation-id", default="")
+    cm.add_argument("--token-id", action="append", default=[])
+
+    rl = sub.add_parser("release")
+    rl.add_argument("--invocation-id", default="")
+    rl.add_argument("--token-id", action="append", default=[])
 
     args = p.parse_args(argv)
     if args.cmd == "grant":
-        return cmd_grant(args, remote_sha_fetcher=remote_sha_fetcher)
-    return cmd_consume(args, remote_sha_fetcher=remote_sha_fetcher)
+        return cmd_grant(args, remote_sha_fetcher=remote_sha_fetcher, pr_meta_fetcher=pr_meta_fetcher)
+    if args.cmd == "reserve":
+        tid = reserve_record(
+            args.action,
+            list(args.target or []),
+            head_sha=args.head_sha or "",
+            lease_seconds=args.lease_seconds,
+            invocation_id=args.invocation_id or "",
+            remote_sha_fetcher=remote_sha_fetcher,
+            pr_meta_fetcher=pr_meta_fetcher,
+            pure_base_merge_verifier=pure_base_merge_verifier,
+            repo_dir=args.repo_dir or "",
+        )
+        if not tid:
+            return 1
+        print(json.dumps({"reserved": tid}, ensure_ascii=False))
+        return 0
+    if args.cmd == "commit":
+        n = commit_reserved(invocation_id=args.invocation_id or "", token_ids=list(args.token_id or []))
+        print(json.dumps({"committed": n}, ensure_ascii=False))
+        return 0 if n > 0 else 1
+    if args.cmd == "release":
+        n = release_reserved(invocation_id=args.invocation_id or "", token_ids=list(args.token_id or []))
+        print(json.dumps({"released": n}, ensure_ascii=False))
+        return 0 if n > 0 else 1
+    return cmd_consume(
+        args,
+        remote_sha_fetcher=remote_sha_fetcher,
+        pr_meta_fetcher=pr_meta_fetcher,
+        pure_base_merge_verifier=pure_base_merge_verifier,
+    )
 
 
 if __name__ == "__main__":

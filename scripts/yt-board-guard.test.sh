@@ -139,9 +139,53 @@ batch_offset="$(jq -nc --arg u "$BOARD" '{action: "write_db", url: $u, db_op: "b
   {op: "update", collection: "items", doc_id: "badrec", data: {column: "you", handledAt: "", detail: "おすすめ: 進める"}}]}')"
 check "batch 内に +09:00 日時があっても他項目の原典なきおすすめを止められる" "$(decision "$(run "$(call s14 "$batch_offset")")")" deny
 check "投稿承認項目で detail に投稿文面があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_POST_FULL")")")")" none
-check "おすすめ: detail に読んだものがあれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_SRC")")")")" none
-check "おすすめ: links があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK")")")")" none
+check "おすすめ: detail に読んだものと具体的根拠があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_SRC")")")")" none
+check "おすすめ: links だけで detail に根拠が無い TODO は止める（URL アリバイ防止）" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK")")")")" deny
+D_REC_LNK_EV='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n根拠: PR #3 の CI 4件緑・diff 確認済み","links":[{"label":"PR","url":"https://github.com/o/r/pull/3"}]}'
+check "おすすめ: links と detail 内の具体的根拠の両方があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK_EV")")")")" none
+D_REC_VAGUE_SRC='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n読んだもの: 資料"}'
+check "おすすめ: 読んだもの欄だけで具体的根拠が無い TODO は止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_VAGUE_SRC")")")")" deny
+D_REC_EV_ONLY='{"column":"you","handledAt":"","detail":"おすすめ: マージする\nEvidence: x"}'
+check "おすすめ: Evidence だけで原典が無い TODO は止める（1トークン二役防止）" "$(decision "$(run "$(call s14 "$(one update "$D_REC_EV_ONLY")")")")" deny
+D_REC_URL_ONLY_IN_SRC='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n読んだもの: https://github.com/o/r/pull/3"}'
+check "おすすめ: 読んだもの欄の URL だけで具体根拠が無い TODO は止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_URL_ONLY_IN_SRC")")")")" deny
+D_REC_MD_BOLD='{"column":"you","handledAt":"","detail":"- **おすすめ**: マージする"}'
+check "おすすめ: Markdown 箇条書き太字の見出しでも根拠が無ければ止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_MD_BOLD")")")")" deny
+D_REC_ATX='{"column":"you","handledAt":"","detail":"## おすすめ: マージする"}'
+check "おすすめ: ATX 見出し ## おすすめ でも根拠が無ければ止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_ATX")")")")" deny
+D_REC_URL_FRAG='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n読んだもの: https://github.com/o/r/blob/main/a.py#L10"}'
+check "おすすめ: 行番号フラグメント付き URL のみの読んだもの欄は根拠無しで止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_URL_FRAG")")")")" deny
+D_REC_LNK_URL_EV='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n根拠: https://github.com/o/r/pull/3","links":[{"label":"PR","url":"https://github.com/o/r/pull/3"}]}'
+check "おすすめ: links + URL だけの根拠欄は止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK_URL_EV")")")")" deny
 check "おすすめ: 英語見出しで本文の resource には誤一致せず止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_NG")")")")" deny
+D_REC_ANGLE_URL='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n読んだもの: <https://example.com/a.py:12>\n根拠: <https://example.com/a.py:12>"}'
+check "M3: 山括弧付き URL <https://.../a.py:12> の残留文字列で根拠偽装を通さない" "$(decision "$(run "$(call s14 "$(one update "$D_REC_ANGLE_URL")")")")" deny
+D_REC_ATX_NL='{"column":"you","handledAt":"","detail":"## おすすめ\n承認する"}'
+check "M2: 見出し ## おすすめ の次行おすすめも根拠必須で止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_ATX_NL")")")")" deny
+D_REC_NUM='{"column":"you","handledAt":"","detail":"1. **おすすめ**: 承認する"}'
+check "M2: 番号付き太字見出し 1. **おすすめ** も根拠必須で止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_NUM")")")")" deny
+rc_parity="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
+from yt.retro_collect import recommended
+a = recommended("1. *おすすめ*: 案B\n", ["案A", "案B"])
+b = recommended("## おすすめ\n案B\n", ["案A", "案B"])
+c = recommended("Recommended:\nOption A", ["Option A", "Option B"])
+d = recommended("## **おすすめ**\n案B\n", ["案A", "案B"])
+e = recommended("1. **おすすめ**\n案B\n", ["案A", "案B"])
+f = recommended("***おすすめ***\n案B\n", ["案A", "案B"])
+g = recommended("おすすめ\n案B\n", ["案A", "案B"])
+print(f"{a}|{b}|{c}|{d}|{e}|{f}|{g}")
+PY
+)"
+check "M2: retro_collect.recommended が番号付き・見出し・太字斜体・次行パターンでも board_guard と整合する" "$rc_parity" "案B|案B|Option A|案B|案B|案B|案B"
+for pat_d in \
+  '{"column":"you","handledAt":"","detail":"## **おすすめ**\n承認する"}' \
+  '{"column":"you","handledAt":"","detail":"1. **おすすめ**\n承認する"}' \
+  '{"column":"you","handledAt":"","detail":"***おすすめ***\n承認する"}' \
+  '{"column":"you","handledAt":"","detail":"おすすめ\n承認する"}'; do
+  check "R5-M3: guard が見出し揺れ(${pat_d:35:12})を根拠必須で止める" "$(decision "$(run "$(call s14 "$(one update "$pat_d")")")")" deny
+done
+check "R5-M3+: 空白だけの行を挟んだ改行見出しも止める" "$(decision "$(run "$(call s14 "$(one update '{"column":"you","handledAt":"","detail":"おすすめ\n   \n承認する"}')")")")" deny
+check "R5-M3+: 全大文字の英語見出し RECOMMENDED も止める" "$(decision "$(run "$(call s14 "$(one update '{"column":"you","handledAt":"","detail":"RECOMMENDED\nApprove"}')")")")" deny
 check "おすすめ: Sources: の同じ行が空で次行があるときも止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_EMPTY")")")")" deny
 check "おすすめ: 空文字だけの links は通さない" "$(decision "$(run "$(call s15 "$(one update "$D_REC_BAD_LNK")")")")" deny
 check "おすすめ: 英語見出しで Sources があれば通す" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_OK")")")")" none
