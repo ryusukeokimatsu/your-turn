@@ -2291,7 +2291,7 @@ def main() -> int:
                 extra_note = "（作業リポジトリ・push 先・ローカル ref を一意に特定できません。対象リポジトリ直下で `origin` の実在ブランチ宛てに単独で実行してください）"
             else:
                 extra_note = ""
-            if raw_hint == "gh-graphql-merge" or raw_hint.startswith(("gh-pr-merge:", "gh-pr-merge-arg:", "gh-pr-merge-current:", "gh-pr-current:")):
+            if raw_hint == "gh-graphql-merge" or raw_hint.startswith(("gh-pr-merge:", "gh-pr-merge-arg:", "gh-pr-merge-current:")) or (raw_hint.startswith("gh-pr-current:") and h["action"] == "merge"):
                 must_deny = True
                 unspecific = True
             blocked.append(

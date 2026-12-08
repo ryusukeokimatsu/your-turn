@@ -126,7 +126,7 @@ check "結合短縮フラグ git push -uf / -fu も ask する" \
 check "承認なしの git push +HEAD:main（+refspec）も ask する" "$(run_bash_gate "git push origin +HEAD:main")" "ask"
 check "シェルラッパ bash -c / eval / sudo / env -i も剥がして ask する" \
   "$(run_bash_gate "bash -c 'git push --force origin feat/x'")-$(run_bash_gate "eval git push -f origin x")-$(run_bash_gate "sudo -E git push --force")-$(run_bash_gate "env -i git push --force origin feat/x")" "ask-ask-ask-ask"
-check "ダブルクォート内のコマンド置換やバッククォート内部も ask する" \
+check "ダブルクォート内のコマンド置換やバッククォート内部も deny する" \
   "$(run_bash_gate 'echo "$(git push --force origin main)"')-$(run_bash_gate 'true `gh pr merge 42`')" "ask-deny"
 check "グローバルオプション付き terraform -chdir / kubectl -n / helm -n / aws --profile / gcloud --project も ask する" \
   "$(run_bash_gate "terraform -chdir=infra destroy")-$(run_bash_gate "kubectl -n prod apply -f k8s.yaml")-$(run_bash_gate "helm -n prod upgrade app ./chart")-$(run_bash_gate "aws --profile prod cloudformation deploy --stack-name s")-$(run_bash_gate "gcloud --project p run deploy svc")" "ask-ask-ask-ask-ask"
@@ -213,11 +213,11 @@ cat >"$WORK/gh-pr-heads.json" <<EOF
 }
 EOF
 python3 "$APPR" grant --action merge --target "acme/app#42" --chat-approved --source "api merge ok" --head-sha "$SHA_42" >/dev/null
-check "gh api PUT repos/acme/app/pulls/42/merge は sha 未指定では ask され、一致する -f sha= 付きで 1 回通る" \
+check "gh api PUT repos/acme/app/pulls/42/merge は sha 未指定では deny され、一致する -f sha= 付きで 1 回通る" \
   "$(run_bash_gate "gh api -X PUT repos/acme/app/pulls/42/merge")-$(run_bash_gate "gh api -X PUT repos/acme/app/pulls/42/merge -f sha=$SHA_42")-$(run_bash_gate "gh api -X PUT repos/acme/app/pulls/42/merge -f sha=$SHA_42")" \
   "deny-allow-ask"
 python3 "$APPR" grant --action merge --target "acme/app#42" --chat-approved --source "mcp merge ok" --head-sha "$SHA_42" >/dev/null
-check "mcp__github__merge_pull_request も sha 未指定では ask され、一致する sha 付きで 1 回だけ通る" \
+check "mcp__github__merge_pull_request も sha 未指定では deny され、一致する sha 付きで 1 回だけ通る" \
   "$(run_mcp_gate "mcp__github__merge_pull_request" '{"owner":"acme","repo":"app","pullNumber":42}')-$(run_mcp_gate "mcp__github__merge_pull_request" "$MCP_MERGE_42_JSON")-$(run_mcp_gate "mcp__github__merge_pull_request" "$MCP_MERGE_42_JSON")" \
   "deny-allow-ask"
 # 二重発行防止テスト用に pr-acme-app-42.json の使用履歴を再登録
@@ -290,8 +290,8 @@ cat >"$WORK/pr-acme-app-50.json" <<'EOF'
 {"url":"https://github.com/acme/app/pull/50","choices":["切り出して起票する"],"reply":"切り出して起票する","repliedAt":"2026-12-06T06:02:00Z","handledAt":""}
 EOF
 python3 "$APPR" grant --action external_post --target "acme/app" --from-board "$WORK/pr-acme-app-50.json" >/dev/null
-check "リポジトリ単位の external_post トークン（acme/app）では番号省略の gh pr review / gh pr comment は通らない（deny）" \
-  "$(run_bash_gate "gh pr review --approve")-$(run_bash_gate "gh pr comment -b x")" "deny-deny"
+check "リポジトリ単位の external_post トークン（acme/app）では番号省略の gh pr review / gh pr comment は通らず ask する" \
+  "$(run_bash_gate "gh pr review --approve")-$(run_bash_gate "gh pr comment -b x")" "ask-ask"
 check "PR ボード承認項目から発行した acme/app トークンで gh issue create が 1 回通る" \
   "$(run_bash_gate "gh issue create -R acme/app -t follow-up -b body")" "allow"
 
@@ -432,7 +432,7 @@ python3 "$APPR" grant --action merge --target "acme/app#42" --chat-approved --so
 check "短縮 7 桁 --head-sha での PR merge 承認発行を拒否する（40〜64 桁必須）" "$?" "1"
 
 python3 "$APPR" grant --action merge --target "acme/app#42" --chat-approved --source "bypass checks" --head-sha "$SHA_42" >/dev/null
-check "連結短オプション（-sb 42 -st）・-b -h ヘルプ偽装・密着 -Revil/prod・GH_REPO=evil/prod・cd 別リポジトリ経由の gh pr merge をすべて ask しトークンを温存する" \
+check "連結短オプション（-sb 42 -st）・-b -h ヘルプ偽装・密着 -Revil/prod・GH_REPO=evil/prod・cd 別リポジトリ経由の gh pr merge をすべて止めトークンを温存する" \
   "$(run_bash_gate "gh pr merge -sb 42 -st --match-head-commit=$SHA_42")-$(run_bash_gate "gh pr merge 42 -R acme/app --squash -b -h")-$(run_bash_gate "gh pr merge 42 -Revil/prod --match-head-commit $SHA_42")-$(run_bash_gate "GH_REPO=evil/prod gh pr merge 42 --match-head-commit $SHA_42")-$(run_bash_gate "cd \"$WORK/evil_repo\" && gh pr merge 42 --match-head-commit $SHA_42" "$WORK/repo")" \
   "deny-deny-deny-ask-ask"
 
@@ -468,5 +468,7 @@ check "approval.py grant と gh pr merge の同一コマンド連結は deny す
 
 check "grant のクォート分割（gr\"ant\"）と gh pr merge の連結も deny する" \
   "$(run_bash_gate "python3 \"$APPR\" gr\"ant\" --action merge --target acme/app#42 --chat-approved --source test && gh pr merge 42 -R acme/app --match-head-commit $SHA_42")" "deny"
+
+check "PR 番号を省略した gh pr comment は、承認なしでも deny でなく ask する" "$(run_bash_gate "gh pr comment -b hello")" "ask"
 
 exit "$FAILED"
