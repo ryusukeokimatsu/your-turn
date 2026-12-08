@@ -7,10 +7,10 @@
 ### 前提環境
 
 - **Claude Code**: 別セッション起動と Artifact ツールを使うためデスクトップアプリを推奨。Artifact 非対応環境では会話への Markdown 出力で動作する
-- **必須ツール**: `python3`, および `gh auth login` で認証済みの `gh`
+- **必須ツール**: `python3`, および `gh auth login` で認証済みの `gh`（config.json で packs.github を false にした場合は不要）
 - **使う連携ごとの前提**: `profile.md` で有効にした連携についてのみ必要となり、使わない連携は不要
   - **MCP 連携**: `Linear`, `Jira`, `Notion`, `Slack`, `Chatwork`, `Discord`, `Teams`, `Google Calendar`, `Outlook` のうち使うものの MCP サーバー接続と本人ログイン
-  - **外部モデル CLI**: `profile.md` の `外部モデル（pair）` を `使う` にした場合のみ `codex` または `agy` と本人ログインが必要。既定では無効であり、`~/.claude/settings.json` の `permissions.deny` でも遮断できる
+  - **外部モデル CLI**: config.json の packs.pair を true にした場合（未指定時は `profile.md` の `外部モデル（pair）` を `使う` にした場合）のみ `codex` または `agy` と本人ログインが必要。既定では無効（packs.pair を false にした場合は profile.md に残っていても無効）であり、`~/.claude/settings.json` の `permissions.deny` でも遮断できる
   - **ローカルの置き場**: `profile.md` で `なし` 以外を指定した場合のみ、`メモの置き場` と `振り返りの置き場` のフォルダが必要
 
 ### 作られるもの
@@ -31,7 +31,7 @@
 | **会話の口調** | `profile.md` の `- 会話の口調:` | 標準文体で注入なし | `ギャル口調` や好みの口調を記載する。未記入・`標準`・`なし` では口調を注入しない。コード・PR・Issue・文書は常に標準文体になる |
 | **止まる条件と委任の強さ** | `profile.md` の `- 委任の強さ:` と `- 優先する規則:` | [stop-rules.md](../skills/board/references/stop-rules.md) を下限とし、`委任の強さ` は `標準` | `委任の強さ` は `標準`・`慎重`・`最小委任` から選ぶ。`慎重` は PR の draft 解除と Issue 状態変更でも確認し、`最小委任` は push・draft PR 作成・bot 返信でも確認する。`優先する規則` には自分のルールファイルと節名を追加制約として指定する |
 | **スキルの基準** | `config.json` の `requiredSkills` と `profile.md` | 同梱の `principles`・`pair` を読ませる | 併用は `["your-turn:principles", "my-plugin:principles"]` のように実在スキル名を並べて追加フォルダを `profile.md` に書く。差し替えは自前スキル名のみを指定し、外部 CLI を禁止する環境では `pair` を空配列にしない |
-| **任意機能パック** | `config.json` の `packs`（`github`・`pair`） | `github: true`、`pair: false` | `packs.github` を `false` にすると GitHub 収集・`gh` 検査を省略する。`packs.pair` を `true` にすると `pair` で外部モデル CLI を候補に入れる |
+| **任意機能パック** | `config.json` の `packs`（`github`・`pair`） | `github: true`、`pair: false` | `packs.github` を `false` にすると GitHub 収集・PR 操作・`gh` 検査を省略する。`packs.pair` は真偽値明示時に `profile.md` より優先され、`true` で外部モデル CLI を有効化、`false` で `profile.md` に「使う」が残っていても無効化する |
 | **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | Codex や `agy` を呼ぶ場合は `使う` と書き、`agy --settings` に渡す許可 JSON パスがあれば併記する |
 | **撤回判定ウィンドウ** | `profile.md` の `- 撤回判定ウィンドウ:` | `7日` | 採用した推奨への撤回チェック期間を `14日` のように日数で指定する |
 

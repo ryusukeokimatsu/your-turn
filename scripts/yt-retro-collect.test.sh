@@ -130,4 +130,18 @@ check "--since 省略・不正型混入でも完走し全期間見出しを出�
 check "空 timestamp の発言があっても日別表に空セル行を出さない" "$all_out" '|  |' no
 check "非文字列 repliedAt の壊れた項目を混入させない" "$(cat "$WORK/out-all/replies.jsonl")" '"id": "bad-ts"' no
 
+# 改名前後（your-turn:flow-board -> board）の合算と他プラグイン同名スキル（unrelated:review）の除外
+mkdir -p "$WORK/skills-ns/board" "$WORK/skills-ns/review" "$WORK/projects-ns/p" "$WORK/board-ns/items"
+echo '---' >"$WORK/skills-ns/board/SKILL.md"
+echo '---' >"$WORK/skills-ns/review/SKILL.md"
+cat >"$WORK/projects-ns/p/s1.jsonl" <<'J'
+{"type":"assistant","timestamp":"2026-12-02T01:00:00Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"your-turn:flow-board"}}]}}
+J
+cat >"$WORK/projects-ns/p/s2.jsonl" <<'J'
+{"type":"assistant","timestamp":"2026-12-02T02:00:00Z","message":{"content":[{"type":"tool_use","id":"t2","name":"Skill","input":{"skill":"your-turn:board"}},{"type":"tool_use","id":"t3","name":"Skill","input":{"skill":"unrelated:review"}},{"type":"tool_use","id":"t4","name":"Read","input":{"file_path":"/Users/example/.claude/plugins/cache/other-plugin/1.0.0/skills/review/SKILL.md"}}]}}
+J
+ns_out="$(python3 -B "$YT" retro collect --since 2026-12-02 --out "$WORK/out-ns" --projects "$WORK/projects-ns" --skills "$WORK/skills-ns" --board "$WORK/board-ns/items")"
+check "旧名 your-turn:flow-board と新名 your-turn:board を同一の board として 2 セッション合算する" "$ns_out" '| board | 2 | 0 |' yes
+check "他プラグインの同名スキル（unrelated:review / other-plugin の Read）を未使用の review に誤算入しない" "$ns_out" '使った跡の無いスキル: review' yes
+
 exit "$FAILED"

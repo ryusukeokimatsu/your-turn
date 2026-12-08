@@ -58,7 +58,7 @@ license: MIT
 
 WAITING に置いた PR の動き（人のレビューとコメント、CI の失敗）は、気づくのが遅れやすい。窓口は、次のとおりに見張る。
 
-- `subscribe_pr_activity` を使える窓口は、WAITING に置いた PR のうち、人のレビュー・コメント・マージの判断を待つものを購読する。PR の動きは、会話に届く。人のレビューかコメント、CI の失敗が届いたら、その PR の項目を TODO に移し、だれが何をしたかを `ask` に書く。bot の動きでは項目を動かさない（作業のセッションの work（`playbooks/pr-fix.md`）が対応する）。PR が閉じたら、購読を外す。
+- `packs.github` が有効（既定 `true`）で `subscribe_pr_activity` を使える窓口は、WAITING に置いた PR のうち、人のレビュー・コメント・マージの判断を待つものを購読する（`packs.github` が `false` のときは購読せず、既存項目の状態を保つ）。PR の動きは、会話に届く。人のレビューかコメント、CI の失敗が届いたら、その PR の項目を TODO に移し、だれが何をしたかを `ask` に書く。bot の動きでは項目を動かさない（作業のセッションの work（`playbooks/pr-fix.md`）が対応する）。PR が閉じたら、購読を外す。
 - 購読は、1 つの PR につき 1 つのセッションにしか届かない。作業のセッションが同じ PR を購読しているあいだは（結果に、ほかのセッションが見ていると出る）、作業のセッションの報告を待つ。
 - PR の外の待ちで、動かす時刻が決まっているもの（相手が返すと言った日、催促する日）は、`create_trigger` の `run_once_at`（`send_later` でもよい）で、その時刻に窓口に戻す。
 - 購読と起動が使えない環境と、取りこぼしに備えて、集める回の WAITING の読み直し（[playbooks/collect.md](playbooks/collect.md) の `yt.py check woken`・`done`）も続ける。

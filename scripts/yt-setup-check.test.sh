@@ -97,9 +97,17 @@ out_gh_on_remote="$(MOCK_GH_UNAUTH=1 run_check "$WORK/gh-off-cfg" "$WORK/gh-remo
 check "GitHub origin かつ packs.github 既定では未認証 gh を NG・rc=1 にする" \
   "$(grep -c '^\[NG\].*(gh)' <<<"$out_gh_on_remote")-$(tail -n 1 <<<"$out_gh_on_remote")" "1-rc=1"
 printf '{"boardUrl":"","packs":{"github":false}}\n' >"$WORK/gh-off-cfg/config.json"
-out_gh_off_remote="$(MOCK_GH_UNAUTH=1 run_check "$WORK/gh-off-cfg" "$WORK/gh-remote-repo")"
-check "GitHub origin でも packs.github=false なら未認証 gh を WARN に留め rc=0 にする" \
-  "$(grep -c '^\[NG\]' <<<"$out_gh_off_remote")-$(grep -c '^\[WARN\].*(gh)' <<<"$out_gh_off_remote")-$(tail -n 1 <<<"$out_gh_off_remote")" "0-1-rc=0"
+mkdir -p "$WORK/probe-gh-bin"
+cat >"$WORK/probe-gh-bin/gh" <<EOF
+#!/bin/sh
+echo "called" >"$WORK/gh-called"
+exit 1
+EOF
+chmod +x "$WORK/probe-gh-bin/gh"
+rm -f "$WORK/gh-called"
+out_gh_off_remote="$(PATH="$WORK/probe-gh-bin:$PATH" YOUR_TURN_CONFIG_DIR="$WORK/gh-off-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --project "$WORK/gh-remote-repo" 2>&1; echo "rc=$?")"
+check "packs.github=false 時は gh を一切呼ばず OK・rc=0 で検査を省略する" \
+  "$([ ! -e "$WORK/gh-called" ] && echo uncalled || echo called)-$(grep -c '^\[NG\]' <<<"$out_gh_off_remote")-$(grep -c '^\[WARN\].*(gh)' <<<"$out_gh_off_remote")-$(grep -c 'packs\.github=false のため検査を省略' <<<"$out_gh_off_remote")-$(tail -n 1 <<<"$out_gh_off_remote")" "uncalled-0-0-1-rc=0"
 
 mkdir -p "$WORK/bad-key"
 printf '{"boardUrl":"","requiredSkills":{"unknown":["x"]}}\n' >"$WORK/bad-key/config.json"
@@ -156,6 +164,20 @@ check "正常設定でフック登録と単体実行 OK が出る" \
   "$(grep -c '^\[OK\][[:space:]]*フック登録と単体実行:' <<<"$out_good")" "1"
 check "正常設定の出力に Codex・Antigravity 単体でのフック不在と実行時 fail-open 範囲外が明示される" \
   "$(grep -c 'Codex・Antigravity' <<<"$out_good")-$(grep -c 'fail-open' <<<"$out_good")" "1-1"
+
+# 4b. packs.pair の優先規則（明示時は profile.md より優先）
+mkdir -p "$WORK/pair-pack-on" "$WORK/pair-pack-off"
+printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001","packs":{"pair":true}}\n' >"$WORK/pair-pack-on/config.json"
+printf '# profile\n- 課題の置き場: GitHub Issues\n' >"$WORK/pair-pack-on/profile.md"
+out_pair_on="$(PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/pair-pack-on" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --project "$WORK/plain-repo" --active-mcp none 2>&1; echo "rc=$?")"
+check "packs.pair=true なら profile.md 未記載でも pair CLI 不足を NG・rc=1 にする" \
+  "$(grep -c '^\[NG\].*pair' <<<"$out_pair_on")-$(tail -n 1 <<<"$out_pair_on")" "1-rc=1"
+
+printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001","packs":{"pair":false}}\n' >"$WORK/pair-pack-off/config.json"
+printf '# profile\n- 課題の置き場: GitHub Issues\n- 外部モデル（pair）: 使う\n' >"$WORK/pair-pack-off/profile.md"
+out_pair_off="$(PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/pair-pack-off" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --project "$WORK/plain-repo" --active-mcp none 2>&1; echo "rc=$?")"
+check "packs.pair=false なら profile.md に使うが残っていても pair CLI を要求せず rc=0 にする" \
+  "$(grep -c '^\[NG\]' <<<"$out_pair_off")-$(grep -c 'pair CLI' <<<"$out_pair_off")-$(tail -n 1 <<<"$out_pair_off")" "0-0-rc=0"
 
 # 5. boardUrl が空文字のとき（会話出力モード、および旧 profile.md フォールバック）
 mkdir -p "$WORK/chat-cfg"

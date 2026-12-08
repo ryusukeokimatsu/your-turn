@@ -34,6 +34,28 @@ READERS = {"cat", "sed", "head", "tail", "less", "more", "bat", "nl", "view"}
 SKILL_FILE = re.compile(r"(?:^|[\s'\"/=])([a-z0-9-]+)/(SKILL\.md|(?:references|playbooks)/[^\s'\"|;&)<>]+\.md)")
 DELEGATE = ("create_session", "start_session", "send_message")
 DEFAULT_SKILLS = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "skills"))
+LEGACY_SKILL_MAP = {
+    "flow-board": "board",
+    "flow-build": "work",
+    "flow-decide": "work",
+    "flow-pr-fix": "work",
+    "flow-pr-review": "review",
+    "flow-retro": "retro",
+}
+
+
+def normalize_own_skill(raw_name, own_set):
+    """自プラグイン（your-turn: または無印）のスキル名（旧名を含む）を現行スキル名へ正規化する。他プラグインは None。"""
+    if not isinstance(raw_name, str) or not raw_name:
+        return None
+    if ":" in raw_name:
+        ns, _, short = raw_name.partition(":")
+        if ns != "your-turn":
+            return None
+        mapped = LEGACY_SKILL_MAP.get(short, short)
+        return mapped if mapped in own_set else None
+    mapped = LEGACY_SKILL_MAP.get(raw_name, raw_name)
+    return mapped if mapped in own_set else None
 
 
 def text_of(content):
@@ -55,14 +77,24 @@ def typed_by_human(d):
 
 def bash_reads(command, own):
     """Bash のコマンドのうち、READERS で始まる部分が読むスキルのファイルを、<スキル>/<ファイル> で返す。"""
+    own_set = set(own)
+    known = own_set | set(LEGACY_SKILL_MAP)
     found = []
     for part in re.split(r"\|\||&&|[|;\n]", command):
         words = part.split()
         if not words or os.path.basename(words[0]) not in READERS:
             continue
         for m in SKILL_FILE.finditer(part):
-            if m.group(1) in own:
-                found.append(m.group(1) + "/" + m.group(2))
+            raw_skill = m.group(1)
+            if raw_skill not in known:
+                continue
+            prefix = part[:m.start()]
+            pc = re.search(r"/plugins/cache/([^/]+)/[^\s'\"|;&)<>]*$", prefix)
+            if pc and pc.group(1) != "your-turn":
+                continue
+            mapped = LEGACY_SKILL_MAP.get(raw_skill, raw_skill)
+            if mapped in own_set:
+                found.append(mapped + "/" + m.group(2))
     return found
 
 
@@ -70,8 +102,16 @@ def delegated_skills(name, inp, own):
     """依頼文に名前を書いたスキル。1 つの依頼文で同じスキルは 1 回にする。"""
     if name != "Agent" and not name.endswith(DELEGATE):
         return set()
+    own_set = set(own)
+    known = own_set | set(LEGACY_SKILL_MAP)
     text = " ".join(str(inp.get(k) or "") for k in ("prompt", "message", "description"))
-    return {s for s in own if re.search(r"(?<![a-z0-9-])" + re.escape(s) + r"(?![a-z0-9-])", text)}
+    out = set()
+    for s in known:
+        if re.search(r"(?<![a-z0-9-])" + re.escape(s) + r"(?![a-z0-9-])", text):
+            mapped = LEGACY_SKILL_MAP.get(s, s)
+            if mapped in own_set:
+                out.add(mapped)
+    return out
 
 
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
@@ -270,6 +310,7 @@ def main(argv=None):
     skills_dir = os.path.expanduser(a.skills)
     own = sorted(n for n in os.listdir(skills_dir)
                  if os.path.isfile(os.path.join(skills_dir, n, "SKILL.md"))) if os.path.isdir(skills_dir) else []
+    own_set = set(own)
     new = lambda: {"main": collections.Counter(), "sub": collections.Counter()}  # noqa: E731
     skill_calls, skill_reads, delegated, used_in = new(), new(), new(), new()
     per_day = collections.Counter()
@@ -304,20 +345,28 @@ def main(argv=None):
                             continue
                         name, inp = x.get("name") or "", x.get("input") or {}
                         if name == "Skill" and inp.get("skill"):
-                            skill_calls[where][inp["skill"]] += 1
-                            used.add(inp["skill"].split(":")[-1])
+                            raw_skill = inp["skill"]
+                            skill_calls[where][raw_skill] += 1
+                            mapped = normalize_own_skill(raw_skill, own_set)
+                            if mapped is not None:
+                                used.add(mapped)
                         files = []
                         if name == "Read":
-                            m = re.search(r"/skills/([^/]+)/(.+)$", inp.get("file_path") or "")
+                            fp = inp.get("file_path") or ""
+                            m = re.search(r"/skills/([^/]+)/(.+)$", fp)
                             if m:
-                                files.append(m.group(1) + "/" + m.group(2))
+                                pc = re.search(r"/plugins/cache/([^/]+)/", fp)
+                                raw_s = m.group(1)
+                                mapped_s = LEGACY_SKILL_MAP.get(raw_s, raw_s)
+                                if not (pc and pc.group(1) != "your-turn") and mapped_s in own_set:
+                                    files.append(mapped_s + "/" + m.group(2))
                         if name == "Bash":
-                            files += bash_reads(inp.get("command") or "", own)
+                            files += bash_reads(inp.get("command") or "", own_set)
                         for file in files:
                             skill_reads[where][file] += 1
                             if file.endswith("/SKILL.md"):
                                 used.add(file.split("/")[0])
-                        for s in delegated_skills(name, inp, own):
+                        for s in delegated_skills(name, inp, own_set):
                             delegated[where][s] += 1
                         if name == "Artifact" and inp.get("action") == "read_db" and not inp.get("out_dir"):
                             read_db_calls.add(x.get("id"))

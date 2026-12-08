@@ -191,13 +191,13 @@ cat >"$WORK/board3/items/_receipt.json" <<'EOF'
 {"sources":[{"name":"GitHub PRs","status":"ok","found":1,"placed":1},{"name":"Slack","status":"unverified","found":0,"placed":0,"reason":"認証切れ"}]}
 EOF
 cat >"$WORK/board3/items/wait-retro-due.json" <<'EOF'
-{"column":"waiting","ask":"新ナッジの効果測定（旧スキル名互換）","waitFor":"2026-12-01 に flow-retro で効果を数える"}
+{"column":"waiting","ask":"新ナッジ確認（旧スキル名互換）","waitFor":"2026-12-01 に flow-retro を実施"}
 EOF
 cat >"$WORK/board3/items/wait-retro-new.json" <<'EOF'
-{"column":"waiting","ask":"新ナッジの効果測定（新スキル名）","waitFor":"2026-12-01 に retro で効果を数える"}
+{"column":"waiting","ask":"新ナッジ確認（新スキル名）","waitFor":"2026-12-01 に retro を実施"}
 EOF
 cat >"$WORK/board3/items/wait-retro-future.json" <<'EOF'
-{"column":"waiting","ask":"将来の計測","waitFor":"2026-12-20 に retro で効果を数える"}
+{"column":"waiting","ask":"将来の振り返り","waitFor":"2026-12-20 に retro を実施"}
 EOF
 cat >"$WORK/board3/items/wait-normal-mtg.json" <<'EOF'
 {"column":"waiting","ask":"認証の仕組みを相談する MTG","waitFor":"2026-12-01 の定例 MTG"}

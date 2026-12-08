@@ -55,7 +55,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
        "boardUrl": "<ボードの URL。無ければ空文字>"
      }
      ```
-     - 任意の機能パックを切り替えるときだけ `packs` オブジェクト（`github`: 既定 `true`、`pair`: 既定 `false`）を書く。`packs.github` が `false` のときは `gh` 確認と GitHub 収集・PR 対応を省略し、`packs.pair` が `false`（または未指定）のときは `pair` スキルの外部モデル CLI を使わず同一社の別サブエージェントのみで判定する。
+     - 任意の機能パックを切り替えるときだけ `packs` オブジェクト（`github`: 既定 `true`、`pair`: 既定 `false`）を書く。`packs.github` が `false` のときは `gh` 検査・GitHub 収集・PR 操作を省略する。`packs.pair` を真偽値で明示したときは `profile.md` より優先し、`false` なら `profile.md` に `外部モデル（pair）: 使う` が残っていても外部モデル CLI を使わず同一社の別サブエージェントのみで判定する（`packs.pair` 未指定時のみ `profile.md` を参照し、未記載・無効なら使わない）。
      - 既存スキルとの `extend`、`replace` があるときだけ `requiredSkills` キーを足す。カテゴリキーは `principles`・`pair` とし、配列の各要素は導入済み Plugin または個人スキルディレクトリ（`~/.claude/skills`・`~/.agents/skills`）に実在するスキル名であることを確かめてから書く。既定のままなら `requiredSkills` 自体を書かない。
    - 新規作成時は `~/.config/your-turn/profile.md` に、世代マーカー（`<!-- your-turn-defaults: 2 -->`）を添えて、AI と人間がそのまま読める箇条書きで書き出す（会話の口調は手順 1 の既定値 `標準` または `なし（CLAUDE.md に従う）` で先に書き出す）。
      ```markdown
