@@ -6,8 +6,8 @@ set -u
 unset CDPATH
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
-SCRIPT="$DIR/self-check.sh"
-ROOT="$(cd "$DIR/../../.." && pwd)"
+YT="$DIR/yt.py"
+ROOT="$(cd "$DIR/.." && pwd)"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
@@ -41,12 +41,12 @@ run_check() {
   local plug_root="${3:-$ROOT}"
   shift $(( $# >= 3 ? 3 : $# ))
   PATH="$WORK/mock-bin:$PATH" YOUR_TURN_CONFIG_DIR="$cfg_dir" CLAUDE_PLUGIN_ROOT="$plug_root" \
-    "${TEST_BASH:-bash}" "$SCRIPT" --project "$proj_dir" "$@" 2>&1
+    python3 -B "$YT" setup check --project "$proj_dir" "$@" 2>&1
   echo "rc=$?"
 }
 
 # 1. 引数エラー
-"${TEST_BASH:-bash}" "$SCRIPT" --project >/dev/null 2>&1
+python3 -B "$YT" setup check --project >/dev/null 2>&1
 check "--project の値抜けは rc=2 を返す" "$?" "2"
 
 # 2. 未セットアップ（通常モード・ファイル無し）は NG（rc=1）
@@ -70,11 +70,18 @@ check "複数 JSON 値（{} {}）の config.json では NG とフック単体実
   "$(grep -c 'JSON 構文が不正' <<<"$out_multi")-$(grep -c '^\[WARN\].*フック単体実行:' <<<"$out_multi")-$(tail -n 1 <<<"$out_multi")" "1-1-rc=1"
 
 mkdir -p "$WORK/ext-top"
-printf '{"boardUrl":"","packs":{"pair":true}}\n' >"$WORK/ext-top/config.json"
+printf '{"boardUrl":"","packs":{"github":true}}\n' >"$WORK/ext-top/config.json"
 printf '# profile\n' >"$WORK/ext-top/profile.md"
 out_exttop="$(run_check "$WORK/ext-top")"
-check "追加トップレベルキー（将来の packs 等）を許容する" \
+check "packs 等の拡張トップレベルキー（bool 値）を許容する" \
   "$(tail -n 1 <<<"$out_exttop")" "rc=0"
+
+mkdir -p "$WORK/bad-packs"
+printf '{"boardUrl":"","packs":{"github":"yes"}}\n' >"$WORK/bad-packs/config.json"
+printf '# profile\n' >"$WORK/bad-packs/profile.md"
+out_badpacks="$(run_check "$WORK/bad-packs")"
+check "packs に boolean 以外の値がある場合は NG として検出する" \
+  "$(grep -c 'packs' <<<"$out_badpacks" | awk '{print ($1>=1)?"yes":"no"}')-$(tail -n 1 <<<"$out_badpacks")" "yes-rc=1"
 
 mkdir -p "$WORK/bad-key"
 printf '{"boardUrl":"","requiredSkills":{"unknown":["x"]}}\n' >"$WORK/bad-key/config.json"
@@ -124,7 +131,7 @@ cat >"$WORK/good-cfg/profile.md" <<'EOF'
 - 外部モデル（pair）: 使わない
 - 会話の口調: 標準
 EOF
-out_good="$(PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/good-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SCRIPT" --project "$WORK/plain-repo" --active-mcp none 2>&1; echo "rc=$?")"
+out_good="$(PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/good-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --project "$WORK/plain-repo" --active-mcp none 2>&1; echo "rc=$?")"
 check "正常設定（使わない MCP・外部 CLI が一切無い環境）でも使う連携のみ確認し NG 0・WARN 0・rc=0 になる" \
   "$(grep -c '^\[NG\]' <<<"$out_good")-$(grep -c '^\[WARN\]' <<<"$out_good")-$(tail -n 1 <<<"$out_good")" "0-0-rc=0"
 check "正常設定でフック登録と単体実行 OK が出る" \
@@ -146,7 +153,7 @@ check "boardUrl 空でも profile.md に旧 URL があれば旧 URL の WARN を
   "$(grep -c 'legacy-123' <<<"$out_legacy")-$(tail -n 1 <<<"$out_legacy")" "1-rc=0"
 
 # 6. Agent Skills 単体導入（.claude-plugin 無し）は WARN・rc=0、壊れた Plugin は NG・rc=1
-mkdir -p "$WORK/standalone-root/skills/setup/scripts"
+mkdir -p "$WORK/standalone-root/skills/setup"
 out_standalone="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/standalone-root")"
 check "Agent Skills 単体導入（plugin.json 無し）ではフック不在を WARN にし rc=0 で通す" \
   "$(grep -c '^\[WARN\].*単体導入モード' <<<"$out_standalone")-$(grep -c 'Codex・Antigravity' <<<"$out_standalone")-$(grep -c 'fail-open' <<<"$out_standalone")-$(tail -n 1 <<<"$out_standalone")" "1-1-1-rc=0"
@@ -159,18 +166,20 @@ out_broken_plugin="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/broken
 check "plugin.json があるのに hooks.json が欠落していれば NG・rc=1 にする" \
   "$(grep -c '^\[NG\].*Plugin フックが見つかりません' <<<"$out_broken_plugin")-$(tail -n 1 <<<"$out_broken_plugin")" "1-rc=1"
 
-mkdir -p "$WORK/empty-hooks/.claude-plugin" "$WORK/empty-hooks/hooks"
+mkdir -p "$WORK/empty-hooks/.claude-plugin" "$WORK/empty-hooks/hooks" "$WORK/empty-hooks/scripts"
 printf '{"name":"your-turn"}\n' >"$WORK/empty-hooks/.claude-plugin/plugin.json"
 printf '{"hooks":{}}\n' >"$WORK/empty-hooks/hooks/hooks.json"
-cp "$ROOT/hooks/session-start.sh" "$WORK/empty-hooks/hooks/session-start.sh"
+cp "$ROOT/scripts/yt.py" "$WORK/empty-hooks/scripts/yt.py"
+cp -R "$ROOT/scripts/yt" "$WORK/empty-hooks/scripts/yt"
 out_empty_hooks="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/empty-hooks")"
 check "hooks.json の登録が空（{}）なら NG・rc=1 にする" \
   "$(grep -c '^\[NG\].*hooks\.json の登録内容が不正' <<<"$out_empty_hooks")-$(tail -n 1 <<<"$out_empty_hooks")" "1-rc=1"
 
-mkdir -p "$WORK/partial-hooks/.claude-plugin" "$WORK/partial-hooks/hooks"
+mkdir -p "$WORK/partial-hooks/.claude-plugin" "$WORK/partial-hooks/hooks" "$WORK/partial-hooks/scripts"
 printf '{"name":"your-turn"}\n' >"$WORK/partial-hooks/.claude-plugin/plugin.json"
 jq 'del(.hooks.PreToolUse[] | select(.matcher == "Bash"))' "$ROOT/hooks/hooks.json" >"$WORK/partial-hooks/hooks/hooks.json"
-cp "$ROOT/hooks/session-start.sh" "$WORK/partial-hooks/hooks/session-start.sh"
+cp "$ROOT/scripts/yt.py" "$WORK/partial-hooks/scripts/yt.py"
+cp -R "$ROOT/scripts/yt" "$WORK/partial-hooks/scripts/yt"
 out_partial_hooks="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/partial-hooks")"
 check "hooks.json から Bash マッチャが欠落していれば NG・rc=1 にする" \
   "$(grep -c '^\[NG\].*hooks\.json の登録内容が不正' <<<"$out_partial_hooks")-$(tail -n 1 <<<"$out_partial_hooks")" "1-rc=1"
@@ -180,18 +189,19 @@ out_prereq_ok="$(run_check "$WORK/no-cfg" "$WORK/plain-repo" "$ROOT" --prereq-on
 check "--prereq-only は未セットアップでも必須ツール・gh 認証が揃っていれば NG 0・rc=0 を返す" \
   "$(grep -c '^\[NG\]' <<<"$out_prereq_ok")-$(grep -c '必須コマンド' <<<"$out_prereq_ok")-$(grep -c 'gh auth status' <<<"$out_prereq_ok")-$(tail -n 1 <<<"$out_prereq_ok")" "0-1-1-rc=0"
 
-# 9. 必須コマンド欠落（jq 無し）・gh 未導入・gh 未ログイン時の「何が・なぜ・直し方（承認後実行可 vs 本人操作・完了待ち）」
-mkdir -p "$WORK/no-jq-bin" "$WORK/no-gh-bin"
+# 9. 必須コマンド欠落（python3 が PATH に無い）・gh 未導入・gh 未ログイン時の「何が・なぜ・直し方（承認後実行可 vs 本人操作・完了待ち）」
+PY_BIN="$(command -v python3)"
+mkdir -p "$WORK/no-python-bin" "$WORK/no-gh-bin"
 for c in "$WORK/no-pair-bin"/*; do
   bn="$(basename "$c")"
-  [ "$bn" != "jq" ] && ln -sf "$c" "$WORK/no-jq-bin/$bn"
+  [ "$bn" != "python3" ] && ln -sf "$c" "$WORK/no-python-bin/$bn"
   [ "$bn" != "gh" ] && ln -sf "$c" "$WORK/no-gh-bin/$bn"
 done
-out_no_jq="$(PATH="$WORK/no-jq-bin" YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SCRIPT" --prereq-only --project "$WORK/plain-repo" 2>&1; echo "rc=$?")"
-check "jq 欠落時に何が・なぜ必要かと導入コマンド・[承認後実行可] を出して rc=1 にする" \
-  "$(grep -c '^\[NG\].*jq' <<<"$out_no_jq")-$(grep -c '承認後実行可' <<<"$out_no_jq")-$(grep -c 'install' <<<"$out_no_jq" | awk '{print ($1>=1)?"yes":"no"}')-$(tail -n 1 <<<"$out_no_jq")" "1-1-yes-rc=1"
+out_no_py="$(PATH="$WORK/no-python-bin" YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "$PY_BIN" -B "$YT" setup check --prereq-only --project "$WORK/plain-repo" 2>&1; echo "rc=$?")"
+check "python3 欠落時に何が・なぜ必要かと導入コマンド・[承認後実行可] を出して rc=1 にする" \
+  "$(grep -c '^\[NG\].*python3' <<<"$out_no_py")-$(grep -c '承認後実行可' <<<"$out_no_py")-$(grep -c 'install' <<<"$out_no_py" | awk '{print ($1>=1)?"yes":"no"}')-$(tail -n 1 <<<"$out_no_py")" "1-1-yes-rc=1"
 
-out_no_gh="$(PATH="$WORK/no-gh-bin" YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SCRIPT" --prereq-only --project "$WORK/plain-repo" 2>&1; echo "rc=$?")"
+out_no_gh="$(PATH="$WORK/no-gh-bin" YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --prereq-only --project "$WORK/plain-repo" 2>&1; echo "rc=$?")"
 check "gh 未導入時に導入コマンド [承認後実行可] とログイン [本人操作・完了待ち] の両方を案内して rc=1 にする" \
   "$(grep -c '^\[NG\].*(gh)' <<<"$out_no_gh")-$(grep -c '承認後実行可' <<<"$out_no_gh")-$(grep -c '本人操作・完了待ち' <<<"$out_no_gh")-$(grep -c 'gh auth login' <<<"$out_no_gh")-$(tail -n 1 <<<"$out_no_gh")" "1-1-1-1-rc=1"
 
@@ -212,7 +222,7 @@ cat >"$WORK/conn-cfg/profile.md" <<EOF
 - 外部モデル（pair）: 使う
 EOF
 
-out_conn_missing="$(PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/conn-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SCRIPT" --project "$WORK/plain-repo" --active-mcp none 2>&1; echo "rc=$?")"
+out_conn_missing="$(PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/conn-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --project "$WORK/plain-repo" --active-mcp none 2>&1; echo "rc=$?")"
 check "使う連携（Linear・Slack・Google Calendar・pair・メモ置き場）の不足だけを検出し未使用連携（Chatwork・Jira・Outlook 等）は要求しない" \
   "$(grep -c '^\[NG\].*Linear' <<<"$out_conn_missing")-$(grep -c '^\[NG\].*Slack' <<<"$out_conn_missing")-$(grep -c '^\[NG\].*Google Calendar' <<<"$out_conn_missing")-$(grep -c '^\[NG\].*pair' <<<"$out_conn_missing")-$(grep -c '^\[WARN\].*メモの置き場.*mkdir -p' <<<"$out_conn_missing")-$(grep -cE 'Chatwork|Jira|Notion|Discord|Teams|Outlook' <<<"$out_conn_missing")-$(tail -n 1 <<<"$out_conn_missing")" \
   "1-1-1-1-1-0-rc=1"
@@ -220,7 +230,7 @@ check "使う連携（Linear・Slack・Google Calendar・pair・メモ置き場�
 mkdir -p "$WORK/missing-notes"
 printf '#!/bin/sh\nexit 0\n' >"$WORK/no-pair-bin/codex"
 chmod +x "$WORK/no-pair-bin/codex"
-out_conn_ok="$(PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/conn-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SCRIPT" --project "$WORK/plain-repo" --active-mcp "claude_ai_Linear,claude_ai_Slack,claude_ai_Google_Calendar" 2>&1; echo "rc=$?")"
+out_conn_ok="$(PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/conn-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --project "$WORK/plain-repo" --active-mcp "claude_ai_Linear,claude_ai_Slack,claude_ai_Google_Calendar" 2>&1; echo "rc=$?")"
 check "使う連携がすべて接続・導入済みになれば全項目 OK・rc=0 になる" \
   "$(grep -c '^\[NG\]' <<<"$out_conn_ok")-$(grep -c '^\[WARN\]' <<<"$out_conn_ok")-$(grep -c '^\[OK\].*Linear' <<<"$out_conn_ok")-$(grep -c '^\[OK\].*Slack' <<<"$out_conn_ok")-$(grep -c '^\[OK\].*Google Calendar' <<<"$out_conn_ok")-$(grep -c '^\[OK\].*pair' <<<"$out_conn_ok")-$(tail -n 1 <<<"$out_conn_ok")" \
   "0-0-1-1-1-1-rc=0"
@@ -238,26 +248,35 @@ cat >"$WORK/real-style-cfg/profile.md" <<EOF
 - 外部モデル（pair）: 使う（Codex / Gemini 等。\`agy\` の許可 JSON は \`$WORK/agy.json\`）
 EOF
 
-out_real_style="$(MOCK_GH_UNAUTH=1 PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/real-style-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SCRIPT" --prereq-only --project "$WORK/plain-repo" --active-mcp "linear,slack,chatwork,outlook_calendar" 2>&1; echo "rc=$?")"
+out_real_style="$(MOCK_GH_UNAUTH=1 PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/real-style-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --prereq-only --project "$WORK/plain-repo" --active-mcp "linear,slack,chatwork,outlook_calendar" 2>&1; echo "rc=$?")"
 check "括弧補足付きパス・日本語助詞直結・pair OR 判定・outlook_calendar 非混同・非 GitHub での gh WARN が正確に動く" \
   "$(grep -c '^\[OK\].*Linear' <<<"$out_real_style")-$(grep -c '^\[OK\].*Slack' <<<"$out_real_style")-$(grep -c '^\[OK\].*Chatwork' <<<"$out_real_style")-$(grep -c '^\[NG\].*Google Calendar' <<<"$out_real_style")-$(grep -c '^\[OK\].*pair' <<<"$out_real_style")-$(grep -c '^\[OK\].*notes-a）$' <<<"$out_real_style")-$(grep -c '^\[WARN\].*notes-b）' <<<"$out_real_style")-$(grep -c 'rules\.md' <<<"$out_real_style")-$(grep -c '^\[WARN\].*(gh)' <<<"$out_real_style")-$(tail -n 1 <<<"$out_real_style")" \
   "1-1-1-1-1-1-1-0-1-rc=1"
 
-# 11. 正本（self-check.sh の PREREQ_* 宣言）と docs/configuration.md・setup/SKILL.md・help/SKILL.md の双方向突き合わせ
+# 11. 正本（scripts/yt/setup_check.py の PREREQ_* 宣言）と docs/configuration.md・setup/SKILL.md・help/SKILL.md の双方向突き合わせ
 prereq_sync_check="$(python3 - "$ROOT" <<'PY'
-import os, re, sys
+import ast, os, re, sys
 
 root = sys.argv[1]
 errs = []
 
-sc_txt = open(os.path.join(root, "skills", "setup", "scripts", "self-check.sh"), encoding="utf-8").read()
+sc_path = os.path.join(root, "scripts", "yt", "setup_check.py")
+sc_txt = open(sc_path, encoding="utf-8").read()
+tree = ast.parse(sc_txt, filename=sc_path)
+
+consts = {}
+for node in tree.body:
+    if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+        try:
+            consts[node.targets[0].id] = ast.literal_eval(node.value)
+        except Exception:
+            pass
 
 def extract_var(name: str):
-    m = re.search(rf'^{name}="([^"]+)"', sc_txt, flags=re.M)
-    if not m:
-        errs.append(f"self-check.sh:missing-{name}")
+    if name not in consts:
+        errs.append(f"setup_check.py:missing-{name}")
         return set()
-    return {tok.replace("__", " ") for tok in m.group(1).split() if tok}
+    return set(consts[name])
 
 req_cmds = extract_var("PREREQ_REQUIRED_CMDS")
 req_auth = extract_var("PREREQ_REQUIRED_AUTH_CMDS")
@@ -265,10 +284,10 @@ mcp_conns = extract_var("PREREQ_MCP_CONNECTORS")
 pair_clis = extract_var("PREREQ_PAIR_CLIS")
 local_scopes_ja = extract_var("PREREQ_LOCAL_SCOPES_JA")
 
-# self-check.sh 内部の MCP_DEFS 実装リストとも完全一致することを検証
-mcp_impl = set(re.findall(r'^\s*\("([^"]+)",\s*\(', sc_txt, flags=re.M))
+# setup_check.py 内部の MCP_DEFS 実装リストとも完全一致することを検証
+mcp_impl = {entry[0] for entry in consts.get("MCP_DEFS", [])}
 if mcp_impl != mcp_conns:
-    errs.append(f"self-check.sh:MCP_DEFS-drift({sorted(mcp_impl ^ mcp_conns)})")
+    errs.append(f"setup_check.py:MCP_DEFS-drift({sorted(mcp_impl ^ mcp_conns)})")
 
 canonical_ja = req_cmds | req_auth | mcp_conns | pair_clis | local_scopes_ja
 

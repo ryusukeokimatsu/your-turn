@@ -5,7 +5,7 @@
 set -u
 unset CDPATH
 
-SCRIPT="$(cd "$(dirname "$0")" && pwd)/metrics.py"
+YT="$(cd "$(dirname "$0")" && pwd)/yt.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
@@ -49,7 +49,7 @@ peer() { echo "{\"type\":\"user\",\"timestamp\":\"$1\",\"origin\":{\"kind\":\"pe
 # 作業のセッション。窓口ではない
 { human 2026-12-01T23:00:00Z 'Issue を進めて'; resp 2026-12-01T23:00:01Z k1 100000 0; resp 2026-12-01T23:00:02Z w2 190000 10000; } >"$WORK/p/work/s2.jsonl"
 
-out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/p")"
+out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/p")"
 # 読み直し: 窓口 9+19+20+22+23+4+5=102 万 + サブエージェント 7 万 + 作業 10 万（w2 は重複で数えない）= 119 万
 check "読み直しの合計は、重複と別の日を除いて全部を足す" "$out" '1 日の読み直しの合計: 119.0 万トークン（応答 10 回' yes
 check "窓口の読み直しは本体の応答だけ" "$out" 'うち窓口: 102.0 万トークン（85%）' yes
@@ -65,7 +65,7 @@ check "報告の回を分ける" "$out" '| 報告 | 1 | 1.0 万 | 1.0 万 | 1.0 
 check "要約のあとの回は要約後の文脈から測り、日をまたいだ応答も始めの日の回に入れる" "$out" '| そのほか | 1 | 1.0 万 | 1.0 万 | 2.0 | 10.0 万 |' yes
 check "要約を挟んだ回を知らせる" "$out" '自動の要約を挟んだ 1 回は' yes
 
-out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/p" --window s2)"
+out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/p" --window s2)"
 check "--window で渡したセッションを窓口にする" "$out" '| s2 | 2 |' yes
 
 # 要約のあとに応答が無いまま次のメッセージが届いても、要約の前の文脈を基準にしない
@@ -82,20 +82,20 @@ mkdir -p "$WORK/q/win"
 } >"$WORK/q/win/s3.jsonl"
 # 同じ応答を持つ 2 つ目の窓口の記録（再開したセッションなど）
 { human 2026-12-01T23:30:00Z 'さあやるぞ'; resp 2026-12-01T23:00:01Z x1 190000 10000; } >"$WORK/q/win/s4.jsonl"
-out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/q")"
+out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/q")"
 check "要約のあとの回は、要約の前の文脈と比べない" "$out" '| そのほか | 2 | 1.0 万 | 1.0 万 |' yes
 check "ほかの窓口の記録を写しただけの回は、届いたメッセージに数えない" "$out" '1 件あたりの読み直し: 17.3 万トークン（3 件' yes
 check "複数の窓口の記録にある同じ応答は、窓口の読み直しに 1 回だけ足す" "$out" 'うち窓口: 52.0 万トークン（100%）' yes
-out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/q" --until 2026-12-01T23:15:00Z)"
+out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/q" --until 2026-12-01T23:15:00Z)"
 check "--until より後の記録は読まない" "$out" '| s3 | 2 |' yes
-out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/q" --until 2026-12-01T23:15:00Z --window s4)"
+out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/q" --until 2026-12-01T23:15:00Z --window s4)"
 check "時刻の順でない記録も、境界より前の応答は読む" "$out" '| s4 | 1 |' yes
-out="$(python3 "$SCRIPT" --day 2026-12-02 --projects "$WORK/q" --until 2026-12-01T23:10:01.000Z)"
+out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/q" --until 2026-12-01T23:10:01.000Z)"
 check "--until は日時として比べる（小数の秒を含む境界）" "$out" '| s3 | 2 |' yes
 
 if [ "${YT_CDPATH_SUBTEST:-0}" != "1" ]; then
-  REPO_ROOT="$(cd "$(dirname "$SCRIPT")/../../.." && pwd)"
-  cdpath_rc="$(cd "$REPO_ROOT" && CDPATH=. YT_CDPATH_SUBTEST=1 "${TEST_BASH:-bash}" "skills/flow-retro/scripts/metrics.test.sh" >/dev/null 2>&1; echo "rc=$?")"
+  REPO_ROOT="$(cd "$(dirname "$YT")/.." && pwd)"
+  cdpath_rc="$(cd "$REPO_ROOT" && CDPATH=. YT_CDPATH_SUBTEST=1 "${TEST_BASH:-bash}" "scripts/yt-retro-metrics.test.sh" >/dev/null 2>&1; echo "rc=$?")"
   check "CDPATH=. が設定された状態での相対パス実行でも通る" "$cdpath_rc" "rc=0" yes
 fi
 

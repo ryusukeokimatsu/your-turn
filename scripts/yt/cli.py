@@ -1,0 +1,134 @@
+"""YOUR TURN!!! 統合 CLI の composition root（唯一 yt.packs を import するモジュール）。"""
+import argparse
+import sys
+from typing import List, Optional
+
+from yt.config import pack_enabled
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="yt",
+        description="YOUR TURN!!! 統合コマンド",
+        add_help=True,
+    )
+    sub = p.add_subparsers(dest="group", required=True)
+    sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/receipt)", add_help=False)
+    sub.add_parser("check", help="ボードと発生源の突き合わせ (missing/woken/done)", add_help=False)
+    sub.add_parser("approval", help="一回限り承認トークン管理 (grant/consume)", add_help=False)
+    sub.add_parser("watch-pr", help="PR の動きと CI を監視", add_help=False)
+
+    retro = sub.add_parser("retro", help="振り返り計測 (collect/reversals/metrics)")
+    retro_sub = retro.add_subparsers(dest="retro_cmd", required=True)
+    retro_sub.add_parser("collect", help="振り返り材料の収集", add_help=False)
+    retro_sub.add_parser("reversals", help="採用率・撤回率・散文棚卸し", add_help=False)
+    retro_sub.add_parser("metrics", help="窓口メトリクス集計", add_help=False)
+
+    setup = sub.add_parser("setup", help="設定点検と既定値移行 (check/migrate)")
+    setup_sub = setup.add_subparsers(dest="setup_cmd", required=True)
+    setup_sub.add_parser("check", help="環境・設定の自己点検", add_help=False)
+    setup_sub.add_parser("migrate", help="profile.md の世代移行", add_help=False)
+
+    hook = sub.add_parser("hook", help="Claude Code フック実行 (session-start/board-guard/stop-gate)")
+    hook_sub = hook.add_subparsers(dest="hook_cmd", required=True)
+    hook_sub.add_parser("session-start", add_help=False)
+    hook_sub.add_parser("board-guard", add_help=False)
+    hook_sub.add_parser("stop-gate", add_help=False)
+    return p
+
+
+def _watch_pr_main(argv: List[str]) -> int:
+    wp = argparse.ArgumentParser(prog="yt watch-pr")
+    wp.add_argument("repo", help="owner/repo")
+    wp.add_argument("pr", help="PR 番号")
+    wp.add_argument("window", nargs="?", type=int, default=1200)
+    wp.add_argument("interval", nargs="?", type=int, default=60)
+    args = wp.parse_args(argv)
+    if not pack_enabled("github", default=True):
+        print("GitHub パックが無効です（config.json の packs.github を確認してください）", file=sys.stderr)
+        return 1
+    from yt.packs import github as github_pack
+
+    return github_pack.watch_pr(args.repo, args.pr, window=args.window, interval=args.interval)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    p = _build_parser()
+    if not raw or raw[0] in ("-h", "--help"):
+        p.parse_args(raw)
+        return 0
+
+    group = raw[0]
+    rest = raw[1:]
+
+    if group == "board":
+        from yt import board
+
+        board.main(rest)
+        return 0
+    if group == "check":
+        from yt import board_check
+
+        provider = None
+        if pack_enabled("github", default=True):
+            from yt.packs import github as github_pack
+
+            provider = github_pack.GitHubBoardProvider()
+        return board_check.main(rest, github_provider=provider)
+    if group == "approval":
+        from yt import approval
+        from yt.packs import github as github_pack
+
+        fetcher = github_pack.fetch_pr_head_sha if pack_enabled("github", default=True) else None
+        return approval.main(rest, remote_sha_fetcher=fetcher)
+    if group == "watch-pr":
+        return _watch_pr_main(rest)
+    if group == "retro":
+        args, rem = p.parse_known_args(raw)
+        rc = args.retro_cmd
+        if rc == "collect":
+            from yt import retro_collect
+
+            retro_collect.main(rem)
+            return 0
+        if rc == "reversals":
+            from yt import retro_reversals
+
+            return retro_reversals.main(rem)
+        if rc == "metrics":
+            from yt import retro_metrics
+
+            retro_metrics.main(rem)
+            return 0
+    if group == "setup":
+        args, rem = p.parse_known_args(raw)
+        sc = args.setup_cmd
+        if sc == "check":
+            from yt import setup_check
+
+            return setup_check.main(rem)
+        if sc == "migrate":
+            from yt import setup_migrate
+
+            return setup_migrate.main(rem)
+    if group == "hook":
+        args, rem = p.parse_known_args(raw)
+        hc = args.hook_cmd
+        if hc == "session-start":
+            from yt import session_start
+
+            return session_start.main()
+        if hc == "board-guard":
+            from yt import board_guard
+
+            return board_guard.main()
+        if hc == "stop-gate":
+            from yt import stop_gate
+            from yt.packs import github as github_pack
+
+            fetcher = github_pack.fetch_pr_head_sha if pack_enabled("github", default=True) else None
+            return stop_gate.main(remote_sha_fetcher=fetcher)
+
+    p.error(f"unknown command: {group}")
+    return 2

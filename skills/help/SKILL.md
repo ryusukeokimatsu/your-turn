@@ -18,7 +18,7 @@ license: MIT
 ## 手順
 
 1. 設定ファイル（`~/.config/your-turn/config.json`・`profile.md`）の有無を、**対象が無い正常系でも終了コード `0` になる方法**（`[ -f ~/.config/your-turn/config.json ] && echo ok || echo none` 等）で確かめる。`config.json` と `profile.md` のどちらかでも欠けていれば「未セットアップ（または一部未作成）」として扱う。
-   - **前提条件・使う連携の状態確認（不在や不足があっても終了コード `0` で取得）**: `bash <このスキルのフォルダ>/../setup/scripts/self-check.sh --prereq-only --project "$PWD" --active-mcp "<このセッションで利用可能な MCP 名のカンマ区切り。無ければ none>" || true` を実行し、必須ツール（`jq` / `perl` / `shasum` / `python3` / `gh` と認証状態）と設定済みの使う連携に不足（`[NG]` / `[WARN]`）がないかを取得する。
+   - **前提条件・使う連携の状態確認（不在や不足があっても終了コード `0` で取得）**: `python3 -B <プラグインのルート>/scripts/yt.py setup check --prereq-only --project "$PWD" --active-mcp "<このセッションで利用可能な MCP 名のカンマ区切り。無ければ none>" || true` を実行し、必須ツール（`python3` / `gh` と認証状態）と設定済みの使う連携に不足（`[NG]` / `[WARN]`）がないかを取得する。
 2. 上の「言語の切り替え」で決めた言語で、次の 3 節だけを短く出力する（余計な前置きは書かない）。
 
 ### 日本語で出す内容
@@ -36,8 +36,8 @@ license: MIT
   - `/your-turn:help`（`/your-turn:help en` で英語表示）— このヘルプを表示する
   - `/plugin disable your-turn` — 設定やボードデータを残したまま一時停止する（再開は `/plugin enable your-turn`）
 - **いまの設定状況**
-  - **保護レベル（停止ゲート・フック）**: 現在の実行環境（Claude Code Plugin として有効／`/plugin disable` で一時停止中／Codex・Antigravity・単体スキル環境）で停止ゲート（`stop-gate.sh`）とフック（`board-guard.sh`・`session-start.sh`）が実際に効いているかを最初に明示し、同じ項目の中で **Codex・Antigravity 単体ではフック不在であること** と **実行時 fail-open の検知は `self-check` の範囲外であること** も述べる（未セットアップ時でも保護レベルは表示する）。
-  - **前提条件・連携の状態**: 手順 1 の `self-check.sh --prereq-only` の結果から、必須ツール（`jq` / `perl` / `shasum` / `python3` / `gh` とログイン状態）および使う連携ごとの前提が揃っているかを出し、不足（`[NG]` / `[WARN]`）がある場合は何が・なぜ必要かと直し方（コマンドまたは本人のログイン手順）をそのまま見える形で示す（未セットアップ時でも必須ツールの状態を表示する）。
+  - **保護レベル（停止ゲート・フック）**: 現在の実行環境（Claude Code Plugin として有効／`/plugin disable` で一時停止中／Codex・Antigravity・単体スキル環境）で停止ゲート（`yt.py hook stop-gate`）とフック（`yt.py hook board-guard`・`yt.py hook session-start`）が実際に効いているかを最初に明示し、同じ項目の中で **Codex・Antigravity 単体ではフック不在であること** と **実行時 fail-open の検知は `setup check` の範囲外であること** も述べる（未セットアップ時でも保護レベルは表示する）。
+  - **前提条件・連携の状態**: 手順 1 の `yt.py setup check --prereq-only` の結果から、必須ツール（`python3` / `gh` とログイン状態）および使う連携ごとの前提が揃っているかを出し、不足（`[NG]` / `[WARN]`）がある場合は何が・なぜ必要かと直し方（コマンドまたは本人のログイン手順）をそのまま見える形で示す（未セットアップ時でも必須ツールの状態を表示する）。
   - `config.json` と `profile.md` があれば、ボード URL（`config.json` の `boardUrl`。空なら `profile.md` の記載または「なし（会話に出力）」）・課題の置き場・連絡ツール・予定ツール・メモと振り返りの置き場（設定がある場合）・委任の強さ（記載が無ければ「標準」）・会話の口調（`profile.md` に記載が無ければ「標準（変更なし）」）を、この返信だけで現在の動作状態が判断できるよう事実の重複なく箇条書きで簡潔に要約する（読み取れない状態は推測せず `unknown` と明記し、文字数の都合で必要な項目を削らない）。無ければ「未設定です。`/your-turn:setup` または『さあやるぞ』で初期設定できます」と案内する。
 
 ### 英語で出す内容 (When outputting in English)
@@ -55,8 +55,8 @@ license: MIT
   - `/your-turn:help` (`/your-turn:help ja` for Japanese) — Show this guide
   - `/plugin disable your-turn` — Pause skills and hooks while keeping your board and config (`/plugin enable your-turn` to resume)
 - **Current Configuration**
-  - **Protection level (stop gate & hooks)**: Always state first whether the stop gate (`stop-gate.sh`) and guardrail hooks (`board-guard.sh`, `session-start.sh`) are actually active in the current runtime environment (active as a Claude Code Plugin, paused via `/plugin disable`, or absent in standalone skill / Codex / Antigravity sessions), and in the same item state that **hooks are absent in standalone Codex or Antigravity** and that **runtime fail-open detection is outside `self-check`'s scope** (include this protection level even when not yet configured).
-  - **Prerequisites & connector status**: Summarize Step 1's `self-check.sh --prereq-only` result for required tools (`jq`, `perl`, `shasum`, `python3`, `gh` and its login state) and enabled connectors, surfacing any missing `[NG]` / `[WARN]` items with what is missing, why it is needed, and how to fix it via commands or user sign-in steps (include required tool status even when not yet configured).
+  - **Protection level (stop gate & hooks)**: Always state first whether the stop gate (`yt.py hook stop-gate`) and guardrail hooks (`yt.py hook board-guard`, `yt.py hook session-start`) are actually active in the current runtime environment (active as a Claude Code Plugin, paused via `/plugin disable`, or absent in standalone skill / Codex / Antigravity sessions), and in the same item state that **hooks are absent in standalone Codex or Antigravity** and that **runtime fail-open detection is outside `setup check`'s scope** (include this protection level even when not yet configured).
+  - **Prerequisites & connector status**: Summarize Step 1's `yt.py setup check --prereq-only` result for required tools (`python3`, `gh` and its login state) and enabled connectors, surfacing any missing `[NG]` / `[WARN]` items with what is missing, why it is needed, and how to fix it via commands or user sign-in steps (include required tool status even when not yet configured).
   - Summarize board URL (from `config.json`'s `boardUrl`, falling back to `profile.md` or "none (chat output)" if empty), issue tracker, chat tool, calendar, notes/retrospectives folders (when configured), delegation level (defaulting to "standard" if omitted), and conversation tone (defaulting to "standard (unchanged)" if omitted in `profile.md`) concisely without duplicate facts so the user can judge the active setup from this reply alone (write `unknown` for unreadable state rather than guessing, and do not drop items to fit a word count), or prompt to run `/your-turn:setup` if not yet configured.
 
 出典: 状態要約の提示基準は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/ketchup/SKILL.md` を参考にした。

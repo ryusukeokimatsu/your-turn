@@ -1,13 +1,12 @@
 #!/bin/bash
 #
-# board-guard.sh のテスト。フックに渡る JSON を流し、止めるかを確かめる。
-#   bash board-guard.test.sh
-#   LC_ALL=en_US.UTF-8 TEST_BASH=/bin/bash /bin/bash board-guard.test.sh   # macOS 標準の bash 3.2 で
-#   SETTINGS=~/.claude/settings.json bash board-guard.test.sh             # settings.json の配線も確かめる
+# yt hook board-guard のテスト。フックに渡る JSON を流し、止めるかを確かめる。
+#   bash scripts/yt-board-guard.test.sh
+#   LC_ALL=en_US.UTF-8 TEST_BASH=/bin/bash /bin/bash scripts/yt-board-guard.test.sh   # macOS 標準の bash 3.2 で
 set -u
 unset CDPATH
 
-HOOK="$(cd "$(dirname "$0")" && pwd)/board-guard.sh"
+YT="$(cd "$(dirname "$0")" && pwd)/yt.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
@@ -22,7 +21,7 @@ jq -nc --arg u "$BOARD" '{boardUrl: $u}' >"$YOUR_TURN_CONFIG"
 PAST="2020-01-01T00:00:00.000Z"
 FUTURE="2999-01-01T00:00:00Z"
 
-run() { "${TEST_BASH:-bash}" "$HOOK" write <<<"$1"; }
+run() { python3 -B "$YT" hook board-guard <<<"$1"; }
 check() {
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want: $3"; echo "  got:  $2"; FAILED=1; fi
 }
@@ -174,7 +173,7 @@ check "ボードが決まっていなければ何もしない" "$(YOUR_TURN_CONF
 
 # --- settings.json の配線（SETTINGS を渡したときだけ）
 if [ -n "${SETTINGS:-}" ]; then
-  m="$(jq -r '.hooks.PreToolUse[] | select(any(.hooks[]; .command | endswith("board-guard.sh\" write"))) | .matcher' "$SETTINGS")"
+  m="$(jq -r '.hooks.PreToolUse[] | select(any(.hooks[]; .command | contains("board-guard"))) | .matcher' "$SETTINGS")"
   check "Artifact の呼び出しでつないでいる" "$(grep -qE "^($m)$" <<<Artifact && echo yes)" yes
 fi
 

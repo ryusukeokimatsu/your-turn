@@ -1,0 +1,268 @@
+"""PreToolUse(Artifact) フック: ボードの返事欄保護・根拠・下書き・waitFor を検証する。"""
+import datetime
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from typing import Any, Dict, List, Optional
+
+from yt.config import board_guard_state_dir, resolve_board_id
+
+SKEW_SECONDS = 120
+FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "userAfter", "userMovedAt")
+RECOMMEND_RE = re.compile(r"(?:^|\n)[ \t]*(?:おすすめ|推奨|[Rr]ecommended|[Rr]ecommendation)[ \t]*[:：]")
+SOURCE_RE = re.compile(r"(?:^|\n)[ \t]*(?:読んだもの|原典|出典|[Ee]vidence|[Ss]ources?)[ \t]*[:：][ \t]*[^\n\s]")
+WAIT_TARGET_RE = re.compile(
+    r"https?://|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+|(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#[0-9]+(?:[^A-Za-z0-9]|$)|session_[A-Za-z0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}"
+)
+POST_ASK_RE = re.compile(
+    r"(投稿して|送信して|返信して|送って|(レビュー|コメント|文面|案内文)を?(出す|投稿|送信|返信)"
+    r"|Slack.*(投稿|送信|返信)|Chatwork.*(投稿|送信|返信)"
+    r"|[Pp]ost (this|the|a|comment|review|message)"
+    r"|[Ss]end (this|the|a|message|reply)"
+    r"|[Ss]ubmit.*(comment|review|message))"
+)
+BOT_REPLY_ASK_RE = re.compile(r"bot[の\s]*(?:コメント|指摘).*対応")
+PATH_ONLY_DETAIL_RE = re.compile(
+    r"^(?:[^\n]{0,24}[:：][ \t]*)?(?:~|\./|/[A-Za-z0-9._-]+/)[ A-Za-z0-9._/-]*$"
+)
+FRAC_SEC_RE = re.compile(r"\.[0-9]+")
+NAIVE_ISO_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$")
+
+
+def _parse_iso_epoch(val: Any) -> Optional[float]:
+    if not isinstance(val, str) or not val:
+        return None
+    s = FRAC_SEC_RE.sub("", val.strip())
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    elif NAIVE_ISO_RE.match(s):
+        s = s + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.timestamp()
+
+
+def _deny(reason: str) -> None:
+    out = {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def _load_docs(tool: Dict[str, Any]) -> List[Dict[str, Any]]:
+    raw_writes = (
+        tool.get("writes")
+        if tool.get("db_op") == "batch"
+        else [
+            {
+                "op": tool.get("db_op"),
+                "collection": tool.get("collection"),
+                "doc_id": tool.get("doc_id"),
+                "data": tool.get("data"),
+                "file_path": tool.get("file_path"),
+            }
+        ]
+    )
+    if not isinstance(raw_writes, list):
+        return []
+    docs: List[Dict[str, Any]] = []
+    for w in raw_writes:
+        if not isinstance(w, dict) or w.get("collection") != "items":
+            continue
+        op = w.get("op")
+        if op not in ("set", "update"):
+            continue
+        data = w.get("data")
+        if not isinstance(data, dict):
+            fpath = w.get("file_path")
+            if not isinstance(fpath, str) or not fpath or not os.path.isfile(fpath):
+                continue
+            try:
+                loaded = json.load(open(fpath, encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(loaded, dict):
+                continue
+            data = loaded
+        docs.append({"doc_id": str(w.get("doc_id") or ""), "op": op, "data": data})
+    return docs
+
+
+def _has_https_link(links: Any) -> bool:
+    if not isinstance(links, list):
+        return False
+    for entry in links:
+        u = entry.get("url") if isinstance(entry, dict) else entry
+        if isinstance(u, str) and re.match(r"^https://[^\s]", u):
+            return True
+    return False
+
+
+def run() -> int:
+    raw = sys.stdin.read()
+    if not raw.strip():
+        return 0
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        return 0
+    session = str(payload.get("session_id") or "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", session):
+        return 0
+    tool = payload.get("tool_input")
+    if not isinstance(tool, dict) or tool.get("action") != "write_db":
+        return 0
+
+    board_id = resolve_board_id()
+    if not board_id or board_id not in str(tool.get("url") or ""):
+        return 0
+
+    docs = _load_docs(tool)
+    if not docs:
+        return 0
+
+    reply_lines = []
+    for entry in docs:
+        doc_id = entry["doc_id"]
+        d = entry["data"]
+        if any(k in d for k in FORBIDDEN_USER_FIELDS):
+            reply_lines.append(
+                f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies か、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する。書き込みから外す（今ある項目は update で書く。flow-board の scripts/yt.py board writes）"
+            )
+    if reply_lines:
+        _deny(
+            "YOUR TURN!!! への書き込みを止めました（flow-board の「項目の書き方」）。\n"
+            + "\n".join(reply_lines)
+        )
+        return 0
+
+    limit = int(time.time()) + SKEW_SECONDS
+    hard_problems: List[str] = []
+    for entry in docs:
+        doc_id = entry["doc_id"]
+        if doc_id == "_receipt":
+            continue
+        d = entry["data"]
+        for k in ("updatedAt", "handledAt"):
+            ep = _parse_iso_epoch(d.get(k))
+            if ep is not None and ep > limit:
+                hard_problems.append(
+                    f"- {doc_id}: {k} が今より先の時刻（{d[k]}）。先の時刻を入れるとユーザーの返事が処理済みに化けるため通しません。date -u で読んだ今の時刻か、進めた返事の repliedAt を入れる"
+                )
+        col = d.get("column") if d.get("column") is not None else "you"
+        detail = d.get("detail")
+        wait_for_str = str(d.get("waitFor") or "").strip() if d.get("waitFor") is not None else ""
+        if (
+            col == "you"
+            and len(wait_for_str) == 0
+            and isinstance(detail, str)
+            and RECOMMEND_RE.search(detail)
+            and not SOURCE_RE.search(detail)
+            and not _has_https_link(d.get("links"))
+        ):
+            hard_problems.append(
+                f"- {doc_id}: detail におすすめがあるのに、根拠にした原典が無い。原典（ファイル:行、URL、コマンドの出力）を読み、detail に「読んだもの: …」（または Sources: …）と書くか、同じ書き込みの links に入れる"
+            )
+        ask = d.get("ask")
+        if (
+            col == "you"
+            and "ask" in d
+            and isinstance(ask, str)
+            and POST_ASK_RE.search(ask)
+            and not BOT_REPLY_ASK_RE.search(ask)
+        ):
+            body = str(d.get("detail") or "").strip() if d.get("detail") is not None else ""
+            if ("detail" not in d) or len(body) == 0 or bool(PATH_ONLY_DETAIL_RE.match(body)):
+                hard_problems.append(
+                    f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（flow-board の「項目の書き方」）"
+                )
+
+    if hard_problems:
+        _deny(
+            "YOUR TURN!!! への書き込みを止めました（停止ルール・返事保全に関わる違反のため、再試行してもそのままでは通りません）。\n"
+            + "\n".join(hard_problems)
+            + "\n内容を直してから書き込み直してください。"
+        )
+        return 0
+
+    problems: List[str] = []
+    for entry in docs:
+        doc_id = entry["doc_id"]
+        op = entry["op"]
+        d = entry["data"]
+        if doc_id == "_receipt":
+            if "sources" not in d or not isinstance(d.get("sources"), list):
+                problems.append("- _receipt: sources 配列が無い（scripts/yt.py board receipt で生成する）")
+        else:
+            if any(k in d for k in ("ask", "column", "choices")) and "handledAt" not in d:
+                problems.append(
+                    f"- {doc_id}: ask・column・choices を書き換えるのに handledAt が無い。項目を読み直し、進めた返事があればその repliedAt を、無ければ読んだ handledAt（無ければ \"\"）を入れる"
+                )
+            col_val = d.get("column") if d.get("column") is not None else ""
+            is_waiting = (col_val == "waiting") or ("column" not in d and "waitFor" in d)
+            if is_waiting and (op == "set" or "waitFor" in d):
+                wf = d.get("waitFor")
+                if not isinstance(wf, str) or not WAIT_TARGET_RE.search(wf):
+                    wf_disp = "" if wf is None else str(wf)
+                    problems.append(
+                        f"- {doc_id}: waitFor に読み直せる対象が無い（{wf_disp}）。待つ PR・Issue の URL か ID、作業のセッションの ID、会議や計測日なら日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く。レビューを待つなら、PR に依頼先が入っていることを確かめる（flow-board の「項目の書き方」）"
+                    )
+
+    if not problems:
+        return 0
+
+    state_dir = board_guard_state_dir()
+    os.makedirs(state_dir, exist_ok=True)
+    cutoff = time.time() - 14 * 86400
+    try:
+        for fn in os.listdir(state_dir):
+            fp = os.path.join(state_dir, fn)
+            if os.path.isfile(fp):
+                try:
+                    if os.path.getmtime(fp) < cutoff:
+                        os.unlink(fp)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+    digest = hashlib.sha256(
+        json.dumps(tool, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    denied_path = os.path.join(state_dir, f"{session}.denied")
+    try:
+        if os.path.isfile(denied_path):
+            with open(denied_path, encoding="utf-8", errors="ignore") as f:
+                if digest in f.read().splitlines():
+                    return 0
+    except OSError:
+        pass
+    try:
+        with open(denied_path, "a", encoding="utf-8") as f:
+            f.write(digest + "\n")
+    except OSError:
+        pass
+
+    _deny(
+        "YOUR TURN!!! への書き込みを止めました。このままだと、ユーザーの返事が消えて見えるか、根拠の無いおすすめ、古い返事、済んだ待ちが残ります（flow-board の「項目の書き方」）。\n"
+        + "\n".join(problems)
+        + "\n直して書き込み直してください。同じ中身でもう一度書くと、止めずに通します。"
+    )
+    return 0
+
+
+def main() -> int:
+    try:
+        return run()
+    except Exception:
+        return 0

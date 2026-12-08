@@ -27,7 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
 VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post")
@@ -248,21 +248,7 @@ def parse_pr_merge_target(raw_target: str) -> Optional[Tuple[str, str, str]]:
     return None
 
 
-def fetch_remote_pr_head_sha(owner: str, repo: str, num: str) -> str:
-    """GitHub 上の現在の PR head SHA（40〜64 桁 16 進）を取得する。取得できない場合は空文字を返す。"""
-    try:
-        r = subprocess.run(
-            ["gh", "api", f"repos/{owner}/{repo}/pulls/{num}", "--jq", ".head.sha"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        sha = (r.stdout or "").strip().lower()
-        if r.returncode == 0 and FULL_HEX_OID_RE.fullmatch(sha):
-            return sha
-    except Exception:
-        pass
-    return ""
+RemoteShaFetcher = Optional[Callable[[str, str, str], str]]
 
 
 def _extract_pr_state_sha(raw_state: str) -> str:
@@ -286,7 +272,7 @@ def _sha_compatible(a: str, b: str) -> bool:
     return len(short) >= 7 and full.startswith(short)
 
 
-def resolve_pr_merge_head_sha(owner: str, repo: str, pr_num: str, board_sha: str, arg_head_sha: str) -> str:
+def resolve_pr_merge_head_sha(owner: str, repo: str, pr_num: str, board_sha: str, arg_head_sha: str, remote_sha_fetcher: RemoteShaFetcher = None) -> str:
     """PR merge トークン発行時に束縛する完全長 head SHA を検証・確定する。"""
     arg_clean = (arg_head_sha or "").strip().lower()
     if arg_head_sha and not FULL_HEX_OID_RE.fullmatch(arg_clean):
@@ -299,7 +285,7 @@ def resolve_pr_merge_head_sha(owner: str, repo: str, pr_num: str, board_sha: str
     if board_sha and arg_clean and not _sha_compatible(board_sha, arg_clean):
         sys.exit(f"ボード項目の承認時点 state ({board_sha}) と --head-sha ({arg_clean}) が一致しません")
 
-    remote_sha = fetch_remote_pr_head_sha(owner, repo, pr_num)
+    remote_sha = remote_sha_fetcher(owner, repo, pr_num) if remote_sha_fetcher else ""
     if not remote_sha:
         sys.exit(f"GitHub API から {owner}/{repo}#{pr_num} の現在 head SHA を取得できないため merge 承認レコードを発行できません")
     if board_sha and not _sha_compatible(board_sha, remote_sha):
@@ -752,7 +738,7 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
     }
 
 
-def cmd_grant(args: argparse.Namespace) -> int:
+def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = None) -> int:
     if args.action not in VALID_ACTIONS:
         sys.exit(f"不正な action: {args.action}")
     if not args.target.strip():
@@ -795,7 +781,7 @@ def cmd_grant(args: argparse.Namespace) -> int:
             o_pr, r_pr, n_pr = pr_parsed
             pr_slug = f"{o_pr}/{r_pr}".lower()
             pr_ref = f"{pr_slug}#{n_pr}"
-            head_sha = resolve_pr_merge_head_sha(o_pr, r_pr, n_pr, board_sha, args.head_sha)
+            head_sha = resolve_pr_merge_head_sha(o_pr, r_pr, n_pr, board_sha, args.head_sha, remote_sha_fetcher=remote_sha_fetcher)
             requested_norm = {encode_pr_merge_key(pr_slug, n_pr, head_sha)}
         elif args.head_sha:
             sys.exit("--head-sha は PR の merge 承認（owner/repo#番号 または PR URL）でのみ指定できます")
@@ -843,8 +829,14 @@ def cmd_grant(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_consume(args: argparse.Namespace) -> int:
-    if args.action not in VALID_ACTIONS:
+def consume_record(
+    action: str,
+    targets: List[str],
+    head_sha: str = "",
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    emit_stdout: bool = False,
+) -> int:
+    if action not in VALID_ACTIONS:
         return 1
     adir = approval_dir()
     if not os.path.isdir(adir):
@@ -854,12 +846,12 @@ def cmd_consume(args: argparse.Namespace) -> int:
 
     wanted: Set[str] = set()
     wanted_pr_merges: List[Tuple[str, str]] = []
-    cli_head_sha = (args.head_sha or "").strip().lower()
-    for t in args.target or []:
+    cli_head_sha = (head_sha or "").strip().lower()
+    for t in targets or []:
         ts = (t or "").strip()
         if not ts:
             continue
-        if args.action == "merge":
+        if action == "merge":
             dec_pr = decode_pr_merge_key(ts)
             if dec_pr is not None:
                 wanted_pr_merges.append(dec_pr)
@@ -872,7 +864,7 @@ def cmd_consume(args: argparse.Namespace) -> int:
                 if cli_head_sha:
                     wanted_pr_merges.append((f"{pr_t[0]}/{pr_t[1]}#{pr_t[2]}".lower(), cli_head_sha))
                 continue
-        elif args.action == "force_push":
+        elif action == "force_push":
             if ts.startswith(("git-force-push-v1:", "git-force-push:")):
                 wanted.add(ts)
                 continue
@@ -896,12 +888,12 @@ def cmd_consume(args: argparse.Namespace) -> int:
                 rec = json.load(f)
         except Exception:
             continue
-        if rec.get("action") != args.action:
+        if rec.get("action") != action:
             continue
         if float(rec.get("expiresAt") or 0) < now_ts:
             continue
 
-        if args.action == "merge" and wanted_pr_merges:
+        if action == "merge" and wanted_pr_merges:
             rec_pr = str(rec.get("prRef") or "").strip().lower()
             rec_sha = str(rec.get("headSha") or "").strip().lower()
             if not rec_pr or not rec_sha:
@@ -919,7 +911,7 @@ def cmd_consume(args: argparse.Namespace) -> int:
                         continue
                     slug_p, num_p = rec_pr.split("#", 1)
                     owner_p, repo_p = slug_p.split("/", 1)
-                    remote_sha = fetch_remote_pr_head_sha(owner_p, repo_p, num_p)
+                    remote_sha = remote_sha_fetcher(owner_p, repo_p, num_p) if remote_sha_fetcher else ""
                     if not remote_sha or remote_sha != rec_sha:
                         continue
                     matched_pr_req = True
@@ -945,11 +937,22 @@ def cmd_consume(args: argparse.Namespace) -> int:
         os.unlink(chosen_path)
     except OSError:
         return 1
-    print(json.dumps({"consumed": chosen_rec.get("id"), "source": chosen_rec.get("source")}, ensure_ascii=False))
+    if emit_stdout:
+        print(json.dumps({"consumed": chosen_rec.get("id"), "source": chosen_rec.get("source")}, ensure_ascii=False))
     return 0
 
 
-def main() -> int:
+def cmd_consume(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = None) -> int:
+    return consume_record(
+        args.action,
+        list(args.target or []),
+        head_sha=args.head_sha or "",
+        remote_sha_fetcher=remote_sha_fetcher,
+        emit_stdout=True,
+    )
+
+
+def main(argv: Optional[List[str]] = None, remote_sha_fetcher: RemoteShaFetcher = None) -> int:
     p = argparse.ArgumentParser(description="Manage one-time stop-rule approval records")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -967,8 +970,10 @@ def main() -> int:
     cs.add_argument("--target", action="append", default=[])
     cs.add_argument("--head-sha", default="")
 
-    args = p.parse_args()
-    return cmd_grant(args) if args.cmd == "grant" else cmd_consume(args)
+    args = p.parse_args(argv)
+    if args.cmd == "grant":
+        return cmd_grant(args, remote_sha_fetcher=remote_sha_fetcher)
+    return cmd_consume(args, remote_sha_fetcher=remote_sha_fetcher)
 
 
 if __name__ == "__main__":

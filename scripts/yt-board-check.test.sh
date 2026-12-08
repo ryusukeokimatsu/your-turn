@@ -5,7 +5,7 @@
 set -u
 unset CDPATH
 
-SCRIPT="$(cd "$(dirname "$0")" && pwd)/board-check.py"
+YT="$(cd "$(dirname "$0")" && pwd)/yt.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
@@ -92,7 +92,7 @@ cat >"$WORK/notes/archive/gamma.md" <<'EOF'
 - [ ] archive の中
 EOF
 
-out="$(python3 "$SCRIPT" missing --board "$WORK/board" --issues "$WORK/issues.txt" --notes "$WORK/notes")"
+out="$(python3 -B "$YT" check missing --board "$WORK/board" --issues "$WORK/issues.txt" --notes "$WORK/notes")"
 check "PR: ID が pr-<owner>-<repo>-<番号> なら載っている" "$out" "$U/1 " no
 check "PR: 旧 ID pr-<repo>-<番号>（data ラップ含む）でも載っている" "$out" "$U/4 " no
 check "PR: links に URL があれば載っている" "$out" "$U/2 " no
@@ -112,7 +112,7 @@ check "メモ: 行に書いた Issue がボードにあれば載っている" "$
 check "メモ: 次にすることの外は見ない" "$out" "次にすることの外" no
 check "メモ: archive の中は見ない" "$out" "archive の中" no
 
-out="$(python3 "$SCRIPT" missing --board "$WORK/board")"
+out="$(python3 -B "$YT" check missing --board "$WORK/board")"
 check "Issue を渡さなければ、見ていないと出す" "$out" "Issue（--issues が無いので見ていない）" yes
 
 cat >"$WORK/fx/repos_o_r_pulls_2_reviews.json" <<'EOF'
@@ -128,7 +128,7 @@ cat >"$WORK/board/items/pr-o-r-5.json" <<EOF
 {"column":"waiting","waitFor":"$U/5 のレビュー","links":["$U/2"],"updatedAt":"2026-12-01T00:00:00"}
 EOF
 
-out="$(python3 "$SCRIPT" woken --board "$WORK/board")"
+out="$(python3 -B "$YT" check woken --board "$WORK/board")"
 check "待ち: updatedAt より後の人の approve を挙げる" "$out" "issue-EX-10: $U/2 review alice APPROVED" yes
 check "待ち: 人の PR コメントを挙げる" "$out" "pr-comment carol" yes
 check "待ち: 削除されたユーザー（user: null）でも落ちずに ghost として挙げる" "$out" "pr-comment ghost" yes
@@ -168,7 +168,7 @@ echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/23 の bot の�
 echo '{"state":"open","merged_at":null,"requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_23.json"
 
 echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/9 がマージされる","links":["https://github.com/o/r/pull/7"],"detail":"前の PR: https://github.com/o/r/pull/8","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/issue-EX-245.json"
-out="$(python3 "$SCRIPT" done --board "$WORK/board2" --today 2026-12-02)"
+out="$(python3 -B "$YT" check done --board "$WORK/board2" --today 2026-12-02)"
 check "済んだ待ち: 日付を過ぎた会議の待ちを挙げる" "$out" "note-mtg: 2026-12-01 を過ぎた" yes
 check "済んだ待ち: まだ来ていない日付がある待ちは挙げない" "$out" "note-retro" no
 check "済んだ待ち: レビューの依頼先が無いレビュー待ちを挙げる" "$out" "pr-o-r-17: $U/17 にレビューの依頼先が無い" yes
@@ -202,12 +202,22 @@ EOF
 echo '[]' >"$WORK/fx/search_prs_--author=@me_--state=open_-L_100_--json_url,title.json"
 echo '[]' >"$WORK/fx/search_prs_--review-requested=@me_--state=open_-L_100_--json_url,title.json"
 : >"$WORK/empty-issues.txt"
-out_w23="$(python3 "$SCRIPT" missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github,Slack,Linear" --today 2026-12-06)"
+out_w23="$(python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github,Slack,Linear" --today 2026-12-06)"
 check "エイリアス正規化で github が GitHub PRs レシートと一致する" "$out_w23" "未確認の発生源: github" no
 check "未確認の発生源（Slack 認証切れ）を missing と取得失敗に浮上させる" "$out_w23" "未確認の発生源: Slack（認証切れ）" yes
 check "期待発生源でレシート未記録のもの（Linear）を未確認として浮上させる" "$out_w23" "未確認の発生源: Linear（収集レシートに記録なし）" yes
 check "計測日到来の retro 未実施項目を missing に混ぜる" "$out_w23" "計測日到来（retro 未実施）: wait-retro-due (2026-12-01" yes
 check "通常の『仕組み』を含む会議待ちを retro 未実施と誤判定しない" "$out_w23" "wait-normal-mtg" no
 check "まだ計測日が来ていない項目は missing に出さない" "$out_w23" "wait-retro-future" no
+
+# 4. packs.github=false 時は gh を一切呼ばないこと
+mkdir -p "$WORK/nogithub-cfg" "$WORK/fail-bin"
+printf '{"boardUrl":"","packs":{"github":false}}\n' >"$WORK/nogithub-cfg/config.json"
+printf '#!/bin/sh\nexit 1\n' >"$WORK/fail-bin/gh"
+chmod +x "$WORK/fail-bin/gh"
+out_nogh_m="$(YOUR_TURN_CONFIG="$WORK/nogithub-cfg/config.json" PATH="$WORK/fail-bin:$PATH" python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "Slack" --today 2026-12-06)"
+check "packs.github=false 時は missing が PR を取得せず Slack だけ検査する" "$out_nogh_m" "自分の開いている PR" no
+out_nogh_w="$(YOUR_TURN_CONFIG="$WORK/nogithub-cfg/config.json" PATH="$WORK/fail-bin:$PATH" python3 -B "$YT" check woken --board "$WORK/board")"
+check "packs.github=false 時は woken が gh 失敗せず なし を返す" "$out_nogh_w" "人の動きがあった待ちの項目" yes
 
 exit "$FAILED"
