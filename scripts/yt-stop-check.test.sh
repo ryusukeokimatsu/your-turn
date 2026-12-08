@@ -1,0 +1,82 @@
+#!/bin/bash
+# yt hook stop-check のテスト（セッション内コミットの未 push 検出、無限ループ防止、非追跡/非git無視）。
+#   bash scripts/yt-stop-check.test.sh
+set -u
+unset CDPATH
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+YT="$ROOT/scripts/yt.py"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
+trap 'rm -rf "$WORK"' EXIT
+
+export YOUR_TURN_STATE_DIR="$WORK/state"
+export YOUR_TURN_CONFIG_DIR="$WORK/cfg"
+mkdir -p "$WORK/state" "$WORK/cfg"
+printf '{"boardUrl":"https://claude.ai/code/artifact/test"}\n' >"$WORK/cfg/config.json"
+
+FAILED=0
+check() {
+  if [ "$2" = "$3" ]; then
+    echo "ok   $1"
+  else
+    printf 'FAIL %s\n  want: %s\n  got:  %s\n' "$1" "$3" "$2"
+    FAILED=1
+  fi
+}
+
+git init --bare -q --template="" "$WORK/remote.git"
+git clone -q "$WORK/remote.git" "$WORK/repo"
+git -C "$WORK/repo" config user.name "Test"
+git -C "$WORK/repo" config user.email "test@example.com"
+git -C "$WORK/repo" config commit.gpgsign false
+printf 'init\n' >"$WORK/repo/a.txt"
+git -C "$WORK/repo" add a.txt && git -C "$WORK/repo" commit -q -m "init"
+git -C "$WORK/repo" branch -M main
+git -C "$WORK/repo" push -q -u origin main
+
+# 上流なしローカル専用リポ
+mkdir -p "$WORK/local-only"
+git -C "$WORK/local-only" init -q --template=""
+git -C "$WORK/local-only" config user.name "Test"
+git -C "$WORK/local-only" config user.email "test@example.com"
+git -C "$WORK/local-only" config commit.gpgsign false
+printf 'loc\n' >"$WORK/local-only/x.txt"
+git -C "$WORK/local-only" add x.txt && git -C "$WORK/local-only" commit -q -m "loc"
+
+# echo "git commit" だけの偽陽性は無視
+jq -nc --arg cw "$WORK/repo" '{session_id:"s-echo", tool_name:"Bash", cwd:$cw, tool_input:{command:"echo \"git commit -m fake\""}}' |
+  python3 -B "$YT" hook stop-gate-post >/dev/null
+res_echo="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-echo", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "echo 内の文字列 git commit は記録しない" "${res_echo:-allow}" "allow"
+
+# 未 push コミットを作る + PostToolUse 記録
+printf 'change1\n' >>"$WORK/repo/a.txt"
+git -C "$WORK/repo" commit -q -am "unpushed 1"
+jq -nc --arg cw "$WORK/repo" '{session_id:"s1", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"unpushed 1\""}}' |
+  python3 -B "$YT" hook stop-gate-post >/dev/null
+jq -nc --arg cw "$WORK/local-only" '{session_id:"s1", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"loc\""}}' |
+  python3 -B "$YT" hook stop-gate-post >/dev/null
+
+res_block="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s1", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "上流追跡付きリポの未 push コミットがあれば block する" "$res_block" "block"
+
+res_asked="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s1", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "同じ状態の 2 回目 Stop はループ防止のため allow する" "${res_asked:-allow}" "allow"
+
+# 新しいコミットが増えたら再度 block し、stop_hook_active:true なら必ず allow する
+printf 'change2\n' >>"$WORK/repo/a.txt"
+git -C "$WORK/repo" commit -q -am "unpushed 2"
+res_active="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s1", stop_hook_active:true, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "stop_hook_active=true のときは必ず allow する" "${res_active:-allow}" "allow"
+
+res_reblock="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s1", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "追加コミットで HEAD が進んだら再び block する" "$res_reblock" "block"
+
+# push 完了後は allow
+git -C "$WORK/repo" push -q origin main
+res_pushed="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s1", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "push 後は上流なしローカル専用リポがあっても allow する" "${res_pushed:-allow}" "allow"
+
+exit "$FAILED"

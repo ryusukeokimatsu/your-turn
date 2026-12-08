@@ -6,6 +6,7 @@ external_post）に該当する場合、ローカルの一回限り承認レコ�
 承認レコードが無ければ PreToolUse permissionDecision: "ask" の JSON を標準出力に返す（承認レコードの発行と同じ Bash 呼び出しに操作を含めるものは "deny"）。
 """
 
+import hashlib
 import json
 import os
 import re
@@ -15,8 +16,28 @@ import subprocess
 import sys
 from urllib.parse import unquote, urlparse
 
-from yt.approval import RemoteShaFetcher, _normalize_push_url, canonical_force_push_ref, consume_record, encode_git_force_push_key, encode_pr_merge_key
+from yt.approval import (
+    DEFAULT_LEASE_SECONDS,
+    PureBaseMergeVerifier,
+    RemoteShaFetcher,
+    _normalize_push_url,
+    canonical_force_push_ref,
+    commit_reserved,
+    encode_git_force_push_key,
+    encode_pr_merge_key,
+    release_reserved,
+    release_token_ids,
+    reserve_record,
+)
 from yt.config import approval_dir as resolve_approval_dir, config_paths, plugin_root
+from yt.stop_check import record_commit_from_post
+
+AWS_DEPLOY_ACTIONS = {
+    "cloudformation": {"deploy"},
+    "amplify": {"start-deployment", "create-deployment"},
+    "ecs": {"update-service", "create-service", "deploy"},
+    "lambda": {"update-function-code", "update-function-configuration", "create-function", "publish-version"},
+}
 
 SHELL_BINS = {"sh", "bash", "zsh", "dash", "ksh"}
 SHELL_KEYWORDS = {"{", "}", "then", "do", "else", "elif", "fi", "done", "esac", "if", "while", "until", "for", "case", "select", "!"}
@@ -2193,8 +2214,8 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
 
             elif prog == "aws":
                 rem, _ = strip_leading_opts(toks[1:], {"--profile", "--region", "--endpoint-url", "--output"})
-                if len(rem) >= 2 and rem[0] == "cloudformation" and rem[1] == "deploy":
-                    hits.append({"action": "deploy", "label": "aws cloudformation deploy", "targets": [f"aws:{real_cwd}", real_cwd], "chainedGrant": has_grant})
+                if len(rem) >= 2 and rem[1] in AWS_DEPLOY_ACTIONS.get(rem[0], ()):
+                    hits.append({"action": "deploy", "label": f"aws {rem[0]} {rem[1]}", "targets": [f"aws:{real_cwd}", real_cwd], "chainedGrant": has_grant})
 
             elif prog in ("npm", "cargo"):
                 rem, _ = strip_leading_opts(toks[1:], {"-C", "--prefix", "--manifest-path", "--registry"})
@@ -2254,22 +2275,44 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
     return hits
 
 
-def _try_consume_record(action: str, targets: list, remote_sha_fetcher: RemoteShaFetcher) -> bool:
+def _invocation_key(payload: dict) -> str:
+    tu = str(payload.get("tool_use_id") or "").strip()
+    if tu:
+        return f"tu:{tu}"
+    sess = str(payload.get("session_id") or "").strip()
+    tname = str(payload.get("tool_name") or "").strip()
+    tinput = payload.get("tool_input")
     try:
-        return (
-            consume_record(
-                action,
-                targets,
-                remote_sha_fetcher=remote_sha_fetcher,
-                emit_stdout=False,
-            )
-            == 0
+        canon_in = json.dumps(tinput, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    except TypeError:
+        canon_in = str(tinput or "")
+    digest = hashlib.sha256(f"{sess}\0{tname}\0{canon_in}".encode("utf-8")).hexdigest()[:24]
+    return f"fp:{digest}"
+
+
+def _try_reserve_record(
+    action: str,
+    targets: list,
+    invocation_id: str,
+    remote_sha_fetcher: RemoteShaFetcher,
+    pure_base_merge_verifier: PureBaseMergeVerifier,
+    repo_dir: str,
+):
+    try:
+        return reserve_record(
+            action,
+            targets,
+            lease_seconds=DEFAULT_LEASE_SECONDS,
+            invocation_id=invocation_id,
+            remote_sha_fetcher=remote_sha_fetcher,
+            pure_base_merge_verifier=pure_base_merge_verifier,
+            repo_dir=repo_dir,
         )
     except Exception:
-        return False
+        return None
 
 
-def _run(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
+def _run(remote_sha_fetcher: RemoteShaFetcher = None, pure_base_merge_verifier: PureBaseMergeVerifier = None) -> int:
     cfg_file = config_paths()[0]
     if not os.path.isfile(cfg_file):
         return 0
@@ -2290,21 +2333,31 @@ def _run(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
     if not hits:
         return 0
 
+    inv_id = _invocation_key(payload)
+    payload_cwd = str(payload.get("cwd") or fallback_cwd or "")
     blocked = []
     must_deny = False
     unspecific = False
-    for h in hits:
-        if h.get("chainedGrant"):
-            blocked.append(
-                f"- `{h['label']}` ({h['action']}): `yt.py approval`（または承認ディレクトリ操作）と対象コマンドを同じ Bash 呼び出しに含めることはできません。ユーザーの返事を確認した手順で承認レコードを発行してから実行してください。"
+    reserved_token_ids = []
+    try:
+        for h in hits:
+            if h.get("chainedGrant"):
+                blocked.append(
+                    f"- `{h['label']}` ({h['action']}): `yt.py approval`（または承認ディレクトリ操作）と対象コマンドを同じ Bash 呼び出しに含めることはできません。ユーザーの返事を確認した手順で承認レコードを発行してから実行してください。"
+                )
+                must_deny = True
+                continue
+            tid = _try_reserve_record(
+                h["action"],
+                [str(t) for t in (h.get("targets") or [])],
+                invocation_id=inv_id,
+                remote_sha_fetcher=remote_sha_fetcher,
+                pure_base_merge_verifier=pure_base_merge_verifier,
+                repo_dir=payload_cwd,
             )
-            must_deny = True
-            continue
-        if not _try_consume_record(
-            h["action"],
-            [str(t) for t in (h.get("targets") or [])],
-            remote_sha_fetcher=remote_sha_fetcher,
-        ):
+            if tid:
+                reserved_token_ids.append(tid)
+                continue
             tgts = h.get("targets") or []
             raw_hint = str(tgts[-1] if (len(tgts) >= 2 and str(tgts[0]).startswith("mcp__")) else (tgts[0] if tgts else "<対象>"))
             display_hint = "<owner/repo>@<ブランチ>" if raw_hint.startswith("git-force-push:") else str(h.get("displayHint") or raw_hint)
@@ -2340,9 +2393,16 @@ def _run(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
             blocked.append(
                 f"- `{h['label']}` (`--action {h['action']} --target \"{display_hint}\"`){extra_note}: 有効な一回限り承認レコードがありません。"
             )
+    except Exception:
+        if reserved_token_ids:
+            release_token_ids(reserved_token_ids)
+        raise
 
     if not blocked:
         return 0
+
+    if reserved_token_ids:
+        release_token_ids(reserved_token_ids)
 
     if must_deny and not unspecific:
         reason = (
@@ -2373,8 +2433,53 @@ def _run(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
     return 0
 
 
-def main(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
+def _read_hook_payload() -> dict:
+    raw_input = sys.stdin.read()
+    if not raw_input.strip():
+        return {}
     try:
-        return _run(remote_sha_fetcher=remote_sha_fetcher)
+        payload = json.loads(raw_input)
+    except Exception:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def main_post() -> int:
+    try:
+        cfg_file = config_paths()[0]
+        if not os.path.isfile(cfg_file):
+            return 0
+        payload = _read_hook_payload()
+        if not payload:
+            return 0
+        inv_id = _invocation_key(payload)
+        commit_reserved(invocation_id=inv_id)
+        record_commit_from_post(payload)
+    except Exception:
+        pass
+    return 0
+
+
+def main_failure() -> int:
+    try:
+        cfg_file = config_paths()[0]
+        if not os.path.isfile(cfg_file):
+            return 0
+        payload = _read_hook_payload()
+        if not payload:
+            return 0
+        inv_id = _invocation_key(payload)
+        release_reserved(invocation_id=inv_id)
+    except Exception:
+        pass
+    return 0
+
+
+def main(
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+) -> int:
+    try:
+        return _run(remote_sha_fetcher=remote_sha_fetcher, pure_base_merge_verifier=pure_base_merge_verifier)
     except Exception:
         return 0

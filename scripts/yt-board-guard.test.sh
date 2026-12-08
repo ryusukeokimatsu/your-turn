@@ -139,8 +139,12 @@ batch_offset="$(jq -nc --arg u "$BOARD" '{action: "write_db", url: $u, db_op: "b
   {op: "update", collection: "items", doc_id: "badrec", data: {column: "you", handledAt: "", detail: "おすすめ: 進める"}}]}')"
 check "batch 内に +09:00 日時があっても他項目の原典なきおすすめを止められる" "$(decision "$(run "$(call s14 "$batch_offset")")")" deny
 check "投稿承認項目で detail に投稿文面があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_POST_FULL")")")")" none
-check "おすすめ: detail に読んだものがあれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_SRC")")")")" none
-check "おすすめ: links があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK")")")")" none
+check "おすすめ: detail に読んだものと具体的根拠があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_SRC")")")")" none
+check "おすすめ: links だけで detail に根拠が無い TODO は止める（URL アリバイ防止）" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK")")")")" deny
+D_REC_LNK_EV='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n根拠: PR #3 の CI 4件緑・diff 確認済み","links":[{"label":"PR","url":"https://github.com/o/r/pull/3"}]}'
+check "おすすめ: links と detail 内の具体的根拠の両方があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK_EV")")")")" none
+D_REC_VAGUE_SRC='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n読んだもの: 資料"}'
+check "おすすめ: 読んだもの欄だけで具体的根拠が無い TODO は止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_VAGUE_SRC")")")")" deny
 check "おすすめ: 英語見出しで本文の resource には誤一致せず止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_NG")")")")" deny
 check "おすすめ: Sources: の同じ行が空で次行があるときも止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_EMPTY")")")")" deny
 check "おすすめ: 空文字だけの links は通さない" "$(decision "$(run "$(call s15 "$(one update "$D_REC_BAD_LNK")")")")" deny

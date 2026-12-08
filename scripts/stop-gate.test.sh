@@ -483,4 +483,117 @@ check "承認ディレクトリに配列 JSON が混入しても fail-open せ�
   "$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" "ask"
 rm -f "$WORK/approvals/corrupt-array.json"
 
+# --- PR 5: 2相承認トークン・多段ヒットロールバック・pure-base-merge・AWS デプロイ拡張 ---
+run_hook_tu() {
+  local ev="$1" tu="$2" cmd="$3" cwd="${4:-$WORK/repo}"
+  jq -nc --arg c "$cmd" --arg cw "$cwd" --arg t "$tu" '{session_id:"s1", tool_use_id:$t, cwd:$cw, tool_name:"Bash", tool_input:{command:$c}}' |
+    python3 -B "$YT" hook "$ev"
+}
+
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "2phase ok" --head-sha "$SHA_42" >/dev/null
+d_pre="$(run_hook_tu stop-gate "tu-post-1" "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+state_after_pre="$(python3 -B -c "import glob,json; fs=glob.glob('$WORK/approvals/*.json'); print(json.load(open(fs[0]))['state'] if fs else 'none')")"
+run_hook_tu stop-gate-post "tu-post-1" "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" >/dev/null
+count_after_post="$(ls -1 "$WORK/approvals"/*.json 2>/dev/null | wc -l | tr -d ' ')"
+check "2相トークン: PreToolUse で RESERVED に遷移し PostToolUse で削除され、再試行は ask する" \
+  "${d_pre:-allow}-${state_after_pre}-${count_after_post}-$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" \
+  "allow-RESERVED-0-ask"
+
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "2phase fail release" --head-sha "$SHA_42" >/dev/null
+d_pre2="$(run_hook_tu stop-gate "tu-fail-1" "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+run_hook_tu stop-gate-failure "tu-fail-1" "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" >/dev/null
+state_after_fail="$(python3 -B -c "import glob,json; fs=glob.glob('$WORK/approvals/*.json'); print(json.load(open(fs[0]))['state'] if fs else 'none')")"
+check "2相トークン: PostToolUseFailure で AVAILABLE へ戻り、次の再試行が allow になる" \
+  "${d_pre2:-allow}-${state_after_fail}-$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" \
+  "allow-AVAILABLE-allow"
+
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B -c "import json,time; open('$WORK/approvals/expired-lease.json','w').write(json.dumps({'id':'expired-lease','action':'deploy','state':'RESERVED','invocationId':'tu:exp','leaseUntil':time.time()-10,'expiresAt':time.time()+600,'normalizedTargets':['aws']}))"
+run_hook_tu stop-gate-failure "tu:exp" "aws ecs update-service --cluster c --service s" >/dev/null
+exp_count="$(ls -1 "$WORK/approvals"/*.json 2>/dev/null | wc -l | tr -d ' ')"
+check "2相トークン: leaseUntil 切れの RESERVED トークンは release 時も再利用せず fail-closed 削除する" "$exp_count" "0"
+
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "multi rollback" --head-sha "$SHA_42" >/dev/null
+multi_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42 && gh pr merge 99 -R acme/app --squash --match-head-commit $SHA_42")"
+state_after_multi="$(python3 -B -c "import glob,json; fs=glob.glob('$WORK/approvals/*.json'); print(json.load(open(fs[0]))['state'] if fs else 'none')")"
+check "多段ヒット片側ブロック時: 予約済みトークンをロールバックし単独実行が allow になる" \
+  "${multi_res}-${state_after_multi}-$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" \
+  "ask-AVAILABLE-allow"
+
+# AWS デプロイ検出拡張（amplify / ecs / lambda）
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+check "aws amplify / ecs / lambda デプロイ操作を承認なしで ask する" \
+  "$(run_bash_gate "aws amplify start-deployment --app-id a --branch-name main")-$(run_bash_gate "aws ecs update-service --cluster c --service s")-$(run_bash_gate "aws lambda update-function-code --function-name fn --zip-file fileb://a.zip")" \
+  "ask-ask-ask"
+python3 -B "$YT" approval grant --action deploy --target "aws:$WORK/repo" --chat-approved --source "aws deploy ok" >/dev/null
+check "aws deploy トークンで aws ecs update-service が 1 回だけ通る" \
+  "$(run_bash_gate "aws --region ap-northeast-1 ecs update-service --cluster c --service s")-$(run_bash_gate "aws ecs update-service --cluster c --service s")" \
+  "allow-ask"
+
+# 実ローカル Git リポジトリでの pure-base-merge（git merge-tree --write-tree）検証
+PBM="$WORK/pbm-repo"
+mkdir -p "$PBM"
+git -C "$PBM" init -q --template="" -b main
+git -C "$PBM" config user.name "Test"
+git -C "$PBM" config user.email "test@example.com"
+git -C "$PBM" config commit.gpgsign false
+printf 'base1\n' >"$PBM/base.txt"
+git -C "$PBM" add base.txt && git -C "$PBM" commit -q -m "base1"
+git -C "$PBM" checkout -q -b feat
+printf 'feat1\n' >"$PBM/feat.txt"
+git -C "$PBM" add feat.txt && git -C "$PBM" commit -q -m "feat1"
+SHA_F1="$(git -C "$PBM" rev-parse HEAD)"
+git -C "$PBM" checkout -q main
+printf 'base2\n' >>"$PBM/base.txt"
+git -C "$PBM" commit -q -am "base2"
+git -C "$PBM" checkout -q feat
+git -C "$PBM" merge -q --no-ff main -m "merge main"
+SHA_PURE="$(git -C "$PBM" rev-parse HEAD)"
+
+# Evil merge（merge-tree と異なるツリーを隠したマージ）
+git -C "$PBM" checkout -q "$SHA_F1"
+git -C "$PBM" merge -q --no-ff --no-commit main
+printf 'sneaky\n' >>"$PBM/feat.txt"
+git -C "$PBM" add feat.txt && git -C "$PBM" commit -q -m "evil merge"
+SHA_EVIL="$(git -C "$PBM" rev-parse HEAD)"
+
+# Non-base rogue branch merge
+git -C "$PBM" checkout -q "$SHA_F1"
+git -C "$PBM" checkout -q -b rogue
+printf 'rogue\n' >"$PBM/rogue.txt"
+git -C "$PBM" add rogue.txt && git -C "$PBM" commit -q -m "rogue"
+git -C "$PBM" checkout -q "$SHA_F1"
+git -C "$PBM" merge -q --no-ff rogue -m "merge rogue"
+SHA_ROGUE="$(git -C "$PBM" rev-parse HEAD)"
+
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": "$SHA_F1"
+}
+EOF
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "pbm ok" --head-sha "$SHA_F1" --base-ref "main" >/dev/null
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": "$SHA_EVIL"
+}
+EOF
+evil_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_EVIL" "$PBM")"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": "$SHA_ROGUE"
+}
+EOF
+rogue_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_ROGUE" "$PBM")"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": "$SHA_PURE"
+}
+EOF
+pure_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_PURE" "$PBM")"
+check "pure-base-merge: evil マージと非 base マージは ask で止め、純粋な main マージのみ allow する" \
+  "${evil_res}-${rogue_res}-${pure_res}" "ask-ask-allow"
+
 exit "$FAILED"

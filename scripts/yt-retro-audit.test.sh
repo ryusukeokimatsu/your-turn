@@ -1,0 +1,76 @@
+#!/bin/bash
+# yt retro audit のテスト（0呼び出しMCP・未使用スキル・未使用候補allowルール、読み取り専用保証）。
+#   bash scripts/yt-retro-audit.test.sh
+set -u
+unset CDPATH
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+YT="$ROOT/scripts/yt.py"
+raw_work="$(mktemp -d)" || exit 1
+[ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
+WORK="$(cd "$raw_work" && pwd -P)" || exit 1
+trap 'rm -rf "$WORK"' EXIT
+
+mkdir -p "$WORK/projects/p1" "$WORK/skills/alpha" "$WORK/skills/beta"
+printf '# alpha\n' >"$WORK/skills/alpha/SKILL.md"
+printf '# beta\n' >"$WORK/skills/beta/SKILL.md"
+
+cat >"$WORK/claude.json" <<'EOF'
+{
+  "mcpServers": {"github": {"command": "gh"}},
+  "projects": {"/tmp/p": {"mcpServers": {"unused_proj": {"command": "x"}}}}
+}
+EOF
+cat >"$WORK/mcp.json" <<'EOF'
+{
+  "mcpServers": {"local_unused": {"command": "y"}}
+}
+EOF
+cat >"$WORK/settings.json" <<'EOF'
+{
+  "permissions": {
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(npm publish:*)",
+      "mcp__github__get_pull_request",
+      "mcp__unused_proj__ping"
+    ]
+  }
+}
+EOF
+settings_before="$(cat "$WORK/settings.json")"
+
+cat >"$WORK/projects/p1/s1.jsonl" <<'EOF'
+{"type":"system","subtype":"init","mcp_servers":[{"name":"init_unused"}],"tools":["mcp__github__get_pull_request"]}
+{"type":"assistant","timestamp":"2026-12-05T01:00:00Z","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"your-turn:alpha"}},{"type":"tool_use","name":"mcp__github__get_pull_request","input":{}},{"type":"tool_use","name":"Bash","input":{"command":"git status -sb"}}]}}
+EOF
+
+out_json="$(python3 -B "$YT" retro audit --since 2026-12-01 --projects "$WORK/projects" --skills "$WORK/skills" --claude-json "$WORK/claude.json" --mcp-json "$WORK/mcp.json" --settings "$WORK/settings.json" --json)"
+
+FAILED=0
+check() {
+  if [ "$2" = "$3" ]; then
+    echo "ok   $1"
+  else
+    printf 'FAIL %s\n  want: %s\n  got:  %s\n' "$1" "$3" "$2"
+    FAILED=1
+  fi
+}
+
+check "0 呼び出しの MCP を 3 元から漏れなく検出し、使用済み github を除外する" \
+  "$(jq -r '.unusedMcps | join(",")' <<<"$out_json")" \
+  "init_unused,local_unused,unused_proj"
+
+check "未使用スキル（beta）のみ検出し、alpha を除外する" \
+  "$(jq -r '.unusedSkills | join(",")' <<<"$out_json")" \
+  "beta"
+
+check "未使用候補の allow ルールを検出し、使用済み Bash(git status:*)・mcp__github を除外する" \
+  "$(jq -r '.staleAllowCandidates | join(",")' <<<"$out_json")" \
+  "Bash(npm publish:*),mcp__unused_proj__ping"
+
+check "audit 実行後も settings.json を一切書き換えない（読み取り専用）" \
+  "$(cat "$WORK/settings.json")" \
+  "$settings_before"
+
+exit "$FAILED"

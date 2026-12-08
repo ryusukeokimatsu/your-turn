@@ -2,6 +2,15 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.0.0] - 2026-12-09
+
+### 追加・変更
+- **2 相承認トークンと純粋なベースマージ検証**（`scripts/yt/approval.py`・`scripts/yt/stop_gate.py`・`scripts/yt/packs/github.py`・`hooks/hooks.json`）: `PreToolUse` ではトークンを削除せず `RESERVED` 状態（リース 600 秒以上、既定 900 秒）へ仮予約し、`PostToolUse` で確定削除、`PostToolUseFailure`（または複数ヒットの一部ブロック時）は未失効なら `AVAILABLE` へ戻し、失効済みリースは fail-closed で削除します。承認後にベースブランチの純粋なマージ（`git merge-tree --write-tree` ローカル優先・GitHub API フォールバック）のみが入った PR は、元の承認でマージを通します。AWS のデプロイ検出を `amplify`・`ecs`・`lambda` へ拡張しました。
+- **`path-guard` と `stop-check` フックを追加**（`scripts/yt/path_guard.py`・`scripts/yt/stop_check.py`・`hooks/hooks.json`）: `Edit|Write|MultiEdit` が `~/.local/state/your-turn/**` と `~/.local/state/board-guard/**` を指すときは `deny`、`~/.config/your-turn/**` は `ask` とします。`Stop` フックは、セッション中に `git commit` した上流追跡付きリポジトリに未 push コミット（`@{u}..HEAD`）が残っていれば 1 回だけ止めて通知します。
+- **URL アリバイの穴を閉鎖**（`scripts/yt/board_guard.py`）: TODO でおすすめを書く場合、`links` に URL を置くだけでは通さず、原典と `detail` 内の具体的な根拠の両方を必須にしました。
+- **不変な判断履歴と読み取り専用の棚卸し**（`scripts/yt/decisions.py`・`scripts/yt/retro_audit.py`・`scripts/yt/board.py`）: `board pending|writes` 実行時に `~/.local/state/your-turn/decisions-YYYY-MM.jsonl`（追記専用・`Already done` / `済んだ` 除外）へ自動同期し、`yt.py retro summary` と `yt.py retro audit`（0 呼び出し MCP・未使用スキル・未使用候補 `permissions.allow` の読み取り専用一覧）を追加しました。
+- **統合 CLI `yt.py` とスキル整理（v3）**（`scripts/yt.py`・`scripts/yt/`・`skills/`）: スクリプト群を `yt.py` 配下へ統合し、スキル構成を `board`・`work`・`review`・`retro`・`help`・`setup`・`pair`・`principles` の 8 スキルへ再編しました。
+
 ## [2.10.0] - 2026-12-08
 
 ### 変更

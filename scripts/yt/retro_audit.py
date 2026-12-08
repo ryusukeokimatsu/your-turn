@@ -1,0 +1,262 @@
+"""Read-only retro audit for unused MCP servers, unused skills, and stale allow rules."""
+import argparse
+import collections
+import glob
+import json
+import os
+import re
+import sys
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from yt.retro_collect import (
+    DEFAULT_SKILLS,
+    bash_reads,
+    delegated_skills,
+    extract_skill_files,
+    normalize_own_skill,
+)
+
+ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+ALLOW_RULE_RE = re.compile(r"^([A-Za-z0-9_.*-]+)(?:\((.*)\))?$")
+
+
+def _load_json(path: str) -> Any:
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _discover_config_mcps(claude_json: str, mcp_json: str) -> Set[str]:
+    servers: Set[str] = set()
+    cobj = _load_json(claude_json)
+    if isinstance(cobj, dict):
+        top_mcp = cobj.get("mcpServers")
+        if isinstance(top_mcp, dict):
+            servers.update(str(k) for k in top_mcp if str(k).strip())
+        projs = cobj.get("projects")
+        if isinstance(projs, dict):
+            for pval in projs.values():
+                if isinstance(pval, dict) and isinstance(pval.get("mcpServers"), dict):
+                    servers.update(str(k) for k in pval["mcpServers"] if str(k).strip())
+    mobj = _load_json(mcp_json)
+    if isinstance(mobj, dict) and isinstance(mobj.get("mcpServers"), dict):
+        servers.update(str(k) for k in mobj["mcpServers"] if str(k).strip())
+    return servers
+
+
+def _mcp_server_of_tool(tool_name: str) -> str:
+    if not isinstance(tool_name, str) or not tool_name.startswith("mcp__"):
+        return ""
+    parts = tool_name.split("__", 2)
+    return parts[1] if len(parts) == 3 and parts[1] else ""
+
+
+def _read_allow_rules(settings_path: str) -> List[str]:
+    sobj = _load_json(settings_path)
+    if not isinstance(sobj, dict):
+        return []
+    perms = sobj.get("permissions")
+    if not isinstance(perms, dict):
+        return []
+    allow = perms.get("allow")
+    if not isinstance(allow, list):
+        return []
+    return [str(x).strip() for x in allow if isinstance(x, str) and x.strip()]
+
+
+def _bash_rule_matched(pattern: str, observed_commands: List[str]) -> bool:
+    prefix = pattern.strip()
+    if prefix.endswith(":*"):
+        prefix = prefix[:-2].strip()
+    elif prefix.endswith("*"):
+        prefix = prefix[:-1].strip()
+    if not prefix:
+        return True
+    for cmd in observed_commands:
+        for seg in re.split(r"\|\||&&|[|;\n]", cmd):
+            s = seg.strip()
+            if s == prefix or s.startswith(prefix + " ") or s.startswith(prefix + "\t"):
+                return True
+    return False
+
+
+def _mcp_rule_matched(rule: str, observed_tools: Set[str]) -> bool:
+    if rule.endswith("*"):
+        pfx = rule[:-1]
+        return any(t.startswith(pfx) for t in observed_tools)
+    return rule in observed_tools
+
+
+def run_audit(
+    since: str = "",
+    projects_dir: str = "",
+    skills_dir: str = "",
+    claude_json: str = "",
+    mcp_json: str = "",
+    settings_path: str = "",
+) -> Dict[str, Any]:
+    proj = os.path.expanduser(projects_dir or "~/.claude/projects")
+    sdir = os.path.expanduser(skills_dir or DEFAULT_SKILLS)
+    cjson = os.path.expanduser(claude_json or "~/.claude.json")
+    mjson = os.path.expanduser(mcp_json or ".mcp.json")
+    sp = os.path.expanduser(settings_path or "~/.claude/settings.json")
+
+    own_skills = (
+        sorted(n for n in os.listdir(sdir) if os.path.isfile(os.path.join(sdir, n, "SKILL.md")))
+        if os.path.isdir(sdir)
+        else []
+    )
+    own_set = set(own_skills)
+    skill_uses: collections.Counter = collections.Counter()
+
+    configured_mcps = _discover_config_mcps(cjson, mjson)
+    transcript_mcps: Set[str] = set()
+    mcp_calls: collections.Counter = collections.Counter()
+    observed_mcp_tools: Set[str] = set()
+    observed_bash_cmds: List[str] = []
+
+    if os.path.isdir(proj):
+        for path in sorted(glob.glob(os.path.join(proj, "**", "*.jsonl"), recursive=True)):
+            try:
+                f = open(path, encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            with f:
+                for line in f:
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(d, dict):
+                        continue
+                    if d.get("type") == "system":
+                        for ms in d.get("mcp_servers") or []:
+                            if isinstance(ms, dict) and ms.get("name"):
+                                transcript_mcps.add(str(ms["name"]))
+                            elif isinstance(ms, str) and ms.strip():
+                                transcript_mcps.add(ms.strip())
+                        for tn in d.get("tools") or []:
+                            if isinstance(tn, str):
+                                srv = _mcp_server_of_tool(tn)
+                                if srv:
+                                    transcript_mcps.add(srv)
+                        continue
+                    raw_ts = d.get("timestamp")
+                    ts = raw_ts.strip() if isinstance(raw_ts, str) else ""
+                    if since and (not ISO_DATE_RE.match(ts) or ts[:10] < since):
+                        continue
+                    msg = d.get("message") or {}
+                    content = msg.get("content") if isinstance(msg, dict) else None
+                    if d.get("type") != "assistant" or not isinstance(content, list):
+                        continue
+                    for x in content:
+                        if not isinstance(x, dict) or x.get("type") != "tool_use":
+                            continue
+                        name = str(x.get("name") or "")
+                        inp = x.get("input") if isinstance(x.get("input"), dict) else {}
+                        if name.startswith("mcp__"):
+                            observed_mcp_tools.add(name)
+                            srv = _mcp_server_of_tool(name)
+                            if srv:
+                                mcp_calls[srv] += 1
+                        if name == "Bash":
+                            cmd = str(inp.get("command") or "")
+                            if cmd:
+                                observed_bash_cmds.append(cmd)
+                            for sf in bash_reads(cmd, own_set):
+                                skill_uses[sf.split("/")[0]] += 1
+                        elif name == "Skill" and inp.get("skill"):
+                            mapped = normalize_own_skill(inp["skill"], own_set)
+                            if mapped is not None:
+                                skill_uses[mapped] += 1
+                        elif name == "Read":
+                            for sf in extract_skill_files(str(inp.get("file_path") or ""), own_set):
+                                skill_uses[sf.split("/")[0]] += 1
+                        for ds in delegated_skills(name, inp, own_set):
+                            skill_uses[ds] += 1
+
+    all_mcps = sorted(configured_mcps | transcript_mcps)
+    unused_mcps = [m for m in all_mcps if mcp_calls[m] == 0]
+    unused_skills = [s for s in own_skills if skill_uses[s] == 0]
+
+    allow_rules = _read_allow_rules(sp)
+    stale_allow: List[str] = []
+    for rule in allow_rules:
+        m = ALLOW_RULE_RE.match(rule)
+        if not m:
+            continue
+        tname, pat = m.group(1), m.group(2)
+        if tname == "Bash" and pat is not None:
+            if not _bash_rule_matched(pat, observed_bash_cmds):
+                stale_allow.append(rule)
+        elif tname.startswith("mcp__"):
+            if not _mcp_rule_matched(tname, observed_mcp_tools):
+                stale_allow.append(rule)
+
+    return {
+        "since": since or "all",
+        "discoveredMcps": all_mcps,
+        "mcpCalls": {m: int(mcp_calls[m]) for m in all_mcps},
+        "unusedMcps": unused_mcps,
+        "ownSkills": own_skills,
+        "unusedSkills": unused_skills,
+        "staleAllowCandidates": stale_allow,
+    }
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="yt retro audit")
+    p.add_argument("--since", default="", help="この日（YYYY-MM-DD UTC）以降のセッションを走査する")
+    p.add_argument("--projects", default="", help="セッション記録フォルダ（既定 ~/.claude/projects）")
+    p.add_argument("--skills", default="", help="スキルフォルダ")
+    p.add_argument("--claude-json", default="", help="~/.claude.json の上書き")
+    p.add_argument("--mcp-json", default="", help=".mcp.json の上書き")
+    p.add_argument("--settings", default="", help="settings.json の上書き（読み取り専用）")
+    p.add_argument("--json", action="store_true", help="JSON 形式で出力する")
+    args = p.parse_args(argv)
+    if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
+        sys.exit("--since は YYYY-MM-DD で指定してください")
+
+    res = run_audit(
+        since=args.since,
+        projects_dir=args.projects,
+        skills_dir=args.skills,
+        claude_json=args.claude_json,
+        mcp_json=args.mcp_json,
+        settings_path=args.settings,
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    lines = [
+        f"# 振り返り棚卸し監査（{res['since']}）",
+        "",
+        "## 0 呼び出しの MCP サーバー",
+        f"- 検出された MCP: {len(res['discoveredMcps'])} 件",
+    ]
+    if res["unusedMcps"]:
+        for m in res["unusedMcps"]:
+            lines.append(f"- `{m}` (0 calls)")
+    else:
+        lines.append("- 0 呼び出しの MCP はありません")
+
+    lines.extend(["", "## 未使用の同梱スキル"])
+    if res["unusedSkills"]:
+        for s in res["unusedSkills"]:
+            lines.append(f"- `{s}` (0 uses)")
+    else:
+        lines.append("- 未使用の同梱スキルはありません")
+
+    lines.extend(["", "## 未使用候補の permissions.allow ルール（読み取り専用・自動削除なし）"])
+    if res["staleAllowCandidates"]:
+        for r in res["staleAllowCandidates"]:
+            lines.append(f"- `{r}`")
+    else:
+        lines.append("- 未使用候補はありません")
+    print("\n".join(lines))
+    return 0

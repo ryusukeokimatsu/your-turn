@@ -24,10 +24,14 @@ def config_paths() -> Tuple[str, str, str]:
     return cfg_file, cfg_dir, os.path.join(cfg_dir, "profile.md")
 
 
-def approval_dir() -> str:
-    return os.environ.get("YOUR_TURN_APPROVAL_DIR") or os.path.join(
-        os.path.expanduser("~"), ".local", "state", "your-turn", "approvals"
+def state_dir() -> str:
+    return os.environ.get("YOUR_TURN_STATE_DIR") or os.path.join(
+        os.path.expanduser("~"), ".local", "state", "your-turn"
     )
+
+
+def approval_dir() -> str:
+    return os.environ.get("YOUR_TURN_APPROVAL_DIR") or os.path.join(state_dir(), "approvals")
 
 
 def board_guard_state_dir() -> str:

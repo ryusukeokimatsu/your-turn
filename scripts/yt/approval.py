@@ -18,6 +18,7 @@
 """
 
 import argparse
+from contextlib import contextmanager
 import datetime
 import fcntl
 import hashlib
@@ -28,8 +29,15 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 from urllib.parse import urlparse
+
+from yt.config import approval_dir
+
+DEFAULT_LEASE_SECONDS = 900
+MIN_LEASE_SECONDS = 600
+STATE_AVAILABLE = "AVAILABLE"
+STATE_RESERVED = "RESERVED"
 
 VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post")
 PR_URL_RE = re.compile(r"https://github\.com/([^/\s\"']+)/([^/\s\"']+)/pull/(\d+)(?!\d)")
@@ -57,10 +65,31 @@ REJECT_OR_HOLD_RE = re.compile(
 )
 
 
-def approval_dir() -> str:
-    return os.environ.get("YOUR_TURN_APPROVAL_DIR") or os.path.join(
-        os.path.expanduser("~"), ".local", "state", "your-turn", "approvals"
-    )
+@contextmanager
+def _approval_lock(adir: str) -> Iterator[None]:
+    os.makedirs(adir, mode=0o700, exist_ok=True)
+    lock_path = os.path.join(adir, ".approval.lock")
+    with open(lock_path, "a+", encoding="utf-8") as lock_f:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+
+
+def _write_json_atomic(path: str, data: Dict[str, object]) -> None:
+    d = os.path.dirname(path)
+    fd, tmp = tempfile.mkstemp(prefix=".appr.", suffix=".tmp", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def parse_iso_dt(s: str) -> Optional[datetime.datetime]:
@@ -250,6 +279,8 @@ def parse_pr_merge_target(raw_target: str) -> Optional[Tuple[str, str, str]]:
 
 
 RemoteShaFetcher = Optional[Callable[[str, str, str], str]]
+PureBaseMergeVerifier = Optional[Callable[..., bool]]
+PrMetaFetcher = Optional[Callable[[str, str, str], Dict[str, str]]]
 
 
 def _extract_pr_state_sha(raw_state: str) -> str:
@@ -403,7 +434,7 @@ def normalize_targets(raw: str) -> Set[str]:
     return out
 
 
-def purge_expired(adir: str, now_ts: float) -> None:
+def _purge_locked(adir: str, now_ts: float) -> None:
     if not os.path.isdir(adir):
         return
     for fn in os.listdir(adir):
@@ -413,10 +444,20 @@ def purge_expired(adir: str, now_ts: float) -> None:
         try:
             with open(p, encoding="utf-8") as f:
                 obj = json.load(f)
+            if not isinstance(obj, dict):
+                continue
             if float(obj.get("expiresAt") or 0) < now_ts:
+                os.unlink(p)
+                continue
+            # Fail-closed: expired RESERVED leases are deleted rather than returned to AVAILABLE.
+            if obj.get("state") == STATE_RESERVED and float(obj.get("leaseUntil") or 0) < now_ts:
                 os.unlink(p)
         except Exception:
             pass
+
+
+def purge_expired(adir: str, now_ts: float) -> None:
+    _purge_locked(adir, now_ts)
 
 
 def extract_item_scopes(item: dict, doc_id: str) -> Tuple[Set[str], Set[str]]:
@@ -747,7 +788,11 @@ def _used_replay_hashes(log_path: str) -> Set[str]:
         return {ln.strip().split("#")[-1] for ln in lf if ln.strip()}
 
 
-def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = None) -> int:
+def cmd_grant(
+    args: argparse.Namespace,
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
+) -> int:
     if args.action not in VALID_ACTIONS:
         sys.exit(f"不正な action: {args.action}")
     if not args.target.strip():
@@ -758,7 +803,6 @@ def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = N
     adir = approval_dir()
     os.makedirs(adir, mode=0o700, exist_ok=True)
     now_ts = time.time()
-    purge_expired(adir, now_ts)
 
     if args.action == "merge":
         requested_norm = validate_merge_target(args.target)
@@ -782,16 +826,36 @@ def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = N
     else:
         sys.exit("--from-board または --chat-approved のいずれかを指定してください")
 
+    arg_patch_id = (getattr(args, "approved_patch_id", "") or "").strip().lower()
+    arg_base_ref = (getattr(args, "base_ref", "") or "").strip()
+    if arg_patch_id and args.action != "merge":
+        sys.exit("--approved-patch-id は --action merge でのみ指定できます")
+    if arg_base_ref and args.action != "merge":
+        sys.exit("--base-ref は --action merge でのみ指定できます")
+
     pr_ref = ""
     head_sha = ""
+    approved_patch_id = arg_patch_id
+    base_ref = arg_base_ref
     if args.action == "merge":
         pr_parsed = parse_pr_merge_target(args.target)
         if pr_parsed:
             o_pr, r_pr, n_pr = pr_parsed
             pr_slug = f"{o_pr}/{r_pr}".lower()
             pr_ref = f"{pr_slug}#{n_pr}"
-            head_sha = resolve_pr_merge_head_sha(o_pr, r_pr, n_pr, board_sha, args.head_sha, remote_sha_fetcher=remote_sha_fetcher)
+            meta: Dict[str, str] = {}
+            if pr_meta_fetcher is not None:
+                meta = pr_meta_fetcher(o_pr, r_pr, n_pr) or {}
+            eff_sha_fetcher = remote_sha_fetcher
+            if eff_sha_fetcher is None and meta.get("headSha"):
+                meta_sha = str(meta.get("headSha") or "")
+                eff_sha_fetcher = lambda _o, _r, _n, s=meta_sha: s
+            head_sha = resolve_pr_merge_head_sha(o_pr, r_pr, n_pr, board_sha, args.head_sha, remote_sha_fetcher=eff_sha_fetcher)
             requested_norm = {encode_pr_merge_key(pr_slug, n_pr, head_sha)}
+            if not base_ref:
+                base_ref = str(meta.get("baseRef") or "").strip()
+            if not approved_patch_id:
+                approved_patch_id = str(meta.get("approvedPatchId") or "").strip().lower()
         elif args.head_sha:
             sys.exit("--head-sha は PR の merge 承認（owner/repo#番号 または PR URL）でのみ指定できます")
     elif args.head_sha:
@@ -803,6 +867,7 @@ def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = N
     rec: Dict[str, object] = {
         "id": token_id,
         "action": args.action,
+        "state": STATE_AVAILABLE,
         "rawTarget": args.target.strip(),
         "normalizedTargets": norm,
         "source": source_str,
@@ -812,11 +877,15 @@ def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = N
     if pr_ref and head_sha:
         rec["prRef"] = pr_ref
         rec["headSha"] = head_sha
+    if base_ref:
+        rec["baseRef"] = base_ref
+    if approved_patch_id:
+        rec["approvedPatchId"] = approved_patch_id
 
     dst = os.path.join(adir, f"{token_id}.json")
-    lock_path = os.path.join(adir, ".grant.lock")
 
     def _write_token_and_replay() -> None:
+        _purge_locked(adir, now_ts)
         if board_info is not None and board_info["replayHash"] in _used_replay_hashes(board_info["logPath"]):
             sys.exit(f"この返事からはすでに承認レコードを発行済みです: {board_info['source']}")
         fd, tmp = tempfile.mkstemp(prefix=".appr.", suffix=".tmp", dir=adir)
@@ -837,38 +906,19 @@ def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = N
                 os.unlink(tmp)
             raise
 
-    if board_info is not None:
-        with open(lock_path, "a+", encoding="utf-8") as lock_f:
-            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
-            try:
-                _write_token_and_replay()
-            finally:
-                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
-    else:
+    with _approval_lock(adir):
         _write_token_and_replay()
 
     out_obj: Dict[str, object] = {"granted": token_id, "action": args.action, "target": args.target.strip()}
     if head_sha:
         out_obj["headSha"] = head_sha
+    if base_ref:
+        out_obj["baseRef"] = base_ref
     print(json.dumps(out_obj, ensure_ascii=False))
     return 0
 
 
-def consume_record(
-    action: str,
-    targets: List[str],
-    head_sha: str = "",
-    remote_sha_fetcher: RemoteShaFetcher = None,
-    emit_stdout: bool = False,
-) -> int:
-    if action not in VALID_ACTIONS:
-        return 1
-    adir = approval_dir()
-    if not os.path.isdir(adir):
-        return 1
-    now_ts = time.time()
-    purge_expired(adir, now_ts)
-
+def _build_wanted(action: str, targets: List[str], head_sha: str = "") -> Tuple[Set[str], List[Tuple[str, str]]]:
     wanted: Set[str] = set()
     wanted_pr_merges: List[Tuple[str, str]] = []
     cli_head_sha = (head_sha or "").strip().lower()
@@ -900,10 +950,20 @@ def consume_record(
                     wanted.add(encode_git_force_push_key(fp[0], fp[1], fp[2], pu))
                 continue
         wanted |= normalize_targets(ts)
-    if not wanted and not wanted_pr_merges:
-        return 1
+    return wanted, wanted_pr_merges
 
-    candidates: List[tuple] = []
+
+def _match_candidates_locked(
+    adir: str,
+    action: str,
+    wanted: Set[str],
+    wanted_pr_merges: List[Tuple[str, str]],
+    now_ts: float,
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    repo_dir: str = "",
+) -> List[Tuple[float, str, Dict[str, object]]]:
+    candidates: List[Tuple[float, str, Dict[str, object]]] = []
     for fn in sorted(os.listdir(adir)):
         if not fn.endswith(".json"):
             continue
@@ -914,6 +974,8 @@ def consume_record(
         except Exception:
             continue
         if not isinstance(rec, dict):
+            continue
+        if (rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
             continue
         if rec.get("action") != action:
             continue
@@ -938,15 +1000,26 @@ def consume_record(
                 for req_pr, cmd_sha in wanted_pr_merges:
                     if req_pr != rec_pr or not FULL_HEX_OID_RE.fullmatch(cmd_sha):
                         continue
-                    if cmd_sha != rec_sha:
-                        continue
                     slug_p, num_p = rec_pr.split("#", 1)
                     owner_p, repo_p = slug_p.split("/", 1)
                     remote_sha = remote_sha_fetcher(owner_p, repo_p, num_p) if remote_sha_fetcher else ""
-                    if not remote_sha or remote_sha != rec_sha:
+                    if not remote_sha or cmd_sha != remote_sha:
                         continue
-                    matched_pr_req = True
-                    break
+                    if remote_sha == rec_sha:
+                        matched_pr_req = True
+                        break
+                    if pure_base_merge_verifier is not None and pure_base_merge_verifier(
+                        owner_p,
+                        repo_p,
+                        num_p,
+                        rec_sha,
+                        remote_sha,
+                        base_ref=str(rec.get("baseRef") or ""),
+                        approved_patch_id=str(rec.get("approvedPatchId") or ""),
+                        repo_dir=repo_dir,
+                    ):
+                        matched_pr_req = True
+                        break
                 if matched_pr_req:
                     candidates.append((float(rec.get("createdAt") or 0), p, rec))
                 continue
@@ -963,30 +1036,199 @@ def consume_record(
         if rec_targets & wanted:
             candidates.append((float(rec.get("createdAt") or 0), p, rec))
 
-    if not candidates:
-        return 1
     candidates.sort(key=lambda x: x[0])
-    _, chosen_path, chosen_rec = candidates[0]
-    try:
-        os.unlink(chosen_path)
-    except OSError:
+    return candidates
+
+
+def reserve_record(
+    action: str,
+    targets: List[str],
+    head_sha: str = "",
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    invocation_id: str = "",
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    repo_dir: str = "",
+) -> Optional[str]:
+    if action not in VALID_ACTIONS:
+        return None
+    adir = approval_dir()
+    if not os.path.isdir(adir):
+        return None
+    wanted, wanted_pr_merges = _build_wanted(action, targets, head_sha=head_sha)
+    if not wanted and not wanted_pr_merges:
+        return None
+    eff_lease = max(MIN_LEASE_SECONDS, int(lease_seconds or DEFAULT_LEASE_SECONDS))
+    now_ts = time.time()
+    inv_id = invocation_id.strip() or f"inv-{os.getpid()}-{int(now_ts * 1000)}"
+    with _approval_lock(adir):
+        _purge_locked(adir, now_ts)
+        candidates = _match_candidates_locked(
+            adir,
+            action,
+            wanted,
+            wanted_pr_merges,
+            now_ts,
+            remote_sha_fetcher=remote_sha_fetcher,
+            pure_base_merge_verifier=pure_base_merge_verifier,
+            repo_dir=repo_dir,
+        )
+        if not candidates:
+            return None
+        _, chosen_path, chosen_rec = candidates[0]
+        chosen_rec["state"] = STATE_RESERVED
+        chosen_rec["reservedAt"] = now_ts
+        chosen_rec["leaseUntil"] = now_ts + eff_lease
+        chosen_rec["invocationId"] = inv_id
+        try:
+            _write_json_atomic(chosen_path, chosen_rec)
+        except OSError:
+            return None
+        return str(chosen_rec.get("id") or os.path.splitext(os.path.basename(chosen_path))[0])
+
+
+def commit_reserved(invocation_id: str = "", token_ids: Optional[List[str]] = None) -> int:
+    adir = approval_dir()
+    if not os.path.isdir(adir):
+        return 0
+    inv = (invocation_id or "").strip()
+    tids = {str(x).strip() for x in (token_ids or []) if str(x).strip()}
+    if not inv and not tids:
+        return 0
+    committed = 0
+    now_ts = time.time()
+    with _approval_lock(adir):
+        _purge_locked(adir, now_ts)
+        for fn in sorted(os.listdir(adir)):
+            if not fn.endswith(".json"):
+                continue
+            p = os.path.join(adir, fn)
+            try:
+                with open(p, encoding="utf-8") as f:
+                    rec = json.load(f)
+            except Exception:
+                continue
+            if not isinstance(rec, dict) or rec.get("state") != STATE_RESERVED:
+                continue
+            rid = str(rec.get("id") or os.path.splitext(fn)[0])
+            rinv = str(rec.get("invocationId") or "")
+            if (tids and rid in tids) or (inv and rinv == inv):
+                try:
+                    os.unlink(p)
+                    committed += 1
+                except OSError:
+                    pass
+    return committed
+
+
+def release_reserved(invocation_id: str = "", token_ids: Optional[List[str]] = None) -> int:
+    adir = approval_dir()
+    if not os.path.isdir(adir):
+        return 0
+    inv = (invocation_id or "").strip()
+    tids = {str(x).strip() for x in (token_ids or []) if str(x).strip()}
+    if not inv and not tids:
+        return 0
+    released = 0
+    now_ts = time.time()
+    with _approval_lock(adir):
+        _purge_locked(adir, now_ts)
+        for fn in sorted(os.listdir(adir)):
+            if not fn.endswith(".json"):
+                continue
+            p = os.path.join(adir, fn)
+            try:
+                with open(p, encoding="utf-8") as f:
+                    rec = json.load(f)
+            except Exception:
+                continue
+            if not isinstance(rec, dict) or rec.get("state") != STATE_RESERVED:
+                continue
+            rid = str(rec.get("id") or os.path.splitext(fn)[0])
+            rinv = str(rec.get("invocationId") or "")
+            if (tids and rid in tids) or (inv and rinv == inv):
+                rec["state"] = STATE_AVAILABLE
+                rec.pop("reservedAt", None)
+                rec.pop("leaseUntil", None)
+                rec.pop("invocationId", None)
+                try:
+                    _write_json_atomic(p, rec)
+                    released += 1
+                except OSError:
+                    pass
+    return released
+
+
+def release_token_ids(token_ids: List[str]) -> int:
+    if not token_ids:
+        return 0
+    return release_reserved(token_ids=token_ids)
+
+
+def consume_record(
+    action: str,
+    targets: List[str],
+    head_sha: str = "",
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    repo_dir: str = "",
+    emit_stdout: bool = False,
+) -> int:
+    if action not in VALID_ACTIONS:
         return 1
+    adir = approval_dir()
+    if not os.path.isdir(adir):
+        return 1
+    wanted, wanted_pr_merges = _build_wanted(action, targets, head_sha=head_sha)
+    if not wanted and not wanted_pr_merges:
+        return 1
+    now_ts = time.time()
+    with _approval_lock(adir):
+        _purge_locked(adir, now_ts)
+        candidates = _match_candidates_locked(
+            adir,
+            action,
+            wanted,
+            wanted_pr_merges,
+            now_ts,
+            remote_sha_fetcher=remote_sha_fetcher,
+            pure_base_merge_verifier=pure_base_merge_verifier,
+            repo_dir=repo_dir,
+        )
+        if not candidates:
+            return 1
+        _, chosen_path, chosen_rec = candidates[0]
+        try:
+            os.unlink(chosen_path)
+        except OSError:
+            return 1
     if emit_stdout:
         print(json.dumps({"consumed": chosen_rec.get("id"), "source": chosen_rec.get("source")}, ensure_ascii=False))
     return 0
 
 
-def cmd_consume(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = None) -> int:
+def cmd_consume(
+    args: argparse.Namespace,
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+) -> int:
     return consume_record(
         args.action,
         list(args.target or []),
         head_sha=args.head_sha or "",
         remote_sha_fetcher=remote_sha_fetcher,
+        pure_base_merge_verifier=pure_base_merge_verifier,
+        repo_dir=getattr(args, "repo_dir", "") or "",
         emit_stdout=True,
     )
 
 
-def main(argv: Optional[List[str]] = None, remote_sha_fetcher: RemoteShaFetcher = None) -> int:
+def main(
+    argv: Optional[List[str]] = None,
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
+) -> int:
     p = argparse.ArgumentParser(description="Manage one-time stop-rule approval records")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -997,17 +1239,59 @@ def main(argv: Optional[List[str]] = None, remote_sha_fetcher: RemoteShaFetcher 
     gr.add_argument("--chat-approved", action="store_true")
     gr.add_argument("--source", default="")
     gr.add_argument("--head-sha", default="")
+    gr.add_argument("--base-ref", default="")
+    gr.add_argument("--approved-patch-id", default="")
     gr.add_argument("--ttl", type=int, default=1800)
 
     cs = sub.add_parser("consume")
     cs.add_argument("--action", required=True, choices=VALID_ACTIONS)
     cs.add_argument("--target", action="append", default=[])
     cs.add_argument("--head-sha", default="")
+    cs.add_argument("--repo-dir", default="")
+
+    rs = sub.add_parser("reserve")
+    rs.add_argument("--action", required=True, choices=VALID_ACTIONS)
+    rs.add_argument("--target", action="append", default=[])
+    rs.add_argument("--head-sha", default="")
+    rs.add_argument("--lease-seconds", type=int, default=DEFAULT_LEASE_SECONDS)
+    rs.add_argument("--invocation-id", default="")
+    rs.add_argument("--repo-dir", default="")
+
+    cm = sub.add_parser("commit")
+    cm.add_argument("--invocation-id", default="")
+    cm.add_argument("--token-id", action="append", default=[])
+
+    rl = sub.add_parser("release")
+    rl.add_argument("--invocation-id", default="")
+    rl.add_argument("--token-id", action="append", default=[])
 
     args = p.parse_args(argv)
     if args.cmd == "grant":
-        return cmd_grant(args, remote_sha_fetcher=remote_sha_fetcher)
-    return cmd_consume(args, remote_sha_fetcher=remote_sha_fetcher)
+        return cmd_grant(args, remote_sha_fetcher=remote_sha_fetcher, pr_meta_fetcher=pr_meta_fetcher)
+    if args.cmd == "reserve":
+        tid = reserve_record(
+            args.action,
+            list(args.target or []),
+            head_sha=args.head_sha or "",
+            lease_seconds=args.lease_seconds,
+            invocation_id=args.invocation_id or "",
+            remote_sha_fetcher=remote_sha_fetcher,
+            pure_base_merge_verifier=pure_base_merge_verifier,
+            repo_dir=args.repo_dir or "",
+        )
+        if not tid:
+            return 1
+        print(json.dumps({"reserved": tid}, ensure_ascii=False))
+        return 0
+    if args.cmd == "commit":
+        n = commit_reserved(invocation_id=args.invocation_id or "", token_ids=list(args.token_id or []))
+        print(json.dumps({"committed": n}, ensure_ascii=False))
+        return 0 if n > 0 else 1
+    if args.cmd == "release":
+        n = release_reserved(invocation_id=args.invocation_id or "", token_ids=list(args.token_id or []))
+        print(json.dumps({"released": n}, ensure_ascii=False))
+        return 0 if n > 0 else 1
+    return cmd_consume(args, remote_sha_fetcher=remote_sha_fetcher, pure_base_merge_verifier=pure_base_merge_verifier)
 
 
 if __name__ == "__main__":

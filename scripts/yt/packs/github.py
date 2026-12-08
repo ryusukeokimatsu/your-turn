@@ -25,6 +25,169 @@ def fetch_pr_head_sha(owner: str, repo: str, num: str) -> str:
     return sha if FULL_HEX_OID_RE.fullmatch(sha) else ""
 
 
+def _git_out(repo_dir: str, args: List[str], timeout: int = 5) -> Optional[str]:
+    try:
+        r = subprocess.run(["git", "-C", repo_dir] + args, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def _patch_id_from_diff(diff_text: str) -> str:
+    if not diff_text:
+        return ""
+    try:
+        r = subprocess.run(["git", "patch-id", "--stable"], input=diff_text, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if r.returncode != 0 or not r.stdout:
+        return ""
+    parts = r.stdout.strip().split()
+    return parts[0].lower() if parts else ""
+
+
+def fetch_pr_meta(owner: str, repo: str, num: str) -> Dict[str, str]:
+    """PR の現在 headSha / baseRef / approvedPatchId を返す。取得不可項目は空文字。"""
+    raw = gh(["api", f"repos/{owner}/{repo}/pulls/{num}", "--jq", '{headSha: (.head.sha // ""), baseRef: (.base.ref // "")} | tojson'], timeout=10)
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    head_sha = str(data.get("headSha") or "").strip().lower()
+    if not FULL_HEX_OID_RE.fullmatch(head_sha):
+        return {}
+    base_ref = str(data.get("baseRef") or "").strip()
+    diff_text = gh(["api", f"repos/{owner}/{repo}/pulls/{num}", "-H", "Accept: application/vnd.github.v3.diff"], timeout=15)
+    patch_id = _patch_id_from_diff(diff_text or "")
+    out: Dict[str, str] = {"headSha": head_sha, "baseRef": base_ref}
+    if patch_id:
+        out["approvedPatchId"] = patch_id
+    return out
+
+
+def _resolve_base_commit(repo_dir: str, base_ref: str) -> str:
+    if not base_ref:
+        return ""
+    for cand in (f"refs/remotes/origin/{base_ref}", f"origin/{base_ref}", f"refs/heads/{base_ref}", base_ref):
+        out = _git_out(repo_dir, ["rev-parse", "--verify", f"{cand}^{{commit}}"])
+        if out and FULL_HEX_OID_RE.fullmatch(out.strip()):
+            return out.strip().lower()
+    return ""
+
+
+def _local_pure_base_merge(
+    repo_dir: str,
+    approved_sha: str,
+    current_sha: str,
+    base_ref: str,
+    approved_patch_id: str,
+) -> Optional[bool]:
+    if not repo_dir:
+        return None
+    cur_type = (_git_out(repo_dir, ["cat-file", "-t", current_sha]) or "").strip()
+    app_type = (_git_out(repo_dir, ["cat-file", "-t", approved_sha]) or "").strip()
+    if cur_type != "commit" or app_type != "commit":
+        return None
+
+    base_commit = _resolve_base_commit(repo_dir, base_ref)
+    if base_ref and not base_commit:
+        return None
+
+    cur = current_sha.lower()
+    app = approved_sha.lower()
+    seen = set()
+    if base_commit:
+        for _ in range(8):
+            if cur in seen:
+                return False
+            seen.add(cur)
+            parents_raw = (_git_out(repo_dir, ["rev-list", "--parents", "-n", "1", cur]) or "").strip().split()
+            if len(parents_raw) != 3:
+                break
+            _, p1, p2 = [x.lower() for x in parents_raw]
+            try:
+                anc = subprocess.run(
+                    ["git", "-C", repo_dir, "merge-base", "--is-ancestor", p2, base_commit],
+                    capture_output=True,
+                    timeout=5,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+            if anc.returncode != 0:
+                return False
+            merged_tree = (_git_out(repo_dir, ["merge-tree", "--write-tree", p1, p2]) or "").strip().splitlines()
+            cur_tree = (_git_out(repo_dir, ["rev-parse", f"{cur}^{{tree}}"]) or "").strip()
+            if not merged_tree or not cur_tree or merged_tree[0].strip().lower() != cur_tree.lower():
+                return False
+            if p1 == app:
+                return True
+            cur = p1
+
+    if approved_patch_id and base_commit:
+        diff_out = _git_out(repo_dir, ["diff", "--binary", f"{base_commit}...{current_sha}"], timeout=10)
+        if diff_out is not None and _patch_id_from_diff(diff_out) == approved_patch_id.lower():
+            return True
+    return False
+
+
+def verify_pure_base_merge(
+    owner: str,
+    repo: str,
+    pr_num: str,
+    approved_sha: str,
+    current_sha: str,
+    base_ref: str = "",
+    approved_patch_id: str = "",
+    repo_dir: str = "",
+) -> bool:
+    """PR head が承認後に更新された際、純粋なベースマージ（または同一パッチの rebase）のみか検証する。"""
+    app = (approved_sha or "").strip().lower()
+    cur = (current_sha or "").strip().lower()
+    if not FULL_HEX_OID_RE.fullmatch(app) or not FULL_HEX_OID_RE.fullmatch(cur):
+        return False
+    if app == cur:
+        return True
+
+    local_res = _local_pure_base_merge(repo_dir, app, cur, (base_ref or "").strip(), (approved_patch_id or "").strip())
+    if local_res is not None:
+        return local_res
+
+    recorded_base = (base_ref or "").strip()
+    current_base = (gh(["api", f"repos/{owner}/{repo}/pulls/{pr_num}", "--jq", ".base.ref"], timeout=10) or "").strip()
+    if recorded_base and current_base and current_base != recorded_base:
+        return False
+    eff_base_ref = (recorded_base or current_base).strip()
+    if not eff_base_ref:
+        return False
+
+    commit_raw = gh(["api", f"repos/{owner}/{repo}/commits/{cur}"], timeout=10)
+    if commit_raw:
+        try:
+            cobj = json.loads(commit_raw)
+        except ValueError:
+            cobj = None
+        if isinstance(cobj, dict):
+            parents = [str(p.get("sha") or "").strip().lower() for p in (cobj.get("parents") or []) if isinstance(p, dict)]
+            if len(parents) == 2 and parents[0] == app:
+                p2 = parents[1]
+                cmp_st = (gh(["api", f"repos/{owner}/{repo}/compare/{p2}...{eff_base_ref}", "--jq", ".status"], timeout=10) or "").strip()
+                base_ok = cmp_st in ("ahead", "identical")
+                if base_ok and approved_patch_id:
+                    diff_text = gh(["api", f"repos/{owner}/{repo}/compare/{p2}...{cur}", "-H", "Accept: application/vnd.github.v3.diff"], timeout=15)
+                    if _patch_id_from_diff(diff_text or "") == approved_patch_id.lower():
+                        return True
+
+    if approved_patch_id and current_base and eff_base_ref == current_base:
+        pr_diff = gh(["api", f"repos/{owner}/{repo}/pulls/{pr_num}", "-H", "Accept: application/vnd.github.v3.diff"], timeout=15)
+        if _patch_id_from_diff(pr_diff or "") == approved_patch_id.lower():
+            return True
+    return False
+
+
 class GitHubBoardProvider:
     """board_check 向けの GitHub 照会プロバイダ。"""
 

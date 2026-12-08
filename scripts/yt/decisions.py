@@ -1,0 +1,274 @@
+"""Immutable append-only Decision Trace (decisions-YYYY-MM.jsonl) and retro cursor."""
+import argparse
+import datetime
+import fcntl
+import glob
+import json
+import os
+import re
+import sys
+import tempfile
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from yt.config import state_dir
+from yt.retro_collect import exported_replies
+
+EXCLUDED_REPLIES = {"already done", "済んだ"}
+ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+
+
+def _resolve_state_dir(override: Optional[str] = None) -> str:
+    if override:
+        return os.path.expanduser(override)
+    return state_dir()
+
+
+def _decisions_glob(sdir: str) -> List[str]:
+    return sorted(glob.glob(os.path.join(sdir, "decisions-*.jsonl")))
+
+
+def _existing_keys(sdir: str) -> Set[Tuple[str, str]]:
+    keys: Set[Tuple[str, str]] = set()
+    for path in _decisions_glob(sdir):
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(obj, dict):
+                        did = str(obj.get("id") or "").strip()
+                        rat = str(obj.get("repliedAt") or "").strip()
+                        if did and rat:
+                            keys.add((did, rat))
+        except OSError:
+            continue
+    return keys
+
+
+def _month_key(replied_at: str) -> str:
+    if len(replied_at) >= 7 and ISO_DATE_RE.match(replied_at):
+        return replied_at[:7]
+    return "unknown"
+
+
+def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -> int:
+    """Append unseen board decisions (excluding Already done / 済んだ) into decisions-YYYY-MM.jsonl."""
+    sdir = _resolve_state_dir(out_dir)
+    os.makedirs(sdir, mode=0o700, exist_ok=True)
+    collected: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for folder in board_dirs:
+        if not folder or not os.path.isdir(folder):
+            continue
+        for r in exported_replies(folder):
+            reply_s = str(r.get("reply") or "").strip()
+            if reply_s.lower() in EXCLUDED_REPLIES:
+                continue
+            key = (str(r.get("id") or "").strip(), str(r.get("repliedAt") or "").strip())
+            if not key[0] or not key[1]:
+                continue
+            if key not in collected:
+                collected[key] = r
+
+    if not collected:
+        return 0
+
+    now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lock_path = os.path.join(sdir, ".decisions.lock")
+    appended = 0
+    with open(lock_path, "a+", encoding="utf-8") as lock_f:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        try:
+            seen = _existing_keys(sdir)
+            by_month: Dict[str, List[Dict[str, Any]]] = {}
+            for key, r in sorted(collected.items(), key=lambda kv: (kv[1]["repliedAt"], kv[0][0])):
+                if key in seen:
+                    continue
+                seen.add(key)
+                rec = {
+                    "id": key[0],
+                    "repliedAt": key[1],
+                    "reply": str(r.get("reply") or ""),
+                    "replyNote": str(r.get("replyNote") or ""),
+                    "recommended": str(r.get("recommended") or ""),
+                    "adopted": bool(r.get("adopted")),
+                    "title": str(r.get("title") or ""),
+                    "url": str(r.get("url") or ""),
+                    "work": str(r.get("work") or ""),
+                    "state": str(r.get("state") or ""),
+                    "doneBy": str(r.get("doneBy") or ""),
+                    "source": "board",
+                    "recordedAt": now_iso,
+                }
+                by_month.setdefault(_month_key(key[1]), []).append(rec)
+
+            for ym, rows in sorted(by_month.items()):
+                path = os.path.join(sdir, f"decisions-{ym}.jsonl")
+                with open(path, "a", encoding="utf-8") as f:
+                    for rec in rows:
+                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                        appended += 1
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.chmod(path, 0o600)
+        finally:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+    return appended
+
+
+def load_decisions(out_dir: Optional[str] = None) -> List[Dict[str, Any]]:
+    sdir = _resolve_state_dir(out_dir)
+    if not os.path.isdir(sdir):
+        return []
+    rows: List[Dict[str, Any]] = []
+    seen: Set[Tuple[str, str]] = set()
+    for path in _decisions_glob(sdir):
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    key = (str(obj.get("id") or ""), str(obj.get("repliedAt") or ""))
+                    if key[0] and key[1] and key not in seen:
+                        seen.add(key)
+                        rows.append(obj)
+        except OSError:
+            continue
+    rows.sort(key=lambda x: (str(x.get("repliedAt") or ""), str(x.get("id") or "")))
+    return rows
+
+
+def load_retro_state(out_dir: Optional[str] = None) -> Dict[str, Any]:
+    sdir = _resolve_state_dir(out_dir)
+    path = os.path.join(sdir, "retro-state.json")
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_retro_state(last_retro_at: str, out_dir: Optional[str] = None) -> None:
+    sdir = _resolve_state_dir(out_dir)
+    os.makedirs(sdir, mode=0o700, exist_ok=True)
+    path = os.path.join(sdir, "retro-state.json")
+    cur = load_retro_state(out_dir=sdir)
+    cur["last_retro_at"] = last_retro_at
+    fd, tmp = tempfile.mkstemp(prefix=".retro-state.", suffix=".tmp", dir=sdir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(cur, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def main_sync(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="yt retro sync-decisions")
+    p.add_argument("--board", action="append", required=True, help="読み取るボード書き出しディレクトリ")
+    p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
+    args = p.parse_args(argv)
+    n = sync_board_decisions(list(args.board or []), out_dir=args.state_dir or None)
+    print(json.dumps({"synced": n}, ensure_ascii=False))
+    return 0
+
+
+def main_summary(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="yt retro summary")
+    p.add_argument("--since", default="", help="集計開始日時（YYYY-MM-DD または ISO8601。省略時は retro-state.json）")
+    p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
+    p.add_argument("--update-cursor", action="store_true", help="集計末尾時刻を retro-state.json に保存する")
+    p.add_argument("--json", action="store_true", help="JSON 形式で出力する")
+    args = p.parse_args(argv)
+
+    sdir = _resolve_state_dir(args.state_dir or None)
+    state = load_retro_state(out_dir=sdir)
+    since = (args.since or "").strip()
+    if since:
+        if not ISO_DATE_RE.match(since):
+            sys.exit("--since は YYYY-MM-DD（または ISO8601）で指定してください")
+        rows = [
+            r for r in load_decisions(out_dir=sdir)
+            if (str(r.get("repliedAt") or "")[:10] >= since if len(since) == 10 else str(r.get("repliedAt") or "") >= since)
+        ]
+        window_label = f"{since} 以降"
+    else:
+        cursor = str(state.get("last_retro_at") or "").strip()
+        rows = [
+            r for r in load_decisions(out_dir=sdir)
+            if not cursor or str(r.get("repliedAt") or "") > cursor
+        ]
+        window_label = f"{cursor} より後" if cursor else "全期間"
+
+    with_rec = [r for r in rows if str(r.get("recommended") or "").strip()]
+    adopted = [r for r in with_rec if r.get("adopted")]
+    rejected = [r for r in with_rec if not r.get("adopted")]
+    rate = (len(adopted) / len(with_rec) * 100.0) if with_rec else 0.0
+
+    if args.update_cursor:
+        new_cursor = (
+            max(str(r.get("repliedAt") or "") for r in rows)
+            if rows
+            else datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        save_retro_state(new_cursor, out_dir=sdir)
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "window": window_label,
+                    "total": len(rows),
+                    "withRecommendation": len(with_rec),
+                    "adopted": len(adopted),
+                    "rejected": len(rejected),
+                    "adoptionRate": round(rate, 1) if with_rec else None,
+                    "nonAdopted": [
+                        {
+                            "id": r.get("id"),
+                            "repliedAt": r.get("repliedAt"),
+                            "recommended": r.get("recommended"),
+                            "reply": r.get("reply"),
+                        }
+                        for r in rejected
+                    ],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+
+    lines = [
+        f"# 判断履歴サマリ（{window_label}）",
+        f"- 判断件数: {len(rows)} 件",
+        f"- おすすめ付き: {len(with_rec)} 件",
+    ]
+    if with_rec:
+        lines.append(f"- おすすめ採用: {len(adopted)}/{len(with_rec)} 件（{rate:.1f}%）")
+    else:
+        lines.append("- おすすめ採用: 0 件（母数なし）")
+    if rejected:
+        lines.append("- 非採用の内訳:")
+        for r in rejected:
+            lines.append(
+                f"  - {r.get('id')} ({r.get('repliedAt')}): おすすめ `{r.get('recommended')}` → 選択 `{r.get('reply') or r.get('replyNote')}`"
+            )
+    print("\n".join(lines))
+    return 0
