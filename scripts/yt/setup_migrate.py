@@ -351,7 +351,7 @@ def write_preserving_link_and_mode(profile_path: str, content: str) -> None:
         raise
 
 
-def main() -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Migrate unmodified defaults in profile.md")
     parser.add_argument("profile", help="Path to profile.md")
     parser.add_argument("--apply", action="store_true", help="Write migrated result in place")
@@ -362,7 +362,7 @@ def main() -> int:
         help="Target value when migrating unmodified generation-1 tone default",
     )
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if not os.path.isfile(args.profile):
         print(f"profile.md が見つかりません: {args.profile}", file=sys.stderr)

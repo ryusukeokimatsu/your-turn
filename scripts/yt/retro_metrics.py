@@ -164,14 +164,14 @@ def man(n):
     return f"{n / 10000:.1f} 万"
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--day", required=True, help="数える日。YYYY-MM-DD（--tz の時刻で）")
     p.add_argument("--tz", default="+09:00", help="日を区切る時差。既定は +09:00")
     p.add_argument("--projects", default=os.path.expanduser("~/.claude/projects"))
     p.add_argument("--until", default="", help="この時刻（UTC の ISO 8601。例 2026-12-01T09:40:00Z）より後の記録を読まない。前に数えた値を出し直すときに使う")
     p.add_argument("--window", action="append", default=[], help="窓口として数えるセッション ID。複数を渡せる")
-    a = p.parse_args()
+    a = p.parse_args(argv)
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.day):
         sys.exit("--day は YYYY-MM-DD で書く")
     m = re.fullmatch(r"([+-])(\d{2}):(\d{2})", a.tz)

@@ -10,11 +10,13 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from urllib.parse import unquote, urlparse
 
-from approval import _normalize_push_url, canonical_force_push_ref, encode_git_force_push_key, encode_pr_merge_key
+from yt.approval import RemoteShaFetcher, _normalize_push_url, canonical_force_push_ref, consume_record, encode_git_force_push_key, encode_pr_merge_key
+from yt.config import approval_dir as resolve_approval_dir, config_paths, plugin_root
 
 SHELL_BINS = {"sh", "bash", "zsh", "dash", "ksh"}
 SHELL_KEYWORDS = {"{", "}", "then", "do", "else", "elif", "fi", "done", "esac", "if", "while", "until", "for", "case", "select", "!"}
@@ -1314,6 +1316,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
         command_str = str(tool_input.get("command") or "")
         token_entries = collect_all_token_lists(command_str, real_cwd)
         real_appr_dir = os.path.realpath(os.path.expanduser(approval_dir))
+        yt_real = os.path.realpath(os.path.join(plugin_root(), "scripts", "yt.py"))
         has_grant = False
         has_git_config_mutation = bool(re.search(r"(?:^|[\s/])\.git/config\b", command_str))
         non_cd_cmds = 0
@@ -1321,8 +1324,30 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
             if tl and os.path.basename(tl[0]) not in ("cd", "chdir", "pushd", "popd", "exit", "return"):
                 non_cd_cmds += 1
             joined = " ".join([f"{k}={v}" for k, v in env_v.items()] + tl)
+            has_yt_approval = False
+            if "approval" in tl:
+                if any(os.path.basename(x) in ("yt.py", "yt") for x in tl) or any(
+                    tl[i] == "-m" and i + 1 < len(tl) and os.path.basename(tl[i + 1]) == "yt" for i in range(len(tl))
+                ):
+                    has_yt_approval = True
+                else:
+                    bases = [d for d in (_scwds or {real_cwd}) if d] or [real_cwd]
+                    search_path = env_v.get("PATH") or os.environ.get("PATH") or ""
+                    for idx, tok in enumerate(tl):
+                        cands = []
+                        if "/" in tok or tok.endswith(".py"):
+                            expanded = os.path.expanduser(tok)
+                            cands = [expanded] if os.path.isabs(expanded) else [os.path.join(b, expanded) for b in bases]
+                        elif idx == 0 or (idx > 0 and "/" not in tok):
+                            resolved = shutil.which(tok, path=search_path)
+                            if resolved:
+                                cands = [resolved]
+                        if any(os.path.realpath(c) == yt_real for c in cands):
+                            has_yt_approval = True
+                            break
             if (
                 any(os.path.basename(x) == "approval.py" for x in tl)
+                or has_yt_approval
                 or "minted-replies.log" in joined
                 or real_appr_dir in joined
                 or approval_dir in joined
@@ -2229,10 +2254,28 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
     return hits
 
 
-def main() -> int:
-    if len(sys.argv) < 4:
+def _try_consume_record(action: str, targets: list, remote_sha_fetcher: RemoteShaFetcher) -> bool:
+    try:
+        return (
+            consume_record(
+                action,
+                targets,
+                remote_sha_fetcher=remote_sha_fetcher,
+                emit_stdout=False,
+            )
+            == 0
+        )
+    except Exception:
+        return False
+
+
+def _run(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
+    cfg_file = config_paths()[0]
+    if not os.path.isfile(cfg_file):
         return 0
-    approval_py, fallback_cwd, approval_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+    fallback_cwd = os.getcwd()
+    appr_dir = resolve_approval_dir()
+    yt_entry = os.path.join(plugin_root(), "scripts", "yt.py")
     raw_input = sys.stdin.read()
     if not raw_input.strip():
         return 0
@@ -2243,7 +2286,7 @@ def main() -> int:
     if not isinstance(payload, dict):
         return 0
 
-    hits = detect_hits(payload, fallback_cwd, approval_dir)
+    hits = detect_hits(payload, fallback_cwd, appr_dir)
     if not hits:
         return 0
 
@@ -2253,15 +2296,15 @@ def main() -> int:
     for h in hits:
         if h.get("chainedGrant"):
             blocked.append(
-                f"- `{h['label']}` ({h['action']}): `approval.py`（または承認ディレクトリ操作）と対象コマンドを同じ Bash 呼び出しに含めることはできません。ユーザーの返事を確認した手順で承認レコードを発行してから実行してください。"
+                f"- `{h['label']}` ({h['action']}): `yt.py approval`（または承認ディレクトリ操作）と対象コマンドを同じ Bash 呼び出しに含めることはできません。ユーザーの返事を確認した手順で承認レコードを発行してから実行してください。"
             )
             must_deny = True
             continue
-        cmd = [sys.executable, approval_py, "consume", "--action", h["action"]]
-        for t in h.get("targets") or []:
-            cmd += ["--target", str(t)]
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        if r.returncode != 0:
+        if not _try_consume_record(
+            h["action"],
+            [str(t) for t in (h.get("targets") or [])],
+            remote_sha_fetcher=remote_sha_fetcher,
+        ):
             tgts = h.get("targets") or []
             raw_hint = str(tgts[-1] if (len(tgts) >= 2 and str(tgts[0]).startswith("mcp__")) else (tgts[0] if tgts else "<対象>"))
             display_hint = "<owner/repo>@<ブランチ>" if raw_hint.startswith("git-force-push:") else str(h.get("displayHint") or raw_hint)
@@ -2303,21 +2346,21 @@ def main() -> int:
 
     if must_deny and not unspecific:
         reason = (
-            "停止ルールの決定的ゲート（stop-gate.sh）が、承認レコードの発行と同じ Bash 呼び出しに含まれる操作を止めました。画面での許可にも回せません。\n"
+            "停止ルールの決定的ゲート（stop-gate）が、承認レコードの発行と同じ Bash 呼び出しに含まれる操作を止めました。画面での許可にも回せません。\n"
             + "\n".join(blocked)
-            + f"\nユーザーの返事を確認した手順で、`python3 \"{approval_py}\" grant` で承認レコードを発行してから、別の呼び出しで実行してください。"
+            + f"\nユーザーの返事を確認した手順で、`python3 -B \"{yt_entry}\" approval grant` で承認レコードを発行してから、別の呼び出しで実行してください。"
         )
     elif must_deny:
         reason = (
-            "停止ルールの決定的ゲート（stop-gate.sh）が、対象と版を特定できない操作を止めました。画面での許可にも回せません。\n"
+            "停止ルールの決定的ゲート（stop-gate）が、対象と版を特定できない操作を止めました。画面での許可にも回せません。\n"
             + "\n".join(blocked)
-            + f"\n対象と版を指定して実行し直してください。ボードの返事で承認を得ているときは、`python3 \"{approval_py}\" grant` で対象の一回限り承認レコードを発行してから実行してください。"
+            + f"\n対象と版を指定して実行し直してください。ボードの返事で承認を得ているときは、`python3 -B \"{yt_entry}\" approval grant` で対象の一回限り承認レコードを発行してから実行してください。"
         )
     else:
         reason = (
-            "停止ルールの決定的ゲート（stop-gate.sh）が、承認レコードの無い操作を止めました。\n"
+            "停止ルールの決定的ゲート（stop-gate）が、承認レコードの無い操作を止めました。\n"
             + "\n".join(blocked)
-            + f"\nユーザーが画面で許可すれば実行できます。ボードの返事で承認を得ているときは、`python3 \"{approval_py}\" grant` で対象の一回限り承認レコードを発行してから実行してください。"
+            + f"\nユーザーが画面で許可すれば実行できます。ボードの返事で承認を得ているときは、`python3 -B \"{yt_entry}\" approval grant` で対象の一回限り承認レコードを発行してから実行してください。"
         )
     out = {
         "hookSpecificOutput": {
@@ -2330,8 +2373,8 @@ def main() -> int:
     return 0
 
 
-if __name__ == "__main__":
+def main(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
     try:
-        sys.exit(main())
+        return _run(remote_sha_fetcher=remote_sha_fetcher)
     except Exception:
-        sys.exit(0)
+        return 0

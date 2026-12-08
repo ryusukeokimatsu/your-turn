@@ -73,17 +73,17 @@ if [ -f "$HJ" ]; then
     "$(jq -r '.hooks.SessionStart[0].matcher // empty' "$HJ")" "startup|resume|clear|compact"
 fi
 
-# --- session-start.sh の振る舞い
-SS="$ROOT/hooks/session-start.sh"
-check "session-start.sh がある" "$([ -f "$SS" ] && echo yes || echo no)" yes
-if [ -f "$SS" ]; then
-  out_empty="$(YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+# --- yt.py hook session-start の振る舞い
+YT="$ROOT/scripts/yt.py"
+check "scripts/yt.py がある" "$([ -f "$YT" ] && echo yes || echo no)" yes
+if [ -f "$YT" ]; then
+  out_empty="$(YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
   check "未キッティング（profile.md 無し）では何も出力しない" "${out_empty:-empty}" "empty"
 
   mkdir -p "$WORK/cfg"
   printf '{"boardUrl":""}\n' >"$WORK/cfg/config.json"
   printf '# profile\n- 課題の置き場: GitHub Issues\n' >"$WORK/cfg/profile.md"
-  out_set="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+  out_set="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
   check "profile.md があれば SessionStart の additionalContext を返す" \
     "$(jq -r '.hookSpecificOutput.hookEventName // empty' <<<"$out_set" 2>/dev/null)" "SessionStart"
   check "注入文に profile.md のパスが含まれる" \
@@ -95,45 +95,45 @@ if [ -f "$SS" ]; then
 
   for std_val in "標準" "標準（そのまま・既定）" "standard" "既定" "既定（なし）" "default" "default (none)" "なし（CLAUDE.md に従う）" "none"; do
     printf '# profile\n- 会話の口調: %s\n' "$std_val" >"$WORK/cfg/profile.md"
-    out_std="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+    out_std="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
     check "口調が「${std_val}」のときは SessionStart を維持しつつ口調を注入しない" \
       "$(jq -r '.hookSpecificOutput.hookEventName // empty' <<<"$out_std" 2>/dev/null)-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_std" 2>/dev/null | grep -c '^会話の口調:')" "SessionStart-0"
   done
 
   for gal_val in "ギャル口調" "ギャル" "gal tone" "既定（ギャル口調）" "default (gal tone)"; do
     printf '# profile\n- 会話の口調: %s\n' "$gal_val" >"$WORK/cfg/profile.md"
-    out_gal="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+    out_gal="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
     check "口調が「${gal_val}」のときはギャル口調が注入される" \
       "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_gal" 2>/dev/null | grep -c 'ギャルの口調')" "1"
   done
 
   for ext_val in "ギャル口調（ただし絵文字は控えめ）" "既定（絵文字は控えめ）" "gal tone (keep emojis minimal)" "default (keep emojis minimal)"; do
     printf '# profile\n- 会話の口調: %s\n' "$ext_val" >"$WORK/cfg/profile.md"
-    out_ext="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+    out_ext="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
     check "口調の追加条件指定「${ext_val}」ではギャル口調と追加条件の両方が注入される" \
       "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_ext" 2>/dev/null | grep -c 'ギャルの口調')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_ext" 2>/dev/null | grep -E -c '絵文字は控えめ|keep emojis minimal')" "1-1"
   done
 
   for custom_val in "丁寧・簡潔" "標準（丁寧・簡潔）"; do
     printf '# profile\n- 会話の口調: %s\n' "$custom_val" >"$WORK/cfg/profile.md"
-    out_rep="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+    out_rep="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
     check "カスタム口調「${custom_val}」ではギャル口調を含まず指定口調が注入される" \
       "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_rep" 2>/dev/null | grep -c 'ギャルの口調')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_rep" 2>/dev/null | grep -F -c "$custom_val")" "0-1"
   done
 
   printf '# profile\n- 会話の口調: ギャル口調を使わず丁寧語にする\n' >"$WORK/cfg/profile.md"
-  out_neg="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+  out_neg="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
   check "ギャル口調の否定指定ではギャル口調展開を行わない" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_neg" 2>/dev/null | grep -c '技術が好きなギャル')" "0"
 
   printf '# profile\n- Conversation tone: Gallant butler\n' >"$WORK/cfg/profile.md"
-  out_word="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+  out_word="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
   check "英単語先頭の gal（Gallant 等）をギャル口調と誤判定しない" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c '技術が好きなギャル')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c 'Gallant butler')" "0-1"
 
   # --- SessionStart の下限保証注入
   printf '# profile\n- 会話の口調: 標準\n' >"$WORK/cfg/profile.md"
-  out_floor="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<'{"session_id":"s1"}')"
+  out_floor="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
   check "SessionStart が同梱 4 条件の下限維持を注入する" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_floor" 2>/dev/null | grep -c '同梱の 4 条件を下限とし、profile\.md の委任の強さ・優先規則は追加の制約として重ねる')" "1"
 fi
@@ -143,8 +143,8 @@ WF="$ROOT/.github/workflows/test.yml"
 check "test.yml に macos-latest ジョブがある" \
   "$(grep -c 'runs-on: macos-latest' "$WF" 2>/dev/null)" "1"
 SETUP_MD="$ROOT/skills/setup/SKILL.md"
-check "setup に既定値一覧・migrate-defaults.py・自己点検 self-check.sh・手順 5 の任意口調選択・v2.5.0/2.5.1 一度きり確認がある" \
-  "$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=3)?"yes":"no"}')-$(grep -c 'scripts/migrate-defaults\.py' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'your-turn-defaults: 2' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'scripts/self-check\.sh' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '^5\. \*\*最後に会話の口調を任意の 1 問として案内する' "$SETUP_MD" 2>/dev/null)-$(grep -c '新規作成時および（手順 2 で口調を変更しなかった）更新時の最後に' "$SETUP_MD" 2>/dev/null)-$(grep -c '口調行が未記載・空' "$SETUP_MD" 2>/dev/null)-$(grep -c '2 回目以降の `setup` では再確認しない' "$SETUP_MD" 2>/dev/null)" "yes-yes-yes-yes-1-1-1-1"
+check "setup に既定値一覧・yt.py setup migrate・自己点検 yt.py setup check・手順 5 の任意口調選択・v2.5.0/2.5.1 一度きり確認がある" \
+  "$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=3)?"yes":"no"}')-$(grep -c 'yt\.py setup migrate' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'your-turn-defaults: 2' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '^5\. \*\*最後に会話の口調を任意の 1 問として案内する' "$SETUP_MD" 2>/dev/null)-$(grep -c '新規作成時および（手順 2 で口調を変更しなかった）更新時の最後に' "$SETUP_MD" 2>/dev/null)-$(grep -c '口調行が未記載・空' "$SETUP_MD" 2>/dev/null)-$(grep -c '2 回目以降の `setup` では再確認しない' "$SETUP_MD" 2>/dev/null)" "yes-yes-yes-yes-1-1-1-1"
 RETRO="$ROOT/skills/flow-retro/SKILL.md"
 check "flow-retro の撤回判定ウィンドウが既定 7 日・日英設定変更可・期間未満除外・採用推奨限定になっている" \
   "$(grep -c '既定は \*\*7 日\*\*' "$RETRO" 2>/dev/null)-$(grep -c '撤回判定ウィンドウ:' "$RETRO" 2>/dev/null)-$(grep -c 'Reversal window:' "$RETRO" 2>/dev/null)-$(grep -c '判定ウィンドウの日数がたっていない返事は、分母に入れず' "$RETRO" 2>/dev/null)-$(grep -c '採用された推奨への撤回チェックにのみ適用し、仕組み・方針の変更' "$RETRO" 2>/dev/null)-$(grep -E -c '(^|[^0-9])30[[:space:]]*日' "$RETRO" 2>/dev/null)" "1-1-1-1-1-0"
@@ -254,8 +254,8 @@ import os, re, sys
 root = sys.argv[1]
 bad = []
 for fn, pat in (
-    ("docs/internals.md", r"fail-open\s*とし[、,]\s*\x60?self-check"),
-    ("docs/troubleshooting.md", r"fail-open\s*とし[、,]\s*\x60?self-check"),
+    ("docs/internals.md", r"fail-open\s*とし[、,]\s*\x60?(?:self-check|yt\.py\s+setup\s+check)"),
+    ("docs/troubleshooting.md", r"fail-open\s*とし[、,]\s*\x60?(?:self-check|yt\.py\s+setup\s+check)"),
 ):
     txt = open(os.path.join(root, fn), encoding="utf-8").read()
     if re.search(pat, txt, re.I):
@@ -263,7 +263,7 @@ for fn, pat in (
 print(",".join(bad) if bad else "ok")
 PY
 )"
-check "self-check.sh が実行時 fail-open を検知するという事実と異なる記述がない" "$failopen_claim" "ok"
+check "yt.py setup check が実行時 fail-open を検知するという事実と異なる記述がない" "$failopen_claim" "ok"
 
 daily_jargon="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
@@ -389,9 +389,9 @@ help_txt = open(os.path.join(root_dir, "skills", "help", "SKILL.md"), encoding="
 
 # A-1: setup / help の保護レベル可視化（停止ゲート・フック実効状態、Codex・Antigravity 単体フック不在、実行時 fail-open 範囲外）
 for name, txt in (("setup", setup_txt), ("help", help_txt)):
-    if not ("停止ゲート" in txt and "Codex" in txt and "Antigravity" in txt and "fail-open" in txt and "self-check" in txt):
+    if not ("停止ゲート" in txt and "Codex" in txt and "Antigravity" in txt and "fail-open" in txt and "setup check" in txt):
         errs.append(f"{name}:missing-protection-level-ja")
-if not ("stop gate" in help_txt.lower() and "codex" in help_txt.lower() and "antigravity" in help_txt.lower() and "fail-open" in help_txt.lower() and "self-check" in help_txt.lower()):
+if not ("stop gate" in help_txt.lower() and "codex" in help_txt.lower() and "antigravity" in help_txt.lower() and "fail-open" in help_txt.lower() and "setup check" in help_txt.lower()):
     errs.append("help:missing-protection-level-en")
 
 # A-2: setup 手順 1 の既存フック一覧・干渉候補（deny・承認系）指摘と既存スキルの散文棚卸し TODO 1 件提案（自動実行なし）
@@ -450,9 +450,9 @@ chmod +x "$WORK/sc-bin/gh"
 printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"}\n' >"$WORK/sc-cfg/config.json"
 printf '# profile\n- 課題の置き場: GitHub Issues\n' >"$WORK/sc-cfg/profile.md"
 git -C "$WORK/sc-proj" init -q --template=""
-sc_out="$(cd "$WORK" && PATH="$WORK/sc-bin:$PATH" YOUR_TURN_CONFIG_DIR="$WORK/sc-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" CDPATH=. "${TEST_BASH:-bash}" "$ROOT/skills/setup/scripts/self-check.sh" --project sc-proj 2>&1)"
+sc_out="$(cd "$WORK" && PATH="$WORK/sc-bin:$PATH" YOUR_TURN_CONFIG_DIR="$WORK/sc-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" CDPATH=. python3 -B "$ROOT/scripts/yt.py" setup check --project sc-proj 2>&1)"
 sc_rc=$?
-check "CDPATH=. 環境での相対パス実行（check-skills.sh・check-third-party-notices.test.sh・self-check.sh --project）が通る" \
+check "CDPATH=. 環境での相対パス実行（check-skills.sh・check-third-party-notices.test.sh・yt.py setup check --project）が通る" \
   "$( (cd "$ROOT" && CDPATH=. "${TEST_BASH:-bash}" scripts/check-skills.sh >/dev/null 2>&1 && CDPATH=. "${TEST_BASH:-bash}" scripts/check-third-party-notices.test.sh >/dev/null 2>&1) && [ "$sc_rc" = "0" ] && echo ok || echo "ng(rc=$sc_rc)" )" "ok"
 
 # --- スキル整合性検査

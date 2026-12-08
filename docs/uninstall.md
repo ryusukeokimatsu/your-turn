@@ -15,7 +15,7 @@ claude plugin update your-turn@your-turn
 ボードに保存した生の返事履歴は、`read_db` の `out_dir` で書き出した `items`・`archive` フォルダから `replies.jsonl` として手元に保存できます。返事本文を含むため公開リポジトリの外に保存し、クラウド上のボードを削除する場合は削除前に実行します。個人フック `~/.claude/hooks/` や `settings.json` の `hooks` 設定はここには含まれません。期間を絞る場合は `--since YYYY-MM-DD` を付けます。
 
 ```bash
-python3 <your-turnのパス>/skills/flow-retro/scripts/collect.py --replies-only --board <itemsフォルダ> --board <archiveフォルダ> --out ~/your-turn-replies
+python3 -B <your-turnのパス>/scripts/yt.py retro collect --replies-only --board <itemsフォルダ> --board <archiveフォルダ> --out ~/your-turn-replies
 ```
 
 ## 一時停止する

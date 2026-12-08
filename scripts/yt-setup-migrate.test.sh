@@ -6,7 +6,7 @@ set -u
 unset CDPATH
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
-SCRIPT="$DIR/migrate-defaults.py"
+YT="$DIR/yt.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
@@ -52,18 +52,18 @@ cat >"$WORK/gen1.md" <<'EOF'
 - 独自ルール: レビュー前にセルフレビューを通す
 EOF
 
-preview="$(python3 "$SCRIPT" "$WORK/gen1.md")"
+preview="$(python3 -B "$YT" setup migrate "$WORK/gen1.md")"
 check "プレビューではファイルを書き換えず要確認・置換予定・保持を報告し、3空白字下げフェンス内も触らない" \
   "$(grep -c '世代 1 -> 2' <<<"$preview")-$(grep -c '置換予定の旧既定値: 会話の口調: 既定（ギャル口調） -> 標準' <<<"$preview")-$(grep -c '置換予定の旧既定値: 撤回判定ウィンドウ: 既定（30日） -> 7日' <<<"$preview")-$(grep -c '保持したユーザー設定:.*課題の置き場=Linear' <<<"$preview")-$(grep -c '要確認（一度だけ）' <<<"$preview")-$(grep -c 'your-turn-defaults' "$WORK/gen1.md")" "1-1-1-1-1-0"
 
 # 旧既定口調があるときに --tone 未指定で --apply すると rc=2 で止まり勝手に標準へ変えない
-python3 "$SCRIPT" "$WORK/gen1.md" --apply >/dev/null 2>&1
+python3 -B "$YT" setup migrate "$WORK/gen1.md" --apply >/dev/null 2>&1
 check "旧既定口調があるとき --tone 未指定の --apply は rc=2 で拒否する" "$?" "2"
 
 # symlink かつ 0600 パーミッションの profile.md でもリンクと権限を保ったまま更新する
 chmod 600 "$WORK/gen1.md"
 ln -s "$WORK/gen1.md" "$WORK/linked-profile.md"
-applied="$(python3 "$SCRIPT" "$WORK/linked-profile.md" --apply --tone standard)"
+applied="$(python3 -B "$YT" setup migrate "$WORK/linked-profile.md" --apply --tone standard)"
 perm_after="$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$WORK/gen1.md")"
 check "--apply 実行で symlink と 0600 権限を保ちつつ、旧既定値だけが新既定値へ置換される" \
   "$([ -L "$WORK/linked-profile.md" ] && echo link || echo file)-${perm_after}-$(grep -c '<!-- your-turn-defaults: 2 -->' "$WORK/gen1.md")-$(grep -c '^- 会話の口調: 標準$' "$WORK/gen1.md")-$(grep -c '^- 撤回判定ウィンドウ: 7日$' "$WORK/gen1.md")-$(grep -c '^- 委任の強さ: 標準' "$WORK/gen1.md")-$(grep -c '^- 外部モデル（pair）: 使わない$' "$WORK/gen1.md")" "link-0o600-1-1-1-1-1"
@@ -72,7 +72,7 @@ check "ユーザーの選択値・親箇条直下の子箇条・独自セクシ�
   "$(grep -c '^- 課題の置き場: Linear$' "$WORK/gen1.md")-$(grep -c '^- 連絡ツール: Slack（#eng-alerts も対象）$' "$WORK/gen1.md")-$(awk '/^- その他の個人運用:/{getline a; getline blank; getline b; if (a ~ /^  - PR には必ずスクショを貼る$/ && blank == "" && b ~ /^  - main ブランチには直接 push しない$/) print "ok"}' "$WORK/gen1.md")-$(grep -c '^- 独自ルール: レビュー前にセルフレビューを通す$' "$WORK/gen1.md")-$(grep -c '^   - 会話の口調: 既定（ギャル口調）$' "$WORK/gen1.md")" "1-1-ok-1-1"
 
 # 2. 冪等性: 2 回目の --apply は変更ゼロで収束する
-second="$(python3 "$SCRIPT" "$WORK/linked-profile.md" --apply)"
+second="$(python3 -B "$YT" setup migrate "$WORK/linked-profile.md" --apply)"
 check "2 回目の実行は変更なし（冪等）で収束する" \
   "$(grep -c '変更なし（世代 2 適用済み）' <<<"$second")" "1"
 
@@ -88,7 +88,7 @@ cat >"$WORK/custom.md" <<'EOF'
 - 外部モデル（pair）: 使う（Codex）
 EOF
 
-custom_out="$(python3 "$SCRIPT" "$WORK/custom.md" --apply)"
+custom_out="$(python3 -B "$YT" setup migrate "$WORK/custom.md" --apply)"
 check "明示の 30日・独自口調・優先規則・委任の強さ・pair は 1 件も置換せず、優先規則の注意を表示する" \
   "$(grep -c '置換した旧既定値' <<<"$custom_out")-$(grep -c '追加制約として重なります' <<<"$custom_out")-$(grep -c '既定（絵文字は控えめ）' "$WORK/custom.md")-$(grep -c '^- 撤回判定ウィンドウ: 30日$' "$WORK/custom.md")-$(grep -c '慎重' "$WORK/custom.md")-$(grep -c '使う（Codex）' "$WORK/custom.md")" "0-1-1-1-1-1"
 
@@ -98,7 +98,7 @@ cat >"$WORK/gal-keep.md" <<'EOF'
 ## スキルの拡張・優先する規則
 - 会話の口調: 既定
 EOF
-python3 "$SCRIPT" "$WORK/gal-keep.md" --apply --tone gal >/dev/null
+python3 -B "$YT" setup migrate "$WORK/gal-keep.md" --apply --tone gal >/dev/null
 check "--tone gal 指定時は旧既定口調を明示の「ギャル口調」へ移行する" \
   "$(grep -c '^- 会話の口調: ギャル口調$' "$WORK/gal-keep.md")" "1"
 
@@ -109,7 +109,7 @@ cat >"$WORK/after-rules.md" <<'EOF'
 - Conversation tone: standard
 # defaults: 1
 EOF
-python3 "$SCRIPT" "$WORK/after-rules.md" --apply >/dev/null
+python3 -B "$YT" setup migrate "$WORK/after-rules.md" --apply >/dev/null
 check "Rules 節の後ろに # defaults: 1 があっても委任項目を壊さず単一マーカーに置換する" \
   "$(grep -c 'your-turn-defaults: 2' "$WORK/after-rules.md")-$(grep -c 'defaults: 1' "$WORK/after-rules.md")-$(grep -c '^- 委任の強さ:' "$WORK/after-rules.md")" "1-0-1"
 
@@ -118,7 +118,7 @@ cat >"$WORK/gen3.md" <<'EOF'
 <!-- your-turn-defaults: 3 -->
 - 会話の口調: 標準
 EOF
-python3 "$SCRIPT" "$WORK/gen3.md" --apply >/dev/null
+python3 -B "$YT" setup migrate "$WORK/gen3.md" --apply >/dev/null
 check "将来世代（世代 3）のマーカーを世代 2 にダウングレードしない" \
   "$(grep -c '<!-- your-turn-defaults: 3 -->' "$WORK/gen3.md")" "1"
 
@@ -128,7 +128,7 @@ import sys
 with open(sys.argv[1], "wb") as f:
     f.write("# YOUR TURN!!! 運用プロフィール\r\n## スキルの拡張・優先する規則\r\n- 会話の口調: 標準".encode("utf-8"))
 PY
-python3 "$SCRIPT" "$WORK/crlf.md" --apply >/dev/null
+python3 -B "$YT" setup migrate "$WORK/crlf.md" --apply >/dev/null
 crlf_ok="$(python3 - "$WORK/crlf.md" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()

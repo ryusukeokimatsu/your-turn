@@ -6,8 +6,8 @@ set -u
 unset CDPATH
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
-SCRIPT="$DIR/reversals.py"
-SKILLS_ROOT="$(cd "$DIR/../.." && pwd)"
+YT="$DIR/yt.py"
+SKILLS_ROOT="$(cd "$DIR/../skills" && pwd)"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
@@ -60,7 +60,7 @@ cat >"$WORK/digest.json" <<'EOF'
 {"schemaVersion":1,"containsRawReplies":false,"periods":[{"period":"2026-11-01..2026-11-14","overall":{"adoptionRate":0.75,"reversalRate":0.0}}]}
 EOF
 
-md_out="$(python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --today 2026-12-06 --digest "$WORK/digest.json" --json "$WORK/rev.json")"
+md_out="$(python3 -B "$YT" retro reversals --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --today 2026-12-06 --digest "$WORK/digest.json" --json "$WORK/rev.json")"
 check "推奨採用率・7日未満除外・番号前方一致の非誤爆・Revert PR の自己非撤回・Slack 項目の post 分類・破損行耐性が正確" \
   "$(jq -r '"\(.overall.withRecommendation)-\(.overall.adopted)-\(.overall.maturedAdopted)-\(.immatureAdoptedExcluded)-\(.overall.reversed)-\(.ambiguousCandidates | length)-\(.byCategory.post.adopted)"' "$WORK/rev.json")" "7-6-5-1-1-1-1"
 
@@ -68,16 +68,16 @@ check "証明の階段別（step-2 / step-4）の内訳も自動集計される"
   "$(jq -r '"\(.byProofStep["step-2"].reversed)-\(.byProofStep["step-4"].reversed)"' "$WORK/rev.json")" "1-0"
 
 # --repo も --prs-json も無い場合は撤回率を 0% に偽装せず unknown (reversalVerified=false) を返すこと
-no_repo_md="$(python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --today 2026-12-06 --json "$WORK/norepo.json")"
+no_repo_md="$(python3 -B "$YT" retro reversals --replies "$WORK/replies.jsonl" --today 2026-12-06 --json "$WORK/norepo.json")"
 check "--repo / --prs-json 未指定時は撤回率を 0% とせず unknown（reversalVerified=false）にする" \
   "$(jq -r '"\(.reversalVerified)-\(.overall.reversalRate)"' "$WORK/norepo.json")-$(grep -c 'unknown' <<<"$no_repo_md" | awk '{print ($1>=2)?"ok":"ng"}')" "false-null-ok"
 
 # 撤回の原因: 確定撤回と曖昧候補に人が付けた原因を各項目にだけ残して件数は出さず、未知の ID と分類外の値は rc=2 で拒否する
-python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --today 2026-12-06 --json "$WORK/cause.json" \
+python3 -B "$YT" retro reversals --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --today 2026-12-06 --json "$WORK/cause.json" \
   --cause "pr-acme-app-10=判断ミス" --cause "issue-PAY-200=状況変化" >/dev/null
-python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --today 2026-12-06 --cause "no-such-id=材料ミス" >/dev/null 2>&1
+python3 -B "$YT" retro reversals --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --today 2026-12-06 --cause "no-such-id=材料ミス" >/dev/null 2>&1
 rc_unknown=$?
-python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --today 2026-12-06 --cause "pr-acme-app-10=たぶん" >/dev/null 2>&1
+python3 -B "$YT" retro reversals --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --today 2026-12-06 --cause "pr-acme-app-10=たぶん" >/dev/null 2>&1
 rc_badval=$?
 check "--cause の原因を項目にだけ残し、件数を出さず、未知の ID・分類外の値を拒否する" \
   "$(jq -r '"\(.confirmedReversals[0].cause)-\(.ambiguousCandidates[0].cause)-\(has("reversalCauses"))"' "$WORK/cause.json")-$(jq -r '.confirmedReversals[0] | has("cause")' "$WORK/rev.json")-${rc_unknown}-${rc_badval}" \
@@ -85,15 +85,15 @@ check "--cause の原因を項目にだけ残し、件数を出さず、未知�
 
 # 3. profile.md の撤回判定ウィンドウ（例: 14日）を読むこと
 printf '# profile\n- 撤回判定ウィンドウ: 14日\n' >"$WORK/profile.md"
-python3 "$SCRIPT" --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --profile "$WORK/profile.md" --today 2026-12-04 --json "$WORK/rev14.json" >/dev/null
+python3 -B "$YT" retro reversals --replies "$WORK/replies.jsonl" --repo "$WORK/repo" --profile "$WORK/profile.md" --today 2026-12-04 --json "$WORK/rev14.json" >/dev/null
 check "profile.md の撤回判定ウィンドウ（14日）を読み、14日未満の返事を分母除外する" \
   "$(jq -r '"\(.windowDays)-\(.overall.maturedAdopted)-\(.immatureAdoptedExcluded)"' "$WORK/rev14.json")" "14-2-4"
 
 # 4. P4: --prose-audit モードで Read tool_use のみを数え、存在しない --skills はエラー終了すること
 mkdir -p "$WORK/projects/proj1"
 printf '{"message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/x/skills/principles/references/test-first.md"}},{"type":"text","text":"mention /x/skills/principles/references/test-first.md in prose"}]}}\n' >"$WORK/projects/proj1/s1.jsonl"
-python3 "$SCRIPT" --prose-audit --skills "$SKILLS_ROOT" --projects "$WORK/projects" --json "$WORK/audit.json" >/dev/null
-python3 "$SCRIPT" --prose-audit --skills "$WORK/nonexistent" >/dev/null 2>&1
+python3 -B "$YT" retro reversals --prose-audit --skills "$SKILLS_ROOT" --projects "$WORK/projects" --json "$WORK/audit.json" >/dev/null
+python3 -B "$YT" retro reversals --prose-audit --skills "$WORK/nonexistent" >/dev/null 2>&1
 rc_bad_skills=$?
 check "--prose-audit が実際の Read tool_use のみを数え、存在しない --skills は rc=2 で拒否する" \
   "$(jq -r '[.files[] | select(.file == "principles/references/test-first.md") | .transcriptReads][0]' "$WORK/audit.json")-${rc_bad_skills}" "1-2"

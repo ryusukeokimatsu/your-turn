@@ -7,7 +7,7 @@
 ### 前提環境
 
 - **Claude Code**: 別セッション起動と Artifact ツールを使うためデスクトップアプリを推奨。Artifact 非対応環境では会話への Markdown 出力で動作する
-- **必須ツール**: `jq`, `perl`, `shasum`, `python3`, および `gh auth login` で認証済みの `gh`
+- **必須ツール**: `python3`, および `gh auth login` で認証済みの `gh`
 - **使う連携ごとの前提**: `profile.md` で有効にした連携についてのみ必要となり、使わない連携は不要
   - **MCP 連携**: `Linear`, `Jira`, `Notion`, `Slack`, `Chatwork`, `Discord`, `Teams`, `Google Calendar`, `Outlook` のうち使うものの MCP サーバー接続と本人ログイン
   - **外部モデル CLI**: `profile.md` の `外部モデル（pair）` を `使う` にした場合のみ `codex` または `agy` と本人ログインが必要。既定では無効であり、`~/.claude/settings.json` の `permissions.deny` でも遮断できる
@@ -17,7 +17,7 @@
 
 | 場所 | 内容 |
 |---|---|
-| Claude Code Plugin | スキル群とガードレール用フック 3 本 `session-start.sh`・`stop-gate.sh`・`board-guard.sh` |
+| Claude Code Plugin | スキル群とガードレール用フック 3 本（`scripts/yt.py hook session-start`・`stop-gate`・`board-guard`） |
 | `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json` と `profile.md` を作成。個人フック `~/.claude/hooks/` などの設定は含まれない |
 | `claude.ai` | 自分専用のボード用 Artifact を作成。全項目・返事履歴・アーカイブは本人の `claude.ai` Artifact DB に保存され、再導入や別端末でも同じ `boardUrl` から復元される |
 
@@ -80,7 +80,7 @@
 1. リポジトリをクローンして `skills/*` を既存のスキルと混ざらないようスキル単位でリンクするか、`gh skill install` で導入します。
    - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、`~/.codex/AGENTS.md` から [stop-rules.md](../skills/flow-board/references/stop-rules.md) を参照させる
    - **Antigravity**: `~/.gemini/config/skills/` に `your-turn/skills/*` をリンクし、`~/.gemini/config/AGENTS.md` から同じ停止ルールを参照させる
-   - **`gh skill` 個別導入**: 既存の同名スキルがないことを確認したうえで次を実行する
+   - **`gh skill` 個別導入**: 既存の同名スキルがないことを確認したうえで次を実行する（ただし `gh skill install` は `skills/*` のみを配置し、リポジトリ最上位の補助 CLI `scripts/yt.py` は含まれないため、補助 CLI・フックを使う場合はプラグイン導入またはリポジトリクローンを併用する）
      ```bash
      for s in setup help flow-board flow-build flow-decide flow-pr-fix flow-pr-review flow-retro pair principles; do
        gh skill install ryusukeokimatsu/your-turn "$s" --agent claude-code --scope user

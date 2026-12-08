@@ -618,7 +618,7 @@ def run_prose_audit(args: argparse.Namespace) -> int:
     return 0
 
 
-def main() -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Calculate adoption/reversal rates and audit prose rules")
     p.add_argument("--prose-audit", action="store_true")
     p.add_argument("--skills", default="")
@@ -633,7 +633,7 @@ def main() -> int:
     p.add_argument("--digest", default="")
     p.add_argument("--json", default="")
     p.add_argument("--cause", action="append", default=[], help="人が確定した撤回の原因 <項目ID>=<判断ミス|材料ミス|状況変化>（複数指定可）")
-    args = p.parse_args()
+    args = p.parse_args(argv)
 
     if args.prose_audit:
         if not args.skills:

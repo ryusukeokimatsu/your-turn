@@ -33,7 +33,7 @@ REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 READERS = {"cat", "sed", "head", "tail", "less", "more", "bat", "nl", "view"}
 SKILL_FILE = re.compile(r"(?:^|[\s'\"/=])([a-z0-9-]+)/(SKILL\.md|(?:references|playbooks)/[^\s'\"|;&)<>]+\.md)")
 DELEGATE = ("create_session", "start_session", "send_message")
-DEFAULT_SKILLS = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+DEFAULT_SKILLS = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "skills"))
 
 
 def text_of(content):
@@ -235,7 +235,7 @@ def count_skill_commits(skills_dir, since):
     return len(log.stdout.splitlines()) if log.returncode == 0 else None
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--since", default="", help="この日（UTC）以降の記録を数える。YYYY-MM-DD（省略時は全期間）")
     p.add_argument("--out", required=True, help="messages.jsonl と replies.jsonl を書き出すフォルダ")
@@ -247,7 +247,7 @@ def main():
                    help="--board から replies.jsonl だけを書き出す（セッション記録の走査と集計出力を行わない）")
     p.add_argument("--digest", default="",
                    help="calibration-digest.json から過去期間の推移も読み戻す場合に指定")
-    a = p.parse_args()
+    a = p.parse_args(argv)
     if a.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.since):
         sys.exit("--since は YYYY-MM-DD で書く")
     if a.replies_only and not a.board:

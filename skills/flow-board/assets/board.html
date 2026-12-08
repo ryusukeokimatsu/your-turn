@@ -127,7 +127,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   rankReason: その順番にした理由を、どの事実で上にしたかで 1 行（改行なし）。することの下に薄く出す。rank を書くときは必ず書く。
   //   source: 集める手順で作った項目では "board"。ほかの手順とセッションが作った項目では入れない。session: 作業のセッションが自分の仕事について聞く項目では、そのセッションの ID（返事はそのセッションが読む）。doneBy: ユーザーの返事で済みにした項目では "user"。
   //   handledAt: 進めた返事の repliedAt の値。updatedAt: 書いた日時（ISO 8601）。
-  // ユーザーが画面で書く欄（Claude は書かない。書くと skills/flow-board/scripts/board-guard.sh が止める）:
+  // ユーザーが画面で書く欄（Claude は書かない。書くと scripts/yt.py hook board-guard が止める）:
   //   reply: 選んだ答え。replyNote: 補足。repliedAt: 返事を保存した日時。この 3 つは最新の返事である。Claude が進めた返事（handledAt が repliedAt 以降）は、返事の欄に出さない。返事の保存では updatedAt を変えない（並び順を動かさないため）。
   //   userAfter: ユーザーが TODO の中で手で動かした項目の、すぐ上に置いた項目の ID（いちばん上なら空の文字列）。userMovedAt: 手で動かした日時。
   //             手で動かした位置は、Claude の順番より先に使う。ただし、その項目を Claude が書き換えたあと（updatedAt が userMovedAt より新しい）と、
@@ -143,7 +143,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   済みに移した項目は、その日のうちなら「Back to TODO」で戻せる（column: "you"、doneBy を空にする）。
   // TODO の並びは、rank の小さい順。同じ数と、rank の無い項目どうしは updatedAt の新しい順。rank の無い項目は、ある項目のあとに出す。
   // そのうえで、手で動かした項目を、すぐ上に置いた項目の直後に出す（同じ項目の直後に置いた項目が複数あれば、あとに動かしたほうを上に出す）。
-  // Claude が今ある項目を書き換えるときは、返事の欄（reply、replyNote、repliedAt、replies）と userAfter・userMovedAt を書き込みに入れない（flow-board の scripts/board.py writes）。
+  // Claude が今ある項目を書き換えるときは、返事の欄（reply、replyNote、repliedAt、replies）と userAfter・userMovedAt を書き込みに入れない（scripts/yt.py board writes）。
   // TODO のうち、返事を保存して Claude がまだ進めていない項目は、列の下の「REPLIED」にまとめ、件数に数えない。
   // TODO のうち、hold が true の項目は、その下の「ON HOLD」に出し、TODO の件数に数えない。
   // DONE の項目のうち、画面に出すのは updatedAt が今日のものだけ。

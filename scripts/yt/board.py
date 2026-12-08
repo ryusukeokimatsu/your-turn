@@ -206,7 +206,7 @@ def receipt(args):
     print()
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
     for name in ("pending", "waiting"):
@@ -219,7 +219,7 @@ def main():
     rc.add_argument("--board", required=True)
     rc.add_argument("--sources", required=True)
     rc.add_argument("--now", default="")
-    a = p.parse_args()
+    a = p.parse_args(argv)
     {"pending": pending, "waiting": waiting, "writes": writes, "receipt": receipt}[a.cmd](a)
 
 

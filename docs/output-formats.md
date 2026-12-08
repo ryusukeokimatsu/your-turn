@@ -1,8 +1,8 @@
 # YOUR TURN!!! 詳細ガイド：出力形式
 
-振り返りスクリプト `reversals.py` の Markdown 出力形式と、旧版で作成済みの `calibration-digest.json` を `--digest` で読み戻す際の入力スキーマ（互換用）です。作者環境での推奨採用率とコンテキスト消費量の実測推移は [実測記事](https://zenn.dev/ryskokmt/articles/db91969413acf9) が公開しています。
+振り返りコマンド `yt.py retro reversals` の Markdown 出力形式と、旧版で作成済みの `calibration-digest.json` を `--digest` で読み戻す際の入力スキーマ（互換用）です。作者環境での推奨採用率とコンテキスト消費量の実測推移は [実測記事](https://zenn.dev/ryskokmt/articles/db91969413acf9) が公開しています。
 
-## `reversals.py` の Markdown 出力形式
+## `yt.py retro reversals` の Markdown 出力形式
 
 `--repo` と `--prs-json` のどちらも渡されない場合、確定撤回率は `0.0%` ではなく `unknown` と出力されます。
 
@@ -25,7 +25,7 @@
 
 ## `calibration-digest.json` の入力スキーマ（旧版互換 `--digest` 用）
 
-旧版で出力済みのファイルを `collect.py` / `reversals.py` の `--digest` オプションで読み戻す際に参照する入力スキーマです（現行版では生成・更新しません）。生の返事本文や会話ログは含めず、`containsRawReplies` を `false` とし、期間ごとの集計値と剪定した仕組みの名前だけを保持します。
+旧版で出力済みのファイルを `yt.py retro collect` / `yt.py retro reversals` の `--digest` オプションで読み戻す際に参照する入力スキーマです（現行版では生成・更新しません）。生の返事本文や会話ログは含めず、`containsRawReplies` を `false` とし、期間ごとの集計値と剪定した仕組みの名前だけを保持します。
 
 ```json
 {

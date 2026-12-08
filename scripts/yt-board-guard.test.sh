@@ -1,13 +1,12 @@
 #!/bin/bash
 #
-# board-guard.sh のテスト。フックに渡る JSON を流し、止めるかを確かめる。
-#   bash board-guard.test.sh
-#   LC_ALL=en_US.UTF-8 TEST_BASH=/bin/bash /bin/bash board-guard.test.sh   # macOS 標準の bash 3.2 で
-#   SETTINGS=~/.claude/settings.json bash board-guard.test.sh             # settings.json の配線も確かめる
+# yt hook board-guard のテスト。フックに渡る JSON を流し、止めるかを確かめる。
+#   bash scripts/yt-board-guard.test.sh
+#   LC_ALL=en_US.UTF-8 TEST_BASH=/bin/bash /bin/bash scripts/yt-board-guard.test.sh   # macOS 標準の bash 3.2 で
 set -u
 unset CDPATH
 
-HOOK="$(cd "$(dirname "$0")" && pwd)/board-guard.sh"
+YT="$(cd "$(dirname "$0")" && pwd)/yt.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
@@ -22,7 +21,7 @@ jq -nc --arg u "$BOARD" '{boardUrl: $u}' >"$YOUR_TURN_CONFIG"
 PAST="2020-01-01T00:00:00.000Z"
 FUTURE="2999-01-01T00:00:00Z"
 
-run() { "${TEST_BASH:-bash}" "$HOOK" write <<<"$1"; }
+run() { python3 -B "$YT" hook board-guard <<<"$1"; }
 check() {
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want: $3"; echo "  got:  $2"; FAILED=1; fi
 }
@@ -163,6 +162,18 @@ check "config.json の boardUrl が空でも同じフォルダの profile.md に
 rm -f "$WORK/legacy-cfg/config.json"
 check "config.json が無ければ隣に旧 profile.md だけ残っていても何もしない" \
   "$(YOUR_TURN_CONFIG="$WORK/legacy-cfg/config.json" decision "$(YOUR_TURN_CONFIG="$WORK/legacy-cfg/config.json" run "$(call s19 "$T_ASK")")")" none
+
+mkdir -p "$WORK/split-cfg-a" "$WORK/split-cfg-b"
+printf '{"boardUrl":""}\n' >"$WORK/split-cfg-a/config.json"
+printf '# profile\n- ボード: %s\n' "$BOARD" >"$WORK/split-cfg-b/profile.md"
+check "YOUR_TURN_CONFIG と YOUR_TURN_CONFIG_DIR が別でも profile.md から旧 URL を読む" \
+  "$(YOUR_TURN_CONFIG="$WORK/split-cfg-a/config.json" YOUR_TURN_CONFIG_DIR="$WORK/split-cfg-b" decision "$(YOUR_TURN_CONFIG="$WORK/split-cfg-a/config.json" YOUR_TURN_CONFIG_DIR="$WORK/split-cfg-b" run "$(call s20 "$T_ASK")")")" deny
+
+mkdir -p "$WORK/guard-keep"
+touch -t 202001010000 "$WORK/guard-keep/keep.txt"
+BOARD_GUARD_STATE_DIR="$WORK/guard-keep" run "$(call s21 "$T_ASK")" >/dev/null
+check "board-guard は状態ディレクトリの .denied 以外の古いファイルを消さない" \
+  "$([ -f "$WORK/guard-keep/keep.txt" ] && echo yes || echo no)" yes
 check "環境変数のボードを、config.json より先に使う" "$(BOARD_GUARD_BOARD_ID=env-board decision "$(BOARD_GUARD_BOARD_ID=env-board run "$(call s6 "$T_ASK2")")")" deny
 printf 'やることボード: [board](%s?x=1)\n' "$BOARD" >"$WORK/link.md"
 check "BOARD_GUARD_CLAUDE_MD を明示したときは旧形式のリンク行も読む" "$( YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" run "$(call s7 "$T_ASK")")")" deny
@@ -174,7 +185,7 @@ check "ボードが決まっていなければ何もしない" "$(YOUR_TURN_CONF
 
 # --- settings.json の配線（SETTINGS を渡したときだけ）
 if [ -n "${SETTINGS:-}" ]; then
-  m="$(jq -r '.hooks.PreToolUse[] | select(any(.hooks[]; .command | endswith("board-guard.sh\" write"))) | .matcher' "$SETTINGS")"
+  m="$(jq -r '.hooks.PreToolUse[] | select(any(.hooks[]; .command | contains("board-guard"))) | .matcher' "$SETTINGS")"
   check "Artifact の呼び出しでつないでいる" "$(grep -qE "^($m)$" <<<Artifact && echo yes)" yes
 fi
 

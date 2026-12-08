@@ -35,7 +35,6 @@ import glob
 import json
 import os
 import re
-import subprocess
 import sys
 
 PR_URL = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/pull/(\d+)")
@@ -99,14 +98,6 @@ def load_receipt(folder):
         return item if isinstance(item, dict) else None
     return None
 
-
-def gh(args):
-    """gh を実行して標準出力を返す。失敗したら None。"""
-    try:
-        r = subprocess.run(["gh"] + args, capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return r.stdout if r.returncode == 0 else None
 
 
 def on_board(board, item_ids, needle_re):
@@ -173,18 +164,19 @@ def note_on_board(board, path, text):
     return any(issue_on_board(board, x) for x in extract_issue_ids(text))
 
 
-def missing(args):
+def missing(args, github_provider=None):
     board = load_board(args.board)
     found, failed = [], []
 
-    for label, flag in (("自分の開いている PR", "--author=@me"), ("レビューを頼まれた PR", "--review-requested=@me")):
-        out = gh(["search", "prs", flag, "--state=open", "-L", "100", "--json", "url,title"])
-        if out is None:
-            failed.append(label)
-            continue
-        for pr in json.loads(out):
-            if PR_URL.match(pr["url"]) and not pr_on_board(board, pr["url"]):
-                found.append(f"- {label}: {pr['url']} {pr['title']}")
+    if github_provider is not None:
+        for label, flag in (("自分の開いている PR", "--author=@me"), ("レビューを頼まれた PR", "--review-requested=@me")):
+            prs = github_provider.open_prs(flag)
+            if prs is None:
+                failed.append(label)
+                continue
+            for pr in prs:
+                if PR_URL.match(pr["url"]) and not pr_on_board(board, pr["url"]):
+                    found.append(f"- {label}: {pr['url']} {pr['title']}")
 
     issue_file = args.issues or args.linear
     if issue_file:
@@ -281,27 +273,6 @@ def parse_time(s):
         return None
 
 
-def human_activity(owner, repo, num, me):
-    """PR についた、人のレビュー・行コメント・PR コメント。読めなければ None。"""
-    jq = '.[] | {login: (.user.login // ""), type: (.user.type // ""), at: (.submitted_at // .created_at), state: (.state // ""), url: .html_url} | tojson'
-    events = []
-    for kind, path in (("review", f"repos/{owner}/{repo}/pulls/{num}/reviews"),
-                       ("comment", f"repos/{owner}/{repo}/pulls/{num}/comments"),
-                       ("pr-comment", f"repos/{owner}/{repo}/issues/{num}/comments")):
-        out = gh(["api", f"{path}?per_page=100", "--paginate", "--jq", jq])
-        if out is None:
-            return None
-        for line in out.splitlines():
-            e = json.loads(line)
-            login = e.get("login") or ""
-            if e.get("type") == "Bot" or login == me or login.endswith("[bot]") or not e.get("at"):
-                continue
-            e["login"] = login or "ghost"
-            e["kind"] = kind
-            events.append(e)
-    return events
-
-
 def waiting_prs(item, waited_only=False):
     """待ちの項目に書いた PR（owner、repo、番号）。waited_only なら、待つ対象（url と waitFor）の PR だけにする。
     links と detail には、参考に入れたマージ済みの PR もあるため。"""
@@ -312,9 +283,15 @@ def waiting_prs(item, waited_only=False):
     return sorted({m.groups() for t in texts for m in PR_URL.finditer(t)})
 
 
-def woken(args):
+def woken(args, github_provider=None):
+    if github_provider is None:
+        print("## 人の動きがあった待ちの項目")
+        print("なし")
+        print("\n## 取得できなかったもの")
+        print("なし")
+        return
     board = load_board(args.board)
-    me = (gh(["api", "user", "--jq", ".login"]) or "").strip()
+    me = github_provider.current_login()
     found, failed, cache = [], [], {}
     for item_id, (item, _) in sorted(board.items()):
         if item.get("column") != "waiting":
@@ -327,7 +304,7 @@ def woken(args):
         for owner, repo, num in prs:
             key = (owner, repo, num)
             if key not in cache:
-                cache[key] = human_activity(owner, repo, num, me) if me else None
+                cache[key] = github_provider.human_activity(owner, repo, num, me) if me else None
             events = cache[key]
             url = f"https://github.com/{owner}/{repo}/pull/{num}"
             if events is None:
@@ -347,7 +324,7 @@ def woken(args):
     print("\n".join(f"- {x}" for x in failed) if failed else "なし")
 
 
-def done(args):
+def done(args, github_provider=None):
     board = load_board(args.board)
     today = args.today or datetime.date.today().isoformat()
     found, dated, unassigned, failed, cache = [], [], [], [], {}
@@ -358,12 +335,12 @@ def done(args):
         dates = DATE.findall(wait_for)
         if dates and max(dates) < today:
             dated.append(f"- {item_id}: {max(dates)} を過ぎた（{wait_for}）")
+        if github_provider is None:
+            continue
         for owner, repo, num in waiting_prs(item, waited_only=True):
             key = (owner, repo, num)
             if key not in cache:
-                out = gh(["api", f"repos/{owner}/{repo}/pulls/{num}", "--jq",
-                          "{state, merged_at, reviewers: ((.requested_reviewers // []) + (.requested_teams // []) | length)} | tojson"])
-                cache[key] = json.loads(out) if out else None
+                cache[key] = github_provider.pull_status(owner, repo, num)
             pr = cache[key]
             url = f"https://github.com/{owner}/{repo}/pull/{num}"
             if pr is None:
@@ -385,7 +362,7 @@ def done(args):
     print("\n".join(f"- {x}" for x in failed) if failed else "なし")
 
 
-def main():
+def main(argv=None, github_provider=None) -> int:
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("missing")
@@ -403,11 +380,12 @@ def main():
     d = sub.add_parser("done")
     d.add_argument("--board", required=True)
     d.add_argument("--today", default="")
-    args = p.parse_args()
+    args = p.parse_args(argv)
     if not os.path.isdir(args.board):
         sys.exit(f"ボードのフォルダが無い: {args.board}")
-    {"missing": missing, "woken": woken, "done": done}[args.cmd](args)
+    {"missing": missing, "woken": woken, "done": done}[args.cmd](args, github_provider=github_provider)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

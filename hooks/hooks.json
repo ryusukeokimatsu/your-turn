@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook session-start",
             "timeout": 10
           }
         ]
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/flow-board/scripts/board-guard.sh\" write",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook board-guard",
             "timeout": 10
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/stop-gate.sh\"",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook stop-gate",
             "timeout": 10
           }
         ]
@@ -39,7 +39,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/stop-gate.sh\"",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook stop-gate",
             "timeout": 10
           }
         ]

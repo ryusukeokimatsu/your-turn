@@ -5,7 +5,7 @@
 set -u
 unset CDPATH
 
-SCRIPT="$(cd "$(dirname "$0")" && pwd)/collect.py"
+YT="$(cd "$(dirname "$0")" && pwd)/yt.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
@@ -33,7 +33,7 @@ cat >"$WORK/projects/p/s.jsonl" <<'J'
 {"type":"user","timestamp":"2026-12-02T03:05:00Z","origin":{"kind":"human"},"message":{"content":"さあやるぞ"}}
 J
 
-out="$(python3 "$SCRIPT" --since 2026-12-02 --out "$WORK/out" --projects "$WORK/projects" --skills "$WORK/skills" \
+out="$(python3 -B "$YT" retro collect --since 2026-12-02 --out "$WORK/out" --projects "$WORK/projects" --skills "$WORK/skills" \
   --board "$WORK/board/items" --board "$WORK/board/archive")"
 replies="$(cat "$WORK/out/replies.jsonl")"
 messages="$(cat "$WORK/out/messages.jsonl")"
@@ -58,7 +58,7 @@ cat >"$WORK/board/archive/pr-r-5.json" <<'J'
             {"repliedAt":"2026-12-02T07:00:00Z","reply":"Merge","replyNote":"","state":"s3",
              "detail":"Recommended: Merge\nEvidence: CI green","choices":["Merge","Hold"]}]}
 J
-out="$(python3 "$SCRIPT" --since 2026-12-02 --out "$WORK/out2" --projects "$WORK/projects" --skills "$WORK/skills" \
+out="$(python3 -B "$YT" retro collect --since 2026-12-02 --out "$WORK/out2" --projects "$WORK/projects" --skills "$WORK/skills" \
   --board "$WORK/board/items" --board "$WORK/board/archive")"
 r1="$(grep '05:00:00Z' "$WORK/out2/replies.jsonl")"
 r2="$(grep '06:00:00Z' "$WORK/out2/replies.jsonl")"
@@ -87,13 +87,13 @@ cat >"$WORK/board/archive/single-done.json" <<'J'
  "reply":"済んだ","replyNote":"","repliedAt":"2026-11-15T00:00:00Z"}
 J
 # --replies-only に --board が無ければエラーになる
-if python3 "$SCRIPT" --replies-only --out "$WORK/out-err" >/dev/null 2>&1; then
+if python3 -B "$YT" retro collect --replies-only --out "$WORK/out-err" >/dev/null 2>&1; then
   echo "FAIL --replies-only で --board 未指定時は失敗する"; FAILED=1
 else
   echo "ok   --replies-only で --board 未指定時は失敗する"
 fi
 # --replies-only（--since 省略＝全期間）でセッション走査せず replies.jsonl のみ書き出す
-ro_out="$(python3 "$SCRIPT" --replies-only --board "$WORK/board/items" --board "$WORK/board/archive" --out "$WORK/out-ro" --projects "$WORK/nonexistent-projects")"
+ro_out="$(python3 -B "$YT" retro collect --replies-only --board "$WORK/board/items" --board "$WORK/board/archive" --out "$WORK/out-ro" --projects "$WORK/nonexistent-projects")"
 ro_replies="$(cat "$WORK/out-ro/replies.jsonl")"
 check "--replies-only の完了行を出す" "$ro_out" '返事履歴書き出し完了:' yes
 if [ ! -e "$WORK/out-ro/messages.jsonl" ]; then
@@ -113,7 +113,7 @@ check "単発 done 項目の detail・choices・state を保持する" "$s2_line
 check "単発 done 項目では列移動後の detail から recommended を誤判定しない" "$s2_line" '"recommended": ""' yes
 
 # --replies-only + --since 指定時は期間で絞る
-python3 "$SCRIPT" --replies-only --since 2026-12-03 --board "$WORK/board/items" --board "$WORK/board/archive" --out "$WORK/out-ro-since" >/dev/null
+python3 -B "$YT" retro collect --replies-only --since 2026-12-03 --board "$WORK/board/items" --board "$WORK/board/archive" --out "$WORK/out-ro-since" >/dev/null
 ro_since="$(cat "$WORK/out-ro-since/replies.jsonl")"
 check "--replies-only --since 指定時は対象日以降のみ残す" "$ro_since" '"id": "single-you"' yes
 check "--replies-only --since 指定時は対象日より前を除く" "$ro_since" '"id": "single-done"' no
@@ -125,7 +125,7 @@ cat >>"$WORK/projects/p/s.jsonl" <<'J'
 {"type":"user","timestamp":1733443200,"origin":{"kind":"human"},"message":{"content":"数値ts"}}
 {"type":"user","timestamp":"","origin":{"kind":"human"},"message":{"content":"空ts"}}
 J
-all_out="$(python3 "$SCRIPT" --out "$WORK/out-all" --projects "$WORK/projects" --skills "$WORK/skills" --board "$WORK/board/items" --board "$WORK/board/archive")"
+all_out="$(python3 -B "$YT" retro collect --out "$WORK/out-all" --projects "$WORK/projects" --skills "$WORK/skills" --board "$WORK/board/items" --board "$WORK/board/archive")"
 check "--since 省略・不正型混入でも完走し全期間見出しを出す" "$all_out" '# 数えた結果（全期間、UTC）' yes
 check "空 timestamp の発言があっても日別表に空セル行を出さない" "$all_out" '|  |' no
 check "非文字列 repliedAt の壊れた項目を混入させない" "$(cat "$WORK/out-all/replies.jsonl")" '"id": "bad-ts"' no
