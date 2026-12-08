@@ -21,25 +21,54 @@ yt_dir = os.path.join(root, "scripts", "yt")
 
 STDLIB_39 = {
     "__future__",
+    "abc",
     "argparse",
     "ast",
+    "base64",
     "collections",
+    "contextlib",
+    "copy",
+    "csv",
+    "dataclasses",
     "datetime",
+    "enum",
+    "errno",
+    "fcntl",
+    "fnmatch",
+    "functools",
     "glob",
     "hashlib",
+    "hmac",
+    "io",
+    "itertools",
     "json",
+    "logging",
     "math",
+    "operator",
     "os",
     "pathlib",
     "re",
+    "secrets",
     "shlex",
     "shutil",
+    "signal",
+    "sqlite3",
+    "stat",
+    "string",
     "subprocess",
     "sys",
     "tempfile",
+    "textwrap",
+    "threading",
     "time",
+    "traceback",
+    "types",
     "typing",
+    "unicodedata",
+    "unittest",
     "urllib",
+    "uuid",
+    "warnings",
 }
 
 py_files = [yt_entry]
@@ -58,7 +87,7 @@ for fp in sorted(py_files):
         errs.append(f"syntax39:{rel}:{e}")
         continue
 
-    is_pack_or_root = rel in ("scripts/yt.py", "scripts/yt/cli.py", "scripts/yt/__main__.py") or rel.startswith("scripts/yt/packs/")
+    is_pack_or_root = rel == "scripts/yt/cli.py" or rel.startswith("scripts/yt/packs/")
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -100,6 +129,37 @@ if python3 "$ROOT/scripts/yt.py" --help >/dev/null 2>&1; then
   echo "ok   scripts/yt.py --help が終了コード 0 で動作する"
 else
   echo "FAIL scripts/yt.py --help が失敗した"
+  FAILED=1
+fi
+
+if python3 -B - "$ROOT" <<'PY'
+import importlib, os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "scripts"))
+mods = [
+    "yt",
+    "yt.config",
+    "yt.cli",
+    "yt.board",
+    "yt.board_check",
+    "yt.board_guard",
+    "yt.approval",
+    "yt.stop_gate",
+    "yt.session_start",
+    "yt.setup_check",
+    "yt.setup_migrate",
+    "yt.retro_collect",
+    "yt.retro_reversals",
+    "yt.retro_metrics",
+    "yt.packs",
+    "yt.packs.github",
+]
+for m in mods:
+    importlib.import_module(m)
+PY
+then
+  echo "ok   scripts/yt 配下の全モジュールを import できる"
+else
+  echo "FAIL scripts/yt 配下の import に失敗した"
   FAILED=1
 fi
 

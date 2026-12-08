@@ -12,7 +12,7 @@ import subprocess
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
-from yt.config import config_paths, plugin_root
+from yt.config import config_paths, pack_enabled, plugin_root
 
 PREREQ_REQUIRED_CMDS = ("python3",)
 PREREQ_REQUIRED_AUTH_CMDS = ("gh",)
@@ -49,10 +49,12 @@ def _find_repo_root(start_dir: str) -> str:
     d = start_dir or ""
     if not d:
         return ""
-    while not os.path.isdir(d) and d not in ("/", "."):
-        d = os.path.dirname(d)
-    if not os.path.isdir(d):
-        return ""
+    d = os.path.abspath(d)
+    while not os.path.isdir(d):
+        parent = os.path.dirname(d)
+        if not parent or parent == d:
+            return ""
+        d = parent
     d = os.path.realpath(d)
     while True:
         if os.path.exists(os.path.join(d, ".git")):
@@ -60,7 +62,7 @@ def _find_repo_root(start_dir: str) -> str:
         if d == "/":
             break
         parent = os.path.dirname(d)
-        if parent == d:
+        if not parent or parent == d:
             break
         d = parent
     return ""
@@ -288,36 +290,56 @@ def _check_connectors(
     return out
 
 
-def _check_hooks_json(hooks_data: Any) -> bool:
+def _valid_hook_tokens(cmd: str, subcmd: str) -> Optional[List[str]]:
+    try:
+        toks = shlex.split(cmd)
+    except ValueError:
+        return None
+    for i in range(len(toks) - 2):
+        norm = toks[i].replace("\\", "/")
+        if (norm == "scripts/yt.py" or norm.endswith("/scripts/yt.py")) and toks[i + 1] == "hook" and toks[i + 2] == subcmd:
+            return toks
+    return None
+
+
+def _check_hooks_json(hooks_data: Any) -> Optional[str]:
     if not isinstance(hooks_data, dict):
-        return False
+        return None
     hooks = hooks_data.get("hooks")
     if not isinstance(hooks, dict):
-        return False
+        return None
 
-    def has_cmd(event: str, matcher: str, needles: Tuple[str, ...]) -> bool:
+    def find_cmd(event: str, matcher: str, subcmd: str) -> Optional[str]:
         entries = hooks.get(event)
         if not isinstance(entries, list):
-            return False
+            return None
         for ent in entries:
             if not isinstance(ent, dict) or ent.get("matcher") != matcher:
                 continue
-            for h in ent.get("hooks") or []:
-                cmd = str((h or {}).get("command") or "")
-                if all(n in cmd for n in needles):
-                    return True
-        return False
+            hook_list = ent.get("hooks")
+            if not isinstance(hook_list, list):
+                continue
+            for h in hook_list:
+                if not isinstance(h, dict) or h.get("type") != "command":
+                    continue
+                cmd = h.get("command")
+                if isinstance(cmd, str) and _valid_hook_tokens(cmd, subcmd) is not None:
+                    return cmd
+        return None
 
     ss = hooks.get("SessionStart")
     if not (isinstance(ss, list) and ss and isinstance(ss[0], dict) and ss[0].get("matcher") == "startup|resume|clear|compact"):
-        return False
+        return None
 
-    return (
-        has_cmd("SessionStart", "startup|resume|clear|compact", ("scripts/yt.py", "session-start"))
-        and has_cmd("PreToolUse", "^Artifact$", ("scripts/yt.py", "board-guard"))
-        and has_cmd("PreToolUse", "Bash", ("scripts/yt.py", "stop-gate"))
-        and has_cmd("PreToolUse", "^mcp__.*", ("scripts/yt.py", "stop-gate"))
-    )
+    ss_cmd = find_cmd("SessionStart", "startup|resume|clear|compact", "session-start")
+    if (
+        ss_cmd
+        and find_cmd("PreToolUse", "^Artifact$", "board-guard")
+        and find_cmd("PreToolUse", "Bash", "stop-gate")
+        and find_cmd("PreToolUse", "^mcp__.*", "stop-gate")
+    ):
+        return ss_cmd
+    return None
 
 
 def _extract_plugin_rel_paths(hooks_data: Dict[str, Any]) -> List[str]:
@@ -339,13 +361,22 @@ def _extract_plugin_rel_paths(hooks_data: Dict[str, Any]) -> List[str]:
     return rels
 
 
+def _non_empty_arg(val: str) -> str:
+    if not val.strip():
+        raise argparse.ArgumentTypeError("空でない値を指定してください")
+    return val
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="yt setup check")
-    p.add_argument("--project", default="", help="対象リポジトリのディレクトリ")
+    p.add_argument("--project", default=None, type=_non_empty_arg, help="対象リポジトリのディレクトリ")
     p.add_argument("--prereq-only", action="store_true")
-    p.add_argument("--active-mcp", default="")
-    p.add_argument("--connectors", default="")
+    p.add_argument("--active-mcp", default=None, type=_non_empty_arg)
+    p.add_argument("--connectors", default=None, type=_non_empty_arg)
     args = p.parse_args(argv)
+
+    active_mcp_arg = args.active_mcp or ""
+    connectors_arg = args.connectors or ""
 
     p_root = plugin_root()
     cfg_file, cfg_dir, profile_file = config_paths()
@@ -376,7 +407,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # 1B. gh とログイン状態
     gh_strict = 1
-    if (os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0) or args.connectors:
+    gh_pack_on = pack_enabled("github", default=True, config_file=cfg_file)
+    if (os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0) or connectors_arg or not gh_pack_on:
         has_gh_issue = False
         if os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0:
             fence = False
@@ -388,9 +420,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     if not fence and re.match(r"^[ \t]*-[ \t]*(\*\*)?(課題の置き場|issue tracker)(\*\*)?[ \t]*[:：].*github", raw_ln, re.I):
                         has_gh_issue = True
                         break
-        has_gh_extra = bool(re.search(r"gh|github", args.connectors, re.I))
+        has_gh_extra = bool(re.search(r"gh|github", connectors_arg, re.I))
         has_gh_remote = False
-        if repo_root and shutil.which("git") is not None:
+        if gh_pack_on and repo_root and shutil.which("git") is not None:
             try:
                 r = subprocess.run(["git", "-C", repo_root, "config", "--get", "remote.origin.url"], capture_output=True, text=True, timeout=5)
                 if "github.com" in (r.stdout or ""):
@@ -422,8 +454,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 ok(f"必須ツール ({auth_cmd}): 導入・ログイン済み（gh auth status 確認済み）")
 
     # 1C. 使う連携ごとの前提
-    if (os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0) or args.connectors or args.prereq_only:
-        for sev, msg in _check_connectors(profile_file, args.connectors, args.active_mcp, repo_root):
+    if (os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0) or connectors_arg or args.prereq_only:
+        for sev, msg in _check_connectors(profile_file, connectors_arg, active_mcp_arg, repo_root):
             {"OK": ok, "WARN": warn, "NG": ng}[sev](msg)
 
     if args.prereq_only:
@@ -501,7 +533,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             hooks_data = json.load(open(hooks_json, encoding="utf-8"))
         except Exception:
             hooks_data = None
-        if not _check_hooks_json(hooks_data):
+        ss_cmd = _check_hooks_json(hooks_data)
+        if not ss_cmd:
             ng(f"hooks.json の登録内容が不正または不足しています: {hooks_json}")
         else:
             missing = [rel for rel in _extract_plugin_rel_paths(hooks_data) if not os.path.isfile(os.path.join(p_root, rel))]
@@ -514,8 +547,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 env["CLAUDE_PLUGIN_ROOT"] = p_root
                 hook_ok = False
                 try:
+                    cmd_argv = shlex.split(ss_cmd.replace("${CLAUDE_PLUGIN_ROOT}", p_root))
+                    if cmd_argv and cmd_argv[0] in ("python", "python3"):
+                        cmd_argv[0] = sys.executable
                     hr = subprocess.run(
-                        [sys.executable, "-B", yt_entry, "hook", "session-start"],
+                        cmd_argv,
                         input='{"session_id":"selfcheck"}',
                         capture_output=True,
                         text=True,

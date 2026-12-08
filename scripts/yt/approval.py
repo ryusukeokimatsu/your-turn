@@ -19,6 +19,7 @@
 
 import argparse
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -733,9 +734,17 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
     return {
         "source": f"board:{doc_id}@{replied_at}",
         "replayKey": replay_key,
+        "replayHash": id_digest,
         "logPath": log_path,
         "boardSha": board_sha,
     }
+
+
+def _used_replay_hashes(log_path: str) -> Set[str]:
+    if not os.path.isfile(log_path):
+        return set()
+    with open(log_path, encoding="utf-8") as lf:
+        return {ln.strip().split("#")[-1] for ln in lf if ln.strip()}
 
 
 def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = None) -> int:
@@ -788,12 +797,6 @@ def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = N
     elif args.head_sha:
         sys.exit("--head-sha は --action merge でのみ指定できます")
 
-    if board_info is not None:
-        os.makedirs(adir, mode=0o700, exist_ok=True)
-        with open(board_info["logPath"], "a", encoding="utf-8") as lf:
-            lf.write(board_info["replayKey"] + "\n")
-        os.chmod(board_info["logPath"], 0o600)
-
     norm = sorted(requested_norm)
     token_seed = f"{args.action}\0{args.target}\0{head_sha}\0{now_ts}\0{os.getpid()}"
     token_id = hashlib.sha256(token_seed.encode("utf-8")).hexdigest()[:20]
@@ -809,18 +812,43 @@ def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = N
     if pr_ref and head_sha:
         rec["prRef"] = pr_ref
         rec["headSha"] = head_sha
-    fd, tmp = tempfile.mkstemp(prefix=".appr.", suffix=".tmp", dir=adir)
+
     dst = os.path.join(adir, f"{token_id}.json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(rec, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, dst)
-    except Exception:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    lock_path = os.path.join(adir, ".grant.lock")
+
+    def _write_token_and_replay() -> None:
+        if board_info is not None and board_info["replayHash"] in _used_replay_hashes(board_info["logPath"]):
+            sys.exit(f"この返事からはすでに承認レコードを発行済みです: {board_info['source']}")
+        fd, tmp = tempfile.mkstemp(prefix=".appr.", suffix=".tmp", dir=adir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(rec, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, dst)
+        except Exception:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
+        if board_info is not None:
+            try:
+                with open(board_info["logPath"], "a", encoding="utf-8") as lf:
+                    lf.write(board_info["replayKey"] + "\n")
+                os.chmod(board_info["logPath"], 0o600)
+            except Exception:
+                if os.path.exists(dst):
+                    os.unlink(dst)
+                raise
+
+    if board_info is not None:
+        with open(lock_path, "a+", encoding="utf-8") as lock_f:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+            try:
+                _write_token_and_replay()
+            finally:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+    else:
+        _write_token_and_replay()
 
     out_obj: Dict[str, object] = {"granted": token_id, "action": args.action, "target": args.target.strip()}
     if head_sha:
@@ -888,9 +916,15 @@ def consume_record(
                 rec = json.load(f)
         except Exception:
             continue
+        if not isinstance(rec, dict):
+            continue
         if rec.get("action") != action:
             continue
-        if float(rec.get("expiresAt") or 0) < now_ts:
+        try:
+            exp_ts = float(rec.get("expiresAt") or 0)
+        except (TypeError, ValueError):
+            continue
+        if exp_ts < now_ts:
             continue
 
         if action == "merge" and wanted_pr_merges:
@@ -920,11 +954,14 @@ def consume_record(
                     candidates.append((float(rec.get("createdAt") or 0), p, rec))
                 continue
 
+        nt_raw = rec.get("normalizedTargets")
+        if not isinstance(nt_raw, list):
+            nt_raw = []
         rec_targets = {
             str(x)
             if str(x).startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:"))
             else str(x).lower()
-            for x in (rec.get("normalizedTargets") or [])
+            for x in nt_raw
         }
         if rec_targets & wanted:
             candidates.append((float(rec.get("createdAt") or 0), p, rec))

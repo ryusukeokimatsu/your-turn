@@ -162,6 +162,18 @@ check "config.json の boardUrl が空でも同じフォルダの profile.md に
 rm -f "$WORK/legacy-cfg/config.json"
 check "config.json が無ければ隣に旧 profile.md だけ残っていても何もしない" \
   "$(YOUR_TURN_CONFIG="$WORK/legacy-cfg/config.json" decision "$(YOUR_TURN_CONFIG="$WORK/legacy-cfg/config.json" run "$(call s19 "$T_ASK")")")" none
+
+mkdir -p "$WORK/split-cfg-a" "$WORK/split-cfg-b"
+printf '{"boardUrl":""}\n' >"$WORK/split-cfg-a/config.json"
+printf '# profile\n- ボード: %s\n' "$BOARD" >"$WORK/split-cfg-b/profile.md"
+check "YOUR_TURN_CONFIG と YOUR_TURN_CONFIG_DIR が別でも profile.md から旧 URL を読む" \
+  "$(YOUR_TURN_CONFIG="$WORK/split-cfg-a/config.json" YOUR_TURN_CONFIG_DIR="$WORK/split-cfg-b" decision "$(YOUR_TURN_CONFIG="$WORK/split-cfg-a/config.json" YOUR_TURN_CONFIG_DIR="$WORK/split-cfg-b" run "$(call s20 "$T_ASK")")")" deny
+
+mkdir -p "$WORK/guard-keep"
+touch -t 202001010000 "$WORK/guard-keep/keep.txt"
+BOARD_GUARD_STATE_DIR="$WORK/guard-keep" run "$(call s21 "$T_ASK")" >/dev/null
+check "board-guard は状態ディレクトリの .denied 以外の古いファイルを消さない" \
+  "$([ -f "$WORK/guard-keep/keep.txt" ] && echo yes || echo no)" yes
 check "環境変数のボードを、config.json より先に使う" "$(BOARD_GUARD_BOARD_ID=env-board decision "$(BOARD_GUARD_BOARD_ID=env-board run "$(call s6 "$T_ASK2")")")" deny
 printf 'やることボード: [board](%s?x=1)\n' "$BOARD" >"$WORK/link.md"
 check "BOARD_GUARD_CLAUDE_MD を明示したときは旧形式のリンク行も読む" "$( YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" run "$(call s7 "$T_ASK")")")" deny

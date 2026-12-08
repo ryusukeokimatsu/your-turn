@@ -48,6 +48,11 @@ run_check() {
 # 1. 引数エラー
 python3 -B "$YT" setup check --project >/dev/null 2>&1
 check "--project の値抜けは rc=2 を返す" "$?" "2"
+python3 -B "$YT" setup check --project= >/dev/null 2>&1
+check "--project= の明示的空値は rc=2 を返す" "$?" "2"
+
+out_missing_dir="$(run_check "$WORK/no-cfg" "missing-rel-dir" "$ROOT" --prereq-only)"
+check "存在しない相対パス --project missing-rel-dir でもハングせず完了する" "$(tail -n 1 <<<"$out_missing_dir")" "rc=0"
 
 # 2. 未セットアップ（通常モード・ファイル無し）は NG（rc=1）
 out_missing="$(run_check "$WORK/no-cfg")"
@@ -82,6 +87,19 @@ printf '# profile\n' >"$WORK/bad-packs/profile.md"
 out_badpacks="$(run_check "$WORK/bad-packs")"
 check "packs に boolean 以外の値がある場合は NG として検出する" \
   "$(grep -c 'packs' <<<"$out_badpacks" | awk '{print ($1>=1)?"yes":"no"}')-$(tail -n 1 <<<"$out_badpacks")" "yes-rc=1"
+
+mkdir -p "$WORK/gh-remote-repo" "$WORK/gh-off-cfg"
+git -C "$WORK/gh-remote-repo" init -q --template=""
+git -C "$WORK/gh-remote-repo" remote add origin https://github.com/acme/app.git
+printf '{"boardUrl":""}\n' >"$WORK/gh-off-cfg/config.json"
+printf '# profile\n- 課題の置き場: なし\n' >"$WORK/gh-off-cfg/profile.md"
+out_gh_on_remote="$(MOCK_GH_UNAUTH=1 run_check "$WORK/gh-off-cfg" "$WORK/gh-remote-repo")"
+check "GitHub origin かつ packs.github 既定では未認証 gh を NG・rc=1 にする" \
+  "$(grep -c '^\[NG\].*(gh)' <<<"$out_gh_on_remote")-$(tail -n 1 <<<"$out_gh_on_remote")" "1-rc=1"
+printf '{"boardUrl":"","packs":{"github":false}}\n' >"$WORK/gh-off-cfg/config.json"
+out_gh_off_remote="$(MOCK_GH_UNAUTH=1 run_check "$WORK/gh-off-cfg" "$WORK/gh-remote-repo")"
+check "GitHub origin でも packs.github=false なら未認証 gh を WARN に留め rc=0 にする" \
+  "$(grep -c '^\[NG\]' <<<"$out_gh_off_remote")-$(grep -c '^\[WARN\].*(gh)' <<<"$out_gh_off_remote")-$(tail -n 1 <<<"$out_gh_off_remote")" "0-1-rc=0"
 
 mkdir -p "$WORK/bad-key"
 printf '{"boardUrl":"","requiredSkills":{"unknown":["x"]}}\n' >"$WORK/bad-key/config.json"
@@ -183,6 +201,15 @@ cp -R "$ROOT/scripts/yt" "$WORK/partial-hooks/scripts/yt"
 out_partial_hooks="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/partial-hooks")"
 check "hooks.json から Bash マッチャが欠落していれば NG・rc=1 にする" \
   "$(grep -c '^\[NG\].*hooks\.json の登録内容が不正' <<<"$out_partial_hooks")-$(tail -n 1 <<<"$out_partial_hooks")" "1-rc=1"
+
+mkdir -p "$WORK/badcmd-hooks/.claude-plugin" "$WORK/badcmd-hooks/hooks" "$WORK/badcmd-hooks/scripts"
+printf '{"name":"your-turn"}\n' >"$WORK/badcmd-hooks/.claude-plugin/plugin.json"
+sed 's/" hook stop-gate"/" stop-gate"/' "$ROOT/hooks/hooks.json" >"$WORK/badcmd-hooks/hooks/hooks.json"
+cp "$ROOT/scripts/yt.py" "$WORK/badcmd-hooks/scripts/yt.py"
+cp -R "$ROOT/scripts/yt" "$WORK/badcmd-hooks/scripts/yt"
+out_badcmd_hooks="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/badcmd-hooks")"
+check "hooks.json のコマンドから hook サブコマンドが欠落していれば NG・rc=1 にする" \
+  "$(grep -c '^\[NG\].*hooks\.json の登録内容が不正' <<<"$out_badcmd_hooks")-$(tail -n 1 <<<"$out_badcmd_hooks")" "1-rc=1"
 
 # 8. --prereq-only（setup 初期段階: config.json / profile.md 未作成でも前提条件だけを機械確認）
 out_prereq_ok="$(run_check "$WORK/no-cfg" "$WORK/plain-repo" "$ROOT" --prereq-only)"

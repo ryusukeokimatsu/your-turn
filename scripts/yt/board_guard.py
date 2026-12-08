@@ -227,7 +227,7 @@ def run() -> int:
     try:
         for fn in os.listdir(state_dir):
             fp = os.path.join(state_dir, fn)
-            if os.path.isfile(fp):
+            if fn.endswith(".denied") and not os.path.islink(fp) and os.path.isfile(fp):
                 try:
                     if os.path.getmtime(fp) < cutoff:
                         os.unlink(fp)

@@ -68,12 +68,13 @@ def resolve_board_id(config_file: Optional[str] = None, claude_md_override: Opti
     env_bid = os.environ.get("BOARD_GUARD_BOARD_ID") or ""
     if env_bid:
         return env_bid
-    cfg_file = config_file or config_paths()[0]
+    cfg_path_default, _, prof_path_default = config_paths()
+    cfg_file = config_file or cfg_path_default
     if os.path.isfile(cfg_file):
         cfg = load_config(cfg_file) or {}
         board_url = cfg.get("boardUrl") if isinstance(cfg.get("boardUrl"), str) else ""
         if not board_url:
-            prof = os.path.join(os.path.dirname(cfg_file), "profile.md")
+            prof = os.path.join(os.path.dirname(cfg_file), "profile.md") if config_file else prof_path_default
             if os.path.isfile(prof):
                 try:
                     with open(prof, encoding="utf-8", errors="ignore") as f:

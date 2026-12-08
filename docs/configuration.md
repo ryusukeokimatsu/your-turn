@@ -80,7 +80,7 @@
 1. リポジトリをクローンして `skills/*` を既存のスキルと混ざらないようスキル単位でリンクするか、`gh skill install` で導入します。
    - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、`~/.codex/AGENTS.md` から [stop-rules.md](../skills/flow-board/references/stop-rules.md) を参照させる
    - **Antigravity**: `~/.gemini/config/skills/` に `your-turn/skills/*` をリンクし、`~/.gemini/config/AGENTS.md` から同じ停止ルールを参照させる
-   - **`gh skill` 個別導入**: 既存の同名スキルがないことを確認したうえで次を実行する
+   - **`gh skill` 個別導入**: 既存の同名スキルがないことを確認したうえで次を実行する（ただし `gh skill install` は `skills/*` のみを配置し、リポジトリ最上位の補助 CLI `scripts/yt.py` は含まれないため、補助 CLI・フックを使う場合はプラグイン導入またはリポジトリクローンを併用する）
      ```bash
      for s in setup help flow-board flow-build flow-decide flow-pr-fix flow-pr-review flow-retro pair principles; do
        gh skill install ryusukeokimatsu/your-turn "$s" --agent claude-code --scope user

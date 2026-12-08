@@ -1315,6 +1315,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
         command_str = str(tool_input.get("command") or "")
         token_entries = collect_all_token_lists(command_str, real_cwd)
         real_appr_dir = os.path.realpath(os.path.expanduser(approval_dir))
+        yt_real = os.path.realpath(os.path.join(plugin_root(), "scripts", "yt.py"))
         has_grant = False
         has_git_config_mutation = bool(re.search(r"(?:^|[\s/])\.git/config\b", command_str))
         non_cd_cmds = 0
@@ -1322,13 +1323,22 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
             if tl and os.path.basename(tl[0]) not in ("cd", "chdir", "pushd", "popd", "exit", "return"):
                 non_cd_cmds += 1
             joined = " ".join([f"{k}={v}" for k, v in env_v.items()] + tl)
-            has_yt_approval = (
-                "approval" in tl
-                and (
-                    any(os.path.basename(x) in ("yt.py", "yt") for x in tl)
-                    or any(tl[i] == "-m" and i + 1 < len(tl) and os.path.basename(tl[i + 1]) == "yt" for i in range(len(tl)))
-                )
-            )
+            has_yt_approval = False
+            if "approval" in tl:
+                if any(os.path.basename(x) in ("yt.py", "yt") for x in tl) or any(
+                    tl[i] == "-m" and i + 1 < len(tl) and os.path.basename(tl[i + 1]) == "yt" for i in range(len(tl))
+                ):
+                    has_yt_approval = True
+                else:
+                    bases = [d for d in (_scwds or {real_cwd}) if d] or [real_cwd]
+                    for tok in tl:
+                        if "/" not in tok and not tok.endswith(".py"):
+                            continue
+                        expanded = os.path.expanduser(tok)
+                        cands = [expanded] if os.path.isabs(expanded) else [os.path.join(b, expanded) for b in bases]
+                        if any(os.path.realpath(c) == yt_real for c in cands):
+                            has_yt_approval = True
+                            break
             if (
                 any(os.path.basename(x) == "approval.py" for x in tl)
                 or has_yt_approval
@@ -2238,6 +2248,21 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
     return hits
 
 
+def _try_consume_record(action: str, targets: list, remote_sha_fetcher: RemoteShaFetcher) -> bool:
+    try:
+        return (
+            consume_record(
+                action,
+                targets,
+                remote_sha_fetcher=remote_sha_fetcher,
+                emit_stdout=False,
+            )
+            == 0
+        )
+    except Exception:
+        return False
+
+
 def _run(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
     cfg_file = config_paths()[0]
     if not os.path.isfile(cfg_file):
@@ -2269,13 +2294,11 @@ def _run(remote_sha_fetcher: RemoteShaFetcher = None) -> int:
             )
             must_deny = True
             continue
-        rc = consume_record(
+        if not _try_consume_record(
             h["action"],
             [str(t) for t in (h.get("targets") or [])],
             remote_sha_fetcher=remote_sha_fetcher,
-            emit_stdout=False,
-        )
-        if rc != 0:
+        ):
             tgts = h.get("targets") or []
             raw_hint = str(tgts[-1] if (len(tgts) >= 2 and str(tgts[0]).startswith("mcp__")) else (tgts[0] if tgts else "<対象>"))
             display_hint = "<owner/repo>@<ブランチ>" if raw_hint.startswith("git-force-push:") else str(h.get("displayHint") or raw_hint)
