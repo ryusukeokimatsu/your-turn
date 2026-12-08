@@ -30,7 +30,7 @@
           {
             "type": "command",
             "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook stop-gate",
-            "timeout": 10
+            "timeout": 15
           }
         ]
       },
@@ -40,7 +40,7 @@
           {
             "type": "command",
             "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook stop-gate",
-            "timeout": 10
+            "timeout": 15
           }
         ]
       },

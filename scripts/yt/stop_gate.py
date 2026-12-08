@@ -18,6 +18,7 @@ from urllib.parse import unquote, urlparse
 
 from yt.approval import (
     DEFAULT_LEASE_SECONDS,
+    PrMetaFetcher,
     PureBaseMergeVerifier,
     RemoteShaFetcher,
     _normalize_push_url,
@@ -37,6 +38,24 @@ AWS_DEPLOY_ACTIONS = {
     "amplify": {"start-deployment", "create-deployment"},
     "ecs": {"update-service", "create-service", "deploy"},
     "lambda": {"update-function-code", "update-function-configuration", "create-function", "publish-version"},
+}
+AWS_VALUED_OPTS = {
+    "--profile",
+    "--region",
+    "--endpoint-url",
+    "--output",
+    "--color",
+    "--ca-bundle",
+    "--cli-read-timeout",
+    "--cli-connect-timeout",
+    "--cli-binary-format",
+    "--query",
+    "--cli-input-json",
+    "--cli-input-yaml",
+    "--generate-cli-skeleton",
+    "--page-size",
+    "--max-items",
+    "--starting-token",
 }
 
 SHELL_BINS = {"sh", "bash", "zsh", "dash", "ksh"}
@@ -2213,14 +2232,37 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                     hits.append({"action": "deploy", "label": f"gcloud {rem[0]} deploy", "targets": [f"gcloud:{real_cwd}", real_cwd], "chainedGrant": has_grant})
 
             elif prog == "aws":
-                rem, _ = strip_leading_opts(toks[1:], {"--profile", "--region", "--endpoint-url", "--output"})
-                if len(rem) >= 2 and rem[1] in AWS_DEPLOY_ACTIONS.get(rem[0], ()):
-                    hits.append({"action": "deploy", "label": f"aws {rem[0]} {rem[1]}", "targets": [f"aws:{real_cwd}", real_cwd], "chainedGrant": has_grant})
+                rem, _ = strip_leading_opts(toks[1:], AWS_VALUED_OPTS)
+                matched_aws = None
+                if rem:
+                    svc = rem[0]
+                    op_rem, _ = strip_leading_opts(rem[1:], AWS_VALUED_OPTS)
+                    if op_rem and op_rem[0] in AWS_DEPLOY_ACTIONS.get(svc, ()):
+                        matched_aws = (svc, op_rem[0])
+                if matched_aws is None and any(t.startswith("-") for t in toks[1:]):
+                    for idx, tok in enumerate(toks[1:], start=1):
+                        if tok in AWS_DEPLOY_ACTIONS:
+                            after_svc, _ = strip_leading_opts(toks[idx + 1 :], AWS_VALUED_OPTS)
+                            if after_svc and after_svc[0] in AWS_DEPLOY_ACTIONS[tok]:
+                                matched_aws = (tok, after_svc[0])
+                                break
+                if matched_aws is not None:
+                    hits.append(
+                        {
+                            "action": "deploy",
+                            "label": f"aws {matched_aws[0]} {matched_aws[1]}",
+                            "targets": [f"aws:{real_cwd}", real_cwd],
+                            "chainedGrant": has_grant,
+                        }
+                    )
 
             elif prog in ("npm", "cargo"):
                 rem, _ = strip_leading_opts(toks[1:], {"-C", "--prefix", "--manifest-path", "--registry"})
                 if rem and rem[0] == "publish":
                     hits.append({"action": "deploy", "label": f"{prog} publish", "targets": [f"{prog}:{real_cwd}", real_cwd], "chainedGrant": has_grant})
+
+        for h in hits:
+            h["nonCdCmds"] = non_cd_cmds
 
     elif tool_name.startswith("mcp__"):
         tl = tool_name.lower()
@@ -2275,18 +2317,23 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
     return hits
 
 
-def _invocation_key(payload: dict) -> str:
+def _invocation_key(payload: dict, fallback_cwd: str = "") -> str:
     tu = str(payload.get("tool_use_id") or "").strip()
     if tu:
         return f"tu:{tu}"
     sess = str(payload.get("session_id") or "").strip()
+    raw_cwd = str(payload.get("cwd") or fallback_cwd or os.getcwd())
+    try:
+        real_cwd = os.path.realpath(raw_cwd)
+    except OSError:
+        real_cwd = raw_cwd
     tname = str(payload.get("tool_name") or "").strip()
     tinput = payload.get("tool_input")
     try:
         canon_in = json.dumps(tinput, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     except TypeError:
         canon_in = str(tinput or "")
-    digest = hashlib.sha256(f"{sess}\0{tname}\0{canon_in}".encode("utf-8")).hexdigest()[:24]
+    digest = hashlib.sha256(f"{sess}\0{real_cwd}\0{tname}\0{canon_in}".encode("utf-8")).hexdigest()[:24]
     return f"fp:{digest}"
 
 
@@ -2294,7 +2341,9 @@ def _try_reserve_record(
     action: str,
     targets: list,
     invocation_id: str,
+    releasable: bool,
     remote_sha_fetcher: RemoteShaFetcher,
+    pr_meta_fetcher: PrMetaFetcher,
     pure_base_merge_verifier: PureBaseMergeVerifier,
     repo_dir: str,
 ):
@@ -2304,7 +2353,9 @@ def _try_reserve_record(
             targets,
             lease_seconds=DEFAULT_LEASE_SECONDS,
             invocation_id=invocation_id,
+            releasable=releasable,
             remote_sha_fetcher=remote_sha_fetcher,
+            pr_meta_fetcher=pr_meta_fetcher,
             pure_base_merge_verifier=pure_base_merge_verifier,
             repo_dir=repo_dir,
         )
@@ -2312,7 +2363,11 @@ def _try_reserve_record(
         return None
 
 
-def _run(remote_sha_fetcher: RemoteShaFetcher = None, pure_base_merge_verifier: PureBaseMergeVerifier = None) -> int:
+def _run(
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
+) -> int:
     cfg_file = config_paths()[0]
     if not os.path.isfile(cfg_file):
         return 0
@@ -2333,8 +2388,10 @@ def _run(remote_sha_fetcher: RemoteShaFetcher = None, pure_base_merge_verifier: 
     if not hits:
         return 0
 
-    inv_id = _invocation_key(payload)
+    has_tu = bool(str(payload.get("tool_use_id") or "").strip())
+    inv_id = _invocation_key(payload, fallback_cwd)
     payload_cwd = str(payload.get("cwd") or fallback_cwd or "")
+    is_single_atomic = has_tu and len(hits) == 1 and all(int(h.get("nonCdCmds") or 1) <= 1 for h in hits)
     blocked = []
     must_deny = False
     unspecific = False
@@ -2351,7 +2408,9 @@ def _run(remote_sha_fetcher: RemoteShaFetcher = None, pure_base_merge_verifier: 
                 h["action"],
                 [str(t) for t in (h.get("targets") or [])],
                 invocation_id=inv_id,
+                releasable=is_single_atomic,
                 remote_sha_fetcher=remote_sha_fetcher,
+                pr_meta_fetcher=pr_meta_fetcher,
                 pure_base_merge_verifier=pure_base_merge_verifier,
                 repo_dir=payload_cwd,
             )
@@ -2395,14 +2454,14 @@ def _run(remote_sha_fetcher: RemoteShaFetcher = None, pure_base_merge_verifier: 
             )
     except Exception:
         if reserved_token_ids:
-            release_token_ids(reserved_token_ids)
+            release_token_ids(reserved_token_ids, force_rollback=True)
         raise
 
     if not blocked:
         return 0
 
     if reserved_token_ids:
-        release_token_ids(reserved_token_ids)
+        release_token_ids(reserved_token_ids, force_rollback=True)
 
     if must_deny and not unspecific:
         reason = (
@@ -2452,7 +2511,7 @@ def main_post() -> int:
         payload = _read_hook_payload()
         if not payload:
             return 0
-        inv_id = _invocation_key(payload)
+        inv_id = _invocation_key(payload, os.getcwd())
         commit_reserved(invocation_id=inv_id)
         record_commit_from_post(payload)
     except Exception:
@@ -2468,8 +2527,10 @@ def main_failure() -> int:
         payload = _read_hook_payload()
         if not payload:
             return 0
-        inv_id = _invocation_key(payload)
-        release_reserved(invocation_id=inv_id)
+        tu = str(payload.get("tool_use_id") or "").strip()
+        if not tu:
+            return 0
+        release_reserved(invocation_id=f"tu:{tu}")
     except Exception:
         pass
     return 0
@@ -2478,8 +2539,13 @@ def main_failure() -> int:
 def main(
     remote_sha_fetcher: RemoteShaFetcher = None,
     pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
 ) -> int:
     try:
-        return _run(remote_sha_fetcher=remote_sha_fetcher, pure_base_merge_verifier=pure_base_merge_verifier)
+        return _run(
+            remote_sha_fetcher=remote_sha_fetcher,
+            pure_base_merge_verifier=pure_base_merge_verifier,
+            pr_meta_fetcher=pr_meta_fetcher,
+        )
     except Exception:
         return 0

@@ -1,4 +1,6 @@
 """Stop hook checking unpushed commits on upstream-tracked repos committed in session."""
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 import os
@@ -8,13 +10,14 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from yt.config import config_paths, state_dir
 
 SEGMENT_SEPS = {"&&", "||", ";", "|", "&", "\n"}
 ENV_PREFIX_BINS = {"env", "command", "builtin", "nohup", "sudo"}
 GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
+NON_COMMIT_FLAGS = {"--dry-run", "--short", "--porcelain", "--long", "--status", "-h", "--help"}
 SESSION_TTL_SECONDS = 7 * 86400
 
 
@@ -29,10 +32,25 @@ def _session_key(session_id: str) -> str:
     return f"{safe}-{digest}"
 
 
-def _session_files(session_id: str) -> Tuple[str, str]:
+def _session_files(session_id: str) -> Tuple[str, str, str]:
     d = _stop_check_dir()
     key = _session_key(session_id)
-    return os.path.join(d, f"{key}.json"), os.path.join(d, f"{key}.asked")
+    return (
+        os.path.join(d, f"{key}.json"),
+        os.path.join(d, f"{key}.asked"),
+        os.path.join(d, f"{key}.lock"),
+    )
+
+
+@contextmanager
+def _session_lock(lock_path: str) -> Iterator[None]:
+    os.makedirs(os.path.dirname(lock_path), mode=0o700, exist_ok=True)
+    with open(lock_path, "a+", encoding="utf-8") as lock_f:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
 
 def _purge_old_sessions(d: str, now_ts: float) -> None:
@@ -53,7 +71,8 @@ def _split_segments(command: str) -> List[List[str]]:
     if not command or not command.strip():
         return []
     try:
-        lex = shlex.shlex(command, posix=True, punctuation_chars=";|&")
+        lex = shlex.shlex(command, posix=True, punctuation_chars=";|&()\n")
+        lex.whitespace = " \t\r"
         lex.whitespace_split = True
         tokens = list(lex)
     except ValueError:
@@ -61,7 +80,7 @@ def _split_segments(command: str) -> List[List[str]]:
     segs: List[List[str]] = []
     cur: List[str] = []
     for tok in tokens:
-        if tok in SEGMENT_SEPS:
+        if tok in SEGMENT_SEPS or tok in ("(", ")"):
             if cur:
                 segs.append(cur)
                 cur = []
@@ -130,7 +149,9 @@ def extract_git_commit_dirs(command: str, base_cwd: str) -> List[str]:
                 continue
             break
         if j < len(seg) and seg[j] == "commit":
-            commit_dirs.append(os.path.realpath(repo_dir))
+            rest = seg[j + 1 :]
+            if not any(tok in NON_COMMIT_FLAGS for tok in rest):
+                commit_dirs.append(os.path.realpath(repo_dir))
     return commit_dirs
 
 
@@ -151,8 +172,38 @@ def _git_toplevel(path_dir: str) -> str:
     return os.path.realpath(r.stdout.strip())
 
 
+def _git_head_branch_ref(repo_dir: str) -> str:
+    try:
+        r = subprocess.run(
+            ["git", "-C", repo_dir, "rev-parse", "--symbolic-full-name", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if r.returncode != 0:
+        return ""
+    ref = (r.stdout or "").strip()
+    return ref if ref.startswith("refs/heads/") else ""
+
+
+def _normalize_repo_map(raw_repos: object) -> Dict[str, List[str]]:
+    out: Dict[str, List[str]] = {}
+    if isinstance(raw_repos, dict):
+        for rpath, refs in raw_repos.items():
+            if isinstance(rpath, str) and rpath:
+                clean_refs = [str(x) for x in refs if isinstance(x, str) and x] if isinstance(refs, list) else []
+                out[rpath] = sorted(set(clean_refs))
+    elif isinstance(raw_repos, list):
+        for rpath in raw_repos:
+            if isinstance(rpath, str) and rpath:
+                out.setdefault(rpath, [])
+    return out
+
+
 def record_commit_from_post(payload: Dict[str, object], fallback_cwd: str = "") -> int:
-    """Record committed repositories seen during PostToolUse(Bash). Return count added/seen."""
+    """Record committed repositories and branch refs seen during PostToolUse(Bash)."""
     if str(payload.get("tool_name") or "") != "Bash":
         return 0
     tool_input = payload.get("tool_input")
@@ -166,54 +217,61 @@ def record_commit_from_post(payload: Dict[str, object], fallback_cwd: str = "") 
     if not dirs:
         return 0
 
-    repos: List[str] = []
+    found: Dict[str, List[str]] = {}
     for d in dirs:
         top = _git_toplevel(d)
-        if top and top not in repos:
-            repos.append(top)
-    if not repos:
+        if not top:
+            continue
+        bref = _git_head_branch_ref(top)
+        refs = found.setdefault(top, [])
+        if bref and bref not in refs:
+            refs.append(bref)
+    if not found:
         return 0
 
     sess_id = str(payload.get("session_id") or "")
-    sfile, _ = _session_files(sess_id)
+    sfile, _, lock_path = _session_files(sess_id)
     sdir = os.path.dirname(sfile)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
-    _purge_old_sessions(sdir, time.time())
+    with _session_lock(lock_path):
+        _purge_old_sessions(sdir, time.time())
+        repo_map: Dict[str, List[str]] = {}
+        if os.path.isfile(sfile):
+            try:
+                with open(sfile, encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    repo_map = _normalize_repo_map(data.get("repos"))
+            except Exception:
+                repo_map = {}
 
-    existing: List[str] = []
-    if os.path.isfile(sfile):
+        for rpath, new_refs in found.items():
+            cur_refs = set(repo_map.get(rpath, []))
+            cur_refs.update(new_refs)
+            repo_map[rpath] = sorted(cur_refs)
+
+        fd, tmp = tempfile.mkstemp(prefix=".sc.", suffix=".tmp", dir=sdir)
         try:
-            with open(sfile, encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict) and isinstance(data.get("repos"), list):
-                existing = [str(x) for x in data["repos"] if isinstance(x, str)]
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"repos": repo_map, "updatedAt": time.time()}, f, ensure_ascii=False)
+                f.write("\n")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, sfile)
         except Exception:
-            existing = []
-    merged = list(existing)
-    for r in repos:
-        if r not in merged:
-            merged.append(r)
-
-    fd, tmp = tempfile.mkstemp(prefix=".sc.", suffix=".tmp", dir=sdir)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"repos": merged, "updatedAt": time.time()}, f, ensure_ascii=False)
-            f.write("\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, sfile)
-    except Exception:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
-    return len(repos)
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
+    return len(found)
 
 
-def _unpushed_status(repo_dir: str) -> Optional[Tuple[int, str]]:
+def _unpushed_ref_status(repo_dir: str, ref_name: str) -> Optional[Tuple[int, str]]:
     if not os.path.isdir(repo_dir):
         return None
+    target_ref = ref_name or "HEAD"
+    up_ref = target_ref[len("refs/heads/"):] if target_ref.startswith("refs/heads/") else target_ref
     try:
         up = subprocess.run(
-            ["git", "-C", repo_dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+            ["git", "-C", repo_dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", f"{up_ref}@{{u}}"],
             capture_output=True,
             text=True,
             timeout=3,
@@ -221,13 +279,13 @@ def _unpushed_status(repo_dir: str) -> Optional[Tuple[int, str]]:
         if up.returncode != 0:
             return None
         cnt_r = subprocess.run(
-            ["git", "-C", repo_dir, "rev-list", "--count", "@{u}..HEAD"],
+            ["git", "-C", repo_dir, "rev-list", "--count", f"{up_ref}@{{u}}..{target_ref}"],
             capture_output=True,
             text=True,
             timeout=3,
         )
         head_r = subprocess.run(
-            ["git", "-C", repo_dir, "rev-parse", "HEAD"],
+            ["git", "-C", repo_dir, "rev-parse", target_ref],
             capture_output=True,
             text=True,
             timeout=3,
@@ -252,46 +310,52 @@ def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
     if payload.get("stop_hook_active") is True:
         return None
     sess_id = str(payload.get("session_id") or "")
-    sfile, asked_file = _session_files(sess_id)
+    sfile, asked_file, lock_path = _session_files(sess_id)
     if not os.path.isfile(sfile):
         return None
-    try:
-        with open(sfile, encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception:
-        return None
-    repos = [str(r) for r in (data.get("repos") or []) if isinstance(r, str)] if isinstance(data, dict) else []
-    if not repos:
-        return None
-
-    pending: List[Tuple[str, int, str]] = []
-    for r in sorted(set(repos)):
-        st = _unpushed_status(r)
-        if st is not None:
-            pending.append((r, st[0], st[1]))
-    if not pending:
-        return None
-
-    sig = hashlib.sha256(
-        "\n".join(f"{r}\0{c}\0{h}" for r, c, h in pending).encode("utf-8")
-    ).hexdigest()
-    if os.path.isfile(asked_file):
+    with _session_lock(lock_path):
         try:
-            with open(asked_file, encoding="utf-8") as af:
-                if af.read().strip() == sig:
-                    return None
+            with open(sfile, encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            return None
+        repo_map = _normalize_repo_map(data.get("repos")) if isinstance(data, dict) else {}
+        if not repo_map:
+            return None
+
+        pending: List[Tuple[str, str, int, str]] = []
+        for rpath in sorted(repo_map):
+            refs = repo_map[rpath] or ["HEAD"]
+            for ref in refs:
+                st = _unpushed_ref_status(rpath, ref)
+                if st is not None:
+                    pending.append((rpath, ref, st[0], st[1]))
+        if not pending:
+            return None
+
+        sig = hashlib.sha256(
+            "\n".join(f"{r}\0{ref}\0{c}\0{h}" for r, ref, c, h in pending).encode("utf-8")
+        ).hexdigest()
+        if os.path.isfile(asked_file):
+            try:
+                with open(asked_file, encoding="utf-8") as af:
+                    if af.read().strip() == sig:
+                        return None
+            except OSError:
+                pass
+
+        sdir = os.path.dirname(asked_file)
+        os.makedirs(sdir, mode=0o700, exist_ok=True)
+        try:
+            with open(asked_file, "w", encoding="utf-8") as af:
+                af.write(sig + "\n")
         except OSError:
             pass
 
-    sdir = os.path.dirname(asked_file)
-    os.makedirs(sdir, mode=0o700, exist_ok=True)
-    try:
-        with open(asked_file, "w", encoding="utf-8") as af:
-            af.write(sig + "\n")
-    except OSError:
-        pass
-
-    lines = [f"- `{r}`: {cnt} 件の未 push コミット（`@{{u}}..HEAD`）" for r, cnt, _ in pending]
+    lines = [
+        f"- `{r}` ({ref.removeprefix('refs/heads/') if hasattr(ref, 'removeprefix') else ref.replace('refs/heads/', '', 1)}): {cnt} 件の未 push コミット（`@{{u}}..`）"
+        for r, ref, cnt, _ in pending
+    ]
     return (
         "このセッションでコミットしたリポジトリに、上流追跡ブランチへ未 push のコミットが残っています:\n"
         + "\n".join(lines)

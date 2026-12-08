@@ -41,6 +41,10 @@ import math
 import os
 import sys
 
+_SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
 from yt.config import config_paths
 from yt.decisions import sync_board_decisions
 

@@ -14,11 +14,41 @@ def _resolve_target(raw_path: str, cwd: str) -> str:
     return os.path.realpath(p)
 
 
+def _norm_cmp(p: str) -> str:
+    return p.casefold() if sys.platform == "darwin" else p
+
+
+def _same_or_within_existing(target: str, root: str) -> bool:
+    if os.path.exists(root):
+        cur = target
+        while True:
+            if os.path.exists(cur):
+                try:
+                    if os.path.samefile(cur, root):
+                        return True
+                except OSError:
+                    pass
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                break
+            cur = parent
+    return False
+
+
 def _is_within(target: str, root: str) -> bool:
     if not target or not root:
         return False
-    r = root.rstrip(os.sep) or os.sep
-    return target == r or target.startswith((os.sep if r == os.sep else r + os.sep))
+    if _same_or_within_existing(target, root):
+        return True
+    t_cmp = _norm_cmp(target)
+    r_cmp = _norm_cmp(root.rstrip(os.sep) or os.sep)
+    return t_cmp == r_cmp or t_cmp.startswith((os.sep if r_cmp == os.sep else r_cmp + os.sep))
+
+
+def _is_exact_or_within(target: str, root_or_file: str) -> bool:
+    if not target or not root_or_file:
+        return False
+    return _is_within(target, root_or_file)
 
 
 def _extract_paths(tool_name: str, tool_input: Dict[str, object]) -> List[str]:
@@ -55,8 +85,12 @@ def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, L
         ("your-turn approvals", os.path.realpath(os.path.expanduser(approval_dir()))),
         ("board-guard state", os.path.realpath(os.path.expanduser(board_guard_state_dir()))),
     )
-    cfg_dir = os.path.realpath(os.path.expanduser(config_paths()[1]))
-    ask_roots = (("your-turn config", cfg_dir),)
+    cfg_file, cfg_dir, profile_file = config_paths()
+    ask_targets = (
+        ("your-turn config", os.path.realpath(os.path.expanduser(cfg_dir))),
+        ("your-turn config file", os.path.realpath(os.path.expanduser(cfg_file))),
+        ("your-turn profile file", os.path.realpath(os.path.expanduser(profile_file))),
+    )
 
     deny_hits: List[str] = []
     ask_hits: List[str] = []
@@ -70,8 +104,8 @@ def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, L
                 break
         if matched_deny:
             continue
-        for label, root in ask_roots:
-            if _is_within(resolved, root):
+        for label, tgt in ask_targets:
+            if _is_exact_or_within(resolved, tgt):
                 ask_hits.append(f"`{rp}` ({label})")
                 break
 

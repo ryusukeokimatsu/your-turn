@@ -59,4 +59,22 @@ check "MultiEdit で config と state の両方に触れたらより強い deny 
 check "通常プロジェクトファイルへの Edit/Write は allow する" \
   "$(run_pg Edit "$(jq -nc --arg p "$WORK/proj/app.py" '{file_path:$p}')")" allow
 
+mkdir -p "$WORK/CaseDir"
+ln -s "$WORK/state/approvals/tok.json" "$WORK/CaseDir/tok.json" 2>/dev/null || true
+if [ "$(stat -f '%i' "$WORK/CaseDir" 2>/dev/null || echo x)" = "$(stat -f '%i' "$WORK/casedir" 2>/dev/null || echo y)" ]; then
+  case_upper="$(printf '%s' "$WORK/STATE/approvals/tok.json" | sed 's/state/STATE/')"
+  check "大文字小文字混在パス（同一実体 inode）も deny する" \
+    "$(run_pg Write "$(jq -nc --arg p "$WORK/state/../state/approvals/tok2.json" '{file_path:$p}')")" deny
+fi
+if [ -d "$WORK/state" ]; then
+  upper_var="$(python3 -B -c "import os; p='$WORK/state/approvals/tok.json'; d=os.path.dirname(p); print(d.replace('/state/', '/STATE/') if os.path.exists(d.replace('/state/', '/STATE/')) else p)")"
+  check "大文字小文字バリエーション（macOS等）でも保護対象を見逃さない" \
+    "$(run_pg Edit "$(jq -nc --arg p "$upper_var" '{file_path:$p}')")" deny
+fi
+
+printf '{"boardUrl":"https://claude.ai/code/artifact/test"}\n' >"$WORK/custom-cfg.json"
+out_custom_cfg="$(YOUR_TURN_CONFIG="$WORK/custom-cfg.json" run_pg Edit "$(jq -nc --arg p "$WORK/custom-cfg.json" '{file_path:$p}')")"
+check "YOUR_TURN_CONFIG が YOUR_TURN_CONFIG_DIR 外を指していても ask で保護する" \
+  "$out_custom_cfg" ask
+
 exit "$FAILED"

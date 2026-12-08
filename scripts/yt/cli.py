@@ -161,7 +161,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             gh_on = pack_enabled("github", default=True)
             fetcher = github_pack.fetch_pr_head_sha if gh_on else None
             verifier = github_pack.verify_pure_base_merge if gh_on else None
-            return stop_gate.main(remote_sha_fetcher=fetcher, pure_base_merge_verifier=verifier)
+            meta_fetcher = github_pack.fetch_pr_meta if gh_on else None
+            return stop_gate.main(
+                remote_sha_fetcher=fetcher,
+                pure_base_merge_verifier=verifier,
+                pr_meta_fetcher=meta_fetcher,
+            )
         if hc == "stop-gate-post":
             from yt import stop_gate
 

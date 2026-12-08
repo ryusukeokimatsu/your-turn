@@ -160,12 +160,19 @@ def load_retro_state(out_dir: Optional[str] = None) -> Dict[str, Any]:
         return {}
 
 
-def save_retro_state(last_retro_at: str, out_dir: Optional[str] = None) -> None:
+def save_retro_state(
+    last_retro_at: str,
+    summarized_keys: Optional[List[str]] = None,
+    out_dir: Optional[str] = None,
+) -> None:
     sdir = _resolve_state_dir(out_dir)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
     path = os.path.join(sdir, "retro-state.json")
     cur = load_retro_state(out_dir=sdir)
-    cur["last_retro_at"] = last_retro_at
+    if last_retro_at:
+        cur["last_retro_at"] = last_retro_at
+    if summarized_keys is not None:
+        cur["summarized_keys"] = sorted(set(str(k) for k in summarized_keys if str(k)))
     fd, tmp = tempfile.mkstemp(prefix=".retro-state.", suffix=".tmp", dir=sdir)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -177,6 +184,10 @@ def save_retro_state(last_retro_at: str, out_dir: Optional[str] = None) -> None:
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+
+
+def _decision_key(row: Dict[str, Any]) -> str:
+    return f"{row.get('id') or ''}\0{row.get('repliedAt') or ''}"
 
 
 def main_sync(argv: Optional[List[str]] = None) -> int:
@@ -193,25 +204,32 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="yt retro summary")
     p.add_argument("--since", default="", help="集計開始日時（YYYY-MM-DD または ISO8601。省略時は retro-state.json）")
     p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
-    p.add_argument("--update-cursor", action="store_true", help="集計末尾時刻を retro-state.json に保存する")
+    p.add_argument("--update-cursor", action="store_true", help="集計済み履歴を retro-state.json に記録する")
     p.add_argument("--json", action="store_true", help="JSON 形式で出力する")
     args = p.parse_args(argv)
 
     sdir = _resolve_state_dir(args.state_dir or None)
     state = load_retro_state(out_dir=sdir)
+    all_rows = load_decisions(out_dir=sdir)
     since = (args.since or "").strip()
+    existing_keys = set(str(k) for k in (state.get("summarized_keys") or []) if isinstance(k, str))
+    has_summarized_keys = "summarized_keys" in state and isinstance(state.get("summarized_keys"), list)
+    cursor = str(state.get("last_retro_at") or "").strip()
+
     if since:
         if not ISO_DATE_RE.match(since):
             sys.exit("--since は YYYY-MM-DD（または ISO8601）で指定してください")
         rows = [
-            r for r in load_decisions(out_dir=sdir)
+            r for r in all_rows
             if (str(r.get("repliedAt") or "")[:10] >= since if len(since) == 10 else str(r.get("repliedAt") or "") >= since)
         ]
         window_label = f"{since} 以降"
+    elif has_summarized_keys:
+        rows = [r for r in all_rows if _decision_key(r) not in existing_keys]
+        window_label = f"前回以降（未集計・前回末尾 {cursor}）" if cursor else "前回以降（未集計）"
     else:
-        cursor = str(state.get("last_retro_at") or "").strip()
         rows = [
-            r for r in load_decisions(out_dir=sdir)
+            r for r in all_rows
             if not cursor or str(r.get("repliedAt") or "") > cursor
         ]
         window_label = f"{cursor} より後" if cursor else "全期間"
@@ -222,12 +240,15 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
     rate = (len(adopted) / len(with_rec) * 100.0) if with_rec else 0.0
 
     if args.update_cursor:
-        new_cursor = (
-            max(str(r.get("repliedAt") or "") for r in rows)
-            if rows
-            else datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        )
-        save_retro_state(new_cursor, out_dir=sdir)
+        merged_keys = set(existing_keys)
+        if cursor and not has_summarized_keys:
+            for r in all_rows:
+                if str(r.get("repliedAt") or "") <= cursor:
+                    merged_keys.add(_decision_key(r))
+        merged_keys.update(_decision_key(r) for r in rows)
+        row_max = max((str(r.get("repliedAt") or "") for r in rows), default="")
+        new_cursor = max(cursor, row_max) if row_max else cursor
+        save_retro_state(new_cursor, summarized_keys=sorted(merged_keys), out_dir=sdir)
 
     if args.json:
         print(

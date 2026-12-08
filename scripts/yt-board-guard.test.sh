@@ -145,6 +145,12 @@ D_REC_LNK_EV='{"column":"you","handledAt":"","detail":"おすすめ: マージ�
 check "おすすめ: links と detail 内の具体的根拠の両方があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK_EV")")")")" none
 D_REC_VAGUE_SRC='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n読んだもの: 資料"}'
 check "おすすめ: 読んだもの欄だけで具体的根拠が無い TODO は止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_VAGUE_SRC")")")")" deny
+D_REC_EV_ONLY='{"column":"you","handledAt":"","detail":"おすすめ: マージする\nEvidence: x"}'
+check "おすすめ: Evidence だけで原典が無い TODO は止める（1トークン二役防止）" "$(decision "$(run "$(call s14 "$(one update "$D_REC_EV_ONLY")")")")" deny
+D_REC_URL_ONLY_IN_SRC='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n読んだもの: https://github.com/o/r/pull/3"}'
+check "おすすめ: 読んだもの欄の URL だけで具体根拠が無い TODO は止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_URL_ONLY_IN_SRC")")")")" deny
+D_REC_MD_BOLD='{"column":"you","handledAt":"","detail":"- **おすすめ**: マージする"}'
+check "おすすめ: Markdown 箇条書き太字の見出しでも根拠が無ければ止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_MD_BOLD")")")")" deny
 check "おすすめ: 英語見出しで本文の resource には誤一致せず止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_NG")")")")" deny
 check "おすすめ: Sources: の同じ行が空で次行があるときも止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_EMPTY")")")")" deny
 check "おすすめ: 空文字だけの links は通さない" "$(decision "$(run "$(call s15 "$(one update "$D_REC_BAD_LNK")")")")" deny

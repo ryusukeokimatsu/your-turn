@@ -1,5 +1,5 @@
 #!/bin/bash
-# yt retro audit のテスト（0呼び出しMCP・未使用スキル・未使用候補allowルール、読み取り専用保証）。
+# yt retro audit のテスト（0呼び出しMCP・未使用スキル・allowルール形式別の精密照合・期間境界・読み取り専用保証）。
 #   bash scripts/yt-retro-audit.test.sh
 set -u
 unset CDPATH
@@ -31,18 +31,26 @@ cat >"$WORK/settings.json" <<'EOF'
   "permissions": {
     "allow": [
       "Bash(git status:*)",
+      "Bash(git status)",
+      "Bash(pytest * --cov)",
       "Bash(npm publish:*)",
       "mcp__github__get_pull_request",
-      "mcp__unused_proj__ping"
+      "mcp__unused_proj__ping",
+      "Read(/tmp/foo)"
     ]
   }
 }
 EOF
 settings_before="$(cat "$WORK/settings.json")"
 
+cat >"$WORK/projects/p1/old.jsonl" <<'EOF'
+{"type":"system","subtype":"init","mcp_servers":[{"name":"out_of_window_old"}]}
+{"type":"assistant","timestamp":"2026-11-01T01:00:00Z","message":{"content":[{"type":"tool_use","name":"mcp__out_of_window_old__ping","input":{}}]}}
+EOF
+
 cat >"$WORK/projects/p1/s1.jsonl" <<'EOF'
 {"type":"system","subtype":"init","mcp_servers":[{"name":"init_unused"}],"tools":["mcp__github__get_pull_request"]}
-{"type":"assistant","timestamp":"2026-12-05T01:00:00Z","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"your-turn:alpha"}},{"type":"tool_use","name":"mcp__github__get_pull_request","input":{}},{"type":"tool_use","name":"Bash","input":{"command":"git status -sb"}}]}}
+{"type":"assistant","timestamp":"2026-12-05T01:00:00Z","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"your-turn:alpha"}},{"type":"tool_use","name":"mcp__github__get_pull_request","input":{}},{"type":"tool_use","name":"mcp__ad_hoc__call","input":{}},{"type":"tool_use","name":"Bash","input":{"command":"git status -sb"}},{"type":"tool_use","name":"Bash","input":{"command":"pytest tests/unit --cov"}}]}}
 EOF
 
 out_json="$(python3 -B "$YT" retro audit --since 2026-12-01 --projects "$WORK/projects" --skills "$WORK/skills" --claude-json "$WORK/claude.json" --mcp-json "$WORK/mcp.json" --settings "$WORK/settings.json" --json)"
@@ -57,17 +65,21 @@ check() {
   fi
 }
 
-check "0 呼び出しの MCP を 3 元から漏れなく検出し、使用済み github を除外する" \
+check "期間内 0 呼び出しの MCP を検出し、期間外 init 専用 out_of_window_old は除外する" \
   "$(jq -r '.unusedMcps | join(",")' <<<"$out_json")" \
   "init_unused,local_unused,unused_proj"
+
+check "設定外の観測 MCP（ad_hoc）も mcpCalls 一覧に含める" \
+  "$(jq -r '.mcpCalls.ad_hoc' <<<"$out_json")" \
+  "1"
 
 check "未使用スキル（beta）のみ検出し、alpha を除外する" \
   "$(jq -r '.unusedSkills | join(",")' <<<"$out_json")" \
   "beta"
 
-check "未使用候補の allow ルールを検出し、使用済み Bash(git status:*)・mcp__github を除外する" \
-  "$(jq -r '.staleAllowCandidates | join(",")' <<<"$out_json")" \
-  "Bash(npm publish:*),mcp__unused_proj__ping"
+check "exact一致 Bash(git status) と prefix:*・glob と対象外 Read を正しく分類する" \
+  "$(jq -r '[(.staleAllowCandidates | join(",")), (.unclassifiedAllowRules | join(","))] | join("|")' <<<"$out_json")" \
+  "Bash(git status),Bash(npm publish:*),mcp__unused_proj__ping|Read(/tmp/foo)"
 
 check "audit 実行後も settings.json を一切書き換えない（読み取り専用）" \
   "$(cat "$WORK/settings.json")" \

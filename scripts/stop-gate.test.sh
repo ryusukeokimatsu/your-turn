@@ -37,17 +37,37 @@ if [ "${MOCK_GH_FAIL:-0}" = "1" ]; then
 fi
 if [ "${1:-}" = "api" ]; then
   ep=""
+  jq_arg=""
+  prev=""
   for arg in "${@:2}"; do
+    if [ "$prev" = "--jq" ]; then
+      jq_arg="$arg"
+      prev=""
+      continue
+    fi
     case "$arg" in
+      --jq) prev="--jq" ;;
       -*) ;;
-      repos/*/pulls/*) ep="$arg"; break ;;
+      repos/*) [ -n "$ep" ] || ep="$arg" ;;
     esac
   done
   if [[ "$ep" =~ ^repos/([^/]+)/([^/]+)/pulls/([0-9]+)$ ]] && [ -f "$STATE_FILE" ]; then
     key="$(printf '%s/%s#%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" | tr '[:upper:]' '[:lower:]')"
-    sha="$(jq -r --arg k "$key" '.[$k] // empty' "$STATE_FILE" 2>/dev/null)"
-    if [ -n "$sha" ]; then
-      printf '%s\n' "$sha"
+    val_json="$(jq -c --arg k "$key" '.[$k] // empty' "$STATE_FILE" 2>/dev/null)"
+    if [ -n "$val_json" ]; then
+      if [[ "$jq_arg" == *"baseRef"* ]]; then
+        if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$val_json"; then
+          printf '%s\n' "$val_json"
+        else
+          jq -r '.' <<<"$val_json"
+        fi
+        exit 0
+      fi
+      if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$val_json"; then
+        jq -r '.headSha // empty' <<<"$val_json"
+      else
+        jq -r '.' <<<"$val_json"
+      fi
       exit 0
     fi
   fi
@@ -510,9 +530,32 @@ check "2相トークン: PostToolUseFailure で AVAILABLE へ戻り、次の再�
 
 rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
 python3 -B -c "import json,time; open('$WORK/approvals/expired-lease.json','w').write(json.dumps({'id':'expired-lease','action':'deploy','state':'RESERVED','invocationId':'tu:exp','leaseUntil':time.time()-10,'expiresAt':time.time()+600,'normalizedTargets':['aws']}))"
-run_hook_tu stop-gate-failure "tu:exp" "aws ecs update-service --cluster c --service s" >/dev/null
+run_hook_tu stop-gate-failure "exp" "aws ecs update-service --cluster c --service s" >/dev/null
 exp_count="$(ls -1 "$WORK/approvals"/*.json 2>/dev/null | wc -l | tr -d ' ')"
-check "2相トークン: leaseUntil 切れの RESERVED トークンは release 時も再利用せず fail-closed 削除する" "$exp_count" "0"
+check "2相トークン: leaseUntil 切れの同一呼び出し release 要求でも再利用せず fail-closed 削除する" "$exp_count" "0"
+
+# H4: tool_use_id 欠落の PostToolUseFailure は返却せず、CLI commit/release の --invocation-id と --token-id は AND 照合
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+grant_out_h4="$(python3 -B "$YT" approval grant --action deploy --target "aws:$WORK/repo" --chat-approved --source "h4 ok")"
+tid_h4="$(jq -r '.granted' <<<"$grant_out_h4")"
+python3 -B "$YT" approval reserve --action deploy --target "aws:$WORK/repo" --invocation-id "tu:owner-a" >/dev/null
+and_miss_rc=0
+python3 -B "$YT" approval release --invocation-id "tu:owner-b" --token-id "$tid_h4" >/dev/null 2>&1 || and_miss_rc=$?
+jq -nc --arg cw "$WORK/repo" '{session_id:"s1", cwd:$cw, tool_name:"Bash", tool_input:{command:"aws ecs update-service --cluster c --service s"}}' |
+  python3 -B "$YT" hook stop-gate-failure >/dev/null
+state_h4="$(python3 -B -c "import json; print(json.load(open('$WORK/approvals/${tid_h4}.json'))['state'])")"
+and_hit="$(python3 -B "$YT" approval release --invocation-id "tu:owner-a" --token-id "$tid_h4" | jq -r '.released')"
+check "H4: release の invocation+token AND 照合と tool_use_id 欠落時非返却" "${and_miss_rc}-${state_h4}-${and_hit}" "1-RESERVED-1"
+
+# H5: 複合コマンド（aws ... && echo ok）は Pre 後の失敗で返却せず fail-closed 削除する
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+python3 -B "$YT" approval grant --action deploy --target "aws:$WORK/repo" --chat-approved --source "h5 ok" >/dev/null
+d_comp="$(run_hook_tu stop-gate "tu-comp-1" "aws ecs update-service --cluster c --service s && echo ok" | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+run_hook_tu stop-gate-failure "tu-comp-1" "aws ecs update-service --cluster c --service s && echo ok" >/dev/null
+comp_cnt="$(ls -1 "$WORK/approvals"/*.json 2>/dev/null | wc -l | tr -d ' ')"
+check "H5: 複合コマンドの部分成功リスク時は PostToolUseFailure で再利用させず削除する" \
+  "${d_comp:-allow}-${comp_cnt}-$(run_bash_gate "aws ecs update-service --cluster c --service s")" \
+  "allow-0-ask"
 
 rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
 python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "multi rollback" --head-sha "$SHA_42" >/dev/null
@@ -522,17 +565,33 @@ check "多段ヒット片側ブロック時: 予約済みトークンをロー�
   "${multi_res}-${state_after_multi}-$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" \
   "ask-AVAILABLE-allow"
 
-# AWS デプロイ検出拡張（amplify / ecs / lambda）
+# AWS デプロイ検出拡張（全 10 操作 + 値付き/中間/未知グローバルオプション）
 rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
-check "aws amplify / ecs / lambda デプロイ操作を承認なしで ask する" \
-  "$(run_bash_gate "aws amplify start-deployment --app-id a --branch-name main")-$(run_bash_gate "aws ecs update-service --cluster c --service s")-$(run_bash_gate "aws lambda update-function-code --function-name fn --zip-file fileb://a.zip")" \
-  "ask-ask-ask"
+aws_10=""
+for acmd in \
+  "aws cloudformation deploy --stack-name s" \
+  "aws amplify start-deployment --app-id a --branch-name main" \
+  "aws amplify create-deployment --app-id a --branch-name main" \
+  "aws ecs update-service --cluster c --service s" \
+  "aws ecs create-service --cluster c --service s" \
+  "aws ecs deploy --cluster c --service s" \
+  "aws lambda update-function-code --function-name fn --zip-file fileb://a.zip" \
+  "aws lambda update-function-configuration --function-name fn --timeout 5" \
+  "aws lambda create-function --function-name fn" \
+  "aws lambda publish-version --function-name fn" \
+  "aws --ca-bundle /etc/ssl/c.pem --cli-read-timeout 10 --query foo ecs --region us-east-1 update-service --cluster c --service s" \
+  "aws --future-flag val ecs update-service --cluster c --service s"; do
+  aws_10="${aws_10}$(run_bash_gate "$acmd")-"
+done
+check "AWS 全 10 デプロイ操作と値付き/中間/未知グローバルオプション付き呼出をすべて ask する" \
+  "${aws_10%-}" \
+  "ask-ask-ask-ask-ask-ask-ask-ask-ask-ask-ask-ask"
 python3 -B "$YT" approval grant --action deploy --target "aws:$WORK/repo" --chat-approved --source "aws deploy ok" >/dev/null
-check "aws deploy トークンで aws ecs update-service が 1 回だけ通る" \
-  "$(run_bash_gate "aws --region ap-northeast-1 ecs update-service --cluster c --service s")-$(run_bash_gate "aws ecs update-service --cluster c --service s")" \
+check "aws deploy トークンで --ca-bundle 付きの aws ecs update-service が 1 回だけ通る" \
+  "$(run_bash_gate "aws --ca-bundle /etc/ssl/c.pem --region ap-northeast-1 ecs update-service --cluster c --service s")-$(run_bash_gate "aws ecs update-service --cluster c --service s")" \
   "allow-ask"
 
-# 実ローカル Git リポジトリでの pure-base-merge（git merge-tree --write-tree）検証
+# 実ローカル Git リポジトリでの pure-base-merge（git merge-tree --write-tree）検証と H1 base 変更拒否
 PBM="$WORK/pbm-repo"
 mkdir -p "$PBM"
 git -C "$PBM" init -q --template="" -b main
@@ -548,6 +607,7 @@ SHA_F1="$(git -C "$PBM" rev-parse HEAD)"
 git -C "$PBM" checkout -q main
 printf 'base2\n' >>"$PBM/base.txt"
 git -C "$PBM" commit -q -am "base2"
+SHA_BASE_HEAD="$(git -C "$PBM" rev-parse HEAD)"
 git -C "$PBM" checkout -q feat
 git -C "$PBM" merge -q --no-ff main -m "merge main"
 SHA_PURE="$(git -C "$PBM" rev-parse HEAD)"
@@ -571,29 +631,74 @@ SHA_ROGUE="$(git -C "$PBM" rev-parse HEAD)"
 rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
 cat >"$WORK/gh-pr-heads.json" <<EOF
 {
-  "acme/app#42": "$SHA_F1"
+  "acme/app#42": {"headSha": "$SHA_F1", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
 }
 EOF
 python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "pbm ok" --head-sha "$SHA_F1" --base-ref "main" >/dev/null
 cat >"$WORK/gh-pr-heads.json" <<EOF
 {
-  "acme/app#42": "$SHA_EVIL"
+  "acme/app#42": {"headSha": "$SHA_F1", "baseRef": "release-evil", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+retarget_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_F1" "$PBM")"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_EVIL", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
 }
 EOF
 evil_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_EVIL" "$PBM")"
 cat >"$WORK/gh-pr-heads.json" <<EOF
 {
-  "acme/app#42": "$SHA_ROGUE"
+  "acme/app#42": {"headSha": "$SHA_ROGUE", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
 }
 EOF
 rogue_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_ROGUE" "$PBM")"
 cat >"$WORK/gh-pr-heads.json" <<EOF
 {
-  "acme/app#42": "$SHA_PURE"
+  "acme/app#42": {"headSha": "$SHA_PURE", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
 }
 EOF
 pure_res="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_PURE" "$PBM")"
-check "pure-base-merge: evil マージと非 base マージは ask で止め、純粋な main マージのみ allow する" \
-  "${evil_res}-${rogue_res}-${pure_res}" "ask-ask-allow"
+check "pure-base-merge: base 先変更(同一SHA)・evil マージ・非 base マージは ask し、同一 base の純粋マージのみ allow する" \
+  "${retarget_res}-${evil_res}-${rogue_res}-${pure_res}" "ask-ask-ask-allow"
+
+# H1/H2: GitHub API フォールバック検証（disjoint base merge allow / file overlap or evil reject）
+api_fallback_ok="$(PYTHONPATH="$ROOT/scripts" python3 -B - <<'PY'
+import json
+from yt.packs import github as gp
+
+orig_gh = gp.gh
+APP = "1111111111111111111111111111111111111111"
+P2 = "2222222222222222222222222222222222222222"
+CUR = "3333333333333333333333333333333333333333"
+MB = "4444444444444444444444444444444444444444"
+BSHA = "5555555555555555555555555555555555555555"
+
+def make_gh(cur_files):
+    def fake(args, timeout=120):
+        ep = args[1]
+        if ep == f"repos/acme/app/commits/{CUR}":
+            return json.dumps({"parents": [{"sha": APP}, {"sha": P2}]})
+        if ep == f"repos/acme/app/compare/{P2}...{BSHA}":
+            return "identical"
+        if ep == f"repos/acme/app/compare/{APP}...{P2}":
+            return MB
+        if ep == f"repos/acme/app/compare/{MB}...{P2}?per_page=100":
+            return json.dumps({"files": [{"filename": "base.txt", "status": "modified", "sha": "abc"}]})
+        if ep == f"repos/acme/app/compare/{APP}...{CUR}?per_page=100":
+            return json.dumps({"files": cur_files})
+        return None
+    return fake
+
+gp.gh = make_gh([{"filename": "base.txt", "status": "modified", "sha": "abc"}])
+ok_disjoint = gp.verify_pure_base_merge("acme", "app", "42", APP, CUR, base_ref="main", current_base_ref="main", current_base_sha=BSHA, base_repo="acme/app")
+gp.gh = make_gh([{"filename": "base.txt", "status": "modified", "sha": "abc"}, {"filename": "evil.txt", "status": "added", "sha": "bad"}])
+bad_evil = gp.verify_pure_base_merge("acme", "app", "42", APP, CUR, base_ref="main", current_base_ref="main", current_base_sha=BSHA, base_repo="acme/app")
+bad_retarget = gp.verify_pure_base_merge("acme", "app", "42", APP, CUR, base_ref="main", current_base_ref="dev", current_base_sha=BSHA, base_repo="acme/app")
+gp.gh = orig_gh
+print(f"{ok_disjoint}-{bad_evil}-{bad_retarget}")
+PY
+)"
+check "pure-base-merge API フォールバック: disjoint は True、extra file と base 不一致は False" "$api_fallback_ok" "True-False-False"
 
 exit "$FAILED"

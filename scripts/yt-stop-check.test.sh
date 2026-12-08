@@ -45,13 +45,35 @@ git -C "$WORK/local-only" config commit.gpgsign false
 printf 'loc\n' >"$WORK/local-only/x.txt"
 git -C "$WORK/local-only" add x.txt && git -C "$WORK/local-only" commit -q -m "loc"
 
-# echo "git commit" だけの偽陽性は無視
+# 先に未 push コミットがある状態でも echo / git commit --dry-run では監視登録されないことを検証
+printf 'pre\n' >>"$WORK/repo/a.txt"
+git -C "$WORK/repo" commit -q -am "pre unpushed"
+
 jq -nc --arg cw "$WORK/repo" '{session_id:"s-echo", tool_name:"Bash", cwd:$cw, tool_input:{command:"echo \"git commit -m fake\""}}' |
   python3 -B "$YT" hook stop-gate-post >/dev/null
 res_echo="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-echo", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "echo 内の文字列 git commit は記録しない" "${res_echo:-allow}" "allow"
+check "未 push コミット存在下でも echo 内の文字列 git commit は記録しない" "${res_echo:-allow}" "allow"
 
-# 未 push コミットを作る + PostToolUse 記録
+jq -nc --arg cw "$WORK/repo" '{session_id:"s-dry", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit --dry-run -m test"}}' |
+  python3 -B "$YT" hook stop-gate-post >/dev/null
+res_dry="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-dry", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "未 push コミット存在下でも git commit --dry-run は記録しない" "${res_dry:-allow}" "allow"
+
+# 複数行（git status\ngit commit）も検出する + 別ブランチへ切り替えてもコミット元ブランチを追跡する
+git -C "$WORK/repo" checkout -q -b feat/x
+git -C "$WORK/repo" push -q -u origin feat/x
+printf 'feat-change\n' >>"$WORK/repo/a.txt"
+git -C "$WORK/repo" commit -q -am "feat unpushed"
+jq -nc --arg cw "$WORK/repo" '{session_id:"s-multi", tool_name:"Bash", cwd:$cw, tool_input:{command:"git status\ngit commit -am \"feat unpushed\""}}' |
+  python3 -B "$YT" hook stop-gate-post >/dev/null
+git -C "$WORK/repo" checkout -q main
+res_branch_sw="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-multi", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "複数行の git commit 検出と別ブランチ切替後の未 push 検出" "$res_branch_sw" "block"
+git -C "$WORK/repo" push -q origin feat/x
+git -C "$WORK/repo" checkout -q main
+git -C "$WORK/repo" push -q origin main
+
+# 本番ルート s1: 未 push コミットを作る + PostToolUse 記録
 printf 'change1\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "unpushed 1"
 jq -nc --arg cw "$WORK/repo" '{session_id:"s1", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"unpushed 1\""}}' |

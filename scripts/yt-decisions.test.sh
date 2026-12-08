@@ -76,11 +76,18 @@ line_cnt="$(wc -l <"$jsonl" | tr -d ' ')"
 check "board pending が 2 件を decisions JSONL へ自動同期し、済んだ/Already done を除外する" "$line_cnt" "2"
 check "board pending の標準出力は元のタブ区切り行だけを保つ" "$(printf '%s\n' "$pending_out" | wc -l | tr -d ' ')" "2"
 
-# writes と再同期でも既存行は上書きされず重複しない
+# バイト列prefix不変性 + writes と再同期でも既存行は変更されず重複しない
+cp "$jsonl" "$WORK/jsonl.before"
 printf '{"pr-o-r-1":{"handled":true}}\n' >"$WORK/changes.json"
 python3 -B "$YT" board writes --board "$WORK/board" --changes "$WORK/changes.json" >/dev/null
 sync_second="$(python3 -B "$YT" retro sync-decisions --board "$WORK/board" | jq -r '.synced')"
-check "重複同期は追加 0 件で不変追記を保つ" "$(wc -l <"$jsonl" | tr -d ' ')-${sync_second}" "2-0"
+byte_eq="$(python3 -B -c "b=open('$WORK/jsonl.before','rb').read(); a=open('$jsonl','rb').read(); print('ok' if a.startswith(b) and len(a)==len(b) else 'diff')")"
+check "重複同期は追加 0 件かつ既存行バイト列を 1 バイトも変更しない" "$(wc -l <"$jsonl" | tr -d ' ')-${sync_second}-${byte_eq}" "2-0-ok"
+
+# M7: board.py 直接実行と yt.py board の完全一致
+direct_out="$(python3 -B "$ROOT/scripts/yt/board.py" pending --board "$WORK/board")"
+check "scripts/yt/board.py 直接実行も yt.py board pending と同一出力・終了0になる" \
+  "$([ "$direct_out" = "$pending_out" ] && echo match || echo diff)" "match"
 
 # summary --json + --update-cursor 動作確認
 sum_json="$(python3 -B "$YT" retro summary --json --update-cursor)"
@@ -91,9 +98,32 @@ check "retro summary が件数と採用率（1/2 = 50.0%）を正しく集計す
 cursor_val="$(jq -r '.last_retro_at' "$WORK/state/retro-state.json")"
 check "--update-cursor が最新 repliedAt を retro-state.json に保存する" "$cursor_val" "2026-12-02T11:00:00Z"
 
-# 2 回目カーソル基準の summary は 0 件、新規項目追加後は 1 件のみ拾う
-sum_after="$(python3 -B "$YT" retro summary --json)"
-check "更新直後の cursor 基準 summary は 0 件を返す" "$(jq -r '.total' <<<"$sum_after")" "0"
+# 2 回目カーソル基準の summary は 0 件、空サマリに --update-cursor しても cursor を未来へ進めない
+sum_after="$(python3 -B "$YT" retro summary --json --update-cursor)"
+cursor_after_empty="$(jq -r '.last_retro_at' "$WORK/state/retro-state.json")"
+check "更新直後の cursor 基準 summary は 0 件を返し last_retro_at を保持する" \
+  "$(jq -r '.total' <<<"$sum_after")-${cursor_after_empty}" "0-2026-12-02T11:00:00Z"
+
+# M4: cursor より前の遅着・同一時刻の新規項目も summarized_keys により漏れなく拾う
+cp "$jsonl" "$WORK/jsonl.pre_late"
+cat >"$WORK/board/note-late.json" <<'EOF'
+{
+  "title": "Late Item",
+  "column": "you",
+  "ask": "反映しますか？",
+  "choices": ["反映する", "待つ"],
+  "detail": "おすすめ: 反映する\n根拠: doc チェック完了",
+  "reply": "反映する",
+  "repliedAt": "2026-12-01T08:00:00Z",
+  "handledAt": ""
+}
+EOF
+python3 -B "$YT" retro sync-decisions --board "$WORK/board" >/dev/null
+byte_append_ok="$(python3 -B -c "b=open('$WORK/jsonl.pre_late','rb').read(); a=open('$jsonl','rb').read(); print('ok' if a.startswith(b) and len(a)>len(b) else 'diff')")"
+sum_late="$(python3 -B "$YT" retro summary --json --update-cursor)"
+check "遅着した過去日時の新規判断も追記バイト列不変を保ちつつサマリに拾われる" \
+  "${byte_append_ok}-$(jq -r '[.total, .adopted, .adoptionRate] | join("-")' <<<"$sum_late")" \
+  "ok-1-1-100.0"
 
 cat >"$WORK/board/note-5.json" <<'EOF'
 {

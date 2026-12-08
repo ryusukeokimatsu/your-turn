@@ -12,14 +12,15 @@ from yt.config import board_guard_state_dir, resolve_board_id
 
 SKEW_SECONDS = 120
 FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "userAfter", "userMovedAt")
-RECOMMEND_RE = re.compile(r"(?:^|\n)[ \t]*(?:おすすめ|推奨|[Rr]ecommended|[Rr]ecommendation)[ \t]*[:：]")
-SOURCE_RE = re.compile(r"(?:^|\n)[ \t]*(?:読んだもの|原典|出典|[Ee]vidence|[Ss]ources?)[ \t]*[:：][ \t]*[^\n\s]")
+RECOMMEND_RE = re.compile(
+    r"(?:^|\n)[ \t\-*>]*(?:\*\*)?(?:おすすめ|推奨|[Rr]ecommended|[Rr]ecommendation)(?:\*\*)?[ \t]*[:：]"
+)
+SOURCE_RE = re.compile(r"(?:^|\n)[ \t\-*>]*(?:読んだもの|原典|出典|[Ss]ources?)[ \t]*[:：][ \t]*[^\n\s]")
 EVIDENCE_RE = re.compile(
-    r"(?:^|\n)[ \t]*(?:根拠|事実|理由|確認(?:結果)?|[Ee]vidence|[Ff]acts?|[Rr]easons?|[Bb]asis)[ \t]*[:：][ \t]*[^\n\s]"
-    r"|https?://[^\s<>\"']+"
+    r"(?:^|\n)[ \t\-*>]*(?:根拠|事実|理由|確認(?:結果)?|[Ee]vidence|[Ff]acts?|[Rr]easons?|[Bb]asis)[ \t]*[:：][ \t]*[^\n\s]"
     r"|(?<![A-Za-z0-9])#[0-9]+\b"
     r"|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+\b"
-    r"|[A-Za-z0-9_./-]+:[0-9]+\b"
+    r"|[A-Za-z0-9_.-]+\.[A-Za-z0-9_]+:[0-9]+\b"
     r"|(?:[0-9]+行目?|\b[Ll](?:ine)?\s*#?\s*[0-9]+\b)"
     r"|`[^`\n]+`"
 )

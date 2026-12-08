@@ -1,12 +1,13 @@
 """Read-only retro audit for unused MCP servers, unused skills, and stale allow rules."""
 import argparse
 import collections
+import fnmatch
 import glob
 import json
 import os
 import re
 import sys
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 
 from yt.retro_collect import (
     DEFAULT_SKILLS,
@@ -69,25 +70,35 @@ def _read_allow_rules(settings_path: str) -> List[str]:
 
 
 def _bash_rule_matched(pattern: str, observed_commands: List[str]) -> bool:
-    prefix = pattern.strip()
-    if prefix.endswith(":*"):
-        prefix = prefix[:-2].strip()
-    elif prefix.endswith("*"):
-        prefix = prefix[:-1].strip()
-    if not prefix:
-        return True
+    pat = pattern.strip()
+    if not pat:
+        return bool(observed_commands)
+    if pat.endswith(":*"):
+        prefix = pat[:-2].strip()
+        if not prefix:
+            return bool(observed_commands)
+        for cmd in observed_commands:
+            for seg in re.split(r"\|\||&&|[|;\n]", cmd):
+                s = seg.strip()
+                if s == prefix or s.startswith(prefix + " ") or s.startswith(prefix + "\t"):
+                    return True
+        return False
+    if "*" in pat or "?" in pat:
+        for cmd in observed_commands:
+            for seg in re.split(r"\|\||&&|[|;\n]", cmd):
+                if fnmatch.fnmatchcase(seg.strip(), pat):
+                    return True
+        return False
     for cmd in observed_commands:
         for seg in re.split(r"\|\||&&|[|;\n]", cmd):
-            s = seg.strip()
-            if s == prefix or s.startswith(prefix + " ") or s.startswith(prefix + "\t"):
+            if seg.strip() == pat:
                 return True
     return False
 
 
 def _mcp_rule_matched(rule: str, observed_tools: Set[str]) -> bool:
-    if rule.endswith("*"):
-        pfx = rule[:-1]
-        return any(t.startswith(pfx) for t in observed_tools)
+    if "*" in rule or "?" in rule:
+        return any(fnmatch.fnmatchcase(t, rule) for t in observed_tools)
     return rule in observed_tools
 
 
@@ -125,6 +136,9 @@ def run_audit(
                 f = open(path, encoding="utf-8", errors="ignore")
             except OSError:
                 continue
+            file_in_window = not since
+            dated_sys_mcps: Set[str] = set()
+            undated_sys_mcps: Set[str] = set()
             with f:
                 for line in f:
                     try:
@@ -133,21 +147,32 @@ def run_audit(
                         continue
                     if not isinstance(d, dict):
                         continue
+                    raw_ts = d.get("timestamp")
+                    ts = raw_ts.strip() if isinstance(raw_ts, str) else ""
+                    ts_valid = bool(ISO_DATE_RE.match(ts))
+                    in_window = (not since) or (ts_valid and ts[:10] >= since)
+                    if in_window and ts_valid:
+                        file_in_window = True
+
                     if d.get("type") == "system":
+                        row_mcps: Set[str] = set()
                         for ms in d.get("mcp_servers") or []:
                             if isinstance(ms, dict) and ms.get("name"):
-                                transcript_mcps.add(str(ms["name"]))
+                                row_mcps.add(str(ms["name"]))
                             elif isinstance(ms, str) and ms.strip():
-                                transcript_mcps.add(ms.strip())
+                                row_mcps.add(ms.strip())
                         for tn in d.get("tools") or []:
                             if isinstance(tn, str):
                                 srv = _mcp_server_of_tool(tn)
                                 if srv:
-                                    transcript_mcps.add(srv)
+                                    row_mcps.add(srv)
+                        if ts_valid:
+                            if in_window:
+                                dated_sys_mcps.update(row_mcps)
+                        else:
+                            undated_sys_mcps.update(row_mcps)
                         continue
-                    raw_ts = d.get("timestamp")
-                    ts = raw_ts.strip() if isinstance(raw_ts, str) else ""
-                    if since and (not ISO_DATE_RE.match(ts) or ts[:10] < since):
+                    if not in_window:
                         continue
                     msg = d.get("message") or {}
                     content = msg.get("content") if isinstance(msg, dict) else None
@@ -178,24 +203,31 @@ def run_audit(
                                 skill_uses[sf.split("/")[0]] += 1
                         for ds in delegated_skills(name, inp, own_set):
                             skill_uses[ds] += 1
+            transcript_mcps.update(dated_sys_mcps)
+            if file_in_window:
+                transcript_mcps.update(undated_sys_mcps)
 
-    all_mcps = sorted(configured_mcps | transcript_mcps)
+    all_mcps = sorted(configured_mcps | transcript_mcps | set(mcp_calls.keys()))
     unused_mcps = [m for m in all_mcps if mcp_calls[m] == 0]
     unused_skills = [s for s in own_skills if skill_uses[s] == 0]
 
     allow_rules = _read_allow_rules(sp)
     stale_allow: List[str] = []
+    unclassified_allow: List[str] = []
     for rule in allow_rules:
         m = ALLOW_RULE_RE.match(rule)
         if not m:
+            unclassified_allow.append(rule)
             continue
         tname, pat = m.group(1), m.group(2)
-        if tname == "Bash" and pat is not None:
-            if not _bash_rule_matched(pat, observed_bash_cmds):
+        if tname == "Bash":
+            if not _bash_rule_matched(pat or "", observed_bash_cmds):
                 stale_allow.append(rule)
         elif tname.startswith("mcp__"):
             if not _mcp_rule_matched(tname, observed_mcp_tools):
                 stale_allow.append(rule)
+        else:
+            unclassified_allow.append(rule)
 
     return {
         "since": since or "all",
@@ -205,6 +237,7 @@ def run_audit(
         "ownSkills": own_skills,
         "unusedSkills": unused_skills,
         "staleAllowCandidates": stale_allow,
+        "unclassifiedAllowRules": unclassified_allow,
     }
 
 
@@ -258,5 +291,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             lines.append(f"- `{r}`")
     else:
         lines.append("- 未使用候補はありません")
+    if res["unclassifiedAllowRules"]:
+        lines.append(f"- 対象外の allow ルール（判定保留）: {len(res['unclassifiedAllowRules'])} 件")
     print("\n".join(lines))
     return 0
