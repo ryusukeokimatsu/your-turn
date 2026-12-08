@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # collect.py のテスト。セッションの記録とボードの書き出しを一時フォルダに置いて、返事とスキル使用の拾い方を確かめる。
-#   bash skills/flow-retro/scripts/collect.test.sh
+#   bash scripts/yt-retro-collect.test.sh
 set -u
 unset CDPATH
 
@@ -16,8 +16,8 @@ check() {
   if [ "$r" = "$4" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want $4: $3"; echo "$2" | sed 's/^/  got: /'; FAILED=1; fi
 }
 
-mkdir -p "$WORK/skills/flow-board" "$WORK/projects/p" "$WORK/board/items" "$WORK/board/archive"
-echo '---' >"$WORK/skills/flow-board/SKILL.md"
+mkdir -p "$WORK/skills/board" "$WORK/projects/p" "$WORK/board/items" "$WORK/board/archive"
+echo '---' >"$WORK/skills/board/SKILL.md"
 
 cat >"$WORK/board/items/issue-A-1.json" <<'J'
 {"title":"A","reply":"進める","replyNote":"2 回目","repliedAt":"2026-12-02T01:00:00Z",
@@ -28,7 +28,7 @@ echo '{"title":"B","reply":"やらない","replyNote":"","repliedAt":"2026-12-02
 echo '{"title":"C","reply":"","replyNote":"古い","repliedAt":"2026-11-01T00:00:00Z"}' >"$WORK/board/items/old.json"
 
 cat >"$WORK/projects/p/s.jsonl" <<'J'
-{"type":"assistant","timestamp":"2026-12-02T03:00:00Z","message":{"content":[{"type":"text","text":"前の返答"},{"type":"tool_use","id":"t1","name":"Artifact","input":{"action":"read_db"}},{"type":"tool_use","id":"t2","name":"Skill","input":{"skill":"your-turn:flow-board"}}]}}
+{"type":"assistant","timestamp":"2026-12-02T03:00:00Z","message":{"content":[{"type":"text","text":"前の返答"},{"type":"tool_use","id":"t1","name":"Artifact","input":{"action":"read_db"}},{"type":"tool_use","id":"t2","name":"Skill","input":{"skill":"your-turn:board"}}]}}
 {"type":"user","timestamp":"2026-12-02T03:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"x"}]},"toolUseResult":{"db_read":{"docs":[{"id":"issue-A-1","data":{"title":"A","reply":"","replyNote":"1 回目","repliedAt":"2026-12-02T00:00:00Z"}},{"id":"slack-1","data":{"title":"D","reply":"返す","replyNote":"","repliedAt":"2026-12-02T04:00:00Z"}}]}}}
 {"type":"user","timestamp":"2026-12-02T03:05:00Z","origin":{"kind":"human"},"message":{"content":"さあやるぞ"}}
 J
@@ -46,7 +46,7 @@ check "記録の read_db から拾う" "$replies" '"id": "slack-1"' yes
 check "範囲より前は拾わない" "$replies" '古い' no
 check "同じ項目と repliedAt は 1 件にする" "$(grep -c '1 回目' <<<"$replies")" '1' yes
 check "件数を出す" "$out" 'ボードの返事（--board と、記録の read_db から）: 4 件' yes
-check "Plugin 名前空間付きの Skill 呼び出しもスキル使用セッションに数える" "$out" '| flow-board | 1 | 0 |' yes
+check "Plugin 名前空間付きの Skill 呼び出しもスキル使用セッションに数える" "$out" '| board | 1 | 0 |' yes
 
 cat >"$WORK/board/archive/pr-r-5.json" <<'J'
 {"title":"R","url":"https://github.com/o/r/pull/5","work":"o/r#5","column":"done","detail":"","choices":[],
@@ -129,5 +129,31 @@ all_out="$(python3 -B "$YT" retro collect --out "$WORK/out-all" --projects "$WOR
 check "--since 省略・不正型混入でも完走し全期間見出しを出す" "$all_out" '# 数えた結果（全期間、UTC）' yes
 check "空 timestamp の発言があっても日別表に空セル行を出さない" "$all_out" '|  |' no
 check "非文字列 repliedAt の壊れた項目を混入させない" "$(cat "$WORK/out-all/replies.jsonl")" '"id": "bad-ts"' no
+
+# 改名前後（your-turn:flow-board / cache/team/your-turn 等）の合算、および他プラグイン・英語一般語の除外
+mkdir -p "$WORK/skills-ns/board" "$WORK/skills-ns/review" "$WORK/skills-ns/work" "$WORK/skills-ns/help" "$WORK/projects-ns/p" "$WORK/board-ns/items"
+echo '---' >"$WORK/skills-ns/board/SKILL.md"
+echo '---' >"$WORK/skills-ns/review/SKILL.md"
+echo '---' >"$WORK/skills-ns/work/SKILL.md"
+echo '---' >"$WORK/skills-ns/help/SKILL.md"
+cat >"$WORK/projects-ns/p/s1.jsonl" <<'J'
+{"type":"assistant","timestamp":"2026-12-02T01:00:00Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"your-turn:flow-board"}},{"type":"tool_use","id":"t1b","name":"Skill","input":{"skill":"your-turn:flow-build"}},{"type":"tool_use","id":"t1c","name":"Read","input":{"file_path":"/Users/example/.claude/plugins/cache/team/your-turn/2.0.0/skills/flow-pr-review/SKILL.md"}}]}}
+J
+cat >"$WORK/projects-ns/p/s2.jsonl" <<'J'
+{"type":"assistant","timestamp":"2026-12-02T02:00:00Z","message":{"content":[{"type":"tool_use","id":"t2","name":"Skill","input":{"skill":"your-turn:board"}},{"type":"tool_use","id":"t3","name":"Skill","input":{"skill":"unrelated:review"}},{"type":"tool_use","id":"t4","name":"Read","input":{"file_path":"/Users/example/.claude/plugins/cache/your-turn/other-plugin/2.0.0/skills/review/SKILL.md"}},{"type":"tool_use","id":"t5","name":"Bash","input":{"command":"cat /Users/example/.claude/plugins/cache/your-turn/other-plugin/2.0.0/skills/review/SKILL.md"}},{"type":"tool_use","id":"t6","name":"Agent","input":{"prompt":"Please review the work on this board. Also use unrelated:review and work スキルに従って進める"}}]}}
+J
+ns_out="$(python3 -B "$YT" retro collect --since 2026-12-02 --out "$WORK/out-ns" --projects "$WORK/projects-ns" --skills "$WORK/skills-ns" --board "$WORK/board-ns/items")"
+ns_sessions="$(awk '/^## スキルを使ったセッション/{f=1} f && /^## / && $0 !~ /スキルを使ったセッション/{exit} f' <<<"$ns_out")"
+ns_calls="$(awk '/^## スキルの呼び出し/{f=1} f && /^## / && $0 !~ /スキルの呼び出し/{exit} f' <<<"$ns_out")"
+ns_reads="$(awk '/^## スキルのファイルの読み込み/{f=1} f && /^## / && $0 !~ /スキルのファイルの読み込み/{exit} f' <<<"$ns_out")"
+ns_deleg="$(awk '/^## 依頼文に名前を書いたスキル/{f=1} f && /^## / && $0 !~ /依頼文に名前/{exit} f' <<<"$ns_out")"
+check "旧名 your-turn:flow-board と新名 your-turn:board を同一の board として 2 セッション合算する" "$ns_sessions" '| board | 2 | 0 |' yes
+check "cache/team/your-turn 配下の旧名 flow-pr-review のみを自プラグイン review として 1 セッション数える（s2 の他プラグインは除外）" "$ns_sessions" '| review | 1 | 0 |' yes
+check "未使用スキルは help のみになり review は重複除外された 1 セッションに留まる" "$ns_out" '使った跡の無いスキル: help' yes
+check "Skill 呼び出し表で your-turn:flow-build を work に正規化し、unrelated:review を除外する" "$ns_calls" '| work | 1 | 0 |' yes
+check "Skill 呼び出し表に未正規化の your-turn:flow-build や unrelated:review を残さない" "$ns_calls" 'unrelated:review' no
+check "Read/Bash 読み込み表で cache/team/your-turn を拾い cache/your-turn/other-plugin を除外する" "$ns_reads" '| review/SKILL.md | 1 | 0 |' yes
+check "依頼文の英語一般語 review/board や unrelated:review を拾わず明示の work スキルのみを 1 件数える" "$ns_deleg" '| work | 1 | 0 |' yes
+check "英語一般語だけの review が依頼文表に入らない" "$ns_deleg" '| review |' no
 
 exit "$FAILED"

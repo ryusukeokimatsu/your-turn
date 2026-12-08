@@ -10,13 +10,9 @@ This repository includes content adapted from the following third-party project:
 - **Applicable files:** (each file states its source in its `出典:` line)
   - `scripts/yt/retro_reversals.py`
   - `scripts/yt/setup_migrate.py`
-  - `skills/flow-board/SKILL.md`
-  - `skills/flow-board/references/stop-rules.md`
-  - `skills/flow-board/worker.md`
-  - `skills/flow-build/SKILL.md`
-  - `skills/flow-decide/SKILL.md`
-  - `skills/flow-pr-review/SKILL.md`
-  - `skills/flow-retro/SKILL.md`
+  - `skills/board/SKILL.md`
+  - `skills/board/references/stop-rules.md`
+  - `skills/board/worker.md`
   - `skills/help/SKILL.md`
   - `skills/pair/SKILL.md`
   - `skills/principles/references/attack-the-premise.md`
@@ -30,6 +26,10 @@ This repository includes content adapted from the following third-party project:
   - `skills/principles/references/separate-before-serializing-shared-state.md`
   - `skills/principles/references/subtract-before-you-add.md`
   - `skills/principles/references/test-first.md`
+  - `skills/retro/SKILL.md`
+  - `skills/review/SKILL.md`
   - `skills/setup/SKILL.md`
+  - `skills/work/playbooks/build.md`
+  - `skills/work/playbooks/decide.md`
 
 The full license text is included at [skills/principles/references/pstack-LICENSE.txt](skills/principles/references/pstack-LICENSE.txt).

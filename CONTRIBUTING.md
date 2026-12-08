@@ -25,11 +25,11 @@ YOUR TURN!!! では、個人の運用で試して効果が出たルールを、�
 
 ### 公開デフォルトへ提案するときに添えるとよい数字
 
-自分の環境で育ったルール（止まる条件・原則・仕組みの変更）をこのリポジトリのデフォルトへ上げる PR には、`/your-turn:flow-retro` やボードの `archive` で測った次の数字の組があると、採否の助けになります。
+自分の環境で育ったルール（止まる条件・原則・仕組みの変更）をこのリポジトリのデフォルトへ上げる PR には、`/your-turn:retro` やボードの `archive` で測った次の数字の組があると、採否の助けになります。
 
 1. **対象の判断・作業の種類**（例: PR のマージ判断、bot レビュー修正の差し戻し、未合意仕様での停止など）
 2. **件数と計測期間**（例: 2 週間・対象 18 件）
-3. **採用率と撤回（手戻り）**（AI の推奨をそのまま採用した割合と、採用後に判定ウィンドウ［既定 7 日］内で差し戻し・revert・修正 PR・再指摘になった「逆向きの数字」（`flow-retro` 手順 6）。繰り返す訂正を防ぐ仕組みなら導入前後の訂正件数）
+3. **採用率と撤回（手戻り）**（AI の推奨をそのまま採用した割合と、採用後に判定ウィンドウ［既定 7 日］内で差し戻し・revert・修正 PR・再指摘になった「逆向きの数字」（`retro` 手順 6）。繰り返す訂正を防ぐ仕組みなら導入前後の訂正件数）
 
 ### 未計測の提案を出す場合
 
@@ -54,7 +54,7 @@ YOUR TURN!!! では、個人の運用で試して効果が出たルールを、�
 ```
 
 - 手元に Claude Code CLI が入っている環境では、`scripts/plugin.test.sh` の中で `claude plugin validate --profile directory --strict .` も自動実行されます。
-- `skills/flow-board/scripts/board-html.test.sh` の動的 JS テストは、`node` または macOS 標準の `osascript` がある環境（および CI）で実行されます（どちらも無い最小環境では静的整合検査のみ実行されます）。
+- `skills/board/scripts/board-html.test.sh` の動的 JS テストは、`node` または macOS 標準の `osascript` がある環境（および CI）で実行されます（どちらも無い最小環境では静的整合検査のみ実行されます）。
 - フックとシェルスクリプト（`.sh`）は macOS 標準の Bash 3.2 でも動くように書きます（`declare -A` や `lastpipe` 等に依存しない）。
 
 ## 4. 作法一覧（検査スクリプトが強制する規則）
@@ -66,7 +66,7 @@ CI で初めて失敗することがないよう、`scripts/check-skills.sh`・`
   - `hooks/hooks.json` の `SessionStart` matcher が `startup|resume|clear|compact` であり、参照するスクリプトがすべて実在し、`assets/icon.png` が 512〜2048px の正方形 PNG であること。
   - `images/` および `assets/` の全ファイルが現行文書・マニフェスト・スキル（GitHub リポジトリ設定のソーシャルプレビュー原版である `images/ogp.png`、および [2026-12-03 公開の Zenn 記事](https://zenn.dev/ryskokmt/articles/db91969413acf9) から raw URL で外部参照されている `images/decision-queue.png`・`images/acceptance-rate.png`・`images/morning.png` を含む）のいずれかから参照されており、未参照の孤児アセットが存在しないこと。
 - **必須ファイルとディレクトリ構造**（`scripts/check-skills.sh`）:
-  - `skills/flow-board/references/stop-rules.md`、`skills/setup/SKILL.md`、`skills/help/SKILL.md` の 3 ファイルが存在すること。
+  - `skills/board/references/stop-rules.md`、`skills/setup/SKILL.md`、`skills/help/SKILL.md` の 3 ファイルが存在すること。
   - `skills/` 直下のサブフォルダにはすべて `SKILL.md` が存在すること（補助ファイルは各スキル内のサブフォルダに置く）。
 - **スキルのフロントマター**（各 `skills/<name>/SKILL.md`）:
   - 1 行目が `---` で始まる YAML フロントマターを持つこと。
@@ -75,10 +75,10 @@ CI で初めて失敗することがないよう、`scripts/check-skills.sh`・`
   - `license: MIT` があること。
 - **スキルの見出しと構成**:
   - `SKILL.md` の最初の `# ` 見出しが `# <name>（何をするか）`（全角括弧で終わり、後ろに文字を続けない）の形であること。
-  - `flow-*` で始まるスキルには `## 手順` 見出しがあること。
+  - `board`・`work`・`retro`・`review`・`setup`・`help` のスキルには `## 手順` 見出しがあること。
 - **相対リンクと旧形式参照の禁止**:
   - スキル配下の `.md` ファイル内の相対リンク（コードブロック内を含む。例示は `path` / `./path` / `/path` と書く）がすべて実在し、`../<ファイル>` 等でそのスキルフォルダ（`skills/<name>/`）の外へ出ていないこと（別スキルを指すときはスキル名を文章で書く）。
-  - `setup` スキル（移行案内）を除き、旧形式の `CLAUDE.md` の「止まる所」参照を書かないこと（止まる条件の正典は `skills/flow-board/references/stop-rules.md`）。
+  - `setup` スキル（移行案内）を除き、旧形式の `CLAUDE.md` の「止まる所」参照を書かないこと（止まる条件の正典は `skills/board/references/stop-rules.md`）。
 - **第三者素材の取り込みとライセンス**（`scripts/check-third-party-notices.py`）:
   - 外部から素材を取り込む場合、許可されるライセンスは **`MIT`・`Apache-2.0`・`BSD-2-Clause`・`BSD-3-Clause`・`ISC`** の 5 種のみです。
   - `THIRD_PARTY_NOTICES.md` に `## <名前> (<出どころ>)` 節（`<名前>` は空白を含まない 1 語）を作り、`- **License:**`、実在するライセンス全文ファイルへのリンク、および `- **Applicable files:**` の下に**先頭インデント付きの箇条書き**（`  - \`path/to/file\``）で対象ファイルを 1 行に 1 つずつ列挙します。

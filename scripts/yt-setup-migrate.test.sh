@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # setup の既定値移行スクリプト（migrate-defaults.py）のテスト。
-#   bash skills/setup/scripts/migrate-defaults.test.sh
+#   bash scripts/yt-setup-migrate.test.sh
 set -u
 unset CDPATH
 

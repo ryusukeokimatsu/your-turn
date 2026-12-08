@@ -10,7 +10,7 @@ root=skills
 failed=0
 ng() { echo "NG $*"; failed=1; }
 
-[ -f "$root/flow-board/references/stop-rules.md" ] || ng "skills/flow-board/references/stop-rules.md が無い"
+[ -f "$root/board/references/stop-rules.md" ] || ng "skills/board/references/stop-rules.md が無い"
 [ -f "$root/setup/SKILL.md" ] || ng "skills/setup/SKILL.md が無い"
 [ -f "$root/help/SKILL.md" ] || ng "skills/help/SKILL.md が無い"
 
@@ -31,7 +31,7 @@ for dir in "$root"/*/; do
   [ "$(printf '%s\n' "$front" | sed -n 's/^license: //p')" = "MIT" ] || ng "$skill: license: MIT が無い"
 
   grep -m1 '^# ' "$skill" | grep -q "^# ${name}（.*）\$" || ng "$skill: 見出しが「# ${name}（何をするか）」で始まっていない"
-  case "$name" in flow-*) grep -q '^## 手順$' "$skill" || ng "$skill: 「## 手順」が無い" ;; esac
+  case "$name" in board|work|retro|review|setup|help) grep -q '^## 手順$' "$skill" || ng "$skill: 「## 手順」が無い" ;; esac
 
 
   # 相対リンクの先があるか、かつスキルフォルダの外へ ../ で出ていないか

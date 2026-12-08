@@ -3,7 +3,7 @@
 
 使い方: metrics.py --day YYYY-MM-DD [--tz +09:00] [--until <UTC の時刻>] [--window <セッション ID> ...] [--projects <フォルダ>]
 
-仕組みを変えたあとに、変える前の日と同じ数え方で比べ、残すか戻すかを決めるのに使う（flow-retro の手順 5）。
+仕組みを変えたあとに、変える前の日と同じ数え方で比べ、残すか戻すかを決めるのに使う（retro の手順 5）。
 標準出力に Markdown で出す。会話の中身は出さない。
 
 数え方:
@@ -30,7 +30,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
-# 集める回と返事の回の合図。flow-board の description の起動の言葉に合わせる
+# 集める回と返事の回の合図。board の description の起動の言葉に合わせる
 COLLECT = re.compile(r"さあ.{0,8}(やる|やろ)|今日やること|窓口を引き継いで|ボードを更新|今どうなって")
 REPLY = re.compile(r"答えた|返事した")
 KINDS = ("集める", "返事", "報告", "そのほか")

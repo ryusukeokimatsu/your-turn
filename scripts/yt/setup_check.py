@@ -12,7 +12,7 @@ import subprocess
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
-from yt.config import config_paths, pack_enabled, plugin_root
+from yt.config import config_paths, pack_enabled, pack_explicit, plugin_root
 
 PREREQ_REQUIRED_CMDS = ("python3",)
 PREREQ_REQUIRED_AUTH_CMDS = ("gh",)
@@ -112,7 +112,11 @@ def _extract_local_paths(val: str) -> List[str]:
 
 
 def _check_connectors(
-    profile_path: str, extra_conns: str, active_mcp_spec: str, repo_root: str
+    profile_path: str,
+    extra_conns: str,
+    active_mcp_spec: str,
+    repo_root: str,
+    pair_pack: Optional[bool] = None,
 ) -> List[Tuple[str, str]]:
     if [n for n, _, _, _ in MCP_DEFS] != list(PREREQ_MCP_CONNECTORS):
         raise RuntimeError("PREREQ_MCP_CONNECTORS and MCP_DEFS out of sync")
@@ -165,7 +169,7 @@ def _check_connectors(
                         local_dirs.append(("メモの置き場", p, "メモの「次にすること」をボードに集めるために必要です"))
                 elif key in ("振り返りの置き場",) or kl == "retrospectives folder":
                     for p in _extract_local_paths(val):
-                        local_dirs.append(("振り返りの置き場", p, "flow-retro の振り返り記録を保存するために必要です"))
+                        local_dirs.append(("振り返りの置き場", p, "retro の振り返り記録を保存するために必要です"))
 
     if extra_conns:
         for tok in re.split(r"[、,]", extra_conns):
@@ -180,6 +184,12 @@ def _check_connectors(
                 if tl == name.lower() or tl == name.lower().replace(" ", "-"):
                     if name not in selected_mcp:
                         selected_mcp.append(name)
+
+    if pair_pack is True:
+        pair_enabled = True
+    elif pair_pack is False:
+        pair_enabled = False
+        pair_raw = ""
 
     def load_local_mcp_names() -> set:
         found = set()
@@ -258,13 +268,18 @@ def _check_connectors(
         elif not only_codex and not only_agy and not found_clis:
             missing_req.append(" / ".join(PREREQ_PAIR_CLIS))
         if missing_req:
+            disable_hint = (
+                "使わない場合は config.json の packs.pair を false に変更"
+                if pair_pack is True
+                else "使わない場合は profile.md の「外部モデル（pair）: 使わない」に変更"
+            )
             out.append(
                 (
                     "NG",
-                    f"連携 (pair): 外部モデル（pair）が「使う」ですが CLI（{', '.join(missing_req)}）が未導入 — "
+                    f"連携 (pair): 外部モデル（pair）が有効ですが CLI（{', '.join(missing_req)}）が未導入 — "
                     "pair スキルで外部モデルに設計・実装・レビューを依頼するために必要です。直し方: "
                     "[承認後実行可] Codex CLI（npm install -g @openai/codex）または Antigravity CLI（agy）を導入したあと、"
-                    "[本人操作・完了待ち] 各 CLI で本人がログインしてください（使わない場合は profile.md の「外部モデル（pair）: 使わない」に変更）",
+                    f"[本人操作・完了待ち] 各 CLI で本人がログインしてください（{disable_hint}）",
                 )
             )
         else:
@@ -275,7 +290,8 @@ def _check_connectors(
                     st = json.load(open(sp, encoding="utf-8"))
                     denies = ((st.get("permissions") or {}).get("deny") or []) if isinstance(st, dict) else []
                     if any(isinstance(d, str) and any(_ascii_has(c, d) for c in PREREQ_PAIR_CLIS) for d in denies):
-                        out.append(("WARN", "連携 (pair): ~/.claude/settings.json の permissions.deny に外部モデル CLI の遮断設定があります — pair で呼ぶ場合は本人判断で設定を見直すか、profile.md を「使わない」にしてください"))
+                        deny_disable = "config.json の packs.pair を false に" if pair_pack is True else "profile.md を「使わない」に"
+                        out.append(("WARN", f"連携 (pair): ~/.claude/settings.json の permissions.deny に外部モデル CLI の遮断設定があります — pair で呼ぶ場合は本人判断で設定を見直すか、{deny_disable}してください"))
                 except Exception:
                     pass
 
@@ -413,54 +429,58 @@ def main(argv: Optional[List[str]] = None) -> int:
     # 1B. gh とログイン状態
     gh_strict = 1
     gh_pack_on = pack_enabled("github", default=True, config_file=cfg_file)
-    if (os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0) or connectors_arg or not gh_pack_on:
-        has_gh_issue = False
-        if os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0:
-            fence = False
-            with open(profile_file, encoding="utf-8", errors="ignore") as f:
-                for raw_ln in f:
-                    if FENCE_RE.match(raw_ln):
-                        fence = not fence
-                        continue
-                    if not fence and re.match(r"^[ \t]*-[ \t]*(\*\*)?(課題の置き場|issue tracker)(\*\*)?[ \t]*[:：].*github", raw_ln, re.I):
-                        has_gh_issue = True
-                        break
-        has_gh_extra = bool(re.search(r"gh|github", connectors_arg, re.I))
-        has_gh_remote = False
-        if gh_pack_on and repo_root and shutil.which("git") is not None:
-            try:
-                r = subprocess.run(["git", "-C", repo_root, "config", "--get", "remote.origin.url"], capture_output=True, text=True, timeout=5)
-                if "github.com" in (r.stdout or ""):
-                    has_gh_remote = True
-            except Exception:
-                pass
-        if not has_gh_issue and not has_gh_extra and not has_gh_remote:
-            gh_strict = 0
+    pair_pack = pack_explicit("pair", config_file=cfg_file)
+    if not gh_pack_on:
+        ok("必須ツール (gh): packs.github=false のため検査を省略")
+    else:
+        if (os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0) or connectors_arg:
+            has_gh_issue = False
+            if os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0:
+                fence = False
+                with open(profile_file, encoding="utf-8", errors="ignore") as f:
+                    for raw_ln in f:
+                        if FENCE_RE.match(raw_ln):
+                            fence = not fence
+                            continue
+                        if not fence and re.match(r"^[ \t]*-[ \t]*(\*\*)?(課題の置き場|issue tracker)(\*\*)?[ \t]*[:：].*github", raw_ln, re.I):
+                            has_gh_issue = True
+                            break
+            has_gh_extra = bool(re.search(r"gh|github", connectors_arg, re.I))
+            has_gh_remote = False
+            if repo_root and shutil.which("git") is not None:
+                try:
+                    r = subprocess.run(["git", "-C", repo_root, "config", "--get", "remote.origin.url"], capture_output=True, text=True, timeout=5)
+                    if "github.com" in (r.stdout or ""):
+                        has_gh_remote = True
+                except Exception:
+                    pass
+            if not has_gh_issue and not has_gh_extra and not has_gh_remote:
+                gh_strict = 0
 
-    for auth_cmd in PREREQ_REQUIRED_AUTH_CMDS:
-        emit = ng if gh_strict == 1 else warn
-        if shutil.which(auth_cmd) is None:
-            emit(
-                f"必須ツール ({auth_cmd}): GitHub CLI が未導入 — PR・レビュー依頼・GitHub Issues の取得と PR マージ時の head SHA 検証に必要です。直し方: "
-                f"[承認後実行可] {_pkg_install_hint(auth_cmd)} で導入したあと、[本人操作・完了待ち] ターミナルで gh auth login を実行して本人がログインしてください"
-            )
-        else:
-            try:
-                auth_r = subprocess.run([auth_cmd, "auth", "status"], capture_output=True, text=True, timeout=10)
-                auth_ok = auth_r.returncode == 0
-            except Exception:
-                auth_ok = False
-            if not auth_ok:
+        for auth_cmd in PREREQ_REQUIRED_AUTH_CMDS:
+            emit = ng if gh_strict == 1 else warn
+            if shutil.which(auth_cmd) is None:
                 emit(
-                    f"必須ツール ({auth_cmd}): GitHub CLI が未ログイン — PR・レビュー依頼・GitHub Issues の取得と PR マージ時の head SHA 検証に本人の認証が必要です。直し方: "
-                    "[本人操作・完了待ち] ターミナルで gh auth login を実行し、ブラウザまたはトークンで本人がログインを完了してください"
+                    f"必須ツール ({auth_cmd}): GitHub CLI が未導入 — PR・レビュー依頼・GitHub Issues の取得と PR マージ時の head SHA 検証に必要です。直し方: "
+                    f"[承認後実行可] {_pkg_install_hint(auth_cmd)} で導入したあと、[本人操作・完了待ち] ターミナルで gh auth login を実行して本人がログインしてください"
                 )
             else:
-                ok(f"必須ツール ({auth_cmd}): 導入・ログイン済み（gh auth status 確認済み）")
+                try:
+                    auth_r = subprocess.run([auth_cmd, "auth", "status"], capture_output=True, text=True, timeout=10)
+                    auth_ok = auth_r.returncode == 0
+                except Exception:
+                    auth_ok = False
+                if not auth_ok:
+                    emit(
+                        f"必須ツール ({auth_cmd}): GitHub CLI が未ログイン — PR・レビュー依頼・GitHub Issues の取得と PR マージ時の head SHA 検証に本人の認証が必要です。直し方: "
+                        "[本人操作・完了待ち] ターミナルで gh auth login を実行し、ブラウザまたはトークンで本人がログインを完了してください"
+                    )
+                else:
+                    ok(f"必須ツール ({auth_cmd}): 導入・ログイン済み（gh auth status 確認済み）")
 
     # 1C. 使う連携ごとの前提
-    if (os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0) or connectors_arg or args.prereq_only:
-        for sev, msg in _check_connectors(profile_file, connectors_arg, active_mcp_arg, repo_root):
+    if (os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0) or connectors_arg or args.prereq_only or pair_pack is True:
+        for sev, msg in _check_connectors(profile_file, connectors_arg, active_mcp_arg, repo_root, pair_pack=pair_pack):
             {"OK": ok, "WARN": warn, "NG": ng}[sev](msg)
 
     if args.prereq_only:

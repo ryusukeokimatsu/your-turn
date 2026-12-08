@@ -136,7 +136,7 @@ body.dragging .drop.over{border-color:var(--you)}
 </main>
 <script>
 (function(){
-  // 項目は db の collection "items" に 1 件 1 文書で置く。ここには、欄の形、画面の出し方、読み書きに使う道具を書く。いつ、何を、どう書くかの決まりは、flow-board スキルの SKILL.md にある。
+  // 項目は db の collection "items" に 1 件 1 文書で置く。ここには、欄の形、画面の出し方、読み書きに使う道具を書く。いつ、何を、どう書くかの決まりは、board スキルの SKILL.md にある。
   // Claude が書く欄:
   //   title: 対象の名前。url: 対象の URL（https://）。links: ほかのリンク [{label, url}] か、URL の文字列の配列。work: Issue の ID や「リポジトリ#番号」。
   //   column: "you"（TODO）| "waiting"（WAITING）| "done"（DONE）。
@@ -160,7 +160,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //             すぐ上に置いていた項目には、動かす前のすぐ上の項目を書き直す（いっしょに動かないため）。並べ替えでは updatedAt を変えない。
   //             「Use Claude's order」で、全部の項目の 2 つを空（null）に戻す。Claude は書かない。
   //   replies: 返事の履歴 [{repliedAt, reply, replyNote, state, detail, choices}]。保存のたびに末尾に足し、上書きしない。state・detail・choices は、返事をしたときの項目の値である
-  //            （項目の detail と choices は列を移すと書き換わるので、そのとき出ていたおすすめと選べる答えは、ここにだけ残る。flow-retro が数える）。
+  //            （項目の detail と choices は列を移すと書き換わるので、そのとき出ていたおすすめと選べる答えは、ここにだけ残る。retro が数える）。
   //            この欄の無い項目（以前に書いた項目）は、repliedAt があれば、いまの reply・replyNote・repliedAt を 1 件目とする履歴として扱う。
   //   返事を取り消すと、replies から取り消した返事を外す。進めていない返事が残れば、その最新を reply・replyNote・repliedAt に戻す。
   //   残らなければ、reply と replyNote を空にし、repliedAt を handledAt（無ければ空）にそろえる。
@@ -593,7 +593,7 @@ body.dragging .drop.over{border-color:var(--you)}
     return box;
   }
 
-  // 返事の値は、Claude が読む言葉（flow-board の playbooks/answer.md）のまま保存する。ボタンの文字だけを英語にする。
+  // 返事の値は、Claude が読む言葉（board の playbooks/answer.md）のまま保存する。ボタンの文字だけを英語にする。
   var CLOSE_WORDS = ["やらない", "済んだ"];
   var CLOSE_LABELS = {"やらない": "Won't do", "済んだ": "Already done"};
   // 履歴が無い前の形の項目は、いまの返事を履歴の 1 件目として扱う。新しい返事で上書きしても、前の返事を失わないように。

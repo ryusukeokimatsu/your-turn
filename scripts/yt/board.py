@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""YOUR TURN!!! の項目を、書き出したフォルダから読み、窓口が毎回する定形の処理を行う。flow-board の手順から呼ぶ。
+"""YOUR TURN!!! の項目を、書き出したフォルダから読み、窓口が毎回する定形の処理を行う。board の手順から呼ぶ。
 
 使い方:
   board.py pending --board <フォルダ>

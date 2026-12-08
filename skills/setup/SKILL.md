@@ -17,7 +17,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
      - `[本人操作・完了待ち]` の項目（`gh auth login`、Claude Code の Connectors や `/mcp` での OAuth 認可・ログイン、外部モデル CLI の本人ログインなど、本人がやるしかない操作）は、**`setup` が自動で「解決する」とは書かず**、未認証・未接続を検出して手順を案内し、本人の完了を待ってから `--prereq-only` で再確認する（その連携を使わない設定にする場合は `なし` を選べることも添える）。
    - 既存の設定（`~/.config/your-turn/config.json` と `profile.md`）があるかを読む。
    - ユーザー個人の `~/.claude/CLAUDE.md`（または `~/.codex/AGENTS.md`・`~/.gemini/config/AGENTS.md`）があれば、既存のボード URL（「YOUR TURN!!!: <URL>」等）、課題・メモ・振り返りの置き場、自前の承認ルール節（「範囲と承認」「止まる所」等）、既存の会話の口調指定があるかを読む（共有リポジトリ内のファイルからはボード URL を探さない）。
-   - 接続済みの MCP（Linear、Slack、Chatwork、Google Calendar、Outlook 等）と `gh auth status`、既存のスキル・Plugin（`~/.claude/skills/`、`~/.agents/skills/`、`~/.claude/settings.json` の `enabledPlugins` と `hooks`）を確かめる（コードの PR / Issue を使わない管理職・非エンジニア環境でも、Slack・Chatwork・Linear・カレンダーを標準の収集対象としてそのまま選べる）。
+   - 接続済みの MCP（Linear、Slack、Chatwork、Google Calendar、Outlook 等）と手順 1 の `--prereq-only` 結果（`packs.github` が `false` のときは `gh` 検査が省略される）、既存のスキル・Plugin（`~/.claude/skills/`、`~/.agents/skills/`、`~/.claude/settings.json` の `enabledPlugins` と `hooks`）を確かめる（コードの PR / Issue を使わない管理職・非エンジニア環境でも、Slack・Chatwork・Linear・カレンダーを標準の収集対象としてそのまま選べる）。
    - **保護レベルと既存フックの棚卸し（「いまの設定状況」に含める）**: 現在の実行環境で停止ゲート（`yt.py hook stop-gate`）とフック（`yt.py hook board-guard`・`yt.py hook session-start`）が実際に効いているか（Claude Code Plugin として有効か、`/plugin disable` で停止中か、Codex・Antigravity・単体スキル環境で未動作か）を確かめる。あわせて `~/.claude/settings.json`（および作業リポジトリの `.claude/settings.json`・`.claude/settings.local.json`）の `hooks` と `~/.claude/hooks/` を読み取り専用で調べ、調査報告（「いまの設定状況」）に次の 2 点を必ず含める（自動での削除・書き換え・競合解決は行わない）。
      1. **保護レベル**: 現在の実行環境で停止ゲートとフックが実際に効いているかに加え、**Codex・Antigravity 単体ではフック不在であること**、および **実行時 fail-open の検知は `setup check` の範囲外であること** を同じ表示で明示する。
      2. **既存フックの一覧と干渉候補の指摘**: 登録されている既存フックの一覧（イベント・matcher・スクリプト）と、YOUR TURN!!! の動作と干渉しうる物（`Artifact`・`Bash`・`mcp__*` に対する `deny` 系・承認要求系のフック、および旧版の重複フック）の指摘。
@@ -26,7 +26,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
    | 項目 | 既定値 | 後から変える場所（今決めなくてよいもの） |
    |---|---|---|
    | **止まる条件と委任の強さ（必須確認）** | 同梱の `stop-rules.md`（4 条件）を安全の下限とし、委任の強さは単一ノブで **`標準`**（4 条件を下限として止まり、draft PR や bot 対応は自動で進める。厳しくしたい場合は `慎重`［draft 解除・Issue 状態変更も確認］または `最小委任`［push・draft PR 作成等の外部書き込みもすべて確認］を選べる） | `profile.md` の `- 委任の強さ:` と `- 優先する規則:` |
-   | **課題・承認の置き場（標準収集対象）** | Linear MCP が使えれば `Linear`、`gh auth status` が成功すれば `GitHub Issues`（両方あれば併用可）、どちらも無ければ `なし`（連絡・予定ツールのみで運用可） | 今決めなくてよい（`profile.md` の `- 課題の置き場:`） |
+   | **課題・承認の置き場（標準収集対象）** | Linear MCP が使えれば `Linear`、`packs.github` が有効（既定 `true`）かつ手順 1 の `--prereq-only` で `gh` が認証済みなら `GitHub Issues`（両方あれば併用可、省略時や未認証時は既定候補から外す）、どちらも無ければ `なし`（連絡・予定ツールのみで運用可） | 今決めなくてよい（`profile.md` の `- 課題の置き場:`） |
    | **連絡ツールと読む範囲（標準収集対象）** | 接続済みの MCP（`Slack` / `Chatwork` 等）があれば自動選択（読む範囲は既定の 4 範囲: ①自分宛てメンション、②DM、③自分が発言・開始したスレッド、④担当 Issue・PR にリンクされたスレッド）、無ければ `なし` | 今決めなくてよい（`profile.md` の `- 連絡ツール:` と `読む範囲:`） |
    | **予定ツール（標準収集対象）** | 接続済みのカレンダー MCP（`Google Calendar` / `Outlook` 等）があれば自動選択、無ければ `なし` | 今決めなくてよい（`profile.md` の `- 予定ツール:`） |
    | **メモ・振り返りの置き場** | 個人 `CLAUDE.md` に記載があれば引き継ぎ、無ければ `なし` | 今決めなくてよい（`profile.md` の `- メモの置き場:` / `- 振り返りの置き場:`） |
@@ -45,7 +45,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
 
 3. **ボードを用意する。**
    - 既存のボード URL が見つかった場合は、手順 2 で自分専用の個人ボードとして確認・承認されたものだけを `config.json` の `boardUrl` に引き継ぐ。
-   - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`flow-board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}}` 付きで自分だけが見られる Artifact として公開する。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
+   - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}}` 付きで自分だけが見られる Artifact として公開する。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
 
 4. **設定を書き出し、自己点検を実行して完了を伝える。**
    - **既存の設定ファイルがある更新時の反映と保護**: すでに `~/.config/your-turn/config.json` や `profile.md` が存在する場合は、下のテンプレートでファイルを丸ごと上書き（`Write`）しない。まず `yt.py setup migrate` に未反映の移行がある場合は `python3 -B <プラグインのルート>/scripts/yt.py setup migrate ~/.config/your-turn/profile.md --apply`（旧既定口調の選択を行った場合は `--tone gal` または `--tone standard` を付与）を実行して、置換・補完・保持された内容をそのまま報告し、続けて手順 2 で利用者が追加で変更すると合意した項目だけを差分編集（`Edit`）する。既存ファイルにある独自の見出し構造・スキル別の個人拡張・その他の個人運用ルールを勝手に削除・要約しない。
@@ -55,6 +55,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
        "boardUrl": "<ボードの URL。無ければ空文字>"
      }
      ```
+     - 任意の機能パックを切り替えるときだけ `packs` オブジェクト（`github`: 既定 `true`、`pair`: 既定 `false`）を書く。`packs.github` が `false` のときは `gh` 検査・GitHub 収集・PR 操作を省略する。`packs.pair` を真偽値で明示したときは `profile.md` より優先し、`false` なら `profile.md` に `外部モデル（pair）: 使う` が残っていても外部モデル CLI を使わず同一社の別サブエージェントのみで判定する（`packs.pair` 未指定時のみ `profile.md` を参照し、未記載・無効なら使わない）。
      - 既存スキルとの `extend`、`replace` があるときだけ `requiredSkills` キーを足す。カテゴリキーは `principles`・`pair` とし、配列の各要素は導入済み Plugin または個人スキルディレクトリ（`~/.claude/skills`・`~/.agents/skills`）に実在するスキル名であることを確かめてから書く。既定のままなら `requiredSkills` 自体を書かない。
    - 新規作成時は `~/.config/your-turn/profile.md` に、世代マーカー（`<!-- your-turn-defaults: 2 -->`）を添えて、AI と人間がそのまま読める箇条書きで書き出す（会話の口調は手順 1 の既定値 `標準` または `なし（CLAUDE.md に従う）` で先に書き出す）。
      ```markdown

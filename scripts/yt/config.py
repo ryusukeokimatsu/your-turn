@@ -48,15 +48,21 @@ def load_config(config_file: Optional[str] = None) -> Optional[Dict[str, Any]]:
     return data if isinstance(data, dict) else None
 
 
-def pack_enabled(name: str, default: bool = True, config_file: Optional[str] = None) -> bool:
-    """config.json の packs.<name>（真偽値）を読む。未指定・解釈不能時は default を返す。"""
+def pack_explicit(name: str, config_file: Optional[str] = None) -> Optional[bool]:
+    """config.json の packs.<name> が真偽値で明示されていればその値を、未指定・不正なら None を返す。"""
     cfg = load_config(config_file)
     if not cfg:
-        return default
+        return None
     packs = cfg.get("packs")
     if isinstance(packs, dict) and isinstance(packs.get(name), bool):
         return packs[name]
-    return default
+    return None
+
+
+def pack_enabled(name: str, default: bool = True, config_file: Optional[str] = None) -> bool:
+    """config.json の packs.<name>（真偽値）を読む。未指定・解釈不能時は default を返す。"""
+    explicit = pack_explicit(name, config_file=config_file)
+    return default if explicit is None else explicit
 
 
 def _board_id_from_url(url: str) -> str:
