@@ -1126,7 +1126,21 @@ def _snapshot_candidates_locked(
         if not isinstance(nt_raw, list):
             nt_raw = []
         rec_targets = {_canonical_target_key(str(x)) for x in nt_raw}
-        if rec_targets & wanted:
+        matched_keys = rec_targets & wanted
+        if matched_keys:
+            is_structured_match = any(
+                k.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")) for k in matched_keys
+            )
+            raw_t = str(rec.get("rawTarget") or "").strip()
+            if not is_structured_match and raw_t and not SCHEME_RE.match(raw_t):
+                tm_r = TOOL_PREFIX_RE.match(raw_t)
+                is_raw_local = bool(tm_r and tm_r.group(2).startswith(("/", ".", "~"))) or (
+                    not tm_r
+                    and (os.path.sep in raw_t or "/" in raw_t or raw_t.startswith((".", "~")))
+                    and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", raw_t)
+                )
+                if is_raw_local and not (normalize_targets(raw_t) & wanted):
+                    continue
             created_ts = _parse_valid_ts(rec.get("createdAt")) or 0.0
             candidates.append((created_ts, p, rec, []))
 

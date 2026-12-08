@@ -20,6 +20,8 @@ GIT_PURE_PREFIX = [
     "attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904",
     "-c",
     "merge.renormalize=false",
+    "-c",
+    "merge.directoryRenames=false",
 ]
 VALID_TREE_TYPES = {"blob", "commit", "tree"}
 VALID_MODES_BY_TYPE = {
@@ -134,13 +136,13 @@ def _local_pure_base_merge(
     if not m_ver or (int(m_ver.group(1)), int(m_ver.group(2))) < (2, 43):
         return None
 
-    # ローカル設定の merge.<name>.driver / merge.default や .git/info/attributes が merge 設定を定義していれば API 検証へ逃がす
+    # ローカル設定の merge.<name>.driver / merge.default / merge.directoryRenames や .git/info/attributes がある場合は API 検証へ逃がす
     t_drv = gt()
     if t_drv <= 0.05:
         return None
     try:
         drv_r = subprocess.run(
-            GIT_PURE_PREFIX + ["-C", repo_dir, "config", "--get-regexp", r"^merge\.(.*\.driver|default)$"],
+            ["git", "--no-replace-objects", "-C", repo_dir, "config", "--local", "--get-regexp", r"^merge\.(.*\.driver|default|directoryrenames)$"],
             capture_output=True,
             text=True,
             env=pure_env,
@@ -156,16 +158,7 @@ def _local_pure_base_merge(
         return None
     info_attr_path = info_attr_raw if os.path.isabs(info_attr_raw) else os.path.join(repo_dir, info_attr_raw)
     if os.path.exists(info_attr_path):
-        try:
-            with open(info_attr_path, encoding="utf-8", errors="replace") as af:
-                for line in af:
-                    s = line.strip()
-                    if not s or s.startswith("#"):
-                        continue
-                    if re.search(r"(?:^|\s|[!-])merge(?:=|\s|$)", s):
-                        return None
-        except OSError:
-            return None
+        return None
 
     cur_type = (_git_out(repo_dir, ["cat-file", "-t", current_sha], timeout=gt()) or "").strip()
     app_type = (_git_out(repo_dir, ["cat-file", "-t", approved_sha], timeout=gt()) or "").strip()

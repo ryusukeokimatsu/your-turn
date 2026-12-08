@@ -184,6 +184,8 @@ for pat_d in \
   '{"column":"you","handledAt":"","detail":"おすすめ\n承認する"}'; do
   check "R5-M3: guard が見出し揺れ(${pat_d:35:12})を根拠必須で止める" "$(decision "$(run "$(call s14 "$(one update "$pat_d")")")")" deny
 done
+check "R5-M3+: 空白だけの行を挟んだ改行見出しも止める" "$(decision "$(run "$(call s14 "$(one update '{"column":"you","handledAt":"","detail":"おすすめ\n   \n承認する"}')")")")" deny
+check "R5-M3+: 全大文字の英語見出し RECOMMENDED も止める" "$(decision "$(run "$(call s14 "$(one update '{"column":"you","handledAt":"","detail":"RECOMMENDED\nApprove"}')")")")" deny
 check "おすすめ: Sources: の同じ行が空で次行があるときも止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_EMPTY")")")")" deny
 check "おすすめ: 空文字だけの links は通さない" "$(decision "$(run "$(call s15 "$(one update "$D_REC_BAD_LNK")")")")" deny
 check "おすすめ: 英語見出しで Sources があれば通す" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_OK")")")")" none

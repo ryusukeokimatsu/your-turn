@@ -1073,4 +1073,57 @@ rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
 check "R5-RegM1: sh -c 内の通常 git push origin main は force_push に誤昇格せず allow する" \
   "$(run_bash_gate 'sh -c "git push origin main"')" "allow"
 
+# Surgical R5+ fixes: H2 deadline config fail-closed + H3 merge.directoryRenames + H4 legacy rawTarget check
+git -C "$PBM" config merge.directoryRenames true
+rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_F1", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --chat-approved --source "dirren" --head-sha "$SHA_F1" >/dev/null
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": {"headSha": "$SHA_PURE", "baseRef": "main", "baseSha": "$SHA_BASE_HEAD", "baseRepo": "acme/app"}
+}
+EOF
+dirren_esc="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_PURE" "$PBM")"
+git -C "$PBM" config --unset merge.directoryRenames || true
+check "H3: merge.directoryRenames=true 設定時もローカル検証を信用せず API フォールバックする" "$dirren_esc" "ask"
+
+surg_py="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/approvals" "$WORK/repo" <<'PY'
+import json, os, sys, time
+from yt import approval, stop_gate
+
+adir, rdir = sys.argv[1], sys.argv[2]
+os.environ["YOUR_TURN_APPROVAL_DIR"] = adir
+
+# H2: expired _ACTIVE_DEADLINE forces _has_configured_force_push to fail closed (True)
+stop_gate._ACTIVE_DEADLINE = time.monotonic() - 1.0
+try:
+    h2_exp = stop_gate._has_configured_force_push({rdir}, [], None, [], [])
+finally:
+    stop_gate._ACTIVE_DEADLINE = None
+
+# H4: legacy lowercase token with rawTarget="aws:/tmp/App" rejects wanted=["aws:/tmp/app"] on case-sensitive FS
+for k in os.listdir(adir):
+    if k.endswith(".json"):
+        os.unlink(os.path.join(adir, k))
+open(os.path.join(adir, "legacy-case.json"), "w").write(json.dumps({
+    "id": "legacy-case", "action": "deploy", "state": "AVAILABLE",
+    "rawTarget": "aws:/tmp/App", "normalizedTargets": ["aws:/tmp/app"],
+    "expiresAt": time.time() + 600,
+}))
+orig_nc = os.path.normcase
+os.path.normcase = lambda p: p
+try:
+    h4_legacy_reject = approval.reserve_record("deploy", ["aws:/tmp/app"]) is None
+finally:
+    os.path.normcase = orig_nc
+
+print(f"{h2_exp}-{h4_legacy_reject}")
+PY
+)"
+check "H2/H4: 設定取得期限切れ時の fail-closed(True) と旧小文字トークンの rawTarget 再検査(True)" "$surg_py" "True-True"
+
 exit "$FAILED"

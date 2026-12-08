@@ -1354,7 +1354,7 @@ def _has_configured_force_push(cand_cwds: set, c_dirs: list, gd_raw, p_pos: list
             ["git", "-C", cur] + gd_opt + ["config", "-z", "--get-regexp", r"^remote\..*\.(mirror|push)$"],
         )
         if r_cfg is None:
-            continue
+            return True
         for rec in (r_cfg.stdout or "").split("\0"):
             if not rec:
                 continue
@@ -2538,8 +2538,9 @@ def _run(
             + f"\nユーザーの返事を確認した手順で、`python3 -B \"{yt_entry}\" approval grant` で承認レコードを発行してから、別の呼び出しで実行してください。"
         )
     elif unspecific:
+        rb_note = f"（予約 {len(reserved_token_ids)} 件中 {recovered_n} 件を回収・温存しました）" if partial_rollback else ""
         reason = (
-            "停止ルールの決定的ゲート（stop-gate）が、対象と版を特定できない操作を止めました。画面での許可にも回せません。\n"
+            f"停止ルールの決定的ゲート（stop-gate）が、対象と版を特定できない操作を止めました。画面での許可にも回せません{rb_note}。\n"
             + "\n".join(blocked)
             + f"\n対象と版を指定して実行し直してください。ボードの返事で承認を得ているときは、`python3 -B \"{yt_entry}\" approval grant` で対象の一回限り承認レコードを発行してから実行してください。"
         )
