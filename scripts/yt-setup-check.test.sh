@@ -211,6 +211,11 @@ out_badcmd_hooks="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/badcmd-
 check "hooks.json のコマンドから hook サブコマンドが欠落していれば NG・rc=1 にする" \
   "$(grep -c '^\[NG\].*hooks\.json の登録内容が不正' <<<"$out_badcmd_hooks")-$(tail -n 1 <<<"$out_badcmd_hooks")" "1-rc=1"
 
+sed 's/"python3 -B /"python33 -B /' "$ROOT/hooks/hooks.json" >"$WORK/badcmd-hooks/hooks/hooks.json"
+out_badbin_hooks="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/badcmd-hooks")"
+check "hooks.json の起動コマンドが不正（python33）なら NG・rc=1 にする" \
+  "$(grep -c '^\[NG\].*hooks\.json の登録内容が不正' <<<"$out_badbin_hooks")-$(tail -n 1 <<<"$out_badbin_hooks")" "1-rc=1"
+
 # 8. --prereq-only（setup 初期段階: config.json / profile.md 未作成でも前提条件だけを機械確認）
 out_prereq_ok="$(run_check "$WORK/no-cfg" "$WORK/plain-repo" "$ROOT" --prereq-only)"
 check "--prereq-only は未セットアップでも必須ツール・gh 認証が揃っていれば NG 0・rc=0 を返す" \

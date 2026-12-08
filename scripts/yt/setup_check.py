@@ -298,7 +298,12 @@ def _valid_hook_tokens(cmd: str, subcmd: str) -> Optional[List[str]]:
     for i in range(len(toks) - 2):
         norm = toks[i].replace("\\", "/")
         if (norm == "scripts/yt.py" or norm.endswith("/scripts/yt.py")) and toks[i + 1] == "hook" and toks[i + 2] == subcmd:
-            return toks
+            if i == 0:
+                return toks
+            if os.path.basename(toks[0]) in ("python", "python3") and all(
+                t in ("-B", "-u", "-E", "-s", "-S", "-I") for t in toks[1:i]
+            ):
+                return toks
     return None
 
 

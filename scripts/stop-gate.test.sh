@@ -474,8 +474,9 @@ check "yt.py approval grant と gh pr merge の同一コマンド連結も deny 
   "$(run_bash_gate "python3 -B \"$YT\" approval grant --action merge --target acme/app#42 --chat-approved --source test && gh pr merge 42 -R acme/app --match-head-commit $SHA_42")" "deny"
 
 ln -sf "$YT" "$WORK/bin/alias-cli.py"
+ln -sf "$YT" "$WORK/bin/my-yt"
 check "symlink 別名経由の approval grant と gh pr merge の同一コマンド連結も deny する" \
-  "$(run_bash_gate "python3 -B \"$WORK/bin/alias-cli.py\" approval grant --action merge --target acme/app#42 --chat-approved --source test && gh pr merge 42 -R acme/app --match-head-commit $SHA_42")" "deny"
+  "$(run_bash_gate "python3 -B \"$WORK/bin/alias-cli.py\" approval grant --action merge --target acme/app#42 --chat-approved --source test && gh pr merge 42 -R acme/app --match-head-commit $SHA_42")-$(run_bash_gate "my-yt approval grant --action merge --target acme/app#42 --chat-approved --source test && gh pr merge 42 -R acme/app --match-head-commit $SHA_42")" "deny-deny"
 
 printf '[]\n' >"$WORK/approvals/corrupt-array.json"
 check "承認ディレクトリに配列 JSON が混入しても fail-open せず ask を返す" \

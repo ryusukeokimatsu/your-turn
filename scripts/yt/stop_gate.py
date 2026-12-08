@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from urllib.parse import unquote, urlparse
@@ -1331,11 +1332,16 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                     has_yt_approval = True
                 else:
                     bases = [d for d in (_scwds or {real_cwd}) if d] or [real_cwd]
-                    for tok in tl:
-                        if "/" not in tok and not tok.endswith(".py"):
-                            continue
-                        expanded = os.path.expanduser(tok)
-                        cands = [expanded] if os.path.isabs(expanded) else [os.path.join(b, expanded) for b in bases]
+                    search_path = env_v.get("PATH") or os.environ.get("PATH") or ""
+                    for idx, tok in enumerate(tl):
+                        cands = []
+                        if "/" in tok or tok.endswith(".py"):
+                            expanded = os.path.expanduser(tok)
+                            cands = [expanded] if os.path.isabs(expanded) else [os.path.join(b, expanded) for b in bases]
+                        elif idx == 0 or (idx > 0 and "/" not in tok):
+                            resolved = shutil.which(tok, path=search_path)
+                            if resolved:
+                                cands = [resolved]
                         if any(os.path.realpath(c) == yt_real for c in cands):
                             has_yt_approval = True
                             break

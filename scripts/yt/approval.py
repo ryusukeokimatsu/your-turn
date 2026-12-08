@@ -825,20 +825,17 @@ def cmd_grant(args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = N
                 json.dump(rec, f, ensure_ascii=False, indent=2)
                 f.write("\n")
             os.chmod(tmp, 0o600)
+            if board_info is not None:
+                with open(board_info["logPath"], "a", encoding="utf-8") as lf:
+                    lf.write(board_info["replayKey"] + "\n")
+                    lf.flush()
+                    os.fsync(lf.fileno())
+                os.chmod(board_info["logPath"], 0o600)
             os.replace(tmp, dst)
         except Exception:
             if os.path.exists(tmp):
                 os.unlink(tmp)
             raise
-        if board_info is not None:
-            try:
-                with open(board_info["logPath"], "a", encoding="utf-8") as lf:
-                    lf.write(board_info["replayKey"] + "\n")
-                os.chmod(board_info["logPath"], 0o600)
-            except Exception:
-                if os.path.exists(dst):
-                    os.unlink(dst)
-                raise
 
     if board_info is not None:
         with open(lock_path, "a+", encoding="utf-8") as lock_f:

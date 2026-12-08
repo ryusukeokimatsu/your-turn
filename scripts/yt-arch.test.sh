@@ -134,26 +134,20 @@ fi
 
 if python3 -B - "$ROOT" <<'PY'
 import importlib, os, sys
-sys.path.insert(0, os.path.join(sys.argv[1], "scripts"))
-mods = [
-    "yt",
-    "yt.config",
-    "yt.cli",
-    "yt.board",
-    "yt.board_check",
-    "yt.board_guard",
-    "yt.approval",
-    "yt.stop_gate",
-    "yt.session_start",
-    "yt.setup_check",
-    "yt.setup_migrate",
-    "yt.retro_collect",
-    "yt.retro_reversals",
-    "yt.retro_metrics",
-    "yt.packs",
-    "yt.packs.github",
-]
-for m in mods:
+scripts_dir = os.path.join(sys.argv[1], "scripts")
+yt_dir = os.path.join(scripts_dir, "yt")
+sys.path.insert(0, scripts_dir)
+mods = []
+for r, _, files in os.walk(yt_dir):
+    for fn in sorted(files):
+        if not fn.endswith(".py"):
+            continue
+        rel = os.path.relpath(os.path.join(r, fn), scripts_dir)[:-3]
+        parts = rel.split(os.sep)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        mods.append(".".join(parts))
+for m in sorted(set(mods)):
     importlib.import_module(m)
 PY
 then
