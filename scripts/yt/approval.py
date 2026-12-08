@@ -95,7 +95,8 @@ def _call_pr_fetcher(fn: Callable[..., object], owner: str, repo: str, num: str,
     try:
         return fn(owner, repo, num, timeout=rem)
     except TypeError as exc:
-        if "timeout" in str(exc):
+        msg = str(exc)
+        if "unexpected keyword argument" in msg and "'timeout'" in msg:
             return fn(owner, repo, num)
         raise
 
@@ -418,6 +419,28 @@ def parse_git_force_push_target(raw: str, allow_ambiguous_check: bool = False) -
     return _parse_repo_ref_target(raw, _valid_force_push_ref, "git push --force", allow_ambiguous_check)
 
 
+def _norm_local_path(raw_p: str) -> str:
+    return os.path.normcase(os.path.realpath(os.path.expanduser(raw_p)))
+
+
+def _canonical_target_key(raw_key: str) -> str:
+    x = str(raw_key or "")
+    if x.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")):
+        return x
+    if not SCHEME_RE.match(x):
+        tm = TOOL_PREFIX_RE.match(x)
+        if tm:
+            prefix, raw_p = tm.groups()
+            if raw_p.startswith(("/", ".", "~")):
+                return f"{prefix.lower()}:{os.path.normcase(raw_p)}"
+            return f"{prefix.lower()}:{raw_p.lower()}"
+        if (os.path.sep in x or "/" in x or x.startswith((".", "~"))) and not re.fullmatch(
+            r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", x
+        ):
+            return os.path.normcase(x)
+    return x.lower()
+
+
 def normalize_targets(raw: str) -> Set[str]:
     s = (raw or "").strip()
     if not s:
@@ -428,7 +451,15 @@ def normalize_targets(raw: str) -> Set[str]:
     if s.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")):
         return {s}
 
-    out: Set[str] = {s.lower()}
+    tm_local = TOOL_PREFIX_RE.match(s) if not SCHEME_RE.match(s) else None
+    is_tool_local = bool(tm_local and tm_local.group(2).startswith(("/", ".", "~")))
+    is_plain_local = bool(
+        not SCHEME_RE.match(s)
+        and not tm_local
+        and (os.path.sep in s or "/" in s or s.startswith((".", "~")))
+        and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", s)
+    )
+    out: Set[str] = set() if (is_tool_local or is_plain_local) else {s.lower()}
     s_no_slash = s.rstrip("/")
 
     for pm in PR_URL_RE.finditer(s_no_slash):
@@ -448,21 +479,22 @@ def normalize_targets(raw: str) -> Set[str]:
         out.add(f"https://github.com/{o}/{r}/issues/{n}".lower())
 
     if not SCHEME_RE.match(s):
-        tm = TOOL_PREFIX_RE.match(s)
+        tm = tm_local
         if tm:
             prefix, raw_p = tm.groups()
             if raw_p.startswith(("/", ".", "~")):
+                out.add(f"{prefix.lower()}:{os.path.normcase(raw_p)}")
                 try:
-                    rp = os.path.realpath(os.path.expanduser(raw_p)).lower()
-                    out.add(f"{prefix.lower()}:{rp}")
+                    out.add(f"{prefix.lower()}:{_norm_local_path(raw_p)}")
                 except OSError:
                     pass
             else:
                 out.add(f"{prefix.lower()}:{raw_p.lower()}")
-        elif os.path.sep in s or s.startswith(".") or s.startswith("~"):
+        elif os.path.sep in s or "/" in s or s.startswith(".") or s.startswith("~"):
             if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", s):
+                out.add(os.path.normcase(s))
                 try:
-                    out.add(os.path.realpath(os.path.expanduser(s)).lower())
+                    out.add(_norm_local_path(s))
                 except OSError:
                     pass
     return out
@@ -810,7 +842,7 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
                 board_base = _extract_pr_state_base(raw_st)
                 break
     if not saw_matching_reply:
-        for k_sha in ("headRefOid", "state"):
+        for k_sha in ("state", "headRefOid"):
             raw_st = str(item.get(k_sha) or "")
             if not board_sha:
                 board_sha = _extract_pr_state_sha(raw_st)
@@ -1076,28 +1108,27 @@ def _snapshot_candidates_locked(
                     if dp is not None:
                         rec_pr, rec_sha = dp
                         break
-            if rec_pr and rec_sha and FULL_HEX_OID_RE.fullmatch(rec_sha):
+            if rec_pr and rec_sha and FULL_HEX_OID_RE.fullmatch(rec_sha) and "#" in rec_pr:
                 pr_reqs: List[Tuple[str, str, str, str, str]] = []
                 slug_p, num_p = rec_pr.split("#", 1)
+                if "/" not in slug_p or not num_p.isdigit():
+                    continue
                 owner_p, repo_p = slug_p.split("/", 1)
                 for req_pr, cmd_sha in wanted_pr_merges:
                     if req_pr == rec_pr and FULL_HEX_OID_RE.fullmatch(cmd_sha):
                         pr_reqs.append((owner_p, repo_p, num_p, rec_sha, cmd_sha))
                 if pr_reqs:
-                    candidates.append((float(rec.get("createdAt") or 0), p, rec, pr_reqs))
+                    created_ts = _parse_valid_ts(rec.get("createdAt")) or 0.0
+                    candidates.append((created_ts, p, rec, pr_reqs))
                 continue
 
         nt_raw = rec.get("normalizedTargets")
         if not isinstance(nt_raw, list):
             nt_raw = []
-        rec_targets = {
-            str(x)
-            if str(x).startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:"))
-            else str(x).lower()
-            for x in nt_raw
-        }
+        rec_targets = {_canonical_target_key(str(x)) for x in nt_raw}
         if rec_targets & wanted:
-            candidates.append((float(rec.get("createdAt") or 0), p, rec, []))
+            created_ts = _parse_valid_ts(rec.get("createdAt")) or 0.0
+            candidates.append((created_ts, p, rec, []))
 
     candidates.sort(key=lambda x: x[0])
     return candidates
@@ -1149,16 +1180,10 @@ def _verify_pr_merge_candidate(
         expected_slug = f"{owner_p}/{repo_p}".lower()
         if rec_base_repo != expected_slug:
             continue
-        if pr_meta_fetcher is not None:
-            if not cur_base_repo or cur_base_repo != expected_slug or cur_base_repo != rec_base_repo:
-                continue
-            if not cur_base or cur_base != rec_base:
-                continue
-        else:
-            if cur_base_repo and (cur_base_repo != expected_slug or cur_base_repo != rec_base_repo):
-                continue
-            if cur_base and cur_base != rec_base:
-                continue
+        if not cur_base_repo or cur_base_repo != expected_slug or cur_base_repo != rec_base_repo:
+            continue
+        if not cur_base or cur_base != rec_base:
+            continue
         if remote_sha == rec_sha:
             return True
         if pure_base_merge_verifier is not None and pure_base_merge_verifier(
@@ -1299,7 +1324,11 @@ def reserve_record(
     return None
 
 
-def commit_reserved(invocation_id: str = "", token_ids: Optional[List[str]] = None) -> int:
+def commit_reserved(
+    invocation_id: str = "",
+    token_ids: Optional[List[str]] = None,
+    deadline: Optional[float] = None,
+) -> int:
     adir = approval_dir()
     if not os.path.isdir(adir):
         return 0
@@ -1308,30 +1337,35 @@ def commit_reserved(invocation_id: str = "", token_ids: Optional[List[str]] = No
     if not inv and not tids:
         return 0
     committed = 0
-    with _approval_lock(adir):
-        now_ts = time.time()
-        _purge_locked(adir, now_ts)
-        for fn in sorted(os.listdir(adir)):
-            if not fn.endswith(".json"):
-                continue
-            p = os.path.join(adir, fn)
-            try:
-                with open(p, encoding="utf-8") as f:
-                    rec = json.load(f)
-            except Exception:
-                continue
-            if not isinstance(rec, dict) or rec.get("state") != STATE_RESERVED:
-                continue
-            rid = str(rec.get("id") or os.path.splitext(fn)[0])
-            rinv = str(rec.get("invocationId") or "")
-            id_ok = (not tids) or (rid in tids)
-            inv_ok = (not inv) or (rinv == inv)
-            if id_ok and inv_ok:
+    try:
+        with _approval_lock(adir, deadline=deadline):
+            if deadline is not None and time.monotonic() >= deadline:
+                return 0
+            now_ts = time.time()
+            _purge_locked(adir, now_ts)
+            for fn in sorted(os.listdir(adir)):
+                if not fn.endswith(".json"):
+                    continue
+                p = os.path.join(adir, fn)
                 try:
-                    os.unlink(p)
-                    committed += 1
-                except OSError:
-                    pass
+                    with open(p, encoding="utf-8") as f:
+                        rec = json.load(f)
+                except Exception:
+                    continue
+                if not isinstance(rec, dict) or rec.get("state") != STATE_RESERVED:
+                    continue
+                rid = str(rec.get("id") or os.path.splitext(fn)[0])
+                rinv = str(rec.get("invocationId") or "")
+                id_ok = (not tids) or (rid in tids)
+                inv_ok = (not inv) or (rinv == inv)
+                if id_ok and inv_ok:
+                    try:
+                        os.unlink(p)
+                        committed += 1
+                    except OSError:
+                        pass
+    except TimeoutError:
+        return 0
     return committed
 
 
@@ -1339,6 +1373,7 @@ def release_reserved(
     invocation_id: str = "",
     token_ids: Optional[List[str]] = None,
     force_rollback: bool = False,
+    deadline: Optional[float] = None,
 ) -> int:
     adir = approval_dir()
     if not os.path.isdir(adir):
@@ -1348,57 +1383,66 @@ def release_reserved(
     if not inv and not tids:
         return 0
     released = 0
-    with _approval_lock(adir):
-        now_ts = time.time()
-        _purge_locked(adir, now_ts)
-        for fn in sorted(os.listdir(adir)):
-            if not fn.endswith(".json"):
-                continue
-            p = os.path.join(adir, fn)
-            try:
-                with open(p, encoding="utf-8") as f:
-                    rec = json.load(f)
-            except Exception:
-                continue
-            if not isinstance(rec, dict) or rec.get("state") != STATE_RESERVED:
-                continue
-            rid = str(rec.get("id") or os.path.splitext(fn)[0])
-            rinv = str(rec.get("invocationId") or "")
-            id_ok = (not tids) or (rid in tids)
-            inv_ok = (not inv) or (rinv == inv)
-            if not (id_ok and inv_ok):
-                continue
-            exp_ts = _parse_valid_ts(rec.get("expiresAt"))
-            lease_ts = _parse_valid_ts(rec.get("leaseUntil"))
-            if exp_ts is None or exp_ts <= now_ts or lease_ts is None or lease_ts <= now_ts:
+    try:
+        with _approval_lock(adir, deadline=deadline):
+            if deadline is not None and time.monotonic() >= deadline:
+                return 0
+            now_ts = time.time()
+            _purge_locked(adir, now_ts)
+            for fn in sorted(os.listdir(adir)):
+                if not fn.endswith(".json"):
+                    continue
+                p = os.path.join(adir, fn)
                 try:
-                    os.unlink(p)
+                    with open(p, encoding="utf-8") as f:
+                        rec = json.load(f)
+                except Exception:
+                    continue
+                if not isinstance(rec, dict) or rec.get("state") != STATE_RESERVED:
+                    continue
+                rid = str(rec.get("id") or os.path.splitext(fn)[0])
+                rinv = str(rec.get("invocationId") or "")
+                id_ok = (not tids) or (rid in tids)
+                inv_ok = (not inv) or (rinv == inv)
+                if not (id_ok and inv_ok):
+                    continue
+                exp_ts = _parse_valid_ts(rec.get("expiresAt"))
+                lease_ts = _parse_valid_ts(rec.get("leaseUntil"))
+                if exp_ts is None or exp_ts <= now_ts or lease_ts is None or lease_ts <= now_ts:
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+                    continue
+                if not force_rollback and rec.get("releasable") is False:
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+                    continue
+                rec["state"] = STATE_AVAILABLE
+                rec.pop("reservedAt", None)
+                rec.pop("leaseUntil", None)
+                rec.pop("invocationId", None)
+                rec.pop("releasable", None)
+                try:
+                    _write_json_atomic(p, rec)
+                    released += 1
                 except OSError:
                     pass
-                continue
-            if not force_rollback and rec.get("releasable") is False:
-                try:
-                    os.unlink(p)
-                except OSError:
-                    pass
-                continue
-            rec["state"] = STATE_AVAILABLE
-            rec.pop("reservedAt", None)
-            rec.pop("leaseUntil", None)
-            rec.pop("invocationId", None)
-            rec.pop("releasable", None)
-            try:
-                _write_json_atomic(p, rec)
-                released += 1
-            except OSError:
-                pass
+    except TimeoutError:
+        return 0
     return released
 
 
-def release_token_ids(token_ids: List[str], force_rollback: bool = False) -> int:
+def release_token_ids(
+    token_ids: List[str],
+    force_rollback: bool = False,
+    deadline: Optional[float] = None,
+) -> int:
     if not token_ids:
         return 0
-    return release_reserved(token_ids=token_ids, force_rollback=force_rollback)
+    return release_reserved(token_ids=token_ids, force_rollback=force_rollback, deadline=deadline)
 
 
 def consume_record(

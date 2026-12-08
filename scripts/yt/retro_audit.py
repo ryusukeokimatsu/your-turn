@@ -76,8 +76,34 @@ def _split_bash_segments(cmd: str) -> List[str]:
     buf: List[str] = []
     quote: Optional[str] = None
     escape = False
+    pending_heredocs: List[Any] = []
     i = 0
     n = len(cmd)
+
+    def _flush_seg() -> None:
+        seg = "".join(buf).strip()
+        if seg:
+            segs.append(seg)
+        buf.clear()
+
+    def _consume_heredocs(pos: int) -> int:
+        for delim, strip_tabs in pending_heredocs:
+            while pos < n:
+                nl = cmd.find("\n", pos)
+                if nl == -1:
+                    raw_line = cmd[pos:]
+                    pos = n
+                else:
+                    raw_line = cmd[pos:nl]
+                    pos = nl + 1
+                chk = raw_line[:-1] if raw_line.endswith("\r") else raw_line
+                if strip_tabs:
+                    chk = chk.lstrip("\t")
+                if chk == delim:
+                    break
+        pending_heredocs.clear()
+        return pos
+
     while i < n:
         ch = cmd[i]
         if quote == "'":
@@ -114,12 +140,58 @@ def _split_bash_segments(cmd: str) -> List[str]:
             while i < n and cmd[i] != "\n":
                 i += 1
             continue
+        if ch == "<" and i + 1 < n and cmd[i + 1] == "<":
+            if i + 2 < n and cmd[i + 2] == "<":
+                buf.append("<<<")
+                i += 3
+                continue
+            strip_tabs = i + 2 < n and cmd[i + 2] == "-"
+            buf.append("<<-" if strip_tabs else "<<")
+            j = i + (3 if strip_tabs else 2)
+            while j < n and cmd[j] in (" ", "\t"):
+                buf.append(cmd[j])
+                j += 1
+            d_chars: List[str] = []
+            d_q: Optional[str] = None
+            d_esc = False
+            while j < n:
+                dc = cmd[j]
+                if d_esc:
+                    d_chars.append(dc)
+                    buf.append(dc)
+                    d_esc = False
+                    j += 1
+                    continue
+                if d_q:
+                    buf.append(dc)
+                    if dc == d_q:
+                        d_q = None
+                    else:
+                        d_chars.append(dc)
+                    j += 1
+                    continue
+                if dc in (" ", "\t", "\r", "\n", ";", "|", "&", "(", ")", "<", ">"):
+                    break
+                buf.append(dc)
+                if dc in ("'", '"'):
+                    d_q = dc
+                elif dc == "\\":
+                    d_esc = True
+                else:
+                    d_chars.append(dc)
+                j += 1
+            delim_str = "".join(d_chars)
+            if delim_str:
+                pending_heredocs.append((delim_str, strip_tabs))
+            i = j
+            continue
         if ch in (";", "|", "&", "\n", "(", ")"):
-            seg = "".join(buf).strip()
-            if seg:
-                segs.append(seg)
-            buf = []
-            if ch in (";", "|", "&") and i + 1 < n and cmd[i + 1] == ch:
+            _flush_seg()
+            if ch == "\n":
+                i += 1
+                if pending_heredocs:
+                    i = _consume_heredocs(i)
+            elif ch in (";", "|", "&") and i + 1 < n and cmd[i + 1] == ch:
                 i += 2
             else:
                 i += 1
@@ -133,9 +205,7 @@ def _split_bash_segments(cmd: str) -> List[str]:
         i += 1
     if quote is not None:
         return []
-    seg = "".join(buf).strip()
-    if seg:
-        segs.append(seg)
+    _flush_seg()
     return segs
 
 

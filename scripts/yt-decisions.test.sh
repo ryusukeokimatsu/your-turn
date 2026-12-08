@@ -184,4 +184,35 @@ PY
 )"
 check "M6: UTC 瞬間比較により +09:00 と Z の混在でもカーソル最大値と --since 境界を誤らない" "$tz_res" "2026-12-08T20:00:00Z|1"
 
+# R5-RegM4: history-less board item compares repliedAt vs handledAt in UTC so recommendation is preserved
+mkdir -p "$WORK/tz-collect-board" "$WORK/tz-collect-state"
+cat >"$WORK/tz-collect-board/item-tz.json" <<'EOF'
+{
+  "title": "TZ Compare",
+  "column": "you",
+  "ask": "進めますか？",
+  "choices": ["進める", "待つ"],
+  "detail": "おすすめ: 進める\n根拠: doc OK",
+  "reply": "進める",
+  "repliedAt": "2026-12-08T20:00:00Z",
+  "handledAt": "2026-12-09T01:00:00+09:00"
+}
+EOF
+tz_collect_out="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/tz-collect-board" "$WORK/tz-collect-state" <<'PY'
+import contextlib, io, json, sys
+from yt import decisions, retro_collect
+
+bdir, sdir = sys.argv[1], sys.argv[2]
+rows = retro_collect.exported_replies(bdir)
+decisions.sync_board_decisions([bdir], out_dir=sdir)
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    decisions.main_summary(["--state-dir", sdir, "--json"])
+summary = json.loads(buf.getvalue())
+print(f"{rows[0]['recommended']}|{summary['withRecommendation']}|{summary['adopted']}")
+PY
+)"
+check "R5-RegM4: 履歴なし項目でも repliedAt > handledAt を UTC 比較しおすすめと adoptionRate 母数を落とさない" \
+  "$tz_collect_out" "進める|1|1"
+
 exit "$FAILED"

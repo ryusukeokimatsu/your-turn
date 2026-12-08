@@ -20,9 +20,9 @@ GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--supe
 COMMIT_VALUE_OPTS = {
     "-m", "--message", "-F", "--file", "-C", "--reuse-message", "-c", "--reedit-message",
     "--fixup", "--squash", "--author", "--date", "-t", "--template", "--cleanup",
-    "-u", "--untracked-files", "--trailer", "--pathspec-from-file",
+    "--trailer", "--pathspec-from-file",
 }
-COMMIT_SHORT_VALUE_CHARS = {"m", "F", "C", "c", "t", "u"}
+COMMIT_SHORT_VALUE_CHARS = {"m", "F", "C", "c", "t"}
 NON_COMMIT_FLAGS = {"--dry-run", "--short", "--porcelain", "--long", "-h", "--help"}
 SESSION_TTL_SECONDS = 7 * 86400
 
@@ -257,7 +257,7 @@ def _recent_committed_branch_refs(repo_dir: str, now_ts: float) -> List[str]:
 
     try:
         lg = subprocess.run(
-            ["git", "-C", repo_dir, "log", "-g", "-n", "10", "--format=%ct%x09%gs", "HEAD"],
+            ["git", "-C", repo_dir, "log", "-g", "-n", "10", "--date=unix", "--format=%gd%x09%gs", "HEAD"],
             capture_output=True,
             text=True,
             timeout=3,
@@ -267,11 +267,11 @@ def _recent_committed_branch_refs(repo_dir: str, now_ts: float) -> List[str]:
         for ln in lg.stdout.splitlines():
             if "\t" not in ln:
                 continue
-            ts_s, subj = ln.split("\t", 1)
-            try:
-                ts_val = float(ts_s.strip())
-            except ValueError:
+            gd_s, subj = ln.split("\t", 1)
+            m_ts = re.search(r"@\{(\d+)\}$", gd_s.strip())
+            if not m_ts:
                 continue
+            ts_val = float(m_ts.group(1))
             if now_ts - ts_val > 30.0:
                 break
             subj_s = subj.strip()

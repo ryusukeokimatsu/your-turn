@@ -134,4 +134,26 @@ git -C "$WORK/repo" push -q origin main
 res_wt_iso="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-wt", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
 check "M4: 別 worktree の未 push コミットは現 worktree の HEAD 追跡に含めない" "${res_wt_iso:-allow}" "allow"
 
+# R5: -u --dry-run / --long 単独は非記録 + checkout 後でも %gd(unix reflog 時刻)で古い main に惑わされず block する
+jq -nc --arg cw "$WORK/repo" '{session_id:"s-u-dry", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -u --dry-run; git commit --long"}}' |
+  python3 -B "$YT" hook stop-gate-post >/dev/null
+res_u_dry="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-u-dry", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "R5: git commit -u --dry-run と --long 単独は非記録で allow する" "${res_u_dry:-allow}" "allow"
+
+git -C "$WORK/repo" checkout -q --orphan old-main
+git -C "$WORK/repo" rm -rfq . >/dev/null 2>&1 || true
+printf 'old\n' >"$WORK/repo/old.txt"
+git -C "$WORK/repo" add old.txt
+GIT_AUTHOR_DATE="2020-01-01T00:00:00Z" GIT_COMMITTER_DATE="2020-01-01T00:00:00Z" git -C "$WORK/repo" commit -q -m "ancient main"
+git -C "$WORK/repo" checkout -q main
+git -C "$WORK/repo" checkout -q -b feat/old-main-check
+git -C "$WORK/repo" push -q -u origin feat/old-main-check
+printf 'feat-old-check\n' >>"$WORK/repo/a.txt"
+git -C "$WORK/repo" commit -q -am "feat commit before checkout old-main"
+git -C "$WORK/repo" checkout -q old-main
+jq -nc --arg cw "$WORK/repo" '{session_id:"s-reflog-gd", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"feat\" && git checkout old-main"}}' |
+  python3 -B "$YT" hook stop-gate-post >/dev/null
+res_old_co="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-reflog-gd", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "R5: feat コミット直後に2020年の古い別ブランチへ checkout してから Post フックが走っても未 push を block する" "$res_old_co" "block"
+
 exit "$FAILED"

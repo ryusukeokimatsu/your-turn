@@ -96,4 +96,15 @@ PY
 )"
 check "M5: クオートを壊さず ';' 分割と過剰一致を防止する" "$split_res" "3|echo ';'|True-False-True"
 
+heredoc_res="$(PYTHONPATH="$ROOT/scripts" python3 -B - <<'PY'
+from yt import retro_audit as ra
+cmd = "cat <<'EOF'\ngit status\nEOF\necho done"
+segs = ra._split_bash_segments(cmd)
+m_git = ra._bash_rule_matched("git status", [cmd])
+m_echo = ra._bash_rule_matched("echo done", [cmd])
+print(f"{len(segs)}|{m_git}-{m_echo}")
+PY
+)"
+check "R5-L2: ヒアドキュメント本文のコマンド記述を実行済みルールとして誤認しない" "$heredoc_res" "2|False-True"
+
 exit "$FAILED"

@@ -169,10 +169,21 @@ from yt.retro_collect import recommended
 a = recommended("1. *おすすめ*: 案B\n", ["案A", "案B"])
 b = recommended("## おすすめ\n案B\n", ["案A", "案B"])
 c = recommended("Recommended:\nOption A", ["Option A", "Option B"])
-print(f"{a}|{b}|{c}")
+d = recommended("## **おすすめ**\n案B\n", ["案A", "案B"])
+e = recommended("1. **おすすめ**\n案B\n", ["案A", "案B"])
+f = recommended("***おすすめ***\n案B\n", ["案A", "案B"])
+g = recommended("おすすめ\n案B\n", ["案A", "案B"])
+print(f"{a}|{b}|{c}|{d}|{e}|{f}|{g}")
 PY
 )"
-check "M2: retro_collect.recommended が番号付き・見出し・次行パターンでも board_guard と整合する" "$rc_parity" "案B|案B|Option A"
+check "M2: retro_collect.recommended が番号付き・見出し・太字斜体・次行パターンでも board_guard と整合する" "$rc_parity" "案B|案B|Option A|案B|案B|案B|案B"
+for pat_d in \
+  '{"column":"you","handledAt":"","detail":"## **おすすめ**\n承認する"}' \
+  '{"column":"you","handledAt":"","detail":"1. **おすすめ**\n承認する"}' \
+  '{"column":"you","handledAt":"","detail":"***おすすめ***\n承認する"}' \
+  '{"column":"you","handledAt":"","detail":"おすすめ\n承認する"}'; do
+  check "R5-M3: guard が見出し揺れ(${pat_d:35:12})を根拠必須で止める" "$(decision "$(run "$(call s14 "$(one update "$pat_d")")")")" deny
+done
 check "おすすめ: Sources: の同じ行が空で次行があるときも止める" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_EMPTY")")")")" deny
 check "おすすめ: 空文字だけの links は通さない" "$(decision "$(run "$(call s15 "$(one update "$D_REC_BAD_LNK")")")")" deny
 check "おすすめ: 英語見出しで Sources があれば通す" "$(decision "$(run "$(call s15 "$(one update "$D_REC_EN_OK")")")")" none

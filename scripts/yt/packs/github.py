@@ -22,18 +22,33 @@ GIT_PURE_PREFIX = [
     "merge.renormalize=false",
 ]
 VALID_TREE_TYPES = {"blob", "commit", "tree"}
+VALID_MODES_BY_TYPE = {
+    "blob": {"100644", "100755", "120000"},
+    "commit": {"160000"},
+    "tree": {"040000"},
+}
 
 
 def _pure_git_env() -> Dict[str, str]:
     env = {
         k: v
         for k, v in os.environ.items()
-        if k not in ("GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_ATTR_NOSYSTEM")
+        if k
+        not in (
+            "GIT_CONFIG",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_COUNT",
+            "GIT_ATTR_NOSYSTEM",
+            "GIT_ATTR_SOURCE",
+        )
         and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
     }
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_CONFIG_GLOBAL"] = "/dev/null"
     env["GIT_CONFIG_COUNT"] = "0"
+    env["GIT_ATTR_NOSYSTEM"] = "1"
     return env
 
 
@@ -113,13 +128,19 @@ def _local_pure_base_merge(
     def gt() -> float:
         return _rem_timeout(deadline, 3.0)
 
-    # ローカル設定の merge.<name>.driver や .git/info/attributes が merge 属性を定義していれば API 検証へ逃がす
+    # git >= 2.43 でないと -c attr.tree=... が無視され .gitattributes の merge=union 等を抑止できない
+    ver_out = (_git_out(repo_dir, ["--version"], timeout=gt()) or "").strip()
+    m_ver = re.search(r"git version (\d+)\.(\d+)", ver_out)
+    if not m_ver or (int(m_ver.group(1)), int(m_ver.group(2))) < (2, 43):
+        return None
+
+    # ローカル設定の merge.<name>.driver / merge.default や .git/info/attributes が merge 設定を定義していれば API 検証へ逃がす
     t_drv = gt()
     if t_drv <= 0.05:
         return None
     try:
         drv_r = subprocess.run(
-            GIT_PURE_PREFIX + ["-C", repo_dir, "config", "--get-regexp", r"^merge\..*\.driver$"],
+            GIT_PURE_PREFIX + ["-C", repo_dir, "config", "--get-regexp", r"^merge\.(.*\.driver|default)$"],
             capture_output=True,
             text=True,
             env=pure_env,
@@ -202,7 +223,7 @@ def _fetch_tree_map(owner: str, repo: str, ref_sha: str, gh_step: Any) -> Option
         obj = json.loads(raw_json)
     except ValueError:
         return None
-    if not isinstance(obj, dict) or bool(obj.get("truncated")):
+    if not isinstance(obj, dict) or obj.get("truncated") is not False:
         return None
     tree = obj.get("tree")
     if not isinstance(tree, list):
@@ -220,7 +241,9 @@ def _fetch_tree_map(owner: str, repo: str, ref_sha: str, gh_step: Any) -> Option
             return None
         if not isinstance(typ, str) or typ not in VALID_TREE_TYPES:
             return None
-        if not isinstance(mode, str) or not mode or not isinstance(oid, str) or not FULL_HEX_OID_RE.fullmatch(oid):
+        if not isinstance(mode, str) or mode not in VALID_MODES_BY_TYPE[typ]:
+            return None
+        if not isinstance(oid, str) or not FULL_HEX_OID_RE.fullmatch(oid):
             return None
         if typ == "tree":
             if path in seen_trees or path in leaves:
@@ -230,6 +253,12 @@ def _fetch_tree_map(owner: str, repo: str, ref_sha: str, gh_step: Any) -> Option
         if path in leaves or path in seen_trees:
             return None
         leaves[path] = (mode, typ, oid.lower())
+    leaf_paths = set(leaves)
+    leaf_parents = _parent_dirs(leaf_paths)
+    if not leaf_parents.isdisjoint(leaf_paths):
+        return None
+    if not seen_trees.issubset(leaf_parents):
+        return None
     return leaves
 
 
