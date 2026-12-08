@@ -12,7 +12,7 @@ pair の相手として Gemini を呼ぶときの呼び方。どの用途で選�
 
 | 役割 | モデル | 代わりのモデル（呼べないとき） |
 |---|---|---|
-| 設計相談役、通読レビュー役、独立設計役 | `gemini-4-carbon-high` | `agy` 経由の `claude-opus-5-5-high` |
+| 設計相談役、通読レビュー役、文書レビュー役、独立設計役 | `gemini-4-carbon-high` | `agy` 経由の `claude-opus-5-5-high` |
 | 書き手役 | `gemini-4-neon-high`（簡単な作業と文書） | `agy` 経由の `claude-opus-5-5-medium` |
 
 ## 呼び方
