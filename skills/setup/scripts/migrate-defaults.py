@@ -297,7 +297,7 @@ def migrate_text(
                 preserved.append({"key": key, "value": val_clean})
                 if gen_before < 2 and val_clean not in (NEW_PRIO_JA, NEW_PRIO_EN):
                     notes.append(
-                        "v2.7.0 から「優先する規則」は同梱 4 条件（およびチームの .your-turn/stop-rules.md）を緩めない追加制約として重なります。"
+                        "v2.7.0 から「優先する規則」は同梱 4 条件を下限とする追加制約として重なります（チームの .your-turn/stop-rules.md は緩められません）。"
                     )
             continue
 
