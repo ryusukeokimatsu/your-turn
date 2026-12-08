@@ -24,7 +24,7 @@ Claude Code のデスクトップアプリでは、`start_session` を使う。
 - 作るのは、ユーザーが始めるよう言った仕事だけにする。
 - 依頼文は、スラッシュコマンドで始められない。スキルを使わせるときは、スキルの名前と、それに従って進めることを文で書く。ユーザーが呼んだときだけ起動するスキル（`disable-model-invocation: true`）は、ユーザーがそのスキルを使うよう言った仕事に限って使わせる。依頼文に、ユーザーがスキルと対象を指定したことと、スキルのファイルを読んで従うことを書く。
 - Issue の仕事では work スキル（作るものが決まっていれば `playbooks/build.md`、決める・確かめる仕事なら `playbooks/decide.md`、push 後のレビュー・CI 対応なら `playbooks/pr-fix.md`）で進めるよう、依頼文に書く。build と decide のどちらかは Issue の中身で決め、決められないときは、始める前にボードで聞く。
-- 依頼文には、終わったときと、質問で止まるときに、止まる前にこのセッションへ `send_message` で知らせることを書く。窓口を切り替えたあとは、新しい窓口が宛先を伝え直す（[switch.md](switch.md)）。PR に push する作業では、push のあとのレビューと CI への対応（work の `playbooks/pr-fix.md`）を終えてから知らせることを書く。このセッションの ID は `get_session` で読む。
+- 依頼文には、終わったときと、質問で止まるときに、止まる前にこのセッションへ `send_message` で知らせることを書く。窓口を切り替えたあとは、新しい窓口が宛先を伝え直す（[switch.md](switch.md)）。`packs.github` が有効（既定 `true`）で PR に push する作業では、push のあとのレビューと CI への対応（work の `playbooks/pr-fix.md`）を終えてから知らせることを書く（`packs.github: false` のときは `pr-fix` や `gh` 操作を指示せず、既存 GitHub 項目の状態を保つ）。このセッションの ID は `get_session` で読む。
 
 どちらの道具でも、次に従う。
 
@@ -35,7 +35,7 @@ Claude Code のデスクトップアプリでは、`start_session` を使う。
     目的: <何のための仕事か>
     対象: <Issue か PR のリンク>。work スキル（<build / decide / pr-fix>）に従って進める
     終わりの形: <PR と受け取りの材料、または投稿しない下書き>。文書を作る作業では、その置き場
-    承認済みの範囲と制約: <あれば。~/.config/your-turn/profile.md の「委任の強さ」（`慎重` なら PR の draft 解除と Issue の状態変更の前にも止まり、`最小委任` なら push・draft PR 作成／更新・bot スレッド返信・Issue 本文書き換え等の外部書き込み全般の前にも止まる）および「優先する規則」（承認後でもユーザー自身が行う操作など）もここに転記する>
+    承認済みの範囲と制約: <あれば。~/.config/your-turn/config.json の有効パック実効値（packs.github / packs.pair）、profile.md の「委任の強さ」（`慎重` なら PR の draft 解除と Issue の状態変更の前にも止まり、`最小委任` なら push・draft PR 作成／更新・bot スレッド返信・Issue 本文書き換え等の外部書き込み全般の前にも止まる）および「優先する規則」（承認後でもユーザー自身が行う操作など）もここに転記する>
     窓口: <このセッションの ID。get_session で読む>
     <同じリポジトリで、ほかの作業のセッションが動いているか、同時に始めるとき> 別の作業ツリーで作業する（EnterWorktree があればそれで、無ければ git worktree で作る）
 

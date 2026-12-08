@@ -268,13 +268,18 @@ def _check_connectors(
         elif not only_codex and not only_agy and not found_clis:
             missing_req.append(" / ".join(PREREQ_PAIR_CLIS))
         if missing_req:
+            disable_hint = (
+                "使わない場合は config.json の packs.pair を false に変更"
+                if pair_pack is True
+                else "使わない場合は profile.md の「外部モデル（pair）: 使わない」に変更"
+            )
             out.append(
                 (
                     "NG",
-                    f"連携 (pair): 外部モデル（pair）が「使う」ですが CLI（{', '.join(missing_req)}）が未導入 — "
+                    f"連携 (pair): 外部モデル（pair）が有効ですが CLI（{', '.join(missing_req)}）が未導入 — "
                     "pair スキルで外部モデルに設計・実装・レビューを依頼するために必要です。直し方: "
                     "[承認後実行可] Codex CLI（npm install -g @openai/codex）または Antigravity CLI（agy）を導入したあと、"
-                    "[本人操作・完了待ち] 各 CLI で本人がログインしてください（使わない場合は profile.md の「外部モデル（pair）: 使わない」に変更）",
+                    f"[本人操作・完了待ち] 各 CLI で本人がログインしてください（{disable_hint}）",
                 )
             )
         else:
@@ -285,7 +290,8 @@ def _check_connectors(
                     st = json.load(open(sp, encoding="utf-8"))
                     denies = ((st.get("permissions") or {}).get("deny") or []) if isinstance(st, dict) else []
                     if any(isinstance(d, str) and any(_ascii_has(c, d) for c in PREREQ_PAIR_CLIS) for d in denies):
-                        out.append(("WARN", "連携 (pair): ~/.claude/settings.json の permissions.deny に外部モデル CLI の遮断設定があります — pair で呼ぶ場合は本人判断で設定を見直すか、profile.md を「使わない」にしてください"))
+                        deny_disable = "config.json の packs.pair を false に" if pair_pack is True else "profile.md を「使わない」に"
+                        out.append(("WARN", f"連携 (pair): ~/.claude/settings.json の permissions.deny に外部モデル CLI の遮断設定があります — pair で呼ぶ場合は本人判断で設定を見直すか、{deny_disable}してください"))
                 except Exception:
                     pass
 

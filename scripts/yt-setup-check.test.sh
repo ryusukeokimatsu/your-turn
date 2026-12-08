@@ -170,8 +170,8 @@ mkdir -p "$WORK/pair-pack-on" "$WORK/pair-pack-off"
 printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001","packs":{"pair":true}}\n' >"$WORK/pair-pack-on/config.json"
 printf '# profile\n- 課題の置き場: GitHub Issues\n' >"$WORK/pair-pack-on/profile.md"
 out_pair_on="$(PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/pair-pack-on" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --project "$WORK/plain-repo" --active-mcp none 2>&1; echo "rc=$?")"
-check "packs.pair=true なら profile.md 未記載でも pair CLI 不足を NG・rc=1 にする" \
-  "$(grep -c '^\[NG\].*pair' <<<"$out_pair_on")-$(tail -n 1 <<<"$out_pair_on")" "1-rc=1"
+check "packs.pair=true なら profile.md 未記載でも pair CLI 不足を NG・rc=1 にし packs.pair=false への案内を出す" \
+  "$(grep -c '^\[NG\].*pair' <<<"$out_pair_on")-$(grep -c 'packs\.pair を false' <<<"$out_pair_on")-$(tail -n 1 <<<"$out_pair_on")" "1-1-rc=1"
 
 printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001","packs":{"pair":false}}\n' >"$WORK/pair-pack-off/config.json"
 printf '# profile\n- 課題の置き場: GitHub Issues\n- 外部モデル（pair）: 使う\n' >"$WORK/pair-pack-off/profile.md"
