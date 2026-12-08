@@ -122,7 +122,7 @@ body.dragging .drop.over{border-color:var(--you)}
   <div class="help-head"><strong>How to use YOUR TURN!!!</strong><button type="button" id="help-close">Close</button></div>
   <dl class="help-list">
     <dt>Chat prompts</dt>
-    <dd><code>さあやるぞ</code> / <code>更新して</code> — collect &amp; refresh &middot; <code>答えた</code> — run saved replies &middot; <code>今どうなってる？</code> — read-only status &middot; <code>整理して</code> — archive prior-day DONE &amp; idle sessions</dd>
+    <dd><code>さあやるぞ</code> / <code>更新して</code> — collect &amp; refresh &middot; <code>答えた</code> — run saved replies &middot; <code>今どうなってる？</code> — read-only status &middot; <code>整理して</code> — archive prior-day DONE &amp; completed, linked child sessions</dd>
     <dt>On this board</dt>
     <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong>. <strong>Won't do</strong> / <strong>Already done</strong> moves straight to DONE when the note is empty. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts before Claude handles it.</dd>
     <dt>Live status &amp; settings</dt>
@@ -181,7 +181,10 @@ body.dragging .drop.over{border-color:var(--you)}
   var helpClose = document.getElementById("help-close");
   var helpOpen = false;
   function setHelp(open){
-    helpOpen = !!open;
+    var next = !!open;
+    var a = document.activeElement;
+    var focusInside = !next && helpOpen && a && helpDrawer.contains && helpDrawer.contains(a);
+    helpOpen = next;
     if(helpOpen){
       helpDrawer.removeAttribute("hidden");
       helpDrawer.hidden = false;
@@ -191,18 +194,19 @@ body.dragging .drop.over{border-color:var(--you)}
     }
     helpToggle.setAttribute("aria-expanded", helpOpen ? "true" : "false");
     helpToggle.className = helpOpen ? "on" : "";
+    if(focusInside && typeof helpToggle.focus === "function") helpToggle.focus();
   }
   helpToggle.addEventListener("click", function(){ setHelp(!helpOpen); });
   helpClose.addEventListener("click", function(){ setHelp(false); });
   document.addEventListener("keydown", function(e){
-    if(!e) return;
+    if(!e || e.isComposing || e.keyCode === 229) return;
+    var a = document.activeElement;
+    var tag = a && a.tagName ? String(a.tagName).toUpperCase() : "";
+    var editable = a && (a.isContentEditable || (typeof a.getAttribute === "function" && a.getAttribute("contenteditable") === "true"));
+    if(tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || editable) return;
     var key = e.key || "";
     if(key === "Escape" && helpOpen){ setHelp(false); return; }
     if(key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey){
-      var a = document.activeElement;
-      var tag = a && a.tagName ? String(a.tagName).toUpperCase() : "";
-      var editable = a && (a.isContentEditable || (typeof a.getAttribute === "function" && a.getAttribute("contenteditable") === "true"));
-      if(tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || editable) return;
       setHelp(!helpOpen);
     }
   });
@@ -433,18 +437,18 @@ body.dragging .drop.over{border-color:var(--you)}
     return li;
   }
 
-  var REC_LINE_RE = /^[\s\-*]*(?:おすすめ|推奨|Recommended|Recommendation)[*\s]*[:：]/i;
+  var REC_LINE_RE = /^[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\-*]*(?:おすすめ|推奨|Recommended|Recommendation)[* \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*[:：]/i;
   function recommendedChoice(detail, choices){
-    if(!detail || !Array.isArray(choices) || !choices.length) return "";
-    var lines = String(detail).replace(/\r\n?/g, "\n").split("\n");
+    if(typeof detail !== "string" || !detail || !Array.isArray(choices) || !choices.length) return "";
+    var lines = detail.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/);
     for(var i = 0; i < lines.length; i++){
       var m = REC_LINE_RE.exec(lines[i]);
       if(!m) continue;
       var rest = lines[i].slice(m[0].length);
       var best = null;
       for(var j = 0; j < choices.length; j++){
-        var c = String(choices[j] || "");
-        if(!c) continue;
+        var c = choices[j];
+        if(typeof c !== "string" || !c) continue;
         var pos = rest.indexOf(c);
         if(pos < 0) continue;
         if(!best || pos < best.pos || (pos === best.pos && c.length > best.choice.length)){
@@ -458,6 +462,14 @@ body.dragging .drop.over{border-color:var(--you)}
   var DEFAULT_NOTE_PLACEHOLDER = "Write a reply or a question (optional)";
   var OVERRIDE_NOTE_PLACEHOLDER = "Optional: why a different choice? (helps improve future recommendations)";
   var REASON_CHIPS = ["Scope or timing", "Missing context", "Risk too high", "Preference"];
+  function noteHasChip(val, label){
+    if(!val) return false;
+    var parts = String(val).split(";");
+    for(var i = 0; i < parts.length; i++){
+      if(parts[i].replace(/^\s+|\s+$/g, "") === label) return true;
+    }
+    return false;
+  }
 
   // 返事の欄。選んだ選択肢（reply）と補足（replyNote）を、その項目の文書に保存する。Claude はこれを読んで進める。
   function replyBox(id, d){
@@ -474,7 +486,7 @@ body.dragging .drop.over{border-color:var(--you)}
     function syncChips(){
       var cur = ta.value || "";
       chipButtons.forEach(function(item){
-        item.el.className = cur.indexOf(item.label) >= 0 ? "chip on" : "chip";
+        item.el.className = noteHasChip(cur, item.label) ? "chip on" : "chip";
       });
     }
     function syncOverride(){
@@ -517,7 +529,7 @@ body.dragging .drop.over{border-color:var(--you)}
         cb.type = "button";
         cb.addEventListener("click", function(){
           var cur = ta.value ? ta.value.trim() : "";
-          if(cur.indexOf(lbl) < 0){
+          if(!noteHasChip(cur, lbl)){
             ta.value = cur ? cur + "; " + lbl : lbl;
             (drafts[id] = drafts[id] || {}).note = ta.value;
           }
