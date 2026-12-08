@@ -85,9 +85,10 @@ rec_words = {"おすすめ", "推奨", "recommended", "recommendation"}
 rec_in_collect = all(w in collect_py.lower() for w in rec_words)
 rec_contract_ok = rec_words.issubset({k.lower() for k in tag_keys}) and rec_in_collect
 
+help_aside = re.search(r'<aside\b[^>]*id="help-drawer"[^>]*>', html_without_script)
 help_html_ok = bool(
     re.search(r'<button\b[^>]*id="help-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="help-drawer"', html_without_script)
-    and re.search(r'<aside\b[^>]*id="help-drawer"[^>]*hidden\b', html_without_script)
+    and help_aside and re.search(r'(?:^|\s)hidden(?:$|\s|=|>)', help_aside.group(0))
     and 'id="help-close"' in html_without_script
 )
 
@@ -661,6 +662,14 @@ __DOCS = {
     choices: ["B", "C"],
     updatedAt: nowIso
   },
+  "ov-numstr": {
+    title: "PR #105",
+    column: "you",
+    ask: "1と文字列1",
+    detail: "\x1fおすすめ: 1",
+    choices: [1, "1"],
+    updatedAt: nowIso
+  },
   "ov-arr": {
     title: "PR #104",
     column: "you",
@@ -689,15 +698,17 @@ __assert("英語版でも最長一致（Approve and merge）を優先して識�
 var edgeRecBtns = __walk(__todoRow("PR #101"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
 var lsRecBtns = __walk(__todoRow("PR #102"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
 var bomRecBtns = __walk(__todoRow("PR #103"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
+var numStrRecBtns = __walk(__todoRow("PR #105"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
 var arrRecBtns = __walk(__todoRow("PR #104"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
-__assert("retro_collect.py と境界一致（非文字列除外・U+2029/U+2028 行分割・U+FEFF 非空白・配列 detail 無効）",
+__assert("retro_collect.py と境界一致（非文字列除外・U+2029/U+2028 行分割・U+FEFF 非空白・U+001F 空白・配列 detail 無効）",
   [
     edgeRecBtns[0] ? edgeRecBtns[0].textContent : "",
     lsRecBtns.length,
     bomRecBtns[0] ? bomRecBtns[0].textContent : "",
+    numStrRecBtns.length,
     arrRecBtns.length
   ].join("|"),
-  "B|0|C|0");
+  "B|0|C|1|0");
 
 var ovTa = __walk(ovRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
 var ovChips = __walk(ovRow, function(x){ return /\breason-chips\b/.test(x.className || ""); })[0];
@@ -727,12 +738,13 @@ ovTaAfter.trigger("input");
 var scopeChip = __buttons(ovRowAfter, "Scope or timing")[0];
 scopeChip.trigger("click");
 scopeChip.trigger("click");
+var focusOnChipClick = ovTaAfter._focusCount;
 __emitSnap();
 var ovRowSnap2 = __todoRow("PR #99");
 var ovTaSnap2 = __walk(ovRowSnap2, function(x){ return x.tagName === "TEXTAREA"; })[0];
 __assert("自由記述の部分一致を誤認せず、チップ押下は重複なし＋再描画後も drafts 保持＋focus() なし",
-  [prefPartClass, afterPrefNote, ovTaSnap2.value, ovTaSnap2._focusCount].join("|"),
-  "chip|Preferences are undecided; Preference|Scope or timing|0");
+  [prefPartClass, afterPrefNote, ovTaSnap2.value, focusOnChipClick, ovTaSnap2._focusCount].join("|"),
+  "chip|Preferences are undecided; Preference|Scope or timing|0|0");
 
 __buttons(ovRowSnap2, "マージする")[0].trigger("click");
 var ovChipsSnap2 = __walk(ovRowSnap2, function(x){ return /\breason-chips\b/.test(x.className || ""); })[0];

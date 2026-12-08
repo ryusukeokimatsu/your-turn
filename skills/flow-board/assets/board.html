@@ -437,7 +437,7 @@ body.dragging .drop.over{border-color:var(--you)}
     return li;
   }
 
-  var REC_LINE_RE = /^[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\-*]*(?:おすすめ|推奨|Recommended|Recommendation)[* \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*[:：]/i;
+  var REC_LINE_RE = /^[ \t\x1f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\-*]*(?:おすすめ|推奨|Recommended|Recommendation)[* \t\x1f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*[:：]/i;
   function recommendedChoice(detail, choices){
     if(typeof detail !== "string" || !detail || !Array.isArray(choices) || !choices.length) return "";
     var lines = detail.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/);
@@ -505,7 +505,7 @@ body.dragging .drop.over{border-color:var(--you)}
         var cStr = String(c);
         var b = text("button", cStr);
         b.type = "button";
-        if(rec && cStr === rec) b.setAttribute("data-rec", "1");
+        if(rec && typeof c === "string" && c === rec) b.setAttribute("data-rec", "1");
         if(cStr === picked) b.className = "on";
         // 選んでいる答えをもう一度押すと、選ぶのをやめる。補足だけを返したいときに使う。
         b.addEventListener("click", function(){
