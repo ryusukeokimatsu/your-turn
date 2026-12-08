@@ -15,7 +15,7 @@ license: MIT
 - ボードの TODO に載せて聞く: 承認（[references/stop-rules.md](references/stop-rules.md) の「止まる所」の 4 つ、対象リポジトリの `.your-turn/stop-rules.md`、および `profile.md` の優先規則のいずれかに当たるもの）、選択肢と根拠を並べて決めるもの、あとで答えてよいもの。会話の中で出たものも、ボードに載せる。
 - 会話で聞く: いまの会話の続きで、すぐ答えが返り、その場で次の作業が決まるもの（言葉の意味の確かめ、会話に出した文面の直し）。
 
-承認が要る操作と、承認を待たずに行える操作の区別は、[references/stop-rules.md](references/stop-rules.md) を下限とし、対象リポジトリの手元クローンに `.your-turn/stop-rules.md`（`.your-turn/` 内に実体がある通常ファイルに限る。枠外を指す symlink は無視する）があればその追加条件と、`profile.md` の優先規則を重ねて判断する（どの層も下位の止まる条件を緩めない）。
+承認が要る操作と、承認を待たずに行える操作の区別は、[references/stop-rules.md](references/stop-rules.md) を下限とし、対象リポジトリの手元クローンに `.your-turn/stop-rules.md`（`.your-turn/` 内に実体がある通常ファイルに限る。枠外を指す symlink は無視する）があればその追加条件と、`profile.md` の優先規則を重ねて判断する（チームの止まる条件は、個人で緩めない）。
 
 ## ボード
 

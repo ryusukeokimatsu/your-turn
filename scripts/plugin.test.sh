@@ -136,7 +136,7 @@ if [ -f "$SS" ]; then
   printf '# profile\n- 会話の口調: 標準\n' >"$WORK/cfg/profile.md"
   out_no_team="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<"{\"session_id\":\"s1\",\"cwd\":\"$WORK/plain-proj\"}")"
   check ".your-turn/ の無いリポジトリではチーム初期値行を注入せず、同梱 4 条件の下限維持は明示する" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_no_team" 2>/dev/null | grep -c '\.your-turn/')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_no_team" 2>/dev/null | grep -c '同梱の 4 条件を下限とし、profile\.md の委任の強さ・優先規則は追加の制約として重ね、緩めない')" "0-1"
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_no_team" 2>/dev/null | grep -c '\.your-turn/')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_no_team" 2>/dev/null | grep -c '同梱の 4 条件を下限とし、profile\.md の委任の強さ・優先規則は追加の制約として重ねる')" "0-1"
 
   mkdir -p "$WORK/team-proj/.git" "$WORK/team-proj/.your-turn/principles" "$WORK/team-proj/pkg/sub" "$WORK/outside-secret"
   printf '# team stop rules\n' >"$WORK/team-proj/.your-turn/stop-rules.md"
@@ -146,7 +146,7 @@ if [ -f "$SS" ]; then
   ln -s "$WORK/outside-secret/leak.md" "$WORK/team-proj/.your-turn/principles/leak.md"
   out_team="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "${TEST_BASH:-bash}" "$SS" <<<"{\"session_id\":\"s1\",\"cwd\":\"$WORK/team-proj/pkg/sub\"}")"
   check "サブディレクトリの cwd からでも .your-turn/stop-rules.md と正当な原則ファイル名（日本語名含む）だけを注入し外部 symlink は除外する" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c "$WORK/team-proj/.your-turn/stop-rules.md")-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c '同梱の 4 条件もチームの止まる条件も、個人の profile\.md で緩めない')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c 'auth\.md, 認証境界\.md')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c 'leak\.md')" "1-1-1-0"
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c "$WORK/team-proj/.your-turn/stop-rules.md")-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c 'チームの止まる条件は、個人の profile\.md で緩めない')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c 'auth\.md, 認証境界\.md')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_team" 2>/dev/null | grep -c 'leak\.md')" "1-1-1-0"
 
   # リポジトリ外を指す symlink は注入しないこと
   mkdir -p "$WORK/ext-escape/.git" "$WORK/ext-escape/.your-turn"

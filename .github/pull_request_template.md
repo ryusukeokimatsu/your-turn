@@ -11,7 +11,7 @@
 ## 計測値（育ったルールの提案時） / Metrics (when proposing a rule for defaults)
 
 - [ ] 実測値を本文に添えた（対象の種類・件数と期間・採用率と採用後の手戻り/撤回） / Measured numbers attached (decision category, sample size & period, adoption rate & post-adoption reversals)
-- [ ] 未計測の提案である（導入後の効果の測り方・外す条件を本文に書いた） / Unmeasured proposal (evaluation & removal criteria noted in body)
+- [ ] 未計測の提案である（本文に明記した。効果の測り方があれば添える） / Unmeasured proposal (stated in body; add how to measure if you have it)
 - [ ] 該当しない（通常の不具合修正・機能改善・ドキュメントのみ等） / N/A (bug fix, general improvement, or docs only)
 
 ## ローカル検証 / Local Checks
