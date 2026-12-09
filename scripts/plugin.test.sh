@@ -209,7 +209,7 @@ doc_files = [
     "docs/uninstall.md",
     "docs/faq.md",
     "docs/internals.md",
-    "docs/output-formats.md",
+    "docs/output-usage.md",
     "docs/lifecycle.md",
     "docs/skills.md",
 ]

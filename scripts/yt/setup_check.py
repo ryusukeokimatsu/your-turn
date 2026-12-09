@@ -37,9 +37,9 @@ MCP_DEFS = [
     ("Slack", ("slack",), "Slack の自分宛てメンション・DM・関連スレッドを読むために必要です", "Claude Code デスクトップの Connectors または /mcp から Slack を接続し、ブラウザで本人が対象ワークスペースを認可してください"),
     ("Chatwork", ("chatwork",), "Chatwork の自分宛て連絡を読むために必要です", "Chatwork MCP サーバーを登録し、本人の API トークンまたは OAuth 認証を設定して /mcp で接続を確認してください"),
     ("Discord", ("discord",), "Discord の自分宛て連絡を読むために必要です", "Discord MCP サーバーを登録し、本人の認証設定を完了して /mcp で接続を確認してください"),
-    ("Teams", ("teams", "m365", "microsoft"), "Teams の自分宛て連絡を読むために必要です", "Microsoft 365 / Teams MCP を追加し、/mcp またはブラウザで本人がサインインしてください"),
+    ("Teams", ("teams", "microsoft teams"), "Teams の自分宛て連絡を読むために必要です", "Microsoft 365 / Teams MCP を追加し、/mcp またはブラウザで本人がサインインしてください"),
     ("Google Calendar", ("google_calendar", "google-calendar", "google calendar", "gcal"), "当日以降の予定をボード収集で読むために必要です", "Claude Code デスクトップの Connectors または /mcp から Google Calendar を接続し、ブラウザで本人が Google アカウントを認可してください"),
-    ("Outlook", ("outlook", "m365", "microsoft"), "Outlook の予定を読むために必要です", "Microsoft 365 / Outlook MCP を追加し、/mcp またはブラウザで本人がサインインしてください"),
+    ("Outlook", ("outlook", "microsoft outlook"), "Outlook の予定を読むために必要です", "Microsoft 365 / Outlook MCP を追加し、/mcp またはブラウザで本人がサインインしてください"),
 ]
 
 FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
@@ -80,7 +80,7 @@ def _pkg_install_hint(cmd: str) -> str:
 
 def _cmd_why(cmd: str) -> str:
     if cmd == "python3":
-        return "統合 CLI（scripts/yt.py）・全フック（session-start / stop-gate / board-guard）・設定移行・集計に必要です"
+        return "統合 CLI（scripts/yt.py）・全 5 系統フック（session-start / stop-gate / board-guard / path-guard / stop-check）・設定移行・集計に必要です"
     return "YOUR TURN!!! の基本動作に必要です"
 
 
@@ -102,13 +102,89 @@ def _is_none_val(val: str) -> bool:
     return (not v) or v in ("なし", "none", "未設定", "-") or v.startswith(("<", "なし（", "none ("))
 
 
+_URL_RE = re.compile(r"^https?://", re.I)
+_TRACKER_PHRASE_RE = re.compile(r"^(?:github(?:\s+issues?)?|issues?|linear|notion|jira|confluence)$", re.I)
+_TRACKER_WORD_RE = re.compile(r"(?<![A-Za-z])(?:github|issues?|linear|notion|jira|confluence)(?![A-Za-z])", re.I)
+_UNQUOTED_TRACKER_SUFFIX_RE = re.compile(
+    r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\s*の\s*(?:github(?:\s+issues?)?|issues?|linear|notion|jira|confluence)|\s+(?:github(?:\s+issues?)?|linear|notion|jira|confluence)\s*$)",
+    re.I,
+)
+_LOCAL_PREFIX_RE = re.compile(r"^(?:~(?:/|$)|/|\.\.?/|[A-Za-z]:[\\/])")
+
+
+def _split_clauses(text: str) -> List[str]:
+    clauses: List[str] = []
+    start = 0
+    in_tick = False
+    in_url = False
+    paren_depth = 0
+    n = len(text)
+    for i, ch in enumerate(text):
+        if ch == "`":
+            in_tick = not in_tick
+            in_url = False
+            continue
+        if in_tick:
+            continue
+        if ch in ("(", "（"):
+            paren_depth += 1
+            in_url = False
+            continue
+        if ch in (")", "）"):
+            paren_depth = max(0, paren_depth - 1)
+            in_url = False
+            continue
+        if not in_url and text[i : i + 8].lower().startswith(("http://", "https://")):
+            in_url = True
+        if ch.isspace():
+            in_url = False
+        if paren_depth == 0:
+            if ch == "、":
+                clauses.append(text[start:i])
+                start = i + 1
+                in_url = False
+                continue
+            if ch == "," and (not in_url or i + 1 == n or text[i + 1].isspace()):
+                clauses.append(text[start:i])
+                start = i + 1
+                in_url = False
+                continue
+    clauses.append(text[start:])
+    return clauses
+
+
 def _extract_local_paths(val: str) -> List[str]:
-    cleaned = re.sub(r"[\t\r\n]+", " ", _strip_parens(val)).strip()
-    if _is_none_val(cleaned):
+    text = re.sub(r"[\t\r\n]+", " ", val).strip()
+    if _is_none_val(_strip_parens(text)):
         return []
-    ticked = [m.strip() for m in re.findall(r"`([^`]+)`", cleaned) if m.strip()]
-    raw_parts = ticked if ticked else [p.strip().strip("`\"'") for p in re.split(r"[、,]", cleaned)]
-    return [os.path.expanduser(p) for p in raw_parts if p and not _is_none_val(p)]
+    out: List[str] = []
+    for clause in _split_clauses(text):
+        for sub in re.split(r"(?<=`)\s*と\s*(?=`)", clause):
+            s = sub.strip()
+            s_no_parens = _strip_parens(s).strip()
+            if not s or _is_none_val(s_no_parens):
+                continue
+            ticked = [m.strip() for m in re.findall(r"`([^`]+)`", s_no_parens) if m.strip()]
+            if ticked:
+                outside_ticks = re.sub(r"`[^`]+`", " ", s)
+                has_tracker = any(_TRACKER_PHRASE_RE.match(t) for t in ticked) or bool(_TRACKER_WORD_RE.search(outside_ticks))
+                candidates = [t for t in ticked if not _TRACKER_PHRASE_RE.match(t)]
+            else:
+                cand = s_no_parens.strip("\"' ")
+                if not cand or _is_none_val(cand) or _URL_RE.match(cand) or _TRACKER_PHRASE_RE.match(cand):
+                    continue
+                parens_text = re.findall(r"（[^（）]*）|\([^()]*\)", s)
+                has_tracker = any(_TRACKER_WORD_RE.search(p) for p in parens_text)
+                if not has_tracker and not _LOCAL_PREFIX_RE.match(cand) and _UNQUOTED_TRACKER_SUFFIX_RE.search(cand):
+                    has_tracker = True
+                candidates = [cand]
+            for cand in candidates:
+                if not cand or _is_none_val(cand) or _URL_RE.match(cand):
+                    continue
+                if has_tracker and not _LOCAL_PREFIX_RE.match(cand):
+                    continue
+                out.append(os.path.expanduser(cand))
+    return out
 
 
 def _check_connectors(
@@ -233,10 +309,10 @@ def _check_connectors(
 
     def mcp_matches(keywords: Tuple[str, ...]) -> bool:
         for a in active_set:
-            norm_a = a.replace("-", "_")
+            norm_a = re.sub(r"[\s.-]+", "_", a.lower())
             for kw in keywords:
-                norm_kw = kw.replace("-", "_").replace(" ", "_")
-                if norm_kw in norm_a:
+                norm_kw = re.sub(r"[\s.-]+", "_", kw.lower())
+                if re.search(rf"(?<![a-z0-9]){re.escape(norm_kw)}(?![a-z0-9])", norm_a):
                     return True
         return False
 
