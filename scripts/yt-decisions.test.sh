@@ -215,4 +215,209 @@ PY
 check "R5-RegM4: 履歴なし項目でも repliedAt > handledAt を UTC 比較しおすすめと adoptionRate 母数を落とさない" \
   "$tz_collect_out" "進める|1|1"
 
+# --- retro nudge（未集計判断履歴に基づく軽い振り返り案内）
+NUDGE_STATE="$WORK/nudge-state"
+NUDGE_PROF="$WORK/nudge-profile.md"
+mkdir -p "$NUDGE_STATE"
+: >"$NUDGE_PROF"
+
+python3 - "$NUDGE_STATE/decisions-2026-12.jsonl" <<'PY'
+import json, sys
+
+path = sys.argv[1]
+with open(path, "w", encoding="utf-8") as f:
+    for i in range(19):
+        rec = "進める" if i < 16 else "見送る"
+        adopted = i < 16
+        f.write(json.dumps({
+            "id": f"nudge-item-{i:02d}",
+            "repliedAt": "2026-12-01T00:00:00Z",
+            "reply": rec if adopted else "別案にする",
+            "recommended": rec,
+            "adopted": adopted,
+        }, ensure_ascii=False) + "\n")
+PY
+
+# 1. 件数不足（19件・20日経過）-> shouldNudge=false & 空文字出力
+nudge_below_cnt="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-21T00:00:00Z" --json)"
+nudge_below_txt="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-21T00:00:00Z")"
+check "nudge: 19件では20日経過しても発火せずテキスト出力も空になる" \
+  "$(jq -r '[.shouldNudge, .reason, .unsummarized, .elapsedDays] | join("|")' <<<"$nudge_below_cnt")|$([ -z "$nudge_below_txt" ] && echo empty || echo nonempty)" \
+  "false|below_decision_threshold|19|20|empty"
+
+# 20件目を追加（推奨非採用 計3件）
+python3 - "$NUDGE_STATE/decisions-2026-12.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1], "a", encoding="utf-8") as f:
+    f.write(json.dumps({
+        "id": "nudge-item-19",
+        "repliedAt": "2026-12-05T00:00:00Z",
+        "reply": "進める",
+        "recommended": "進める",
+        "adopted": True,
+    }, ensure_ascii=False) + "\n")
+PY
+
+# 2. 日数不足（20件・10日経過）-> AND 条件で抑止
+nudge_below_days="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-11T00:00:00Z" --json)"
+check "nudge: 20件あっても経過10日では発火しない（厳格 AND 条件）" \
+  "$(jq -r '[.shouldNudge, .reason, .unsummarized, .elapsedDays] | join("|")' <<<"$nudge_below_days")" \
+  "false|below_day_threshold|20|10"
+
+# 3. 初回発火（20件・最古 repliedAt から14日経過・--record なし / あり）
+nudge_hit_dry="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-15T00:00:00Z" --json)"
+nudge_hit_txt="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-15T00:00:00Z")"
+check "nudge: 初回は最古repliedAtから14日かつ20件で発火し --record なしでは retro-state.json を作らない" \
+  "$(jq -r '[.shouldNudge, .reason, .unsummarized, .nonAdopted, .elapsedDays, .anchorSource, .recorded] | join("|")' <<<"$nudge_hit_dry")|$(grep -c '20 件' <<<"$nudge_hit_txt")|$(grep -c '推奨非採用 3 件' <<<"$nudge_hit_txt")|$(grep -c '/your-turn:retro' <<<"$nudge_hit_txt")|$([ ! -e "$NUDGE_STATE/retro-state.json" ] && echo nostate || echo hasstate)" \
+  "true|threshold_met|20|3|14|oldest_unsummarized|false|1|1|1|nostate"
+
+nudge_hit_rec="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-15T00:00:00Z" --record --json)"
+check "nudge: --record 付きで発火すると retro-state.json に last_nudged_at を保存する" \
+  "$(jq -r '.recorded' <<<"$nudge_hit_rec")|$(jq -r '.last_nudged_at' "$NUDGE_STATE/retro-state.json")" \
+  "true|2026-12-15T00:00:00Z"
+
+# 4. スルー時の連日抑止（13日後は黙り、14日後は再発火）
+nudge_suppressed="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-28T00:00:00Z" --json)"
+nudge_renudge="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-29T00:00:00Z" --json)"
+check "nudge: --record 後は13日間抑止され（last_nudged_at 起点）、14日後に再案内される" \
+  "$(jq -r '[.shouldNudge, .reason, .elapsedDays, .anchorSource] | join("|")' <<<"$nudge_suppressed")|$(jq -r '[.shouldNudge, .elapsedDays, .anchorSource] | join("|")' <<<"$nudge_renudge")" \
+  "false|below_day_threshold|13|last_nudged_at|true|14|last_nudged_at"
+
+# 5. summary --update-cursor は last_nudged_at を消さずに残し、未集計 0 件により nudge を止める
+python3 -B "$YT" retro summary --state-dir "$NUDGE_STATE" --update-cursor >/dev/null
+nudge_after_retro="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-29T00:00:00Z" --json)"
+check "summary --update-cursor が last_nudged_at を保持しつつ未集計 0 件で nudge を止める" \
+  "$(jq -r '.last_nudged_at' "$NUDGE_STATE/retro-state.json")|$(jq -r '[.shouldNudge, .reason, .unsummarized] | join("|")' <<<"$nudge_after_retro")" \
+  "2026-12-15T00:00:00Z|false|below_decision_threshold|0"
+
+# 6. profile.md による無効化・しきい値上書き・コードフェンス無視
+NUDGE_CFG_STATE="$WORK/nudge-cfg-state"
+mkdir -p "$NUDGE_CFG_STATE"
+python3 - "$NUDGE_CFG_STATE/decisions-2026-12.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    for i in range(5):
+        f.write(json.dumps({
+            "id": f"cfg-{i}",
+            "repliedAt": "2026-12-01T00:00:00Z",
+            "reply": "進める",
+            "recommended": "進める",
+            "adopted": True,
+        }, ensure_ascii=False) + "\n")
+PY
+
+cat >"$WORK/nudge-off.md" <<'EOF'
+# profile
+- 振り返りの促し: なし（手動のみ）
+EOF
+nudge_off="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --profile "$WORK/nudge-off.md" --now "2026-12-30T00:00:00Z" --json)"
+
+cat >"$WORK/nudge-ja.md" <<'EOF'
+# profile
+- 振り返りの促し: 5件 / 7日
+EOF
+nudge_ja="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --profile "$WORK/nudge-ja.md" --now "2026-12-08T00:00:00Z" --json)"
+
+cat >"$WORK/nudge-en.md" <<'EOF'
+# profile
+- Retro nudge: 5 decisions / 7 days
+~~~~markdown
+```md
+- 振り返りの促し: なし
+```
+- 振り返りの促し: 100件 / 100日
+~~~~
+EOF
+nudge_en="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --profile "$WORK/nudge-en.md" --now "2026-12-08T00:00:00Z" --json)"
+
+cat >"$WORK/nudge-invalid.md" <<'EOF'
+# profile
+- Retro nudge: -5 decisions / 1.5 days
+EOF
+nudge_inv="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --profile "$WORK/nudge-invalid.md" --now "2026-12-30T00:00:00Z" --json)"
+
+check "profile.md の無効化・日英しきい値上書き・後置ネストフェンス無視・不正数値拒否が正しく動く" \
+  "$(jq -r '[.enabled, .shouldNudge, .reason] | join("|")' <<<"$nudge_off")|$(jq -r '[.enabled, .minDecisions, .minDays, .shouldNudge] | join("|")' <<<"$nudge_ja")|$(jq -r '[.enabled, .minDecisions, .minDays, .shouldNudge] | join("|")' <<<"$nudge_en")|$(jq -r '[.minDecisions, .minDays] | join("|")' <<<"$nudge_inv")" \
+  "false|false|disabled|true|5|7|true|true|5|7|true|20|14"
+
+# 7. --now の不正入力・空文字・UTC 変換 Overflow すべて rc=2 で traceback を出さない
+bad_now_rc="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --now "not-a-date" >/dev/null 2>&1; echo "$?")"
+empty_now_rc="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --now "" >/dev/null 2>&1; echo "$?")"
+ovf_now_rc="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --now "0001-01-01T00:00:00+01:00" >/dev/null 2>&1; echo "$?")"
+check "nudge: 不正・空文字・Overflow の --now はすべて終了コード 2 を返す" "${bad_now_rc}-${empty_now_rc}-${ovf_now_rc}" "2-2-2"
+
+# 8. 既存状態保持（last_retro_at/last_run_at/summarized_keys）・壊れた日時無視・破損JSON非上書き・同時 --record 排他
+PRESERVE_STATE="$WORK/preserve-state"
+mkdir -p "$PRESERVE_STATE"
+python3 - "$PRESERVE_STATE/decisions-2026-12.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    for i in range(6):
+        f.write(json.dumps({
+            "id": f"p-{i}",
+            "repliedAt": "2026-12-01T00:00:00Z",
+            "reply": "進める",
+            "recommended": "進める",
+            "adopted": True,
+        }, ensure_ascii=False) + "\n")
+PY
+cat >"$PRESERVE_STATE/retro-state.json" <<'EOF'
+{
+  "last_retro_at": "2026-12-16T00:00:00Z",
+  "last_run_at": "bad-timestamp",
+  "last_nudged_at": "unknown",
+  "summarized_keys": ["p-0\u00002026-12-01T00:00:00Z"]
+}
+EOF
+nudge_bad_ts="$(python3 -B "$YT" retro nudge --state-dir "$PRESERVE_STATE" --profile "$WORK/nudge-ja.md" --now "2026-12-20T00:00:00Z" --json)"
+check "nudge: 壊れた last_run_at/last_nudged_at を無視して有効な last_retro_at（経過4日）を採用する" \
+  "$(jq -r '[.shouldNudge, .reason, .unsummarized, .elapsedDays, .anchorSource] | join("|")' <<<"$nudge_bad_ts")" \
+  "false|below_day_threshold|5|4|last_retro_at"
+
+cat >"$PRESERVE_STATE/retro-state.json" <<'EOF'
+{
+  "last_retro_at": "2026-12-05T00:00:00Z",
+  "last_run_at": "2026-12-06T00:00:00Z",
+  "last_nudged_at": "unknown",
+  "summarized_keys": ["p-0\u00002026-12-01T00:00:00Z"]
+}
+EOF
+conc_out="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$YT" "$PRESERVE_STATE" "$WORK/nudge-ja.md" <<'PY'
+import json, subprocess, sys
+
+yt, sdir, prof = sys.argv[1], sys.argv[2], sys.argv[3]
+p1 = subprocess.Popen([sys.executable, "-B", yt, "retro", "nudge", "--state-dir", sdir, "--profile", prof, "--now", "2026-12-15T00:00:00Z", "--record", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+p2 = subprocess.Popen([sys.executable, "-B", yt, "retro", "nudge", "--state-dir", sdir, "--profile", prof, "--now", "2026-12-15T00:00:00Z", "--record", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+o1, _ = p1.communicate()
+o2, _ = p2.communicate()
+r1, r2 = json.loads(o1), json.loads(o2)
+recs = sorted([str(r1["recorded"]), str(r2["recorded"])])
+nudged = sorted([str(r1["shouldNudge"]), str(r2["shouldNudge"])])
+st = json.load(open(f"{sdir}/retro-state.json", encoding="utf-8"))
+print(f"{','.join(recs)}|{','.join(nudged)}|{st['last_retro_at']}|{st['last_run_at']}|{st['last_nudged_at']}|{len(st['summarized_keys'])}")
+PY
+)"
+check "nudge: 同時 --record は1件だけ通知・記録し、既存カーソルとsummarized_keysを保持し壊れたlast_nudged_atを正値で上書きする" \
+  "$conc_out" \
+  "False,True|False,True|2026-12-05T00:00:00Z|2026-12-06T00:00:00Z|2026-12-15T00:00:00Z|1"
+
+CORRUPT_STATE="$WORK/corrupt-state"
+mkdir -p "$CORRUPT_STATE"
+cp "$PRESERVE_STATE/decisions-2026-12.jsonl" "$CORRUPT_STATE/decisions-2026-12.jsonl"
+printf '{broken-json' >"$CORRUPT_STATE/retro-state.json"
+corrupt_rc="$(python3 -B "$YT" retro nudge --state-dir "$CORRUPT_STATE" --profile "$WORK/nudge-ja.md" --now "2026-12-30T00:00:00Z" --record --json >/dev/null 2>&1; echo "$?")"
+corrupt_body="$(cat "$CORRUPT_STATE/retro-state.json")"
+check "nudge: 破損した retro-state.json があるときは --record を拒否し既存ファイルを上書きしない" \
+  "${corrupt_rc}|${corrupt_body}" \
+  "1|{broken-json"
+
+# 9. summary --since に実在しない日付（2026-02-30）を渡した場合は更新せず終了する
+BAD_SINCE_STATE="$WORK/bad-since-state"
+mkdir -p "$BAD_SINCE_STATE"
+cp "$PRESERVE_STATE/decisions-2026-12.jsonl" "$BAD_SINCE_STATE/decisions-2026-12.jsonl"
+bad_since_rc="$(python3 -B "$YT" retro summary --since "2026-02-30" --state-dir "$BAD_SINCE_STATE" --update-cursor --json >/dev/null 2>&1; echo "$?")"
+check "summary: 実在しない --since 2026-02-30 は拒否し retro-state.json を作成しない" \
+  "${bad_since_rc}|$([ ! -e "$BAD_SINCE_STATE/retro-state.json" ] && echo nostate || echo hasstate)" \
+  "1|nostate"
+
 exit "$FAILED"

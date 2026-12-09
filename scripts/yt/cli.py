@@ -18,7 +18,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("approval", help="一回限り承認トークン管理 (grant/consume/reserve/commit/release)", add_help=False)
     sub.add_parser("watch-pr", help="PR の動きと CI を監視", add_help=False)
 
-    retro = sub.add_parser("retro", help="振り返り計測 (collect/reversals/metrics/sync-decisions/summary/audit)")
+    retro = sub.add_parser("retro", help="振り返り計測 (collect/reversals/metrics/sync-decisions/summary/audit/nudge)")
     retro_sub = retro.add_subparsers(dest="retro_cmd", required=True)
     retro_sub.add_parser("collect", help="振り返り材料の収集", add_help=False)
     retro_sub.add_parser("reversals", help="採用率・撤回率・散文棚卸し", add_help=False)
@@ -26,6 +26,7 @@ def _build_parser() -> argparse.ArgumentParser:
     retro_sub.add_parser("sync-decisions", help="判断履歴 JSONL の同期", add_help=False)
     retro_sub.add_parser("summary", help="判断履歴の集計サマリ", add_help=False)
     retro_sub.add_parser("audit", help="未使用 MCP・スキル・権限ルール棚卸し", add_help=False)
+    retro_sub.add_parser("nudge", help="未集計判断履歴に基づく振り返り案内判定", add_help=False)
 
     setup = sub.add_parser("setup", help="設定点検と既定値移行 (check/migrate)")
     setup_sub = setup.add_subparsers(dest="setup_cmd", required=True)
@@ -128,6 +129,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             from yt import retro_audit
 
             return retro_audit.main(rem)
+        if rc == "nudge":
+            from yt import decisions
+
+            return decisions.main_nudge(rem)
     if group == "setup":
         args, rem = p.parse_known_args(raw)
         sc = args.setup_cmd
