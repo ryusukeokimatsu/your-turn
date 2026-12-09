@@ -2,6 +2,12 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.0.2] - 2026-12-09
+
+### 修正・改善
+- **`yt.py setup check` の MCP 名空白照合とメモ置き場パスの誤検知を修正**（`scripts/yt/setup_check.py`）: `--active-mcp` 判定（`mcp_matches`）で空白文字も `_` に正規化し、`claude.ai Google Calendar` 等が誤って `[NG]` になる不具合を解消しました。あわせて `_extract_local_paths` を節単位で判定し、`メモの置き場` 内の `owner/repo` 形式の GitHub Issues や URL をローカルディレクトリ不足 `[WARN]` として誤検知しないようにしました。`python3` 不足時の案内文も現行 5 フック一覧に更新しています。
+- **出力ガイドを `docs/output-usage.md` へ改名し具体的な活用例を追加**（`docs/output-usage.md`・`README.md`・`README.en.md`・`scripts/plugin.test.sh`）: 旧 `docs/output-formats.md` を改名し、`retro summary` / `reversals` / `audit` / `metrics` と `jq` を使った 4+1 の実運用シナリオを冒頭に追加しました。
+
 ## [3.0.1] - 2026-12-09
 
 ### 修正・改善

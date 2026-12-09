@@ -307,6 +307,54 @@ check "括弧補足付きパス・日本語助詞直結・pair OR 判定・outlo
   "$(grep -c '^\[OK\].*Linear' <<<"$out_real_style")-$(grep -c '^\[OK\].*Slack' <<<"$out_real_style")-$(grep -c '^\[OK\].*Chatwork' <<<"$out_real_style")-$(grep -c '^\[NG\].*Google Calendar' <<<"$out_real_style")-$(grep -c '^\[OK\].*pair' <<<"$out_real_style")-$(grep -c '^\[OK\].*notes-a）$' <<<"$out_real_style")-$(grep -c '^\[WARN\].*notes-b）' <<<"$out_real_style")-$(grep -c 'rules\.md' <<<"$out_real_style")-$(grep -c '^\[WARN\].*(gh)' <<<"$out_real_style")-$(tail -n 1 <<<"$out_real_style")" \
   "1-1-1-1-1-1-1-0-1-rc=1"
 
+# 10c. 空白入り MCP 名・境界誤一致防止・非ローカル先（GitHub Issues / Jira / URL）除外と相対・空白入りパス保持
+mkdir -p "$WORK/mixed-notes-cfg" "$WORK/plain-repo/docs/issues" "$WORK/plain-repo/docs/open issues" "$WORK/plain-repo/docs/My GitHub Notes" "$WORK/plain-repo/notes/日本語/issues" "$WORK/plain-repo/notes/team" "$WORK/plain-repo/design,notes" "$WORK/plain-repo/Research and Development" "$WORK/plain-repo/__YT_TOK_42__"
+printf '{}\n' >"$WORK/empty-settings.json"
+printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"}\n' >"$WORK/mixed-notes-cfg/config.json"
+cat >"$WORK/mixed-notes-cfg/profile.md" <<EOF
+# profile
+- 課題の置き場: Linear、GitHub Issues
+- 連絡ツール: Slack
+- 予定ツール: Google Calendar
+- メモの置き場: \`$WORK/notes-a\`（業務）、\`owner/repo\` の GitHub Issues（個人）、\`https://github.com/org/repo/issues\`、HTTPS://example.org/a?b=1,c=2
+- 振り返りの置き場: なし
+- 外部モデル（pair）: 使う（codex）
+EOF
+
+out_mixed_ok="$(YOUR_TURN_CLAUDE_SETTINGS="$WORK/empty-settings.json" PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/mixed-notes-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --project "$WORK/plain-repo" --active-mcp "claude.ai Linear,claude.ai Slack,claude.ai Google Calendar" 2>&1; echo "rc=$?")"
+check "claude.ai Google Calendar 等の空白入り MCP 名を OK 判定し、メモ置き場の owner/repo GitHub Issues や大小文字・カンマ入り URL を除外する" \
+  "$(grep -c '^\[OK\].*Linear' <<<"$out_mixed_ok")-$(grep -c '^\[OK\].*Slack' <<<"$out_mixed_ok")-$(grep -c '^\[OK\].*Google Calendar' <<<"$out_mixed_ok")-$(grep -c '^\[OK\].*notes-a' <<<"$out_mixed_ok")-$(grep -cE 'owner/repo|github\.com|example\.org|c=2' <<<"$out_mixed_ok")-$(grep -c '^\[NG\]' <<<"$out_mixed_ok")-$(grep -c '^\[WARN\]' <<<"$out_mixed_ok")-$(tail -n 1 <<<"$out_mixed_ok")" \
+  "1-1-1-1-0-0-0-rc=0"
+
+cat >"$WORK/mixed-notes-cfg/profile.md" <<EOF
+# profile
+- メモの置き場: \`$WORK/github-notes\` と \`owner/repo\` の GitHub Issues
+EOF
+out_mixed_local="$(YOUR_TURN_CLAUDE_SETTINGS="$WORK/empty-settings.json" PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/mixed-notes-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --project "$WORK/plain-repo" 2>&1; echo "rc=$?")"
+check "GitHub を含む節でも明示的なローカルパス（github-notes）は引き続き検証しつつ owner/repo だけを除外する" \
+  "$(grep -c '^\[WARN\].*github-notes' <<<"$out_mixed_local")-$(grep -c 'owner/repo' <<<"$out_mixed_local")-$(tail -n 1 <<<"$out_mixed_local")" \
+  "1-0-rc=0"
+
+cat >"$WORK/mixed-notes-cfg/profile.md" <<EOF
+# profile
+- メモの置き場: docs/issues、docs/open issues、docs/My GitHub Notes、notes/日本語/issues、\`notes/team\` と \`org/tracker-a\` の GitHub Issues、\`org/tracker-b\`（GitHub Issues）、\`org/tracker-c\` のJiraに保存、\`org/tracker-d\` の \`GitHub Issues\`、https://example.org/a, \`./design,notes\`、$WORK/plain-repo/Research and Development、$WORK/plain-repo/__YT_TOK_42__
+EOF
+out_rel_edge="$(cd "$WORK/plain-repo" && YOUR_TURN_CLAUDE_SETTINGS="$WORK/empty-settings.json" PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/mixed-notes-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --project "$WORK/plain-repo" 2>&1; echo "rc=$?")"
+check "素の docs/issues（空白・GitHub Notes・日本語入り含む）・空白/カンマ/YT_TOK入りパス・URL後続パスを落としつつ括弧書き・引用付きトラッカーを除外する" \
+  "$(grep -c '^\[OK\].*docs/issues）$' <<<"$out_rel_edge")-$(grep -c '^\[OK\].*docs/open issues）$' <<<"$out_rel_edge")-$(grep -c '^\[OK\].*docs/My GitHub Notes）$' <<<"$out_rel_edge")-$(grep -c '^\[OK\].*notes/日本語/issues）$' <<<"$out_rel_edge")-$(grep -c '^\[OK\].*notes/team）$' <<<"$out_rel_edge")-$(grep -c '^\[OK\].*\./design,notes）$' <<<"$out_rel_edge")-$(grep -c '^\[OK\].*Research and Development）$' <<<"$out_rel_edge")-$(grep -c '^\[OK\].*__YT_TOK_42__）$' <<<"$out_rel_edge")-$(grep -cE 'tracker-|GitHub Issues|example\.org' <<<"$out_rel_edge")-$(grep -c '^\[WARN\]' <<<"$out_rel_edge")-$(tail -n 1 <<<"$out_rel_edge")" \
+  "1-1-1-1-1-1-1-1-0-0-rc=0"
+
+cat >"$WORK/mixed-notes-cfg/profile.md" <<EOF
+# profile
+- 課題の置き場: Linear
+- 連絡ツール: Teams
+- 予定ツール: Google Calendar
+EOF
+out_mcp_neg="$(YOUR_TURN_CLAUDE_SETTINGS="$WORK/empty-settings.json" PATH="$WORK/no-pair-bin" YOUR_TURN_CONFIG_DIR="$WORK/mixed-notes-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --project "$WORK/plain-repo" --active-mcp "Nonlinear,nonGoogle Calendar,Microsoft 365 Outlook,M365 Outlook" 2>&1; echo "rc=$?")"
+check "MCP 名の部分一致誤爆（Nonlinear・nonGoogle Calendar・Microsoft 365 Outlook / M365 Outlook による Teams 誤認定）を防いで NG にする" \
+  "$(grep -c '^\[NG\].*Linear' <<<"$out_mcp_neg")-$(grep -c '^\[NG\].*Teams' <<<"$out_mcp_neg")-$(grep -c '^\[NG\].*Google Calendar' <<<"$out_mcp_neg")-$(tail -n 1 <<<"$out_mcp_neg")" \
+  "1-1-1-rc=1"
+
 # 11. 正本（scripts/yt/setup_check.py の PREREQ_* 宣言）と docs/configuration.md・setup/SKILL.md・help/SKILL.md の双方向突き合わせ
 prereq_sync_check="$(python3 - "$ROOT" <<'PY'
 import ast, os, re, sys
