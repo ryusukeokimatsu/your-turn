@@ -71,6 +71,24 @@ MCP サーバーやルールを増やし続けると、使っていないツー�
 
 - **ここで分かること**: 効いた改善は残し、数字が動かなかった過剰な制約は潔く削る判断ができます。
 
+### 例 5: 個人ログを根拠にチームの CI・`CODEOWNERS`・`CLAUDE.md` へ昇格 PR を出し、個人設定から引く
+
+例 1 のように個人の `profile.md` に 1 行足す方法は手早い反面、チーム全員・CI・別エージェントには効かず、同じ事故が別の PR でも起きます。そこで例 1・例 2 の続編として、溜まった「マージ推奨 3 件すべてを人レビューへ差し戻した（例 1 の非採用 3 件：DB マイグレーション／IAM 変更）」「テスト未実行の `材料ミス` で revert 1 件 / 12 件（例 2 の確定撤回率 8.3%）」という定量データを根拠にして、対象リポジトリのチーム共通ルール・機械検査へ昇格する PR を上げます。
+
+1. **昇格先を選ぶ（強い順に落とす）**: プラグイン固有ファイルではなく、チーム全員と CI に効く場所へ移す（例: **① CI でマイグレーションの dry-run 検査を必須化 ＋ `.github/CODEOWNERS` 指定 → ② 機械化できない判断境界だけ `CLAUDE.md` / `AGENTS.md` へ追記**）。
+2. **個人設定から引く**: 昇格 PR がマージされたら、自分の `profile.md` に仮置きしていた 1 行を消して重複と陳腐化を防ぎます。
+
+> [!NOTE]
+> 生の `~/.local/state/your-turn/decisions-*.jsonl` や会話ログには他案件の情報が混ざるため、対象リポジトリへコミットせず、PR 本文には集計値だけを貼ります。
+
+```markdown
+### 根拠データ（your-turn retro 集計）
+- 対象期間 / 判断件数: 2026-12-01..2026-12-15（例 2 の 24 件）
+- 非採用の偏り: DB マイグレーション／IAM 関連の PR で推奨「マージする」を 3 件すべて差し戻し（人レビューを選択）
+- 事後手戻り（`retro reversals`）: revert 確定 1 件 / 12 件（確定撤回率 8.3%、原因分類: `材料ミス` — マイグレーション dry-run 未確認）
+- 変更内容: CI に dry-run 必須チェックと `CODEOWNERS` を追加し、`CLAUDE.md` に自動承認外の範囲を明記
+```
+
 ### 補足: 手元の `decisions-*.jsonl` を `jq` でそのまま集計する
 
 履歴は vendor lock-in のない標準 JSONL なので、外部ツール無しで手元のターミナルから自在に集計できます。
@@ -90,14 +108,14 @@ jq -r 'select(.recommended != "" and .adopted == false) | "\(.repliedAt) | \(.ti
 | 場面 | 実行するコマンド | 出力と読み方（次にすること） |
 |---|---|---|
 | **1. ボード返事の判断履歴を自動保存する** | `yt.py board pending --board <board-dir>` / `writes --board <board-dir> --changes <changes.json>`（または手動で `yt.py retro sync-decisions --board <board-dir>`。`<board-dir>` はボード書き出しディレクトリ） | `~/.local/state/your-turn/decisions-YYYY-MM.jsonl` に「おすすめ・選択・採用有無」が自動追記されます（`Already done` / `済んだ` は除外）。日常運用では手で叩く必要はありません |
-| **2. `/retro` で未集計の採用率と非採用を見る** | `yt.py retro summary`（計測確定後に `--update-cursor`） | 前回までに集計していない判断（または `--since` 以降の判断）の件数・おすすめ採用率・非採用一覧を出します。非採用に偏りがあれば基準見直しの材料にします |
+| **2. `/retro` で未集計の採用率と非採用を見る** | `yt.py retro summary`（計測確定後に `--update-cursor`） | 前回までに集計していない判断（または `--since` 以降の判断）の件数・おすすめ採用率・非採用一覧を出します。非採用に偏りがあれば基準見直しの材料にします。なお未集計の判断が閾値に達すると（既定: 20 件かつ 14 日経過）、朝のボード更新報告に案内が 1 行添えられます（ボード TODO は作らず、`profile.md` で調整・無効化できます） |
 | **3. 推奨採用後の手戻り（撤回）を測る** | `yt.py retro reversals --replies <replies.jsonl> --messages <messages.jsonl> --repo <path> --json <reversals.json>` | 判定ウィンドウ（既定 7 日）を過ぎた採用推奨のうち、Git の revert 等で確定した撤回率と、人が確認すべき曖昧候補を出します。曖昧候補を人が確定し、`--cause <ID>=<原因>`（`判断ミス` / `材料ミス` / `状況変化`）と `--json <reversals.json>` を付けて再実行すると原因が JSON に記録されます |
 | **4. 未使用の MCP・スキル・許可を棚卸しする** | `yt.py retro audit --since YYYY-MM-DD` | 検出された MCP のうち期間内に呼び出し 0 回の名前・未使用の同梱スキル・未使用候補の `permissions.allow` を読み取り専用で一覧表示します（自動削除はしません） |
 | **5. 仕組み変更の前後の負荷を比べる** | `yt.py retro metrics --day YYYY-MM-DD` | 窓口セッションの読み直しトークン・応答数・文脈増加を日単位で出し、`waitFor` に計測日を書いた直しの導入前後の比較に使います |
 
 ## `decisions-YYYY-MM.jsonl` と `retro-state.json` のスキーマ
 
-`yt.py board pending|writes` 実行時に `~/.local/state/your-turn/decisions-YYYY-MM.jsonl` へ 1 行 1 JSON で追記され、`yt.py retro summary --update-cursor` 実行時に `~/.local/state/your-turn/retro-state.json` の集計カーソルが更新されます。
+`yt.py board pending|writes` 実行時に `~/.local/state/your-turn/decisions-YYYY-MM.jsonl` へ 1 行 1 JSON で追記され、`yt.py retro summary --update-cursor` 実行時に `~/.local/state/your-turn/retro-state.json` の集計カーソルが更新されます（`last_nudged_at` は `yt.py retro nudge --record` で案内を出したときに記録されます）。
 
 ```json
 {
@@ -121,6 +139,7 @@ jq -r 'select(.recommended != "" and .adopted == false) | "\(.repliedAt) | \(.ti
 {
   "last_retro_at": "2026-12-09T01:00:00Z",
   "last_run_at": "2026-12-09T02:00:00Z",
+  "last_nudged_at": "2026-12-09T02:00:00Z",
   "summarized_keys": ["pr-acme-payments-42\u00002026-12-09T01:00:00Z"]
 }
 ```

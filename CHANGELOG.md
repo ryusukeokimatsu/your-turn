@@ -2,6 +2,12 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.1.0] - 2026-12-09
+
+### 追加・変更
+- **未集計の判断履歴に基づく軽い振り返り案内（`yt.py retro nudge`）を追加**（`scripts/yt/decisions.py`・`scripts/yt/cli.py`・`skills/board/playbooks/collect.md`）: 未集計の判断が既定 **20 件以上かつ 14 日以上経過**したとき（初回は最古の未集計 `repliedAt` 起点）、ボード更新回の収集報告末尾に `/your-turn:retro` の案内を 1 行だけ（非採用件数付きで）添えるようにしました。ボード TODO は作らず、`--record` で `retro-state.json` の `last_nudged_at` を記録してスルー時も同じ日数だけ連日通知を抑止します。しきい値調整・無効化は `profile.md` の `- 振り返りの促し:`（または `- Retro nudge:`）で行えます。
+- **個人ログからチーム共通チェックへ昇格 PR を出す活用例（例 5）と設定仕様を文書化**（`docs/output-usage.md`・`docs/configuration.md`・`docs/internals.md`）: 例 1・例 2 の判断履歴・撤回率を根拠にリポジトリの CI・`CODEOWNERS`・`CLAUDE.md` へ昇格 PR を出し、マージ後に個人 `profile.md` の仮ルールを削除する手順と PR 集計テンプレート（生 JSONL 非コミット注記付き）を追加しました。
+
 ## [3.0.2] - 2026-12-09
 
 ### 修正・改善
