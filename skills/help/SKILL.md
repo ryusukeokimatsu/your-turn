@@ -34,7 +34,7 @@ YOUR TURN!!! の日常の頼み方・コマンド・現在の設定状況を 1 �
   - `/your-turn:help`（`/your-turn:help en` で英語表示）— このヘルプを表示する
   - `/plugin disable your-turn` — 設定やボードデータを残したまま一時停止する（再開は `/plugin enable your-turn`）
 - **いまの設定状況**
-  - **保護レベル（停止ゲート・フック）**: 現在の環境で停止ゲート（`yt.py hook stop-gate`）とフック（`yt.py hook board-guard`・`yt.py hook session-start`）が実際に効いているかを最初に明示し、同じ項目の中で **Codex・Antigravity 単体ではフック不在であること** と **実行時 fail-open の検知は `setup check` の範囲外であること** も述べる（未セットアップ時も表示）。
+  - **保護レベル（停止ゲート・フック）**: 現在の環境で停止ゲート（`yt.py hook stop-gate`）とフック（`yt.py hook board-guard`・`yt.py hook path-guard`・`yt.py hook stop-check`・`yt.py hook session-start`）が実際に効いているかを最初に明示し、同じ項目の中で **Codex・Antigravity 単体ではフック不在であること** と **実行時 fail-open の検知は `setup check` の範囲外であること** も述べる（未セットアップ時も表示）。
   - **前提条件・連携の状態**: 手順 1 の `yt.py setup check --prereq-only` の結果から必須ツール（`python3` / `gh` と認証状態）と使う連携の状態を出し、`[NG]` / `[WARN]` があれば何が・なぜ必要かと直し方を示す（未セットアップ時も表示）。
   - `config.json` と `profile.md` があれば、ボード URL（`config.json` の `boardUrl` → 空なら旧 `profile.md` の記載 → 無ければ「なし（会話に出力）」）・課題の置き場・連絡ツール・予定ツール・メモと振り返りの置き場・委任の強さ（既定「標準」）・会話の口調（既定「標準（変更なし）」）・有効パックを重複なく要約する（不明項目は推測せず `unknown` と明記し、文字数の都合で削らない）。無ければ `/your-turn:setup` または「さあやるぞ」での初期設定を案内する。
 
@@ -53,7 +53,7 @@ YOUR TURN!!! の日常の頼み方・コマンド・現在の設定状況を 1 �
   - `/your-turn:help` (`/your-turn:help ja` for Japanese) — Show this guide
   - `/plugin disable your-turn` — Pause skills and hooks while keeping your board and config (`/plugin enable your-turn` to resume)
 - **Current Configuration**
-  - **Protection level (stop gate & hooks)**: State first whether the stop gate (`yt.py hook stop-gate`) and guardrail hooks (`yt.py hook board-guard`, `yt.py hook session-start`) are active in this runtime, and in the same item state that **hooks are absent in standalone Codex or Antigravity** and that **runtime fail-open detection is outside `setup check`'s scope** (include even when unconfigured).
+  - **Protection level (stop gate & hooks)**: State first whether the stop gate (`yt.py hook stop-gate`) and guardrail hooks (`yt.py hook board-guard`, `yt.py hook path-guard`, `yt.py hook stop-check`, `yt.py hook session-start`) are active in this runtime, and in the same item state that **hooks are absent in standalone Codex or Antigravity** and that **runtime fail-open detection is outside `setup check`'s scope** (include even when unconfigured).
   - **Prerequisites & connector status**: Summarize Step 1's `yt.py setup check --prereq-only` result for required tools (`python3`, `gh`) and enabled connectors, surfacing any `[NG]` / `[WARN]` with why it is needed and how to fix it (include even when unconfigured).
   - Summarize board URL (`config.json` `boardUrl`, falling back to legacy `profile.md` URL, or "none (chat output)" if absent), issue tracker, chat tool, calendar, notes/retrospectives folders, delegation level (default `"standard"`), conversation tone (default `"standard (unchanged)"`), and enabled packs concisely without duplicate facts (write `unknown` if unreadable and never drop items for brevity), or prompt `/your-turn:setup` if unconfigured.
 

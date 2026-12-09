@@ -147,6 +147,8 @@ def writes(args):
     now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = []
     for item_id, change in changes.items():
+        if "handledAt" in change:
+            sys.exit(f"{item_id}: handledAt は直接書かず handled を使う")
         old = board.get(item_id)
         moved = old is not None and any(k in change and change[k] != old.get(k) for k in ("column", "ask"))
         # 列か ask が変わるときだけ、前の聞き方の欄を空にする。どちらも変わらなければ、指定した欄だけを書く

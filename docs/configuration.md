@@ -17,7 +17,7 @@
 
 | 場所 | 内容 |
 |---|---|
-| Claude Code Plugin | スキル群とガードレール用フック 3 本（`scripts/yt.py hook session-start`・`stop-gate`・`board-guard`） |
+| Claude Code Plugin | スキル群とガードレール用フック 5 本（`scripts/yt.py hook session-start`・`stop-gate`・`board-guard`・`path-guard`・`stop-check`） |
 | `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json` と `profile.md` を作成。個人フック `~/.claude/hooks/` などの設定は含まれない |
 | `claude.ai` | 自分専用のボード用 Artifact を作成。全項目・返事履歴・アーカイブは本人の `claude.ai` Artifact DB に保存され、再導入や別端末でも同じ `boardUrl` から復元される |
 

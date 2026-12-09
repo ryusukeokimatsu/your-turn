@@ -304,7 +304,9 @@ def _normalize_repo_map(raw_repos: object) -> Dict[str, List[str]]:
     return out
 
 
-def record_commit_from_post(payload: Dict[str, object], fallback_cwd: str = "") -> int:
+def record_commit_from_post(
+    payload: Dict[str, object], fallback_cwd: str = "", require_recent_ref: bool = False
+) -> int:
     """Record committed repositories and branch refs seen during PostToolUse(Bash)."""
     if str(payload.get("tool_name") or "") != "Bash":
         return 0
@@ -327,6 +329,8 @@ def record_commit_from_post(payload: Dict[str, object], fallback_cwd: str = "") 
             continue
         brefs = _recent_committed_branch_refs(top, now_ts)
         if not brefs:
+            if require_recent_ref:
+                continue
             hb = _git_head_branch_ref(top)
             if hb:
                 brefs = [hb]

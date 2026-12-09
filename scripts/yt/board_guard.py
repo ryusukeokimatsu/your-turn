@@ -28,8 +28,17 @@ EVIDENCE_RE = re.compile(
     r"|(?:[0-9]+行目?|\b[Ll](?:ine)?\s*#?\s*[0-9]+\b)"
     r"|`[^`\n]+`"
 )
+BOARD_TODO_ID_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])(?:pr|issue|slack|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
+)
 WAIT_TARGET_RE = re.compile(
     r"https?://|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+|(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#[0-9]+(?:[^A-Za-z0-9]|$)|session_[A-Za-z0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"|(?<![A-Za-z0-9_-])(?:pr|issue|slack|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
+)
+USER_WAIT_RE = re.compile(
+    r"(?:あなた|ユーザー|本人)(?:が|の(?:判断|回答|返事|承認|確認|操作|入力|レビュー)|からの(?:判断|回答|返事|承認|確認|連絡)|を待|[にへ](?:聞|確認)|自身を待)"
+    r"|[Tt]he user(?:'s)?\s+(?:reply|decision|approval|confirm|input|review|action)"
+    r"|[Yy]ou(?:r)?\s+(?:reply|decision|approval|input|review|action)"
 )
 POST_ASK_RE = re.compile(
     r"(投稿して|送信して|返信して|送って|(レビュー|コメント|文面|案内文)を?(出す|投稿|送信|返信)"
@@ -227,6 +236,10 @@ def run() -> int:
                     wf_disp = "" if wf is None else str(wf)
                     problems.append(
                         f"- {doc_id}: waitFor に読み直せる対象が無い（{wf_disp}）。待つ PR・Issue の URL か ID、作業のセッションの ID、会議や計測日なら日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く。レビューを待つなら、PR に依頼先が入っていることを確かめる（board の「項目の書き方」）"
+                    )
+                elif USER_WAIT_RE.search(wf) and not BOARD_TODO_ID_RE.search(wf):
+                    problems.append(
+                        f"- {doc_id}: waitFor がユーザー自身を待っているのに TODO 項目の ID が無い（{wf}）。ユーザーの判断や操作で動く項目は TODO に置くか、対応する TODO の項目 ID（pr-... / issue-... / note-... / chat-... 等）を waitFor に書く（board の「項目の書き方」）"
                     )
 
     if not problems:

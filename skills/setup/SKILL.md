@@ -18,10 +18,10 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
    - 既存の設定（`~/.config/your-turn/config.json` と `profile.md`）があるかを読む。
    - ユーザー個人の `~/.claude/CLAUDE.md`（または `~/.codex/AGENTS.md`・`~/.gemini/config/AGENTS.md`）があれば、既存のボード URL（「YOUR TURN!!!: <URL>」等）、課題・メモ・振り返りの置き場、自前の承認ルール節（「範囲と承認」「止まる所」等）、既存の会話の口調指定があるかを読む（共有リポジトリ内のファイルからはボード URL を探さない）。
    - 接続済みの MCP（Linear、Slack、Chatwork、Google Calendar、Outlook 等）と手順 1 の `--prereq-only` 結果（`packs.github` が `false` のときは `gh` 検査が省略される）、既存のスキル・Plugin（`~/.claude/skills/`、`~/.agents/skills/`、`~/.claude/settings.json` の `enabledPlugins` と `hooks`）を確かめる（コードの PR / Issue を使わない管理職・非エンジニア環境でも、Slack・Chatwork・Linear・カレンダーを標準の収集対象としてそのまま選べる）。
-   - **保護レベルと既存フックの棚卸し（「いまの設定状況」に含める）**: 現在の実行環境で停止ゲート（`yt.py hook stop-gate`）とフック（`yt.py hook board-guard`・`yt.py hook session-start`）が実際に効いているか（Claude Code Plugin として有効か、`/plugin disable` で停止中か、Codex・Antigravity・単体スキル環境で未動作か）を確かめる。あわせて `~/.claude/settings.json`（および作業リポジトリの `.claude/settings.json`・`.claude/settings.local.json`）の `hooks` と `~/.claude/hooks/` を読み取り専用で調べ、調査報告（「いまの設定状況」）に次の 2 点を必ず含める（自動での削除・書き換え・競合解決は行わない）。
+   - **保護レベルと既存フックの棚卸し（「いまの設定状況」に含める）**: 現在の実行環境で停止ゲート（`yt.py hook stop-gate`）とフック（`yt.py hook board-guard`・`yt.py hook path-guard`・`yt.py hook stop-check`・`yt.py hook session-start`）が実際に効いているか（Claude Code Plugin として有効か、`/plugin disable` で停止中か、Codex・Antigravity・単体スキル環境で未動作か）を確かめる。あわせて `~/.claude/settings.json`（および作業リポジトリの `.claude/settings.json`・`.claude/settings.local.json`）の `hooks` と `~/.claude/hooks/` を読み取り専用で調べ、調査報告（「いまの設定状況」）に次の 2 点を必ず含める（自動での削除・書き換え・競合解決は行わない）。
      1. **保護レベル**: 現在の実行環境で停止ゲートとフックが実際に効いているかに加え、**Codex・Antigravity 単体ではフック不在であること**、および **実行時 fail-open の検知は `setup check` の範囲外であること** を同じ表示で明示する。
      2. **既存フックの一覧と干渉候補の指摘**: 登録されている既存フックの一覧（イベント・matcher・スクリプト）と、YOUR TURN!!! の動作と干渉しうる物（`Artifact`・`Bash`・`mcp__*` に対する `deny` 系・承認要求系のフック、および旧版の重複フック）の指摘。
-   - **既存スキルへの散文棚卸しの提案（自動実行はしない）**: `~/.claude/skills/` や `~/.agents/skills/` に `your-turn` 以外の既存個人スキルが見つかった場合は、その場での `yt.py retro reversals --prose-audit` の自動実行はしない（）。代わりに「既存スキルへの散文棚卸し（`python3 -B <プラグインのルート>/scripts/yt.py retro reversals --prose-audit --skills <個人スキルフォルダ>`）の実施」を **ボード TODO 1 件**（会話出力モードでは会話の TODO 候補 1 件）として載せることを提案する。棚卸しから出た直しの効きを数えると決めたときは、`waitFor` に計測日を登録する。
+   - **既存スキルへの散文棚卸しの提案（自動実行はしない）**: `~/.claude/skills/` や `~/.agents/skills/` に `your-turn` 以外の既存個人スキルが見つかった場合は、その場での `yt.py retro reversals --prose-audit` の自動実行はしない。代わりに「既存スキルへの散文棚卸し（`python3 -B <プラグインのルート>/scripts/yt.py retro reversals --prose-audit --skills <個人スキルフォルダ>`）の実施」を **ボード TODO 1 件**（会話出力モードでは会話の TODO 候補 1 件）として載せることを提案する。棚卸しから出た直しの効きを数えると決めたときは、`waitFor` に計測日を登録する。
 
    | 項目 | 既定値 | 後から変える場所（今決めなくてよいもの） |
    |---|---|---|
@@ -44,7 +44,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
      - 手順 1 で確認した「いまの設定状況」（保護レベルと既存フック一覧・干渉候補の指摘・いまの設定値）と `yt.py setup migrate` のプレビュー結果（既存個人スキルがあり未提案なら散文棚卸し TODO 1 件の提案も）を示したうえで、既定値移行の反映およびほかに変えたい箇所があるかを 1 回で聞く（既存のボード URL を別所から引き継ぐ場合は取得元と URL を示して自分専用の個人ボードかを確認する）。
 
 3. **ボードを用意する。**
-   - 既存のボード URL が見つかった場合は、手順 2 で自分専用の個人ボードとして確認・承認されたものだけを `config.json` の `boardUrl` に引き継ぐ。
+   - 既存のボード URL が見つかった場合は、手順 2 で自分専用の個人ボードとして確認・承認されたものだけを `config.json` の `boardUrl` に引き継ぐ。`board.html` の画面更新が必要なときは、同じ `boardUrl` の Artifact に対して `board` スキルの `assets/board.html` で HTML 本体のみを上書き更新（in-place 更新）し、URL と保存済みアイテムを維持する。
    - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}}` 付きで自分だけが見られる Artifact として公開する。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
 
 4. **設定を書き出し、自己点検を実行して完了を伝える。**
