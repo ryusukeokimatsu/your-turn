@@ -28,7 +28,7 @@ Click any item in the top section to open everything needed to decide on the spo
 
 - Check current items without refreshing the page: "What's the status?"
 - Ask Claude to inspect a link: Paste the URL and say "Check this"
-- Show quick help in chat: "How do I use YOUR TURN?"
+- Show quick help in chat: "How do I use YOUR TURN?" (you can also press `Help` or `?` anytime on your Decision Page)
 
 ## Tips: Operating from Your Phone
 

@@ -37,6 +37,8 @@ import os
 import re
 import sys
 
+from yt.decisions import load_retro_state
+
 PR_URL = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/pull/(\d+)")
 DATE = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
 REVIEW_WAIT = re.compile(r"レビュー|review|approve|承認", re.I)
@@ -234,7 +236,7 @@ def missing(args, github_provider=None):
 
     # W3: 計測日が到来したのに retro 未実施の項目を missing に混ぜる
     today_str = args.today or datetime.date.today().isoformat()
-    latest_digest_end = ""
+    latest_retro_end = ""
     if args.digest and os.path.isfile(os.path.expanduser(args.digest)):
         try:
             with open(os.path.expanduser(args.digest), encoding="utf-8") as f:
@@ -242,10 +244,22 @@ def missing(args, github_provider=None):
             for p in (dg.get("periods") or []) if isinstance(dg, dict) else []:
                 if isinstance(p, dict) and ".." in str(p.get("period") or ""):
                     end_d = str(p["period"]).split("..", 1)[1][:10]
-                    if end_d > latest_digest_end:
-                        latest_digest_end = end_d
+                    if end_d > latest_retro_end:
+                        latest_retro_end = end_d
         except (OSError, ValueError):
             pass
+    rs = load_retro_state()
+    if isinstance(rs, dict):
+        raw_run = str(rs.get("last_run_at") or "").strip()
+        last_run = ""
+        if raw_run:
+            dt_run = parse_time(raw_run)
+            if dt_run is not None:
+                last_run = dt_run.astimezone().date().isoformat()
+            elif re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", raw_run):
+                last_run = raw_run[:10]
+        if last_run and last_run > latest_retro_end:
+            latest_retro_end = last_run
 
     for item_id, (item, _) in sorted(board.items()):
         col = item.get("column") or "you"
@@ -256,7 +270,7 @@ def missing(args, github_provider=None):
         dates = DATE.findall(wait_for)
         if dates and max(dates) <= today_str and RETRO_WAIT.search(ask_detail):
             due_d = max(dates)
-            if not latest_digest_end or latest_digest_end < due_d:
+            if not latest_retro_end or latest_retro_end < due_d:
                 found.append(f"- 計測日到来（retro 未実施）: {item_id} ({due_d} / {wait_for})")
 
     print("## ボードに無い対象")

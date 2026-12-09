@@ -10,6 +10,7 @@ raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
+export YOUR_TURN_STATE_DIR="$WORK/state"
 FAILED=0
 check() {
   if grep -qF -- "$3" <<<"$2"; then r=yes; else r=no; fi
@@ -213,6 +214,26 @@ check "計測日到来の retro 未実施項目（旧名 flow-retro 互換）を
 check "計測日到来の retro 未実施項目（新名 retro）を missing に混ぜる" "$out_w23" "計測日到来（retro 未実施）: wait-retro-new (2026-12-01" yes
 check "通常の『仕組み』を含む会議待ちを retro 未実施と誤判定しない" "$out_w23" "wait-normal-mtg" no
 check "まだ計測日が来ていない項目は missing に出さない" "$out_w23" "wait-retro-future" no
+
+# retro-state.json の型不正でも落ちず、last_retro_at だけでは解消せず、retro summary --update-cursor（last_run_at）で解消すること
+mkdir -p "$YOUR_TURN_STATE_DIR"
+printf '[1]\n' >"$YOUR_TURN_STATE_DIR/retro-state.json"
+out_w23_bad="$(python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github" --today 2026-12-06)"
+check "retro-state.json が非辞書 JSON でも落ちずに未実施を出す" "$out_w23_bad" "wait-retro-due" yes
+
+printf '{"last_retro_at":"2026-12-06T00:00:00Z","summarized_keys":[]}\n' >"$YOUR_TURN_STATE_DIR/retro-state.json"
+out_w23_cursor_only="$(python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github" --today 2026-12-06)"
+check "last_retro_at（返事カーソル）だけでは未実施の計測日を消さない" "$out_w23_cursor_only" "wait-retro-due" yes
+
+rm -f "$YOUR_TURN_STATE_DIR/retro-state.json"
+python3 -B "$YT" retro summary --state-dir "$YOUR_TURN_STATE_DIR" --update-cursor >/dev/null
+out_w23_done="$(python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github" --today 2099-12-31)"
+check "yt retro summary --update-cursor 実行後（last_run_at 記録後）は計測済みとして未実施を出さない" "$out_w23_done" "wait-retro-due" no
+
+# JST 午前（UTC で前日 15:30Z = JST 当日 00:30）がローカル日付として比較されること
+printf '{"last_run_at":"2026-11-30T15:30:00Z","summarized_keys":[]}\n' >"$YOUR_TURN_STATE_DIR/retro-state.json"
+out_w23_jst="$(TZ=Asia/Tokyo python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github" --today 2026-12-06)"
+check "last_run_at の UTC 2026-11-30T15:30:00Z を JST で 2026-12-01 として比較し計測済み扱いにする" "$out_w23_jst" "wait-retro-due" no
 
 # 4. packs.github=false 時は gh を一切呼ばないこと
 mkdir -p "$WORK/nogithub-cfg" "$WORK/fail-bin"

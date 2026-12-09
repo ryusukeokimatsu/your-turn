@@ -37,7 +37,7 @@ from yt.stop_check import record_commit_from_post
 
 AWS_DEPLOY_ACTIONS = {
     "cloudformation": {"deploy"},
-    "amplify": {"start-deployment", "create-deployment"},
+    "amplify": {"start-deployment", "create-deployment", "start-job"},
     "ecs": {"update-service", "create-service", "deploy"},
     "lambda": {"update-function-code", "update-function-configuration", "create-function", "publish-version"},
 }
@@ -2603,10 +2603,10 @@ def main_failure() -> int:
         if not payload:
             return 0
         tu = str(payload.get("tool_use_id") or "").strip()
-        if not tu:
-            return 0
-        # 外部ツール開始後の PostToolUseFailure は副作用完了の否定にならないため fail-closed で消費（削除）する
-        commit_reserved(invocation_id=f"tu:{tu}", deadline=time.monotonic() + 5.0)
+        if tu:
+            # 外部ツール開始後の PostToolUseFailure は副作用完了の否定にならないため fail-closed で消費（削除）する
+            commit_reserved(invocation_id=f"tu:{tu}", deadline=time.monotonic() + 5.0)
+        record_commit_from_post(payload, require_recent_ref=True)
     except Exception:
         pass
     return 0

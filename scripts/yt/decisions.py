@@ -203,6 +203,7 @@ def save_retro_state(
     last_retro_at: str,
     summarized_keys: Optional[List[str]] = None,
     out_dir: Optional[str] = None,
+    last_run_at: Optional[str] = None,
 ) -> None:
     sdir = _resolve_state_dir(out_dir)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
@@ -215,6 +216,9 @@ def save_retro_state(
             existing_cursor = str(cur.get("last_retro_at") or "").strip()
             if last_retro_at:
                 cur["last_retro_at"] = _ts_max(existing_cursor, last_retro_at)
+            if last_run_at:
+                existing_run = str(cur.get("last_run_at") or "").strip()
+                cur["last_run_at"] = _ts_max(existing_run, last_run_at)
             if summarized_keys is not None:
                 merged_keys = {str(k) for k in (cur.get("summarized_keys") or []) if isinstance(k, str) and k}
                 merged_keys.update(str(k) for k in summarized_keys if str(k))
@@ -297,7 +301,8 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
         new_cursor = cursor
         for r in rows:
             new_cursor = _ts_max(new_cursor, str(r.get("repliedAt") or ""))
-        save_retro_state(new_cursor, summarized_keys=sorted(merged_keys), out_dir=sdir)
+        run_now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        save_retro_state(new_cursor, summarized_keys=sorted(merged_keys), out_dir=sdir, last_run_at=run_now)
 
     if args.json:
         print(

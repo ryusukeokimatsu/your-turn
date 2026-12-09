@@ -574,13 +574,14 @@ check "多段ヒット片側ブロック時: 予約済みトークンをロー�
   "${multi_res}-${state_after_multi}-$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" \
   "deny-AVAILABLE-allow"
 
-# AWS デプロイ検出拡張（全 10 操作 + 値付き/中間--cli-error-format/未知グローバルオプション）
+# AWS デプロイ検出拡張（全 11 操作 + 値付き/中間--cli-error-format/未知グローバルオプション）
 rm -rf "$WORK/approvals" && mkdir -p "$WORK/approvals"
 aws_10=""
 for acmd in \
   "aws cloudformation deploy --stack-name s" \
   "aws amplify start-deployment --app-id a --branch-name main" \
   "aws amplify create-deployment --app-id a --branch-name main" \
+  "aws amplify start-job --app-id a --branch-name main --job-type RELEASE" \
   "aws ecs update-service --cluster c --service s" \
   "aws ecs create-service --cluster c --service s" \
   "aws ecs deploy --cluster c --service s" \
@@ -593,9 +594,9 @@ for acmd in \
   "aws --future-flag val ecs update-service --cluster c --service s"; do
   aws_10="${aws_10}$(run_bash_gate "$acmd")-"
 done
-check "AWS 全 10 デプロイ操作と値付き/中間--cli-error-format/未知グローバルオプション付き呼出をすべて ask する" \
+check "AWS 全 11 デプロイ操作と値付き/中間--cli-error-format/未知グローバルオプション付き呼出をすべて ask する" \
   "${aws_10%-}" \
-  "ask-ask-ask-ask-ask-ask-ask-ask-ask-ask-ask-ask-ask"
+  "ask-ask-ask-ask-ask-ask-ask-ask-ask-ask-ask-ask-ask-ask"
 python3 -B "$YT" approval grant --action deploy --target "aws:$WORK/repo" --chat-approved --source "aws deploy ok" >/dev/null
 check "aws deploy トークンで --ca-bundle 付きの aws ecs update-service が 1 回だけ通る" \
   "$(run_bash_gate "aws --ca-bundle /etc/ssl/c.pem --region ap-northeast-1 ecs update-service --cluster c --service s")-$(run_bash_gate "aws ecs update-service --cluster c --service s")" \

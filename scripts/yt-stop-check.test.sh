@@ -156,4 +156,18 @@ jq -nc --arg cw "$WORK/repo" '{session_id:"s-reflog-gd", tool_name:"Bash", cwd:$
 res_old_co="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-reflog-gd", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
 check "R5: feat コミット直後に2020年の古い別ブランチへ checkout してから Post フックが走っても未 push を block する" "$res_old_co" "block"
 
+git -C "$WORK/repo" checkout -q main
+printf 'fail-chain\n' >>"$WORK/repo/a.txt"
+git -C "$WORK/repo" commit -q -am "commit before failed cmd"
+jq -nc --arg cw "$WORK/repo" '{session_id:"s-fail-post", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"commit before failed cmd\" && false"}}' |
+  python3 -B "$YT" hook stop-gate-failure >/dev/null
+res_fail_post="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-fail-post", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "PostToolUseFailure 経由の git commit && false でも未 push コミットを検出し block する" "$res_fail_post" "block"
+git -C "$WORK/repo" reflog expire --expire=now --all
+jq -nc --arg cw "$WORK/repo" '{session_id:"s-fail-never", tool_name:"Bash", cwd:$cw, tool_input:{command:"false && git commit -am \"never committed\""}}' |
+  python3 -B "$YT" hook stop-gate-failure >/dev/null
+res_fail_never="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-fail-never", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
+check "PostToolUseFailure で git commit 未実行（直近 reflog 無し）なら既存未 push があっても誤記録しない" "${res_fail_never:-allow}" "allow"
+git -C "$WORK/repo" push -q origin main
+
 exit "$FAILED"

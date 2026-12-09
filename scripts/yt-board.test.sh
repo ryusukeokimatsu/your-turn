@@ -113,6 +113,9 @@ check "changes が禁止欄だけの ID は空の書き込みを作らない" "$
 echo '{"pr-d-4": {"column": "you", "handled": true}}' >"$WORK/bad.json"
 check "repliedAt の無い項目に handled を付けると止まる" "$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/bad.json" 2>&1; echo "exit=$?")" 'exit=1' yes
 
+echo '{"pr-a-1": {"detail": "更新", "handledAt": "2026-12-01T00:00:00Z"}}' >"$WORK/bad-handledat.json"
+check "changes に handledAt を直接書くと黙って上書きせず止まる" "$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/bad-handledat.json" 2>&1; echo "exit=$?")" 'exit=1' yes
+
 mkdir -p "$WORK/broken" && cp "$B"/*.json "$WORK/broken/" && echo '{"title":' >"$WORK/broken/pr-a-1.json"
 check "読めない項目があれば、書き込みを作らずに止まる" "$(python3 -B "$YT" board writes --board "$WORK/broken" --changes "$WORK/changes.json" 2>&1; echo "exit=$?")" 'exit=1' yes
 

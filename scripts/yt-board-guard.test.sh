@@ -102,6 +102,18 @@ check "待ち: 番号の後ろに英字が続く形（owner/repo#42abc）は通�
 check "待ち: セッションの ID があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_SESSION")")")")" none
 check "待ち: 日付があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_DATE")")")")" none
 check "待ち: 待ちでない項目は見ない" "$(decision "$(run "$(call s12 "$(one update "$D_W_TODO")")")")" none
+D_W_USER_NO_LINK="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"ユーザーが ABC-123 を確認して答えたら進む\"}"
+D_W_USER_FROM_NO_LINK="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"2026-12-10 までユーザーからの返事待ち\"}"
+D_W_USER_LINKED="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"issue-ABC-123（ユーザーの判断待ち）が終わったら着手\"}"
+D_W_USER_PR_ID="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"ユーザーの判断は pr-acme-app-42 の回答待ち\"}"
+D_W_USER_CHAT_JA="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"ユーザーの判断は chat-公開可否 の返事待ち\"}"
+D_W_USER_RESEARCH="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"2026-12-09 のユーザー調査で調査会社が結果を納品したら進む\"}"
+check "待ち: ユーザー自身を待つのに TODO 項目 ID が無い waitFor を止める" "$(decision "$(run "$(call s12 "$(one update "$D_W_USER_NO_LINK")")")")" deny
+check "待ち: ユーザーからの返事待ちも TODO 項目 ID が無ければ止める" "$(decision "$(run "$(call s12 "$(one update "$D_W_USER_FROM_NO_LINK")")")")" deny
+check "待ち: ユーザー自身を待つが TODO 項目 ID（issue-...）が紐づいていれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_USER_LINKED")")")")" none
+check "待ち: ユーザー自身を待つが TODO 項目 ID（pr-...）が紐づいていれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_USER_PR_ID")")")")" none
+check "待ち: ユーザー自身を待つが日本語 TODO ID（chat-公開可否）が紐づいていれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_USER_CHAT_JA")")")")" none
+check "待ち: ユーザー調査など外部待ちの複合語は誤遮断しない" "$(decision "$(run "$(call s12 "$(one update "$D_W_USER_RESEARCH")")")")" none
 D_W_KEEP="{\"column\":\"waiting\",\"handledAt\":\"\",\"ask\":\"CI 待ち\"}"
 check "待ち: waitFor を書かない update は、今の waitFor を残すので通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_KEEP")")")")" none
 check "待ち: 同じ書き込みの 2 回目は通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_VAGUE")")")")" none

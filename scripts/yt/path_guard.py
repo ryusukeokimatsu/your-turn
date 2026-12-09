@@ -67,6 +67,34 @@ def _extract_paths(tool_name: str, tool_input: Dict[str, object]) -> List[str]:
     return paths
 
 
+def _is_same_dir(dir_a: str, dir_b: str) -> bool:
+    if os.path.exists(dir_a) and os.path.exists(dir_b):
+        try:
+            return os.path.samefile(dir_a, dir_b)
+        except OSError:
+            pass
+    a_cmp = _norm_cmp(dir_a.rstrip(os.sep) or os.sep)
+    b_cmp = _norm_cmp(dir_b.rstrip(os.sep) or os.sep)
+    return a_cmp == b_cmp
+
+
+def _is_internal_state_file(resolved: str, sdir_real: str) -> bool:
+    """Protect internal state files directly in state_dir() while allowing user subdirs like retro/."""
+    if not sdir_real:
+        return False
+    if _is_same_dir(resolved, sdir_real):
+        return True
+    parent = os.path.dirname(resolved)
+    if not _is_same_dir(parent, sdir_real):
+        return False
+    bn = _norm_cmp(os.path.basename(resolved))
+    return (
+        bn in ("retro-state.json", ".decisions.lock")
+        or bn.startswith(".retro-state.")
+        or (bn.startswith("decisions-") and bn.endswith(".jsonl"))
+    )
+
+
 def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, List[str]]:
     """Return ('deny'|'ask'|'allow', matched_descriptions) for Edit/Write/MultiEdit."""
     tool_name = str(payload.get("tool_name") or "")
@@ -80,9 +108,10 @@ def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, L
         return "allow", []
 
     cwd = str(payload.get("cwd") or fallback_cwd or os.getcwd())
+    sdir_real = os.path.realpath(os.path.expanduser(state_dir()))
     deny_roots = (
-        ("your-turn state", os.path.realpath(os.path.expanduser(state_dir()))),
         ("your-turn approvals", os.path.realpath(os.path.expanduser(approval_dir()))),
+        ("your-turn stop-check", os.path.realpath(os.path.join(sdir_real, "stop-check"))),
         ("board-guard state", os.path.realpath(os.path.expanduser(board_guard_state_dir()))),
     )
     cfg_file, cfg_dir, profile_file = config_paths()
@@ -97,11 +126,15 @@ def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, L
     for rp in raw_paths:
         resolved = _resolve_target(rp, cwd)
         matched_deny = False
-        for label, root in deny_roots:
-            if _is_within(resolved, root):
-                deny_hits.append(f"`{rp}` ({label})")
-                matched_deny = True
-                break
+        if _is_internal_state_file(resolved, sdir_real):
+            deny_hits.append(f"`{rp}` (your-turn state)")
+            matched_deny = True
+        if not matched_deny:
+            for label, root in deny_roots:
+                if _is_within(resolved, root):
+                    deny_hits.append(f"`{rp}` ({label})")
+                    matched_deny = True
+                    break
         if matched_deny:
             continue
         for label, tgt in ask_targets:

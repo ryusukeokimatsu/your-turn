@@ -2,6 +2,13 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.0.1] - 2026-12-09
+
+### 修正・改善
+- **`path-guard` がユーザー設定の振り返りサブディレクトリを遮断しないよう修正**（`scripts/yt/path_guard.py`）: `~/.local/state/your-turn` 配下の内部ファイル（`retro-state.json`・`.decisions.lock`・`.retro-state.*`・`decisions-*.jsonl`・`approvals/`・`stop-check/`）のみを `deny` し、同配下にユーザーが配置した振り返り用サブディレクトリ（`~/.local/state/your-turn/retro/` 等）への書き込みは許可するようにしました。
+- **`stop-gate` / `stop-check`・`board.py`・`board_guard.py`・`board_check.py` の検知漏れを解消**（`scripts/yt/`）: `aws amplify start-job` のデプロイ検知追加、`PostToolUseFailure` 経由の複合コマンド（`git commit && ...`）でのコミット記録追加、`board writes` での直接 `handledAt` 指定の明示拒否、`waitFor` で TODO 項目 ID 無しにユーザー自身を待つ書き込みの遮断、`yt.py check missing` による `retro-state.json` ベースの計測日到来チェック連携を追加しました。
+- **文書・ガイド・OGP 画像を v3 仕様へ同期**（`docs/`・`skills/`・`images/`）: フック 5 本一覧、`packs` 説明、画面内 `Help` ボタン案内、2 相承認ライフサイクル、既存ボード HTML の in-place 更新手順、`docs/output-formats.md` の使い方ガイドと `summary` / `audit` / `metrics` スキーマ、`images/ogp.png`（`8 Agent Skills`）とライフサイクル SVG を更新しました。
+
 ## [3.0.0] - 2026-12-09
 
 ### 追加・変更

@@ -43,6 +43,15 @@ check "approval_dir 配下の Edit は deny する" \
 check "board_guard_state_dir 配下の Edit は deny する" \
   "$(run_pg Edit "$(jq -nc --arg p "$WORK/bg-state/last.json" '{file_path:$p}')")" deny
 
+check "stop-check 配下の Write は deny する" \
+  "$(run_pg Write "$(jq -nc --arg p "$WORK/state/stop-check/s1.json" '{file_path:$p}')")" deny
+
+check "retro-state.json への Write は deny する" \
+  "$(run_pg Write "$(jq -nc --arg p "$WORK/state/retro-state.json" '{file_path:$p}')")" deny
+
+check "state_dir 配下でも retro サブディレクトリの振り返り文書は allow する" \
+  "$(run_pg Write "$(jq -nc --arg p "$WORK/state/retro/2026-12-09.md" '{file_path:$p}')")" allow
+
 ln -s "$WORK/state/approvals" "$WORK/proj/escape-link"
 check "symlink 経由で approval_dir を指す書込も deny する" \
   "$(run_pg Write "$(jq -nc --arg p "$WORK/proj/escape-link/tok.json" '{file_path:$p}')")" deny
