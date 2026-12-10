@@ -33,7 +33,10 @@ def classify_domain(row: Dict[str, Any]) -> str:
     if existing:
         return existing
     did = str(row.get("id") or "").lower()
-    text = f"{row.get('title') or ''} {row.get('reply') or ''} {row.get('recommended') or ''}"
+    reply_or_rec = f"{row.get('reply') or ''} {row.get('recommended') or ''}"
+    text = f"{row.get('title') or ''} {reply_or_rec}"
+    if re.search(r"マージ|merge", reply_or_rec, re.I):
+        return "pr_merge"
     if did.startswith("pr-"):
         return "pr_merge" if re.search(r"マージ|merge", text, re.I) else "pr_review"
     if did.startswith("slack-") or re.search(r"投稿|送信|slack|gmail|メール", text, re.I):
@@ -66,13 +69,13 @@ def classify_outcome(row: Dict[str, Any]) -> str:
     rec = str(row.get("recommended") or "").strip()
     adopted = bool(row.get("adopted"))
     choices = row.get("choices") if isinstance(row.get("choices"), list) else []
-    if reply and DEFERRED_RE.match(reply):
+    if (reply and DEFERRED_RE.match(reply)) or (not reply and note and DEFERRED_RE.match(note)):
         return "deferred"
     if rec:
         if adopted:
             return "adopted_modified" if note else "adopted_clean"
         return "rejected"
-    if choices or (reply and CHOICE_PREFIX_RE.match(reply)):
+    if reply or choices:
         return "unresolved_choice"
     return "freeform"
 
