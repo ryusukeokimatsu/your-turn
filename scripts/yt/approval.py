@@ -707,7 +707,7 @@ def validate_force_push_target(raw_target: str) -> Set[str]:
     )
 
 
-def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, requested_norm: Set[str]) -> Dict[str, str]:
+def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, requested_norm: Set[str]) -> Dict[str, object]:
     if not os.path.isfile(item_path):
         sys.exit(f"ボード項目ファイルが見つかりません: {item_path}")
     try:
@@ -866,6 +866,32 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
             used_hashes = {ln.strip().split("#")[-1] for ln in lf if ln.strip()}
         if id_digest in used_hashes:
             sys.exit(f"この返事からはすでに承認レコードを発行済みです: {canonical_identity}@{replied_at}")
+    if action == "merge":
+        board_scoped = bool((not is_local_origin_doc) and item_numbered and req_numbered and (item_numbered & req_numbered))
+    elif action == "force_push":
+        fp_chk = parse_git_force_push_target(raw_target)
+        fp_slug = (fp_chk[1] if fp_chk[0] == "slug" else origin_push_slug_of_dir(fp_chk[3])) if fp_chk else ""
+        fp_head_raw = item.get("headRepository") or item.get("headRepo") or ""
+        fp_head_slug = (
+            str(fp_head_raw.get("nameWithOwner") or "").strip().lower()
+            if isinstance(fp_head_raw, dict)
+            else (fp_head_raw.strip().lower() if isinstance(fp_head_raw, str) and SLUG_ONLY_RE.fullmatch(fp_head_raw.strip()) else "")
+        )
+        board_scoped = bool(
+            (not is_local_origin_doc)
+            and fp_slug
+            and ((fp_head_slug and fp_slug == fp_head_slug) or (item_scopes and fp_slug in item_scopes))
+        )
+    else:
+        # PR/Issue 番号付き項目からリポジトリ全体への external_post 昇格は boardScoped=False とする
+        item_has_numbered_gh = bool(
+            item_numbered
+            or ISSUE_URL_RE.search(str(item.get("url") or ""))
+            or UNAMBIGUOUS_BOARD_PR_ID_RE.match(doc_id)
+            or AMBIGUOUS_BOARD_PR_ID_RE.match(doc_id)
+        )
+        repo_escalation = bool(action == "external_post" and item_has_numbered_gh and not req_numbered)
+        board_scoped = bool((not is_local_origin_doc) and (not repo_escalation) and item_scopes and bool(item_scopes & req_scopes))
     return {
         "source": f"board:{doc_id}@{replied_at}",
         "replayKey": replay_key,
@@ -873,6 +899,7 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         "logPath": log_path,
         "boardSha": board_sha,
         "boardBase": board_base,
+        "boardScoped": board_scoped,
     }
 
 
@@ -907,14 +934,14 @@ def cmd_grant(
     if not requested_norm:
         sys.exit("--target を正規化できません")
 
-    board_info: Optional[Dict[str, str]] = None
+    board_info: Optional[Dict[str, object]] = None
     board_sha = ""
     board_base = ""
     if args.from_board:
         board_info = verify_board_item(os.path.expanduser(args.from_board), adir, args.action, args.target, requested_norm)
-        source_str = board_info["source"]
-        board_sha = board_info.get("boardSha") or ""
-        board_base = board_info.get("boardBase") or ""
+        source_str = str(board_info["source"])
+        board_sha = str(board_info.get("boardSha") or "")
+        board_base = str(board_info.get("boardBase") or "")
     elif args.chat_approved:
         if not args.source.strip():
             sys.exit("--chat-approved には --source（会話での承認根拠）が必須です")
@@ -994,6 +1021,8 @@ def cmd_grant(
             "rawTarget": args.target.strip(),
             "normalizedTargets": norm,
             "source": source_str,
+            "sourceKind": "board" if board_info is not None else "chat",
+            "boardScoped": bool(board_info.get("boardScoped")) if board_info is not None else False,
             "createdAt": now_ts,
             "expiresAt": now_ts + args.ttl,
         }
@@ -1264,7 +1293,7 @@ def _select_verified_paths(
     return verified
 
 
-def reserve_record(
+def reserve_record_with_meta(
     action: str,
     targets: List[str],
     head_sha: str = "",
@@ -1276,7 +1305,7 @@ def reserve_record(
     pure_base_merge_verifier: PureBaseMergeVerifier = None,
     repo_dir: str = "",
     deadline: Optional[float] = None,
-) -> Optional[str]:
+) -> Optional[Dict[str, object]]:
     if action not in VALID_ACTIONS:
         return None
     adir = approval_dir()
@@ -1332,10 +1361,49 @@ def reserve_record(
                     _write_json_atomic(chosen_path, chosen_rec)
                 except OSError:
                     return None
-                return str(chosen_rec.get("id") or os.path.splitext(os.path.basename(chosen_path))[0])
+                tid = str(chosen_rec.get("id") or os.path.splitext(os.path.basename(chosen_path))[0])
+                source_val = str(chosen_rec.get("source") or "")
+                is_board = (chosen_rec.get("sourceKind") == "board") or source_val.startswith("board:")
+                board_scoped = bool(chosen_rec.get("boardScoped")) if "boardScoped" in chosen_rec else False
+                norm_targets = chosen_rec.get("normalizedTargets")
+                return {
+                    "id": tid,
+                    "isBoardOrigin": is_board,
+                    "boardScoped": board_scoped,
+                    "normalizedTargets": list(norm_targets) if isinstance(norm_targets, list) else [],
+                }
     except TimeoutError:
         return None
     return None
+
+
+def reserve_record(
+    action: str,
+    targets: List[str],
+    head_sha: str = "",
+    lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    invocation_id: str = "",
+    releasable: bool = True,
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_meta_fetcher: PrMetaFetcher = None,
+    pure_base_merge_verifier: PureBaseMergeVerifier = None,
+    repo_dir: str = "",
+    deadline: Optional[float] = None,
+) -> Optional[str]:
+    meta = reserve_record_with_meta(
+        action,
+        targets,
+        head_sha=head_sha,
+        lease_seconds=lease_seconds,
+        invocation_id=invocation_id,
+        releasable=releasable,
+        remote_sha_fetcher=remote_sha_fetcher,
+        pr_meta_fetcher=pr_meta_fetcher,
+        pure_base_merge_verifier=pure_base_merge_verifier,
+        repo_dir=repo_dir,
+        deadline=deadline,
+    )
+    return str(meta["id"]) if meta else None
 
 
 def commit_reserved(

@@ -35,6 +35,7 @@
 | **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | Codex や `agy` を呼ぶ場合は `使う` と書き、`agy --settings` に渡す許可 JSON パスがあれば併記する |
 | **撤回判定ウィンドウ** | `profile.md` の `- 撤回判定ウィンドウ:` | `7日` | 採用した推奨への撤回チェック期間を `14日` のように日数で指定する |
 | **振り返りの促し** | `profile.md` の `- 振り返りの促し:` | `20件 / 14日`（未集計件数かつ経過日数の AND） | 朝のボード更新報告に `/your-turn:retro` の案内を 1 行添える目安を `30件 / 30日` のように指定する。無効にする場合は `なし` と書く（ボードの TODO は作らず自動起動もしない） |
+| **同時作業セッション上限** | `profile.md` の `- 同時作業セッション上限:` | `5`（窓口のほかに動いている `working` セッション数） | 同時に動かす作業セッション数の上限を整数で指定する。上限に達している分は開始を見送り、枠が空いたら順に始める |
 
 ### 設定ファイルの最小例
 
@@ -80,8 +81,8 @@
 ### Codex CLI・Antigravity・Agent Skills 単体利用
 
 1. リポジトリをクローンして `skills/*` を既存のスキルと混ざらないようスキル単位でリンクするか、`gh skill install` で導入します。
-   - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、`~/.codex/AGENTS.md` から [stop-rules.md](../skills/board/references/stop-rules.md) を参照させる
-   - **Antigravity**: `~/.gemini/config/skills/` に `your-turn/skills/*` をリンクし、`~/.gemini/config/AGENTS.md` から同じ停止ルールを参照させる
+   - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、`~/.codex/AGENTS.md` から止まる条件の [stop-rules.md](../skills/board/references/stop-rules.md) と、置き場の決まりの [records.md](../skills/principles/references/records.md) を参照させる
+   - **Antigravity**: `~/.gemini/config/skills/` に `your-turn/skills/*` をリンクし、`~/.gemini/config/AGENTS.md` から同じ 2 つ（止まる条件と置き場の決まり）を参照させる
    - **`gh skill` 個別導入**: 既存の同名スキルがないことを確認したうえで次を実行する（ただし `gh skill install` は `skills/*` のみを配置し、リポジトリ最上位の補助 CLI `scripts/yt.py` は含まれないため、補助 CLI・フックを使う場合はプラグイン導入またはリポジトリクローンを併用する）
      ```bash
      for s in setup help board work retro principles review pair; do

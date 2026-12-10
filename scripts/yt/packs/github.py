@@ -424,6 +424,31 @@ class GitHubBoardProvider:
             return None
         return data if isinstance(data, dict) else None
 
+    def pull_checks_passed(self, owner: str, repo: str, num: str) -> Optional[bool]:
+        """PR の CI チェックが 1 件以上あり、すべて成功（pass/skipping）なら True。取得不可なら None。"""
+        out = gh(["pr", "checks", str(num), "-R", f"{owner}/{repo}", "--json", "bucket,state"])
+        if not out:
+            return None
+        try:
+            rows = json.loads(out)
+        except ValueError:
+            return None
+        if not isinstance(rows, list) or not rows:
+            return False
+        ok_buckets = {"pass", "skipping"}
+        ok_states = {"SUCCESS", "SKIPPED", "NEUTRAL"}
+        for r in rows:
+            if not isinstance(r, dict):
+                return False
+            b = str(r.get("bucket") or "").lower()
+            s = str(r.get("state") or "").upper()
+            if b:
+                if b not in ok_buckets:
+                    return False
+            elif s not in ok_states:
+                return False
+        return True
+
 
 def _decode_json_stream(text: str) -> List[Dict[str, Any]]:
     """単一配列・--paginate の連結配列 ([...][...])・改行区切りオブジェクトをまとめてフラット化する。"""
