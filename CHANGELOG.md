@@ -2,6 +2,14 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.0] - 2026-12-11
+
+### 追加・改善
+- **不要提案（見送り）の発生源分析と委譲マップの安全強化**（`scripts/yt/decisions.py`・`skills/retro/SKILL.md`）: `yt retro insights` に URL 優先・ID フォールバックでノイズ源（見送り集中発生源）を特定するセクションを新設し、停止下限（`stopReason != "routine"`）をすべて人間維持（🔴）へ固定、基準未達の `routine` を様子見（⚪）として全件合計の漏れを無くしました。あわせて `issue-` 項目の誤分類を修正し、`yt retro summary` にも計器異常警告（未解決 5% 超）と排他内訳を追加しています。
+- **事後手戻り計測（`yt retro reversals`）の非コード分離・早期確定速報・完全排他化**（`scripts/yt/retro_reversals.py`）: 非コードカテゴリ（`post`・`issue`・`note`・`other`）の確定撤回を常時 `n/a（非コード）` とし、全体確定撤回率の分母を検証ソースありのコード案件のみに厳格化しました。あわせて見送り・未解決の重複計上を解消し、7 日未満の早期確定速報と履歴上の見送り・取り下げ変化候補の検出を追加しています。
+- **窓口負荷計測（`yt retro metrics`）と棚卸し監査（`yt retro audit`）の精度・透明性を改善**（`scripts/yt/retro_metrics.py`・`scripts/yt/retro_audit.py`）: コスト予算超過時の自動桁拡張による丸め矛盾解消と応答内訳の明記、`retro audit` での実走査期間表示・設定定義/過去ログ専用 MCP の分離・非常駐スキル（`setup`・`help`）の分離を追加しました。
+- **文書と実測仕様の同期**（`README.md`・`README.en.md`・`docs/output-usage.md`・`docs/internals.md`）: `docs/output-usage.md` の全活用例・出力形式・`jq` 集計式を実測仕様と同期し、`docs/internals.md` に `evals/decide-pair-review/` の位置づけを追記しました。
+
 ## [3.2.0] - 2026-12-10
 
 ### 追加・改善
