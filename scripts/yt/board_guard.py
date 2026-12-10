@@ -33,12 +33,12 @@ EVIDENCE_RE = re.compile(
 # 空白は、ボード（board.html の REC_LINE_RE）がおすすめの行として読む空白にそろえる（全角空白など）。
 # 大文字・小文字を無視する照合は ASCII に限る（点のない ı を i と読まない。board.html の /i と同じ）。
 DECIDE_WS = r"[ \t\x1f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]"
-DECIDE_PREFIX = r"(?:^|\n)(?:" + DECIDE_WS + r"|>)*(?:(?:#{1,6}|[-*+・]|\d+[.)])" + DECIDE_WS + r"*)?[*_]{0,3}"
+DECIDE_PREFIX = r"(?:^|\n)(?:" + DECIDE_WS + r"|>)*(?:(?:#{1,6}|[-*+・]|\d+[.)])" + DECIDE_WS + r"*)?[*_`]{0,3}"
 DECIDE_RECOMMEND_RE = re.compile(
-    DECIDE_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))(?:[*_]|" + DECIDE_WS + r")*[:：]", re.ASCII
+    DECIDE_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))(?:[*_`]|" + DECIDE_WS + r")*[:：][*_`]{0,3}", re.ASCII
 )
 DECIDE_MARKER_RE = re.compile(
-    DECIDE_PREFIX + r"(?:残す先|(?i:record(?:ed)? (?:to|in)|write[- ]?back to))(?:[*_]|" + DECIDE_WS + r")*[:：]", re.ASCII
+    DECIDE_PREFIX + r"(?:残す先|(?i:record(?:ed)? (?:to|in)|write[- ]?back to))(?:[*_`]|" + DECIDE_WS + r")*[:：][*_`]{0,3}", re.ASCII
 )
 # decide の「ペア:」は、決まった形の 1 行だけを読む（複数行の Markdown は切り分けない）。
 #   ペア: 相手=<当てた相手> / 採否=<指摘ごとの採否か「指摘なし」>
