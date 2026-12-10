@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
-from typing import Optional
+from typing import Optional, Tuple
 from urllib.parse import unquote, urlparse
 
 from yt.approval import (
@@ -126,10 +126,6 @@ HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 FULL_HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
 SCP_GITHUB_RE = re.compile(r"^(?:[^/@:\s]+@)?github\.com:([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", re.I)
 URL_GITHUB_PATH_RE = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
-HEREDOC_RE = re.compile(
-    r"([^\n]*?)<<-?[ \t]*(['\"]?)(\w+)\2([^\n]*)\n(.*?)\n[ \t]*\3[ \t]*(?=\n|$)",
-    re.S,
-)
 
 
 
@@ -194,82 +190,507 @@ def origin_slug(repo_dir: str, git_dir: str = "") -> str:
     return parse_github_origin_slug(url)
 
 
-def extract_substitutions(cmd: str):
+def _find_cmdsub_end(s: str, start: int) -> Tuple[int, bool]:
+    """s[start:start+2] == '$(' の対応する閉じ ')' の直後位置と、途中で depth==1 に落ちたかを返す。
+
+    見つからなければ (-1, False) を返す。クォート（' / " / $'...'）と # コメントを追跡する。
+    """
+    n = len(s)
+    depth = 1
+    j = start + 2
+    sub_sq = False
+    sub_dq = False
+    sub_ansi_sq = False
+    dipped_to_one = False
+    while j < n and depth > 0:
+        c2 = s[j]
+        if sub_ansi_sq:
+            if c2 == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if c2 == "'":
+                sub_ansi_sq = False
+            j += 1
+            continue
+        if c2 == "\\" and not sub_sq and j + 1 < n:
+            j += 2
+            continue
+        if not sub_sq and not sub_dq and c2 == "#" and (j == start + 2 or s[j - 1] in (" ", "\t", "\n", ";", "&", "|", "(", ")")):
+            nl = s.find("\n", j)
+            j = n if nl < 0 else nl + 1
+            continue
+        if not sub_sq and not sub_dq and s[j : j + 2] == "$'":
+            sub_ansi_sq = True
+            j += 2
+            continue
+        if not sub_sq and s.startswith("$(", j):
+            nested_end, _ = _find_cmdsub_end(s, j)
+            if nested_end > j:
+                j = nested_end
+                continue
+        if not sub_sq and c2 == "`":
+            nested_bt = _find_backtick_end(s, j)
+            if nested_bt > j:
+                j = nested_bt
+                continue
+        if c2 == "'" and not sub_dq:
+            sub_sq = not sub_sq
+        elif c2 == '"' and not sub_sq:
+            sub_dq = not sub_dq
+        elif not sub_sq and not sub_dq and c2 == "(":
+            depth += 1
+        elif not sub_sq and not sub_dq and c2 == ")":
+            depth -= 1
+            if depth == 1 and j + 1 < n:
+                dipped_to_one = True
+        j += 1
+    return (j, dipped_to_one) if depth == 0 else (-1, False)
+
+
+def _find_backtick_end(s: str, start: int) -> int:
+    """s[start] == '`' の対応する閉じ '`' の直後位置を返す（見つからなければ len(s)）。"""
+    n = len(s)
+    j = start + 1
+    while j < n:
+        if s[j] == "\\" and j + 1 < n:
+            j += 2
+            continue
+        if s[j] == "`":
+            return j + 1
+        j += 1
+    return n
+
+
+def _normalize_ansi_c_quotes(seg: str) -> str:
+    """クォート外の $'...' を通常の単一クォート表現へ正規化し、"..." 内の $(...) / `...` を安全なプレースホルダへ畳む。"""
+    if "$'" not in seg and "$(" not in seg and "`" not in seg:
+        return seg
+    n = len(seg)
+    i = 0
+    q = None
+    out = []
+    while i < n:
+        ch = seg[i]
+        if q == "'":
+            out.append(ch)
+            if ch == "'":
+                q = None
+            i += 1
+            continue
+        if q == '"':
+            if ch == "\\" and i + 1 < n:
+                out.append(seg[i : i + 2])
+                i += 2
+                continue
+            if seg.startswith("$(", i):
+                end_pos, _ = _find_cmdsub_end(seg, i)
+                if end_pos > i:
+                    out.append("$__YT_SUB__")
+                    i = end_pos
+                    continue
+            if ch == "`":
+                end_bt = _find_backtick_end(seg, i)
+                out.append("$__YT_SUB__")
+                i = end_bt
+                continue
+            out.append(ch)
+            if ch == '"':
+                q = None
+            i += 1
+            continue
+        # q is None
+        if ch == "\\" and i + 1 < n:
+            out.append(seg[i : i + 2])
+            i += 2
+            continue
+        if seg.startswith("$(", i):
+            end_pos, _ = _find_cmdsub_end(seg, i)
+            if end_pos > i:
+                out.append("$__YT_SUB__")
+                i = end_pos
+                continue
+        if ch == "`":
+            end_bt = _find_backtick_end(seg, i)
+            out.append("$__YT_SUB__")
+            i = end_bt
+            continue
+        if seg[i : i + 2] == "$'":
+            j = i + 2
+            inner = []
+            closed = False
+            while j < n:
+                c2 = seg[j]
+                if c2 == "\\" and j + 1 < n:
+                    nxt = seg[j + 1]
+                    if nxt == "'":
+                        inner.append("'\"'\"'")
+                    elif nxt == "n":
+                        inner.append("\n")
+                    elif nxt == "t":
+                        inner.append("\t")
+                    else:
+                        inner.append(nxt)
+                    j += 2
+                    continue
+                if c2 == "'":
+                    closed = True
+                    j += 1
+                    break
+                inner.append(c2)
+                j += 1
+            if closed:
+                out.append("'" + "".join(inner) + "'")
+                i = j
+                continue
+        if ch in ("'", '"'):
+            q = ch
+            out.append(ch)
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def extract_substitutions(cmd: str, unquoted_heredoc: bool = False):
     subs = []
     n = len(cmd)
     i = 0
     in_sq = False
     in_dq = False
+    in_ansi_sq = False
     while i < n:
         ch = cmd[i]
-        if ch == "\\" and not in_sq and i + 1 < n:
-            i += 2
-            continue
-        if not in_sq and not in_dq and ch == "#" and (i == 0 or cmd[i - 1] in (" ", "\t", "\n", ";", "&", "|", "(", ")")):
-            nl = cmd.find("\n", i)
-            i = n if nl < 0 else nl + 1
-            continue
-        if ch == "'" and not in_dq:
-            in_sq = not in_sq
-            i += 1
-            continue
-        if ch == '"' and not in_sq:
-            in_dq = not in_dq
-            i += 1
-            continue
-        if not in_sq and cmd.startswith("$(", i) and not cmd.startswith("$((", i):
-            depth = 1
-            j = i + 2
-            sub_sq = False
-            while j < n and depth > 0:
-                c2 = cmd[j]
-                if c2 == "\\" and not sub_sq and j + 1 < n:
-                    j += 2
+        if not unquoted_heredoc:
+            if in_ansi_sq:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
                     continue
-                if c2 == "'":
-                    sub_sq = not sub_sq
-                elif not sub_sq and c2 == "(":
-                    depth += 1
-                elif not sub_sq and c2 == ")":
-                    depth -= 1
-                j += 1
-            if depth == 0:
-                subs.append(cmd[i + 2 : j - 1])
-                i = j
+                if ch == "'":
+                    in_ansi_sq = False
+                i += 1
                 continue
-        if not in_sq and ch == "`":
-            j = i + 1
-            while j < n:
-                if cmd[j] == "\\" and j + 1 < n:
-                    j += 2
+            if ch == "\\" and not in_sq and i + 1 < n:
+                i += 2
+                continue
+            if not in_sq and not in_dq and ch == "#" and (i == 0 or cmd[i - 1] in (" ", "\t", "\n", ";", "&", "|", "(", ")")):
+                nl = cmd.find("\n", i)
+                i = n if nl < 0 else nl + 1
+                continue
+            if not in_sq and not in_dq and cmd[i : i + 2] == "$'":
+                in_ansi_sq = True
+                i += 2
+                continue
+            if ch == "'" and not in_dq:
+                in_sq = not in_sq
+                i += 1
+                continue
+            if ch == '"' and not in_sq:
+                in_dq = not in_dq
+                i += 1
+                continue
+        else:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+        if (unquoted_heredoc or not in_sq) and cmd.startswith("$(", i):
+            is_dbl = cmd.startswith("$((", i)
+            end_pos, dipped_to_one = _find_cmdsub_end(cmd, i)
+            if end_pos > 0:
+                inner = cmd[i + 2 : end_pos - 1]
+                # 純粋な算術展開（ネストや途中閉じのない単純算術式のみ）をスキップし、それ以外は抽出
+                if (
+                    is_dbl
+                    and not dipped_to_one
+                    and re.fullmatch(r"\([0-9A-Za-z_ \t+\-*/%<>=!&|^~?:,]+\)", inner)
+                    and not any(tok in inner for tok in (";", "\n", "`", "$("))
+                ):
+                    i = end_pos
                     continue
-                if cmd[j] == "`":
-                    subs.append(cmd[i + 1 : j])
-                    i = j + 1
-                    break
-                j += 1
-            else:
-                i = n
+                subs.append(inner)
+                i = end_pos
+                continue
+        if (unquoted_heredoc or not in_sq) and ch == "`":
+            end_bt = _find_backtick_end(cmd, i)
+            if end_bt > i + 1 and end_bt <= n and cmd[end_bt - 1] == "`":
+                subs.append(cmd[i + 1 : end_bt - 1])
+            i = end_bt
             continue
         i += 1
     return subs
 
 
+SHELL_OR_EVAL_BINS = {"sh", "bash", "zsh", "dash", "ksh", "eval", "source", "."}
+
+
+def _head_invokes_shell_or_eval(raw_head: str, depth: int = 0) -> bool:
+    if depth > 4:
+        return True
+    for sub in extract_substitutions(raw_head):
+        if _head_invokes_shell_or_eval(sub, depth + 1):
+            return True
+    events = split_shell_events(raw_head)
+    if events and events[-1][2] == "|":
+        return True  # 行末パイプ継続（cat <<'EOF' |\n...\nEOF\nbash）は fail-closed
+    for ev_kind, seg, _op in events:
+        if ev_kind != "CMD":
+            continue
+        norm_seg = _strip_unquoted_redirections(_normalize_ansi_c_quotes(seg))
+        try:
+            raw_toks = shlex.split(norm_seg, posix=True)
+        except ValueError:
+            raw_toks = norm_seg.split()
+        # 先頭の環境変数代入・制御語・builtin/command ラッパを飛ばして source / . / シェルを確認
+        k = 0
+        while k < len(raw_toks):
+            t = raw_toks[k]
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t) or t in (
+                "{", "}", "!", "if", "then", "else", "elif", "do", "time", "builtin", "command", "nohup", "exec",
+            ):
+                k += 1
+                continue
+            if t == "--":
+                k += 1
+                continue
+            break
+        if k < len(raw_toks) and (
+            raw_toks[k] in ("source", ".") or os.path.basename(raw_toks[k]) in SHELL_OR_EVAL_BINS
+        ):
+            return True
+        toks, nested, _env_vars, _env_cwd, _st, _ob, _cb, _scb, _vx = unwrap_tokens(seg)
+        if toks and os.path.basename(toks[0]) in SHELL_OR_EVAL_BINS:
+            return True
+        for n_script in nested:
+            if n_script.strip():
+                return True
+    return False
+
+
 def process_heredocs(cmd: str):
+    """クォート状態（None / ' / " / $'...'）と # コメントを追跡して heredoc を処理する。
+
+    コメント内・クォート内・$(...) 内の偽 <<'tag' は無視し、不完全な heredoc や $ 入りデリミタは
+    fail-closed で本文を残す。
+    """
     extra_scripts = []
+    n = len(cmd)
+    i = 0
+    q = None  # None, "'", '"', "$'"
+    out = []
+    pending = []  # list of (tag, strip_tabs, is_quoted)
+    line_raw = []
 
-    def repl(m):
-        prefix, quote_ch, _tag, rest_line, body = m.groups()
-        head = f"{prefix} {rest_line}"
-        if re.search(r"(?:^|[|;&\s])(?:ba|z|da|k)?sh\b|\beval\b", head):
-            extra_scripts.append(body)
-        elif not quote_ch:
-            for sub in extract_substitutions(body):
-                extra_scripts.append(sub)
-        return f"{prefix} {rest_line}\n"
+    while i < n:
+        ch = cmd[i]
+        if ch == "\n":
+            out.append("\n")
+            i += 1
+            if q is None and pending:
+                head_invokes_shell = _head_invokes_shell_or_eval("".join(line_raw))
+                saved_i = i
+                parsed_bodies = []
+                all_found = True
+                for tag, strip_tabs, is_quoted in pending:
+                    body_lines = []
+                    found = False
+                    while i <= n:
+                        nl = cmd.find("\n", i)
+                        if nl < 0:
+                            line = cmd[i:]
+                            next_i = n
+                        else:
+                            line = cmd[i:nl]
+                            next_i = nl + 1
+                        cmp_line = line.lstrip("\t") if strip_tabs else line
+                        i = next_i
+                        if cmp_line == tag:
+                            found = True
+                            break
+                        body_lines.append(line)
+                        if nl < 0:
+                            break
+                    if not found:
+                        all_found = False
+                        break
+                    parsed_bodies.append(("\n".join(body_lines), is_quoted))
+                if all_found:
+                    for body, is_quoted in parsed_bodies:
+                        if head_invokes_shell:
+                            extra_scripts.append(body)
+                        elif not is_quoted:
+                            for sub in extract_substitutions(body, unquoted_heredoc=True):
+                                extra_scripts.append(sub)
+                else:
+                    # 閉じデリミタが見つからない場合は fail-closed で残りをそのまま解析させる
+                    i = saved_i
+                pending = []
+            if q is None:
+                line_raw = []
+            continue
 
-    cleaned = HEREDOC_RE.sub(repl, cmd)
-    return cleaned, extra_scripts
+        if q == "$'":
+            if ch == "\\" and i + 1 < n:
+                chunk = cmd[i : i + 2]
+                out.append(chunk)
+                line_raw.append(chunk)
+                i += 2
+                continue
+            out.append(ch)
+            line_raw.append(ch)
+            if ch == "'":
+                q = None
+            i += 1
+            continue
+
+        if q == "'":
+            out.append(ch)
+            line_raw.append(ch)
+            if ch == "'":
+                q = None
+            i += 1
+            continue
+
+        if q == '"':
+            if ch == "\\" and i + 1 < n:
+                chunk = cmd[i : i + 2]
+                out.append(chunk)
+                line_raw.append(chunk)
+                i += 2
+                continue
+            if cmd.startswith("$(", i):
+                end_pos, _ = _find_cmdsub_end(cmd, i)
+                if end_pos > 0:
+                    chunk = cmd[i:end_pos]
+                    out.append(chunk)
+                    line_raw.append(chunk)
+                    i = end_pos
+                    continue
+            if ch == "`":
+                end_bt = _find_backtick_end(cmd, i)
+                chunk = cmd[i:end_bt]
+                out.append(chunk)
+                line_raw.append(chunk)
+                i = end_bt
+                continue
+            out.append(ch)
+            line_raw.append(ch)
+            if ch == '"':
+                q = None
+            i += 1
+            continue
+
+        # q is None
+        if ch == "#" and (i == 0 or cmd[i - 1] in (" ", "\t", "\n", ";", "&", "|", "(", ")")):
+            nl = cmd.find("\n", i)
+            if nl < 0:
+                out.append(cmd[i:])
+                i = n
+            else:
+                out.append(cmd[i:nl])
+                i = nl
+            continue
+        if ch == "\\" and i + 1 < n:
+            chunk = cmd[i : i + 2]
+            out.append(chunk)
+            line_raw.append(chunk)
+            i += 2
+            continue
+        if cmd[i : i + 2] == "$'":
+            q = "$'"
+            out.append("$'")
+            line_raw.append("$'")
+            i += 2
+            continue
+        if cmd.startswith("$(", i):
+            end_pos, _ = _find_cmdsub_end(cmd, i)
+            if end_pos > 0:
+                chunk = cmd[i:end_pos]
+                out.append(chunk)
+                line_raw.append(chunk)
+                i = end_pos
+                continue
+        if ch == "`":
+            end_bt = _find_backtick_end(cmd, i)
+            chunk = cmd[i:end_bt]
+            out.append(chunk)
+            line_raw.append(chunk)
+            i = end_bt
+            continue
+        if ch in ("'", '"'):
+            q = ch
+            out.append(ch)
+            line_raw.append(ch)
+            i += 1
+            continue
+        if ch == "<" and i + 1 < n and cmd[i + 1] == "<":
+            if i + 2 < n and cmd[i + 2] == "<":
+                out.append("<<<")
+                line_raw.append("<<<")
+                i += 3
+                continue
+            j = i + 2
+            strip_tabs = False
+            if j < n and cmd[j] == "-":
+                strip_tabs = True
+                j += 1
+            while j < n and cmd[j] in (" ", "\t"):
+                j += 1
+            # Bash のデリミタ語パース（クォート除去と is_quoted 判定。$'...' / $"..." 等 $ 入りは fail-closed）
+            tag_chars = []
+            is_quoted = False
+            k = j
+            bad_delim = False
+            while k < n and cmd[k] not in (" ", "\t", "\n", ";", "&", "|", "<", ">", "(", ")"):
+                c = cmd[k]
+                if c == "$":
+                    bad_delim = True
+                    break
+                if c == "'":
+                    is_quoted = True
+                    end_q = cmd.find("'", k + 1)
+                    if end_q < 0:
+                        bad_delim = True
+                        break
+                    tag_chars.append(cmd[k + 1 : end_q])
+                    k = end_q + 1
+                elif c == '"':
+                    is_quoted = True
+                    k += 1
+                    closed = False
+                    while k < n:
+                        if cmd[k] == "\\" and k + 1 < n and cmd[k + 1] in ('"', "\\", "$", "`", "\n"):
+                            tag_chars.append(cmd[k + 1])
+                            k += 2
+                            continue
+                        if cmd[k] == '"':
+                            closed = True
+                            k += 1
+                            break
+                        tag_chars.append(cmd[k])
+                        k += 1
+                    if not closed:
+                        bad_delim = True
+                        break
+                elif c == "\\" and k + 1 < n:
+                    is_quoted = True
+                    tag_chars.append(cmd[k + 1])
+                    k += 2
+                else:
+                    tag_chars.append(c)
+                    k += 1
+            tag = "".join(tag_chars)
+            if not bad_delim and tag and "\n" not in tag:
+                pending.append((tag, strip_tabs, is_quoted))
+                out.append(" ")
+                line_raw.append(" ")
+                i = k
+                continue
+
+        out.append(ch)
+        line_raw.append(ch)
+        i += 1
+
+    return "".join(out), extra_scripts
 
 
 def _has_unquoted_function_def(cleaned: str) -> bool:
@@ -328,8 +749,19 @@ def split_shell_events(cleaned: str):
             idx += 1
             continue
         if q:
+            if q == '"' and cleaned.startswith("$(", idx):
+                end_pos, _ = _find_cmdsub_end(cleaned, idx)
+                if end_pos > 0:
+                    buf.append(cleaned[idx:end_pos])
+                    idx = end_pos
+                    continue
+            if q == '"' and ch == "`":
+                end_bt = _find_backtick_end(cleaned, idx)
+                buf.append(cleaned[idx:end_bt])
+                idx = end_bt
+                continue
             buf.append(ch)
-            if ch == q:
+            if (q == "$'" and ch == "'") or (q != "$'" and ch == q):
                 q = None
             idx += 1
             continue
@@ -338,6 +770,22 @@ def split_shell_events(cleaned: str):
             if nl < 0:
                 break
             idx = nl
+            continue
+        if cleaned[idx : idx + 2] == "$'":
+            q = "$'"
+            buf.append("$'")
+            idx += 2
+            continue
+        if cleaned.startswith("$(", idx):
+            end_pos, _ = _find_cmdsub_end(cleaned, idx)
+            if end_pos > 0:
+                buf.append(cleaned[idx:end_pos])
+                idx = end_pos
+                continue
+        if ch == "`":
+            end_bt = _find_backtick_end(cleaned, idx)
+            buf.append(cleaned[idx:end_bt])
+            idx = end_bt
             continue
         if ch in ("'", '"'):
             q = ch
@@ -451,7 +899,8 @@ def _strip_unquoted_redirections(seg: str) -> str:
 
 
 def unwrap_tokens(seg: str):
-    cleaned_seg = _strip_unquoted_redirections(seg)
+    norm_seg = _normalize_ansi_c_quotes(seg)
+    cleaned_seg = _strip_unquoted_redirections(norm_seg)
     try:
         toks = shlex.split(cleaned_seg, posix=True)
     except ValueError:
