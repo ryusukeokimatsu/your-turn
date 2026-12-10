@@ -72,4 +72,14 @@ body 該当しない '' >"$WORK/body.md"
 python3 -B "$CHECK" --body-file "$WORK/body.md" --changed-files "$WORK/files0.txt" >/dev/null 2>&1
 check "NUL 区切りと日本語のパスを読む" "$?" 1
 
+NA_EN=$'## Metrics\n- [x] N/A (no measured numbers)\n'
+check "説明に measured numbers を含む N/A も止める" "$(run "$NA_EN" "$SKILL_FILES")" 1
+check "「測り方はまだ決めていない」は測り方に数えない" "$(run "$(body 未計測の提案 $'\n未計測の提案。\n測り方はまだ決めていない')" "$SKILL_FILES")" 1
+check "「## 測り方」の下が空の箇条書きだけなら止める" "$(run "$(body 未計測の提案 $'\n未計測の提案。\n## 測り方\n-')" "$SKILL_FILES")" 1
+check "「測り方:」の空行の先の段落は数えない" "$(run "$(body 未計測の提案 $'\n未計測の提案。\nHow to measure:\n\nLocal checks passed.')" "$SKILL_FILES")" 1
+printf '%s\0%s\0' $'skills/旧\n手順.md' "docs/a.md" >"$WORK/files0n.txt"
+body 該当しない '' >"$WORK/body.md"
+python3 -B "$CHECK" --body-file "$WORK/body.md" --changed-files "$WORK/files0n.txt" >/dev/null 2>&1
+check "NUL 区切りのとき、改行を含むパスを割らない" "$?" 1
+
 exit "$FAILED"

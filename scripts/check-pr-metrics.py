@@ -21,12 +21,20 @@ SECTION_RE = re.compile(r"^##[ \t]+(?:計測値|(?i:metrics))[^\n]*$", re.M)
 HEADING_RE = re.compile(r"^(#{1,6})[ \t]+", re.M)
 CHECKED_RE = re.compile(r"^[ \t]*[-*][ \t]+\[[xX]\][ \t]+(?P<label>[^\n]*)$", re.M)
 CHECKBOX_LINE_RE = re.compile(r"^[ \t]*[-*][ \t]+\[[ xX]\][^\n]*$", re.M)
-MEASURED_RE = re.compile(r"実測値|(?i:measured numbers)")
-UNMEASURED_RE = re.compile(r"未計測の提案|(?i:unmeasured proposal)")
-NOT_APPLICABLE_RE = re.compile(r"該当しない|(?i:\bN/A\b)")
+# 選択肢は、ラベルの頭の語で見分ける（説明の括弧の中の語に引きずられないように）
+MEASURED_RE = re.compile(r"^[ \t]*(?:実測値|(?i:measured numbers))")
+UNMEASURED_RE = re.compile(r"^[ \t]*(?:未計測の提案|(?i:unmeasured proposal))")
+NOT_APPLICABLE_RE = re.compile(r"^[ \t]*(?:該当しない|(?i:N/A\b))")
+UNMEASURED_TEXT_RE = re.compile(r"未計測の提案|(?i:unmeasured proposal)")
 HOW_LABEL = r"(?:測り方|(?i:how to measure))"
 HOW_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+[^\n]*" + HOW_LABEL + r"[^\n]*$", re.M)
-HOW_LINE_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?[*_]{0,2}" + HOW_LABEL + r"[*_]{0,2}[ \t]*[:：]?[*_]{0,2}[ \t]*(?P<rest>[^\n]*)$", re.M)
+# 「測り方:」の行か、太字の「**測り方**」だけの行（「測り方はまだ決めていない」は数えない）
+HOW_LINE_RE = re.compile(
+    r"^[ \t]*(?:[-*][ \t]+)?(?:[*_]{0,2}" + HOW_LABEL + r"[*_]{0,2}[ \t]*[:：][*_]{0,2}[ \t]*(?P<rest>[^\n]*)"
+    r"|[*_]{2}" + HOW_LABEL + r"[*_]{2}[ \t]*)$",
+    re.M,
+)
+EMPTY_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*$")
 
 
 def touches_procedures(paths: List[str]) -> List[str]:
@@ -50,7 +58,8 @@ def checked_labels(body: str) -> List[str]:
 
 
 def _has_text(s: str) -> bool:
-    return any(line.strip() and not HEADING_RE.match(line) for line in s.split("\n"))
+    s = re.sub(r"<!--.*?-->", "", s, flags=re.S)
+    return any(line.strip() and not HEADING_RE.match(line) and not EMPTY_ITEM_RE.match(line) for line in s.split("\n"))
 
 
 def has_how_to_measure(text: str) -> bool:
@@ -61,11 +70,12 @@ def has_how_to_measure(text: str) -> bool:
     for m in HOW_LINE_RE.finditer(text):
         if HEADING_RE.match(text, m.start()):
             continue
-        rest = m.group("rest").strip().strip("*_").strip()
-        if rest:
+        rest = (m.group("rest") or "").strip().strip("*_").strip()
+        if _has_text(rest):
             return True
         following = []
-        for line in text[m.end():].lstrip("\n").split("\n"):
+        # すぐ次の行から、空行か見出しまでを読む（空行の先の別の段落は数えない）
+        for line in text[m.end():].split("\n")[1:]:
             if not line.strip() or HEADING_RE.match(line):
                 break
             following.append(line)
@@ -82,7 +92,7 @@ def check(body: str, paths: List[str]) -> List[str]:
     labels = checked_labels(body)
     measured = any(MEASURED_RE.search(label) for label in labels)
     unmeasured = any(UNMEASURED_RE.search(label) for label in labels)
-    not_applicable = any(NOT_APPLICABLE_RE.search(label) and not (MEASURED_RE.search(label) or UNMEASURED_RE.search(label)) for label in labels)
+    not_applicable = any(NOT_APPLICABLE_RE.search(label) for label in labels)
     if not labels:
         return [f"skills/ の手順（{shown}）を変える PR なのに、PR 本文の「計測値」欄に印が無い。「実測値を本文に添えた」か「未計測の提案である」に印を付ける"]
     if not_applicable or not (measured or unmeasured):
@@ -95,7 +105,7 @@ def check(body: str, paths: List[str]) -> List[str]:
     problems = []
     if unmeasured:
         text = CHECKBOX_LINE_RE.sub("", body)
-        if not UNMEASURED_RE.search(text):
+        if not UNMEASURED_TEXT_RE.search(text):
             problems.append("「未計測の提案である」に印があるのに、本文（チェックボックスの外）に「未計測の提案」（Unmeasured proposal）と書いていない")
         if not has_how_to_measure(text):
             problems.append("「未計測の提案である」に印があるのに、測り方が無い。「測り方」（How to measure）の見出しか「測り方: 」の行で、導入後に何をどう数えれば効果を判定できるかを書く")
@@ -105,7 +115,9 @@ def check(body: str, paths: List[str]) -> List[str]:
 def read_paths(path: str) -> List[str]:
     with open(path, encoding="utf-8") as f:
         raw = f.read()
-    return [p.strip() for p in re.split(r"[\0\n]", raw) if p.strip()]
+    # NUL があれば NUL だけで区切る（改行を含むパスを割らない）。無ければ改行で区切る。
+    parts = raw.split("\0") if "\0" in raw else raw.split("\n")
+    return [p for p in (x.strip("\n") if "\0" in raw else x.strip() for x in parts) if p]
 
 
 def main(argv: List[str]) -> int:

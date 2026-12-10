@@ -34,17 +34,21 @@ DECIDE_MARKER_RE = re.compile(
 )
 # 「ペア:」の欄の頭。見出し（## ペア）、箇条書き（- ペア:）、行の頭（ペア:）の 3 つの形で書ける。
 PAIR_LABEL = r"[*_]{0,3}(?:ペア(?:の(?:レビュー|指摘|結果))?|(?i:pair(?: review)?))[*_]{0,3}"
-PAIR_HEADING_RE = re.compile(r"^[ \t>]*(#{1,6})[ \t]+" + PAIR_LABEL + r"[ \t]*[:：]?[ \t]*(.*)$")
+# 見出しは名前が「ペア」などに一致するときだけ読む（「## ペア以外の補足」は読まない）
+PAIR_HEADING_RE = re.compile(r"^[ \t>]*(#{1,6})[ \t]+" + PAIR_LABEL + r"[ \t]*(?:[:：][ \t]*(.*))?$")
 PAIR_ITEM_RE = re.compile(r"^([ \t>]*)(?:[-*+]|\d+[.)])[ \t]+" + PAIR_LABEL + r"[ \t]*[:：][ \t]*(.*)$")
 PAIR_LINE_RE = re.compile(r"^[ \t>]*" + PAIR_LABEL + r"[ \t]*[:：][ \t]*(.*)$")
 HEADING_LINE_RE = re.compile(r"^[ \t>]*(#{1,6})[ \t]+")
+# 「ペア:」の欄の続きとして読む行（相手・指摘・採否の行）。これ以外の「〇〇:」の行は別の欄として止める。
+PAIR_CONT_RE = re.compile(r"^[ \t>]*(?:[-*+]|\d+[.)])?[ \t]*[*_]{0,2}(?:相手|指摘|採否|(?i:peer|finding|verdict))")
+OTHER_LABEL_RE = re.compile(r"^[ \t>]*(?:[-*+]|\d+[.)])?[ \t]*[*_]{0,2}[^\s:：|]{1,20}[*_]{0,2}[ \t]*[:：]")
 # 当てた相手（別のモデル、サブエージェントなど）と、指摘ごとの採否（または指摘なし）の両方が要る。
 PAIR_PEER_RE = re.compile(
-    r"サブエージェント|エージェント|モデル|レビュー役|Codex|Gemini|Claude|GPT"
+    r"サブエージェント|エージェント|モデル|レビュー役|Codex|Gemini|Claude|GPT|Mistral|Llama|DeepSeek|Grok|Qwen"
     r"|(?i:\b(?:subagent|sub-agent|agent|model|reviewer)s?\b)"
 )
 PAIR_VERDICT_RE = re.compile(
-    r"採用|不採用|採る|採らない|採った|採らなかった|見送|反映|退け|直した|直さない|指摘(?:は)?(?:なし|無し|ゼロ|0 ?件)"
+    r"採用|不採用|採る|採らない|採った|採らなかった|反映|退け|直した|直さない|指摘(?:は)?(?:なし|無し|ゼロ|0 ?件)"
     r"|(?i:\b(?:accepted|adopted|applied|rejected|declined|dismissed|no findings)\b)"
 )
 # 事実を確かめれば終わる Issue は、ペアに当てなくてよい（decide.md 手順 3）。その旨を「ペア:」に書けば通す。
@@ -165,7 +169,7 @@ def _pair_sections(detail: str) -> List[str]:
         m = PAIR_HEADING_RE.match(line)
         if m:
             level = len(m.group(1))
-            body = [m.group(2)]
+            body = [m.group(2) or ""]
             for nxt in lines[i + 1:]:
                 h = HEADING_LINE_RE.match(nxt)
                 if h and len(h.group(1)) <= level:
@@ -192,8 +196,11 @@ def _pair_sections(detail: str) -> List[str]:
             for nxt in lines[i + 1:]:
                 if not nxt.strip() or HEADING_LINE_RE.match(nxt):
                     break
-                # 頭の行に中身があるときは、字下げした続きの行だけを読む（次の「リスク:」などの欄を取り込まない）
-                if rest.strip() and _indent(nxt) == 0:
+                # 字下げした行と、相手・指摘の行は続きとして読む。「リスク:」など別の欄の行で止める。
+                if _indent(nxt) > 0 or PAIR_CONT_RE.match(nxt):
+                    body.append(nxt)
+                    continue
+                if OTHER_LABEL_RE.match(nxt) or rest.strip():
                     break
                 body.append(nxt)
             out.append("\n".join(body))

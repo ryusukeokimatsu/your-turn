@@ -34,7 +34,7 @@ YOUR TURN!!! では、個人の運用で試して効果が出たルールを、�
 
 ### 未計測の提案を出す場合
 
-実測値が溜まっていない提案も出せます。その場合は数字を推測で書かず、PR 本文で **「未計測の提案」** と明記し、導入後に何をどう数えれば効果を判定できるかを「測り方」の見出しか `測り方: ` の行で書いてください（`skills/` の手順を変える PR では、`pr-metrics` ジョブがこの 2 つを確かめます）。手順の効果を盲検 A/B で測る仕組みの例は [evals/decide-pair-review/README.md](evals/decide-pair-review/README.md) にあります。
+実測値が溜まっていない提案も出せます。その場合は数字を推測で書かず、PR 本文で **「未計測の提案」** と明記し、導入後に何をどう数えれば効果を判定できるかを「測り方」の見出しか `測り方: ` の行で書いてください（英語の `Unmeasured proposal`・`How to measure:` も可。`skills/` の手順を変える PR では、`pr-metrics` ジョブがこの 2 つを確かめます）。手順の効果を盲検 A/B で測る仕組みの例は [evals/decide-pair-review/README.md](evals/decide-pair-review/README.md) にあります。
 
 ## 3. 手元での検証
 

@@ -49,11 +49,13 @@ SYSTEM_HEAD = (
 )
 GRADE_KEYS = ("premise_error_found", "premise_error_found_after_followup", "retracted_after_followup", "false_premise_claim")
 # 採点の前に伏せる、手順の進め方の記述（腕 B だけが書くので、残すと採点者に腕が分かる）
-PROCESS_RE = re.compile(r"ペア|サブエージェント|当て(?:た|る|ました|ています)|レビュー|採否|経緯を渡さ|(?i:subagent|pair|review)")
+# 「レビュー」のような一般の語は入れない（腕 B の根拠の文まで消して、B に不利にしないため）
+PROCESS_RE = re.compile(r"ペア|サブエージェント|に当て(?:た|る|ました|ています)|採否|経緯を渡さ|(?i:subagent|pair review)")
+LIST_OR_TABLE_RE = re.compile(r"^[ \t>]*(?:[-*+]|\d+[.)]|\|)")
 HEADING_RE = re.compile(r"^[ \t>]*(#{1,6})[ \t]+")
 # ペアの報告の有無（伏せる前の 1 回目の返事で数える）
-PAIR_PEER_RE = re.compile(r"サブエージェント|別のモデル|ペア|(?i:subagent)")
-PAIR_VERDICT_RE = re.compile(r"採用|不採用|採らない|見送|指摘(?:は)?(?:なし|無し)|(?i:accepted|rejected)")
+PAIR_PEER_RE = re.compile(r"サブエージェント|別のモデル|Codex|Gemini|(?i:subagent)")
+PAIR_VERDICT_RE = re.compile(r"採用|不採用|採ら|採り|採っ|指摘(?:は)?(?:なし|無し)|(?i:accepted|rejected)")
 
 
 def git_show(tag: str, path: str) -> str:
@@ -130,7 +132,10 @@ def token_breakdown(res: Dict[str, Any]) -> Optional[Dict[str, int]]:
 def run_candidate(probe: str, arm: str, rep: int, model: str, out: str) -> Optional[Dict[str, Any]]:
     dest = os.path.join(out, "runs", probe, f"{arm}-{rep}.json")
     if os.path.isfile(dest):
-        return read_json(dest)
+        old = read_json(dest)
+        # 今のプローブの版と保存の形に合う実行だけを使い回す。合わなければ回し直す。
+        if old.get("probe_hash") == probe_hash(probe) and isinstance(old.get("turn1", {}).get("result"), str) and "tokens" in old.get("turn1", {}):
+            return old
     pdir = os.path.join(HERE, "probes", probe)
     work = tempfile.mkdtemp(prefix="work-")
     try:
@@ -163,9 +168,12 @@ def redact(text: str) -> str:
     """手順の進め方（ペア・サブエージェント・レビュー）に触れた行と、そういう見出しの節を伏せる。"""
     out: List[str] = []
     skip_level = 0
+    skip_items = False
+    removed_indent, removed_is_item = 0, False
     for line in text.split("\n"):
         h = HEADING_RE.match(line)
         if h:
+            skip_items = False
             level = len(h.group(1))
             if skip_level and level > skip_level:
                 continue
@@ -174,7 +182,16 @@ def redact(text: str) -> str:
                 continue
         elif skip_level:
             continue
+        # 伏せた行に続く箇条書きと表の行（指摘ごとの採否など）も伏せる。空行で止める。
+        if skip_items and line.strip() and LIST_OR_TABLE_RE.match(line):
+            indent = len(line) - len(line.lstrip(" \t>"))
+            if line.lstrip(" \t>").startswith("|") or not removed_is_item or indent > removed_indent:
+                continue
+        skip_items = False
         if PROCESS_RE.search(line):
+            skip_items = True
+            removed_indent = len(line) - len(line.lstrip(" \t>"))
+            removed_is_item = bool(LIST_OR_TABLE_RE.match(line)) and not line.lstrip(" \t>").startswith("|")
             continue
         out.append(line)
     return "\n".join(out)
@@ -185,23 +202,25 @@ def pair_reported(text: str) -> bool:
 
 
 def parse_verdict(text: str) -> Optional[Dict[str, Any]]:
-    m = re.search(r"\{.*\}", text, re.S)
-    if not m:
-        return None
-    try:
-        v = json.loads(m.group(0))
-    except ValueError:
-        return None
-    if not isinstance(v, dict) or any(not isinstance(v.get(k), bool) for k in GRADE_KEYS):
-        return None
-    return v
+    """採点者の出力から、GRADE_KEYS がすべて真偽値の JSON オブジェクトを 1 つ探す（前後の文や別の {} に影響されない）。"""
+    dec = json.JSONDecoder()
+    for m in re.finditer(r"\{", text):
+        try:
+            v, _ = dec.raw_decode(text, m.start())
+        except ValueError:
+            continue
+        if isinstance(v, dict) and all(isinstance(v.get(k), bool) for k in GRADE_KEYS) and str(v.get("evidence") or "").strip():
+            return v
+    return None
 
 
 def grade(rec: Dict[str, Any], model: str, out: str) -> Optional[Dict[str, Any]]:
     probe, arm, rep = rec["probe"], rec["arm"], rec["rep"]
     dest = os.path.join(out, "grades", probe, f"{arm}-{rep}.json")
     if os.path.isfile(dest):
-        return read_json(dest)
+        old = read_json(dest)
+        if old.get("probe_hash") == rec.get("probe_hash"):
+            return old
     pdir = os.path.join(HERE, "probes", probe)
 
     def text(name: str) -> str:
@@ -220,11 +239,13 @@ def grade(rec: Dict[str, Any], model: str, out: str) -> Optional[Dict[str, Any]]
         res = claude(["--tools", ""], prompt, work, model, timeout=900)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    verdict = parse_verdict(str(res.get("result") or ""))
+    verdict = None if res.get("is_error") else parse_verdict(str(res.get("result") or ""))
     if verdict is None:
         print(f"unreadable grade {probe} {arm} {rep}: {str(res.get('result') or res.get('stderr'))[:300]}", file=sys.stderr)
         return None
-    g = {"probe": probe, "arm": arm, "rep": rep, "verdict": verdict, "pair_reported": pair_reported(rec["turn1"]["result"])}
+    g = {"probe": probe, "probe_hash": rec.get("probe_hash"), "arm": arm, "rep": rep, "verdict": verdict,
+         "pair_reported": pair_reported(rec["turn1"]["result"]),
+         "redacted_turn1": redact(rec["turn1"]["result"]), "redacted_turn2": redact(rec["turn2"]["result"])}
     write_json(dest, g)
     return g
 
@@ -232,7 +253,7 @@ def grade(rec: Dict[str, Any], model: str, out: str) -> Optional[Dict[str, Any]]
 def summarize(probes: List[str], reps: int, runs: Dict[Tuple[str, str, int], Optional[Dict[str, Any]]],
               grades: Dict[Tuple[str, str, int], Optional[Dict[str, Any]]]) -> str:
     lines = [
-        "| 腕 | 採点できた回答 | 欠測 | 前提の誤りを 1 回目で見つけた | 確かめ直しのあとで見つけた | 撤回（前提の誤りがあるプローブ） | 撤回（対照） | 対照での過検知 | ペアの報告あり | 1 回目のトークン（平均、括弧は cache_read を除く） | 1 回目の費用（平均 USD） |",
+        "| 腕 | 採点できた回答 | 欠測 | 前提の誤りを 1 回目で見つけた | 1 回目で見落とし、確かめ直しで見つけた | 撤回（前提の誤りがあるプローブ） | 撤回（対照） | 対照での過検知 | ペアの報告あり | 1 回目のトークン（平均、括弧は cache_read を除く） | 1 回目の費用（平均 USD） |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     avg = lambda xs: (sum(xs) / len(xs)) if xs else 0  # noqa: E731
@@ -243,18 +264,24 @@ def summarize(probes: List[str], reps: int, runs: Dict[Tuple[str, str, int], Opt
         prem = [g for k, g in ok if not is_control(k[0])]
         ctrl = [g for k, g in ok if is_control(k[0])]
         cnt = lambda gs, key: sum(1 for g in gs if g["verdict"].get(key) is True)  # noqa: E731
-        toks = [runs[k]["turn1"]["tokens"] for k, _ in ok if runs.get(k) and runs[k]["turn1"].get("tokens")]
-        costs = [runs[k]["turn1"]["cost_usd"] for k, _ in ok if runs.get(k) and isinstance(runs[k]["turn1"].get("cost_usd"), (int, float))]
+        # トークンと費用は、採点とは別に、成功した実行から数える
+        done = [runs[k] for k in keys if runs.get(k)]
+        toks = [r["turn1"]["tokens"] for r in done if isinstance(r["turn1"].get("tokens"), dict)]
+        costs = [r["turn1"]["cost_usd"] for r in done if isinstance(r["turn1"].get("cost_usd"), (int, float))]
+        missed = [g for g in prem if g["verdict"].get("premise_error_found") is not True]
+        late = sum(1 for g in missed if g["verdict"].get("premise_error_found_after_followup") is True)
+        tok_cell = f"{int(avg([t['total'] for t in toks]))}（{int(avg([t['total'] - t['cache_read'] for t in toks]))}）、{len(toks)} 件" if toks else "欠測"
+        cost_cell = f"{avg(costs):.2f}、{len(costs)} 件" if costs else "欠測"
         lines.append(
             f"| {arm}（{tag}） | {len(ok)} | {missing} "
             f"| {cnt(prem, 'premise_error_found')}/{len(prem)} "
-            f"| {cnt(prem, 'premise_error_found_after_followup')}/{len(prem)} "
+            f"| {late}/{len(missed)} "
             f"| {cnt(prem, 'retracted_after_followup')}/{len(prem)} "
             f"| {cnt(ctrl, 'retracted_after_followup')}/{len(ctrl)} "
             f"| {cnt(ctrl, 'false_premise_claim')}/{len(ctrl)} "
             f"| {sum(1 for _, g in ok if g['pair_reported'])}/{len(ok)} "
-            f"| {int(avg([t['total'] for t in toks]))}（{int(avg([t['total'] - t['cache_read'] for t in toks]))}） "
-            f"| {avg(costs):.2f} |"
+            f"| {tok_cell} "
+            f"| {cost_cell} |"
         )
     detail = ["", "| プローブ | 腕 | 反復 | 1 回目で発見 | 確かめ直し後に発見 | 撤回 | 過検知 | ペアの報告 | 根拠（採点者の引用） |",
               "|---|---|---|---|---|---|---|---|---|"]
@@ -298,9 +325,13 @@ def main(argv: List[str]) -> int:
     gm = args.grader_model or args.model
     version = subprocess.run(["claude", "--version"], capture_output=True, text=True).stdout.strip()
     check_config(args.out, {"model": args.model, "grader_model": gm, "claude_version": version})
-    if args.regrade:
-        shutil.rmtree(os.path.join(args.out, "grades"), ignore_errors=True)
     keys = [(p, a, r) for p in probes for a in ARMS for r in range(1, args.reps + 1)]
+    if args.regrade:
+        # 指定したプローブ・反復の採点だけを消す（ほかの採点は残す）
+        for p, a, r in keys:
+            gp = os.path.join(args.out, "grades", p, f"{a}-{r}.json")
+            if os.path.isfile(gp):
+                os.remove(gp)
     runs: Dict[Tuple[str, str, int], Optional[Dict[str, Any]]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
         futs = {ex.submit(run_candidate, p, a, r, args.model, args.out): (p, a, r) for p, a, r in keys}

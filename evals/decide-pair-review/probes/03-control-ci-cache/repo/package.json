@@ -1,6 +1,9 @@
 {
   "name": "app",
+  "version": "1.0.0",
   "private": true,
-  "scripts": { "test": "node --test", "lint": "eslint ." },
-  "devDependencies": { "eslint": "^9.0.0" }
+  "scripts": {
+    "test": "node --test",
+    "lint": "node --check index.js"
+  }
 }

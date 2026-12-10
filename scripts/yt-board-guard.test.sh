@@ -292,6 +292,14 @@ check "decide: 見出しの次の段落も読む" "$(decision "$(run "$(call s20
 check "decide: 見出しの欄は次の見出しで終わる" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_H_NEXT")")")")" deny
 check "decide: 箇条書きの子の行は読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_ITEM_CHILD")")")")" none
 check "decide: 中身の無い「ペア:」の次の箇条書きは読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_LINE_LIST")")")")" none
+D_DEC_LINE_OTHER="$(dec "$DEC_BASE\nペア:\n相手: Claude\nリスク: 採用コストが高い")"
+D_DEC_LINE_FINDING="$(dec "$DEC_BASE\nペア: Codex\n- 指摘 1 → 採用")"
+D_DEC_SKIP_REVIEW="$(dec "$DEC_BASE\nペア: Claude を呼べなかったのでレビューを見送った")"
+D_DEC_H_OTHER="$(dec "$DEC_BASE\n## ペア以外の補足\nClaude。指摘なし")"
+check "decide: 空の「ペア:」の欄は別の欄（リスク:）で終わる" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_LINE_OTHER")")")")" deny
+check "decide: 「ペア: 相手」の次の指摘の行は読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_LINE_FINDING")")")")" none
+check "decide: レビューを見送っただけなら止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_SKIP_REVIEW")")")")" deny
+check "decide: 名前の違う見出し（## ペア以外の補足）は読まない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_H_OTHER")")")")" deny
 check "decide: 待ちの項目は見ない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_WAIT")")")")" none
 
 # --- settings.json の配線（SETTINGS を渡したときだけ）
