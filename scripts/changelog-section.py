@@ -3,7 +3,8 @@
 
     python3 scripts/changelog-section.py X.Y.Z [CHANGELOG.md]
 
-`## [X.Y.Z]` で始まる見出し（そのあとは行末か空白）の次の行から、次の `## ` 見出しの前までを出す。
+`## [X.Y.Z]` の見出し（そのあとは行末か空白）の次の行から、次の `## ` 見出しの前までを出す。見出しは CommonMark の
+ATX 見出しに合わせ、3 文字までの字下げと、`##` のあとの空白・タブ・行末を認める（`###` は節の中の見出し）。
 コードフェンスの中の行は見出しとみなさない。フェンスは CommonMark に合わせ、開きの文字（` か ~）と長さ（3 以上）を覚え、
 同じ文字で同じ長さ以上が並び、後ろが空白だけの行で閉じる（字下げは 3 文字まで）。前後の空行は除く。
 見出しが無いとき、本文が空のとき、節の中のフェンスが閉じていないときは、理由を標準エラーに出して 1 で終わる。
@@ -13,10 +14,11 @@ import re
 import sys
 
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+H2 = re.compile(r"^ {0,3}##(?:[ \t]+(.*?))?[ \t]*$")
 
 
 def section(text, version):
-    head = f"## [{version}]"
+    head = f"[{version}]"
     fence = None  # 開いているフェンスの (文字, 長さ)
     found = False
     body = []
@@ -28,10 +30,11 @@ def section(text, version):
                 fence = None
         elif m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
             fence = (m.group(1)[0], len(m.group(1)))
-        elif line.startswith("## "):
+        elif H2.match(line):
             if found:
                 break
-            found = line == head or (line.startswith(head) and line[len(head)].isspace())
+            title = H2.match(line).group(1) or ""
+            found = title == head or (title.startswith(head) and title[len(head)].isspace())
             continue
         if found:
             body.append(line)

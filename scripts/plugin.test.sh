@@ -75,6 +75,12 @@ if [ -f "$PJ" ] && [ -f "$MJ" ]; then
   check "CHANGELOG の閉じフェンスの後ろは半角空白とタブだけを許す" "$(section "$WORK/cl-nbsp.md" 1.1.0 | tail -1)" "- b"
   printf '## [1.1.0] - 2026-12-10\n- a\n~~~text\n~~~\xe2\x80\xa8\n## [1.0.0] x\n~~~\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-ls.md"
   check "CHANGELOG の行は改行だけで分ける（U+2028 で分けない）" "$(section "$WORK/cl-ls.md" 1.1.0 | tail -1)" "- b"
+  printf '## [1.1.0] - 2026-12-10\n##\t[1.0.0] - 2026-12-01\n- old\n' >"$WORK/cl-tabnext.md"
+  check "CHANGELOG の空の節は、タブ区切りの次の見出しの本文で埋めずに失敗する" "$(section "$WORK/cl-tabnext.md" 1.1.0 >/dev/null && echo ok || echo fail)" fail
+  printf '## [1.1.0] - 2026-12-10\n   ## [1.0.0] - 2026-12-01\n- old\n' >"$WORK/cl-indnext.md"
+  check "CHANGELOG の空の節は、3 文字字下げの次の見出しの本文で埋めずに失敗する" "$(section "$WORK/cl-indnext.md" 1.1.0 >/dev/null && echo ok || echo fail)" fail
+  printf '   ##\t[1.1.0] - 2026-12-10\n- new\n### 修正\n- x\n    ## [1.0.0] not a heading\n##\n- after empty heading\n' >"$WORK/cl-atx.md"
+  check "CHANGELOG の見出しは字下げとタブを認め、### と 4 文字字下げは節の中とみなす" "$(section "$WORK/cl-atx.md" 1.1.0)" "$(printf -- '- new\n### 修正\n- x\n    ## [1.0.0] not a heading')"
 fi
 
 if [ -f "$ICON" ]; then

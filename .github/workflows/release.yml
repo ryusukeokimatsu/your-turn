@@ -2,10 +2,11 @@ name: Release
 
 # main の .claude-plugin/plugin.json の version に合わせて、注釈付きタグ vX.Y.Z と GitHub Release を作る。
 # 差分を見て動くのではなく、毎回いまの状態から足りないものだけを作る（何度動いても同じ結果になる）。
-#   - タグが無い: この push で版が上がった（push の前の main、workflow_dispatch では親より version が大きい）なら、
-#     検証と CHANGELOG の節の抜き出しが通ったあとに注釈付きタグを作って push し、Release を作る。版が上がって
-#     いなければ、版を上げた push の run が落ちたか取り消されているので、別のコミットにタグを付けずに失敗する
-#   - タグがこのコミットを指す: Release が無ければ作る（前回の run がタグの push のあとで落ちたとき）
+#   - タグが無い: push の run（とその再実行）で、push の前の main より version が大きいときだけ、検証と
+#     CHANGELOG の節の抜き出しが通ったあとに注釈付きタグを作って push し、Release を作る。版が上がって
+#     いなければ、版を上げた push の run が落ちたか取り消されているので、別のコミットにタグを付けずに失敗する。
+#     workflow_dispatch と、push の前が分からない run ではタグを作らずに失敗する（履歴だけでは版上げを決められない）
+#   - タグがこのコミットを指す: Release が無ければ作る（前回の run がタグの push のあとで落ちたとき。workflow_dispatch でもよい）
 #   - タグが別のコミットを指す: 版を上げていないコミットなので何もせずに正常終了する。Release が無ければ警告を出す
 # タグはルールセット（Protect tags）で更新・削除できないので、push は検証のあとの最後に回す。
 
@@ -35,6 +36,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
         run: |
           # X.Y.Z の形の version を出す。形が違えば（改行などを含めて）失敗する
           read_version() {
@@ -50,14 +52,19 @@ jobs:
           commit="$(printf '%s\n' "$refs" | awk -v r="refs/tags/$tag^{}" '$2 == r { print $1 }')"
           [ -n "$commit" ] || commit="$(printf '%s\n' "$refs" | awk -v r="refs/tags/$tag" '$2 == r { print $1 }')"
           if [ -z "$commit" ]; then
-            # 比べる相手は、push ならその前の main（rebase merge で複数のコミットが入っても版上げを拾う）、
-            # workflow_dispatch や前が無い push では親
+            # タグを新しく作るのは push の run だけ。比べる相手は push の前の main（rebase merge で複数の
+            # コミットが入っても版上げを拾う）。親とは比べない（版を上げ下げしたコミットが続くと誤るため）
+            if [ "$EVENT" != push ]; then
+              echo "::error::$tag のタグが無い。手動実行ではタグを作らない。版を $version に上げた push の Release の run を再実行する"
+              exit 1
+            fi
             base="$BEFORE"
             if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-              base="$(git rev-parse HEAD^)"
+              echo "::error::push の前のコミット（'$base'）が分からない。タグを作らずに止める"
+              exit 1
             fi
             if ! prev="$(git show "$base:.claude-plugin/plugin.json" | read_version)"; then
-              echo "::error::比べる相手（$base）の plugin.json の version を読めない。タグを作らずに止める"
+              echo "::error::push の前（$base）の plugin.json の version を読めない。タグを作らずに止める"
               exit 1
             fi
             if [ "$prev" = "$version" ] || [ "$(printf '%s\n%s\n' "$prev" "$version" | sort -V | tail -1)" != "$version" ]; then
