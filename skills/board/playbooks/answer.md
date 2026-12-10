@@ -23,4 +23,4 @@
 
 - 項目を書き換える直前に、その項目を読み直す。まだ進めていない返事があれば、集める手順では、その項目を変えずに報告に出す（[collect.md](collect.md) の「ボードの更新」）。ほかの手順では、その返事を先に進める。
 - ページは、`handledAt` が `repliedAt` 以降の返事を処理済みとして扱う。進めた返事があれば `handledAt` にその `repliedAt` を、無ければ読み直した `handledAt`（無ければ空の文字列）を入れる。
-- `ask`・`column`・`choices` を変える書き込みに `handledAt` を入れ忘れることと、今より先の時刻を書くことを、`yt.py hook board-guard`（実装: `scripts/yt/board_guard.py`）が Claude Code のフックとして止める。入れ方は、手順 5 の `handled`（`yt.py board writes` が `handledAt` に変える）にある。
+- `ask`・`column`・`choices` を変える書き込みに `handledAt` を入れ忘れることと、今より先の時刻を書くことを、`yt.py hook board-guard`（実装: `scripts/yt/board_guard.py`）が Claude Code のフックとして止める。入れ方は、手順 5 の `handled` にある（進めた返事が無い書き込みでは `handled` を書かない。どちらも `yt.py board writes` が `handledAt` を入れる）。
