@@ -5,14 +5,14 @@
 
 `## [X.Y.Z]` で始まる見出し（そのあとは行末か空白）の次の行から、次の `## ` 見出しの前までを出す。
 コードフェンスの中の行は見出しとみなさない。フェンスは CommonMark に合わせ、開きの文字（` か ~）と長さ（3 以上）を覚え、
-同じ文字で同じ長さ以上が並び、後ろが空白だけの行で閉じる（字下げは問わない）。前後の空行は除く。
-見出しが無いとき、本文が空のときは、理由を標準エラーに出して 1 で終わる。
+同じ文字で同じ長さ以上が並び、後ろが空白だけの行で閉じる（字下げは 3 文字まで）。前後の空行は除く。
+見出しが無いとき、本文が空のとき、節の中のフェンスが閉じていないときは、理由を標準エラーに出して 1 で終わる。
 リリースの workflow（.github/workflows/release.yml）が Release の本文に使い、scripts/plugin.test.sh が PR の時点で同じ抜き出しを確かめる。
 """
 import re
 import sys
 
-FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 def section(text, version):
@@ -36,6 +36,8 @@ def section(text, version):
             body.append(line)
     if not found:
         return None
+    if fence:
+        raise ValueError("節の中のコードフェンスが閉じていない")
     return "\n".join(body).strip("\n")
 
 
@@ -45,7 +47,12 @@ def main(argv):
         return 2
     path = argv[2] if len(argv) == 3 else "CHANGELOG.md"
     with open(path, encoding="utf-8") as f:
-        body = section(f.read(), argv[1])
+        text = f.read()
+    try:
+        body = section(text, argv[1])
+    except ValueError as e:
+        print(f"{path} の ## [{argv[1]}]: {e}", file=sys.stderr)
+        return 1
     if body is None:
         print(f"{path} に ## [{argv[1]}] の見出しが無い", file=sys.stderr)
         return 1

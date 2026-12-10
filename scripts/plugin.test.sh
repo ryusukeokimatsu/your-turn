@@ -35,7 +35,7 @@ if [ -f "$PJ" ] && [ -f "$MJ" ]; then
   check "marketplace.json の source が ./" "$(jq -r '.plugins[0].source // empty' "$MJ")" "./"
   # リリースの workflow はこの形の版にだけタグを作る。PR の時点で同じ形を確かめる
   check "plugin.json の version が X.Y.Z の形" \
-    "$(jq -r '.version // empty' "$PJ" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' && echo yes || echo no)" yes
+    "$(jq -e '.version | type == "string" and test("\\A(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\z")' "$PJ" >/dev/null && echo yes || echo no)" yes
   check "marketplace.json と plugin.json の version が一致" "$(jq -r '.plugins[0].version // empty' "$MJ")" "$(jq -r '.version // empty' "$PJ")"
   CL="$ROOT/CHANGELOG.md"
   check "CHANGELOG.md がある" "$([ -f "$CL" ] && echo yes || echo no)" yes
@@ -65,6 +65,12 @@ if [ -f "$PJ" ] && [ -f "$MJ" ]; then
   check "CHANGELOG の字下げしたフェンスの中の見出しを拾わない" "$(section "$WORK/cl-indent.md" 1.1.0 | tail -1)" "- b"
   printf '## [1.1.0] - 2026-12-10\n```a``` inline\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-inline.md"
   check "CHANGELOG の行頭の \`\`\`a\`\`\` はフェンスとみなさない" "$(section "$WORK/cl-inline.md" 1.1.0 | tail -1)" "- b"
+  printf '## [1.1.0] - 2026-12-10\n- a\n~~~\n    ~~~\n## [1.2.0] x\n~~~\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-4close.md"
+  check "CHANGELOG の 4 文字字下げの ~~~ でフェンスを閉じない" "$(section "$WORK/cl-4close.md" 1.1.0 | tail -1)" "- b"
+  printf '## [1.1.0] - 2026-12-10\n- a\n    ```\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-4open.md"
+  check "CHANGELOG の 4 文字字下げの \`\`\` でフェンスを開かない" "$(section "$WORK/cl-4open.md" 1.1.0 | tail -1)" "- b"
+  printf '## [1.1.0] - 2026-12-10\n- a\n```\n## [1.0.0]\n- old\n' >"$WORK/cl-open.md"
+  check "CHANGELOG の節の中のフェンスが閉じていなければ失敗する" "$(section "$WORK/cl-open.md" 1.1.0 >/dev/null && echo ok || echo fail)" fail
 fi
 
 if [ -f "$ICON" ]; then
