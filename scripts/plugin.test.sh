@@ -71,6 +71,8 @@ if [ -f "$PJ" ] && [ -f "$MJ" ]; then
   check "CHANGELOG の 4 文字字下げの \`\`\` でフェンスを開かない" "$(section "$WORK/cl-4open.md" 1.1.0 | tail -1)" "- b"
   printf '## [1.1.0] - 2026-12-10\n- a\n```\n## [1.0.0]\n- old\n' >"$WORK/cl-open.md"
   check "CHANGELOG の節の中のフェンスが閉じていなければ失敗する" "$(section "$WORK/cl-open.md" 1.1.0 >/dev/null && echo ok || echo fail)" fail
+  printf '## [1.1.0] - 2026-12-10\n- a\n~~~text\n~~~\xc2\xa0\n## [1.0.0] x\n~~~\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-nbsp.md"
+  check "CHANGELOG の閉じフェンスの後ろは半角空白とタブだけを許す" "$(section "$WORK/cl-nbsp.md" 1.1.0 | tail -1)" "- b"
 fi
 
 if [ -f "$ICON" ]; then
