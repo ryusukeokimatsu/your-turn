@@ -19,7 +19,7 @@ from typing import List
 
 SECTION_RE = re.compile(r"^##[ \t]+(?:計測値|(?i:metrics))[^\n]*$", re.M)
 HEADING_RE = re.compile(r"^(#{1,6})[ \t]+", re.M)
-CHECKED_RE = re.compile(r"^[ \t]*[-*][ \t]+\[[xX]\][ \t]+(?P<label>[^\n]*)$", re.M)
+CHECKED_RE = re.compile(r"^ {0,3}[-*][ \t]+\[[xX]\][ \t]+(?P<label>[^\n]*)$", re.M)
 CHECKBOX_LINE_RE = re.compile(r"^[ \t]*[-*][ \t]+\[[ xX]\][^\n]*$", re.M)
 # 選択肢は、ラベルの頭の語で見分ける（説明の括弧の中の語に引きずられないように）
 MEASURED_RE = re.compile(r"^[ \t]*(?:実測値|(?i:measured numbers))")
@@ -30,13 +30,44 @@ HOW_LABEL = r"(?:測り方|(?i:how to measure))"
 HOW_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+[^\n]*" + HOW_LABEL + r"[^\n]*$", re.M)
 # 「測り方:」の行か、太字の「**測り方**」だけの行（「測り方はまだ決めていない」は数えない）
 HOW_LINE_RE = re.compile(
-    r"^[ \t]*(?:[-*][ \t]+)?(?:[*_]{0,2}" + HOW_LABEL + r"[*_]{0,2}[ \t]*[:：][*_]{0,2}[ \t]*(?P<rest>[^\n]*)"
+    r"^(?P<indent>[ \t]*)(?P<bullet>(?:[-*+]|\d+[.)])[ \t]+)?(?:[*_]{0,2}" + HOW_LABEL + r"[*_]{0,2}[ \t]*[:：][*_]{0,2}[ \t]*(?P<rest>[^\n]*)"
     r"|[*_]{2}" + HOW_LABEL + r"[*_]{2}[ \t]*)$",
     re.M,
 )
+LIST_ITEM_RE = re.compile(r"^(?P<indent>[ \t]*)(?:[-*+]|\d+[.)])[ \t]+")
+INDENT_CODE_RE = re.compile(r"^(?: {4,}|\t)")
 # 囲みのコードブロック（``` か ~~~）。記入例の中の [x] や「測り方:」を、本文の選択や記述として数えない
 FENCE_RE = re.compile(r"^[ \t]{0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]{0,3}(?P=fence)[`~]*[ \t]*$|\Z)", re.M | re.S)
 EMPTY_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*$")
+
+
+def _indent_width(ws: str) -> int:
+    width = 0
+    for ch in ws:
+        width += 4 - (width % 4) if ch == "\t" else 1
+    return width
+
+
+def _strip_indented_code_blocks(body: str) -> str:
+    """空行または文書先頭に続く 4 空白/タブ字下げのコードブロックを除く。"""
+    out = []
+    in_code = False
+    prev_blank = True
+    for line in body.split("\n"):
+        is_blank = not line.strip()
+        is_indented = bool(INDENT_CODE_RE.match(line)) and not is_blank
+        if in_code:
+            if is_blank or is_indented:
+                if is_blank:
+                    out.append("")
+                continue
+            in_code = False
+        if prev_blank and is_indented:
+            in_code = True
+            continue
+        out.append(line)
+        prev_blank = is_blank
+    return "\n".join(out)
 
 
 def touches_procedures(paths: List[str]) -> List[str]:
@@ -76,10 +107,15 @@ def has_how_to_measure(text: str) -> bool:
         if _has_text(rest):
             return True
         following = []
-        # すぐ次の行から、空行か見出しまでを読む（空行の先の別の段落は数えない）
+        base_indent = _indent_width(m.group("indent")) if m.group("bullet") else None
+        # すぐ次の行から、空行・見出し・同階層以上の別箇条書きまでを読む
         for line in text[m.end():].split("\n")[1:]:
             if not line.strip() or HEADING_RE.match(line):
                 break
+            if base_indent is not None:
+                lm = LIST_ITEM_RE.match(line)
+                if lm and _indent_width(lm.group("indent")) <= base_indent:
+                    break
             following.append(line)
         if _has_text("\n".join(following)):
             return True
@@ -90,7 +126,7 @@ def check(body: str, paths: List[str]) -> List[str]:
     procedures = touches_procedures(paths)
     if not procedures:
         return []
-    body = FENCE_RE.sub("", body)
+    body = _strip_indented_code_blocks(FENCE_RE.sub("", body))
     shown = ", ".join(procedures[:5]) + (" ほか" if len(procedures) > 5 else "")
     labels = checked_labels(body)
     measured = any(MEASURED_RE.search(label) for label in labels)

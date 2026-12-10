@@ -293,6 +293,9 @@ dcheck "英語の Record to: で decide と見分ける" 'Recommended: option B\
 dcheck "「・ 残す先:」でも decide と見分ける" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n・ 残す先: Issue' deny
 dcheck "「・ おすすめ:」でも見る" '・ おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue' deny
 dcheck "行頭の全角空白のおすすめも見る" '　おすすめ: B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue' deny
+dcheck "バッククォート付き \`残す先:\` でも decide と見分ける" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n`残す先:` Issue #81' deny
+dcheck "バッククォート付き \`残す先:\` にペア行があれば通す（上の対照）" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n`残す先:` Issue #81\nペア: 相手=Codex / 採否=指摘なし' none
+dcheck "バッククォート付き \`残す先\`: でも decide と見分ける" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n`残す先`: Issue #81' deny
 dcheck "残す先の無い項目（build・PR）は見ない" 'おすすめ: マージする\n根拠: CI 通過、PR #3\n読んだもの: PR #3' none
 D_DEC_WAIT='{"column":"waiting","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n残す先: Issue"}'
 D_DEC_YOU_WAITFOR='{"column":"you","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
