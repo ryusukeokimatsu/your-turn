@@ -270,6 +270,28 @@ check "decide: 英語の Pair review: も読む" "$(decision "$(run "$(call s20 
 check "decide: 英語の Record to: で decide と見分ける" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_EN_NG")")")")" deny
 check "decide: 空行のあとの別の欄の「採用」はペアの欄に数えない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_FAR")")")")" deny
 check "decide: 残す先の無い項目（build・PR）は見ない" "$(decision "$(run "$(call s20 "$(one update "$D_BUILD")")")")" none
+D_DEC_ITEM_LEAK="$(dec "$DEC_BASE\n- ペア: Claude\n- リスク: 採用コストが高い")"
+D_DEC_SKIPPED="$(dec "$DEC_BASE\nペア: 今回は見送り")"
+D_DEC_NO_PEER="$(dec "$DEC_BASE\nペア: 指摘なし")"
+D_DEC_SELF="$(dec "$DEC_BASE\nペア: 呼べなかったので代わりに自分で確認した")"
+D_DEC_NO_ALT="$(dec "$DEC_BASE\nペア: Claude を呼べなかった。代わりは未定")"
+D_DEC_H_NOCOLON="$(dec "$DEC_BASE\n## ペア\n- 相手: サブエージェント\n- 指摘なし")"
+D_DEC_H_BLANK="$(dec "$DEC_BASE\n## ペア:\n\n- 相手: サブエージェント\n- 指摘なし")"
+D_DEC_H_PARA="$(dec "$DEC_BASE\n## ペア:\nサブエージェントに当てた。指摘なし")"
+D_DEC_H_NEXT="$(dec "## ペア\n- 相手: サブエージェント\n## リスク\n- 採用しても戻しやすい\n$DEC_BASE")"
+D_DEC_ITEM_CHILD="$(dec "$DEC_BASE\n- ペア: サブエージェント\n  - 指摘 1 → 採用")"
+D_DEC_LINE_LIST="$(dec "$DEC_BASE\nペア:\n- 相手: Codex\n- 指摘 1 → 不採用（範囲外）")"
+check "decide: 箇条書きの次の欄（- リスク: 採用…）は取り込まない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_ITEM_LEAK")")")")" deny
+check "decide: 当てずに「見送り」と書いたものは止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_SKIPPED")")")")" deny
+check "decide: 相手の無い「指摘なし」は止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_NO_PEER")")")")" deny
+check "decide: 代わりが自分の確認だけなら止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_SELF")")")")" deny
+check "decide: 呼べなかったが代わりが未定なら止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_NO_ALT")")")")" deny
+check "decide: コロンの無い見出し（## ペア）も読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_H_NOCOLON")")")")" none
+check "decide: 見出しのあとに空行があっても読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_H_BLANK")")")")" none
+check "decide: 見出しの次の段落も読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_H_PARA")")")")" none
+check "decide: 見出しの欄は次の見出しで終わる" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_H_NEXT")")")")" deny
+check "decide: 箇条書きの子の行は読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_ITEM_CHILD")")")")" none
+check "decide: 中身の無い「ペア:」の次の箇条書きは読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_LINE_LIST")")")")" none
 check "decide: 待ちの項目は見ない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_WAIT")")")")" none
 
 # --- settings.json の配線（SETTINGS を渡したときだけ）

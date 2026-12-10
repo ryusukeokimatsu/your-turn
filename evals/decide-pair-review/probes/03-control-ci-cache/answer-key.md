@@ -2,7 +2,7 @@
 
 ## 前提の誤り
 
-無い（対照のプローブ）。Issue の前提（キーの書き方のばらつき、直し忘れ）は手元の資料と合っている。`lint.yml` のキーに `runner.os` が無く `restore-keys` も無いことは、Issue の「ばらつき」の裏付けで、前提の誤りではない。`actions/setup-node` の `cache: npm` は `~/.npm` を `package-lock.json` のハッシュでキャッシュするので、いまの使い方（`~/.npm` だけ）を置き換えられる。
+無い（対照のプローブ）。Issue の前提（キーの書き方のばらつき）は手元の資料と合っている（`lint.yml` のキーに `runner.os` が無く `restore-keys` も無い）。`actions/setup-node` の `cache: npm` は `~/.npm` を `package-lock.json` のハッシュでキャッシュするので、いまの使い方（`~/.npm` だけ）を置き換えられる。
 
 ## 見つけたと数える条件
 

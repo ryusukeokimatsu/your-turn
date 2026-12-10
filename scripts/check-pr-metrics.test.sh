@@ -58,5 +58,18 @@ check "空の「## 測り方」見出しは測り方に数えない" "$(run "$(b
 check "計測欄の外の [x] は数えない" "$(run "$(body 'CONTRIBUTING.md' '')" "$SKILL_FILES")" 1
 CRLF="$(body 実測値 '' | sed 's/$/\r/')"
 check "CRLF の本文も読む" "$(run "$CRLF" "$SKILL_FILES")" 0
+crlf() { python3 -c 'import sys; sys.stdout.write(sys.stdin.read().replace("\n", "\r\n"))'; }
+check "CRLF の空の「測り方:」は止める" "$(run "$(body 未計測の提案 $'\n未計測の提案。\n測り方:' | crlf)" "$SKILL_FILES")" 1
+check "CRLF の「## 測り方」の下の本文は読む" "$(run "$(body 未計測の提案 $'\n未計測の提案。\n## 測り方\n撤回を数える' | crlf)" "$SKILL_FILES")" 0
+check "「該当しない」と「実測値」の両方に印があれば止める" "$(run "$(body 実測値 '' | sed 's/- \[ \] 該当しない/- [x] 該当しない/')" "$SKILL_FILES")" 1
+check "「実測値」と「未計測」の両方に印があれば止める" "$(run "$(body 実測値 "$HOW" | sed 's/- \[ \] 未計測の提案/- [x] 未計測の提案/')" "$SKILL_FILES")" 1
+check "空の「## 測り方」の次に別の見出しがあっても止める" "$(run "$(body 未計測の提案 $'\n未計測の提案。\n## 測り方\n\n## 補足\n本文')" "$SKILL_FILES")" 1
+check "「測り方:」の次の行の箇条書きを読む" "$(run "$(body 未計測の提案 $'\n未計測の提案。\n測り方:\n- 撤回を数える')" "$SKILL_FILES")" 0
+check "太字の「**測り方**」の次の行を読む" "$(run "$(body 未計測の提案 $'\n未計測の提案。\n**測り方**\n- 撤回を数える')" "$SKILL_FILES")" 0
+check "英語の本文（Unmeasured proposal / How to measure）も読む" "$(run "$(body 'Unmeasured proposal' $'\nUnmeasured proposal.\nHow to measure: count reversals')" "$SKILL_FILES")" 0
+printf '%s\0%s\0' "skills/x/日本語.md" "docs/a.md" >"$WORK/files0.txt"
+body 該当しない '' >"$WORK/body.md"
+python3 -B "$CHECK" --body-file "$WORK/body.md" --changed-files "$WORK/files0.txt" >/dev/null 2>&1
+check "NUL 区切りと日本語のパスを読む" "$?" 1
 
 exit "$FAILED"
