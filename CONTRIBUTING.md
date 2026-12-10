@@ -9,7 +9,7 @@
 3. マージ条件は、GitHub Actions の CI 4 ジョブ（`scripts`・`scripts-macos`・`third-party-notices`・`gitleaks`）すべての成功とメンテナのレビュー承認です。
    - **初回コントリビュータの CI 実行**: GitHub Actions の保護設定（`first_time_contributors`）により、このリポジトリへ初めて PR を出した場合はメンテナが実行を承認してから CI が回ります（手元で下の検証コマンドを実行しておけば同じスクリプト検査を事前に確認できます）。
    - **バージョンの扱い**: `.claude-plugin/plugin.json`・`.claude-plugin/marketplace.json`・`CHANGELOG.md`（`## [X.Y.Z]` 見出し）の 3 か所はバージョン一致が検査されます（1 か所だけ変えると CI で失敗します）。リリース時にメンテナ側でまとめて上げられるため、迷う場合は **3 か所とも据え置きのまま** PR を出してください。
-   - **リリース**: 版を上げた PR が `main` にマージされると、`.github/workflows/release.yml` が注釈付きタグ `vX.Y.Z` と GitHub Release（本文は `CHANGELOG.md` の同じ版の節）を作ります。タグと Release を手で作らないでください（タグはルールセットで更新・削除できず、手で作り損ねた軽量タグなどをあとから直せません）。
+   - **リリース**: 版を上げた PR が `main` にマージされると、`.github/workflows/release.yml` が注釈付きタグ `vX.Y.Z` と GitHub Release（本文は `CHANGELOG.md` の同じ版の節）を作ります。タグと Release を手で作らないでください（タグはルールセットで更新・削除できず、手で作り損ねた軽量タグなどをあとから直せません）。版を上げた PR をマージしたら、次の PR をマージする前に `Release` の run が成功したことを確かめてください。落ちたとき（待ちの run が次のマージで取り消されたときを含む）は、その版上げのコミットの run を再実行します（版を上げていないコミットの run は、別のコミットにタグを付けずに失敗します）。
 
 ## 2. 育ったルールの寄稿形式（公開デフォルトへの卒業）
 
@@ -63,7 +63,7 @@ YOUR TURN!!! では、個人の運用で試して効果が出たルールを、�
 CI で初めて失敗することがないよう、`scripts/check-skills.sh`・`scripts/plugin.test.sh`・`scripts/check-third-party-notices.py` が検査している規則を一覧します。
 
 - **Plugin 構成・マニフェスト**（`scripts/plugin.test.sh`）:
-  - `.claude-plugin/plugin.json`（`name: "your-turn"`、`author.name` 非空、`license: "MIT"`）と `.claude-plugin/marketplace.json`（`plugins[0].source: "./"`）の `version`、および `CHANGELOG.md` の `## [X.Y.Z]` 見出しがすべて一致し、その節の本文（`scripts/changelog-section.py` が抜き出す、リリースの Release の本文）が空でないこと。
+  - `.claude-plugin/plugin.json`（`name: "your-turn"`、`author.name` 非空、`license: "MIT"`）と `.claude-plugin/marketplace.json`（`plugins[0].source: "./"`）の `version`、および `CHANGELOG.md` の `## [X.Y.Z]` 見出しがすべて一致し、その節の本文（`scripts/changelog-section.py` が抜き出す、GitHub Release の本文）が空でないこと。
   - `hooks/hooks.json` の `SessionStart` matcher が `startup|resume|clear|compact` であり、参照するスクリプトがすべて実在し、`assets/icon.png` が 512〜2048px の正方形 PNG であること。
   - `images/` および `assets/` の全ファイルが現行文書・マニフェスト・スキル（GitHub リポジトリ設定のソーシャルプレビュー原版である `images/ogp.png`、および [2026-12-03 公開の Zenn 記事](https://zenn.dev/ryskokmt/articles/db91969413acf9) から raw URL で外部参照されている `images/decision-queue.png`・`images/acceptance-rate.png`・`images/morning.png` を含む）のいずれかから参照されており、未参照の孤児アセットが存在しないこと。
 - **必須ファイルとディレクトリ構造**（`scripts/check-skills.sh`）:

@@ -33,6 +33,9 @@ if [ -f "$PJ" ] && [ -f "$MJ" ]; then
   check "plugin.json に author.name がある" "$(jq -r 'if (.author.name // "") != "" then "yes" else "no" end' "$PJ")" "yes"
   check "plugin.json の license が MIT" "$(jq -r '.license // empty' "$PJ")" "MIT"
   check "marketplace.json の source が ./" "$(jq -r '.plugins[0].source // empty' "$MJ")" "./"
+  # リリースの workflow はこの形の版にだけタグを作る。PR の時点で同じ形を確かめる
+  check "plugin.json の version が X.Y.Z の形" \
+    "$(jq -r '.version // empty' "$PJ" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' && echo yes || echo no)" yes
   check "marketplace.json と plugin.json の version が一致" "$(jq -r '.plugins[0].version // empty' "$MJ")" "$(jq -r '.version // empty' "$PJ")"
   CL="$ROOT/CHANGELOG.md"
   check "CHANGELOG.md がある" "$([ -f "$CL" ] && echo yes || echo no)" yes
@@ -52,6 +55,16 @@ if [ -f "$PJ" ] && [ -f "$MJ" ]; then
   printf '## [1.1.0] - 2026-12-10\n\n## [1.0.0] - 2026-12-01\n- old\n' >"$WORK/cl-empty.md"
   check "CHANGELOG の節の本文が空なら失敗する" "$(section "$WORK/cl-empty.md" 1.1.0 >/dev/null && echo ok || echo fail)" fail
   check "CHANGELOG に見出しが無ければ失敗する" "$(section "$WORK/cl-sec.md" 1.2.0 >/dev/null && echo ok || echo fail)" fail
+  printf '## [1.0.0]\t2026-12-10\n- tab\n' >"$WORK/cl-tab.md"
+  check "CHANGELOG の見出しのあとがタブでも節とみなす" "$(section "$WORK/cl-tab.md" 1.0.0)" "- tab"
+  printf '## [1.1.0] - 2026-12-10\n- a\n~~~md\n```\n## [0.9.0] x\n~~~\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-nest.md"
+  check "CHANGELOG の ~~~ の中の \`\`\` でフェンスを閉じない" "$(section "$WORK/cl-nest.md" 1.1.0 | tail -1)" "- b"
+  printf '## [1.1.0] - 2026-12-10\n- a\n````\n```\n## [0.9.0] x\n```\n````\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-long.md"
+  check "CHANGELOG の 4 連のフェンスは 4 連以上でだけ閉じる" "$(section "$WORK/cl-long.md" 1.1.0 | tail -1)" "- b"
+  printf '## [1.1.0] - 2026-12-10\n- a\n  ~~~md\n## [1.1.0] example\n  ~~~\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-indent.md"
+  check "CHANGELOG の字下げしたフェンスの中の見出しを拾わない" "$(section "$WORK/cl-indent.md" 1.1.0 | tail -1)" "- b"
+  printf '## [1.1.0] - 2026-12-10\n```a``` inline\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-inline.md"
+  check "CHANGELOG の行頭の \`\`\`a\`\`\` はフェンスとみなさない" "$(section "$WORK/cl-inline.md" 1.1.0 | tail -1)" "- b"
 fi
 
 if [ -f "$ICON" ]; then

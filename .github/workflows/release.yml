@@ -1,10 +1,13 @@
 name: Release
 
 # main の .claude-plugin/plugin.json の version に合わせて、注釈付きタグ vX.Y.Z と GitHub Release を作る。
-# 差分は見ずに、毎回いまの状態から足りないものだけを作る（何度動いても同じ結果になる）。
-#   - タグが無い: 検証と CHANGELOG の節の抜き出しが通ったら、注釈付きタグを作って push し、Release を作る
-#   - タグがこのコミットを指す: Release が無ければ作る（前回の実行がタグの push のあとで落ちたとき）
-#   - タグが別のコミットを指す: 版を上げていないコミットなので、何もせずに終わる
+# 差分を見て動くのではなく、毎回いまの状態から足りないものだけを作る（何度動いても同じ結果になる）。
+#   - タグが無い: このコミットが版を上げたコミット（親と version が違う）なら、検証と CHANGELOG の節の
+#     抜き出しが通ったあとに注釈付きタグを作って push し、Release を作る。版を上げたコミットでなければ、
+#     版を上げたコミットの run が落ちたか捨てられているので、別のコミットにタグを付けずに失敗する
+#   - タグがこのコミットを指す: Release が無ければ作る（前回の run がタグの push のあとで落ちたとき）
+#   - タグが別のコミットを指す: 版を上げていないコミットなので何もしない。ただし Release が無ければ、
+#     タグの指すコミットの run を再実行するよう伝えて失敗する
 # タグはルールセット（Protect tags）で更新・削除できないので、push は検証のあとの最後に回す。
 
 on:
@@ -25,13 +28,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
 
       - name: Read version and tag state
         id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # Release があれば 0、無ければ 1。照会そのものが失敗したら、診断を出してここで止める
+          release_exists() {
+            local out
+            out="$(gh release view "$1" --json tagName 2>&1)" && return 0
+            case "$out" in *"release not found"*) return 1 ;; esac
+            echo "$out" >&2
+            exit 1
+          }
           version="$(jq -r '.version // empty' .claude-plugin/plugin.json)"
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$'; then
-            echo "plugin.json の version が読めない: '$version'" >&2
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::plugin.json の version が X.Y.Z の形でない: '$version'"
             exit 1
           fi
           tag="v$version"
@@ -40,10 +55,19 @@ jobs:
           commit="$(printf '%s\n' "$refs" | awk -v r="refs/tags/$tag^{}" '$2 == r { print $1 }')"
           [ -n "$commit" ] || commit="$(printf '%s\n' "$refs" | awk -v r="refs/tags/$tag" '$2 == r { print $1 }')"
           if [ -z "$commit" ]; then
+            parent="$(git show HEAD^:.claude-plugin/plugin.json 2>/dev/null | jq -r '.version // empty' 2>/dev/null || true)"
+            if [ "$parent" = "$version" ]; then
+              echo "::error::$tag のタグが無いが、このコミットは版を上げたコミットではない。版を $version に上げたコミットの Release の run を再実行する"
+              exit 1
+            fi
             state=create
           elif [ "$commit" = "$GITHUB_SHA" ]; then
             state=exists
           else
+            if ! release_exists "$tag"; then
+              echo "::error::$tag のタグ（$commit）はあるが Release が無い。そのコミットの Release の run を再実行する"
+              exit 1
+            fi
             state=other
             echo "$tag は別のコミット（$commit）を指している。版を上げていないコミットなので、何もしない"
           fi
@@ -80,8 +104,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.state.outputs.tag }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "$TAG の Release はもうある"
-            exit 0
-          fi
+          out="$(gh release view "$TAG" --json tagName 2>&1)" && { echo "$TAG の Release はもうある"; exit 0; }
+          case "$out" in *"release not found"*) ;; *) echo "$out" >&2; exit 1 ;; esac
           gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"

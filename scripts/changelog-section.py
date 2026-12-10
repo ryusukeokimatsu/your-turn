@@ -4,25 +4,33 @@
     python3 scripts/changelog-section.py X.Y.Z [CHANGELOG.md]
 
 `## [X.Y.Z]` で始まる見出し（そのあとは行末か空白）の次の行から、次の `## ` 見出しの前までを出す。
-コードフェンス（``` と ~~~）の中の行は見出しとみなさない。前後の空行は除く。
+コードフェンスの中の行は見出しとみなさない。フェンスは CommonMark に合わせ、開きの文字（` か ~）と長さ（3 以上）を覚え、
+同じ文字で同じ長さ以上が並び、後ろが空白だけの行で閉じる（字下げは問わない）。前後の空行は除く。
 見出しが無いとき、本文が空のときは、理由を標準エラーに出して 1 で終わる。
 リリースの workflow（.github/workflows/release.yml）が Release の本文に使い、scripts/plugin.test.sh が PR の時点で同じ抜き出しを確かめる。
 """
+import re
 import sys
+
+FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 
 
 def section(text, version):
     head = f"## [{version}]"
-    fence = False
+    fence = None  # 開いているフェンスの (文字, 長さ)
     found = False
     body = []
     for line in text.splitlines():
-        if line.startswith(("```", "~~~")):
-            fence = not fence
-        elif not fence and line.startswith("## "):
+        m = FENCE.match(line)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1] and not m.group(2).strip():
+                fence = None
+        elif m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence = (m.group(1)[0], len(m.group(1)))
+        elif line.startswith("## "):
             if found:
                 break
-            found = line == head or line.startswith(head + " ")
+            found = line == head or (line.startswith(head) and line[len(head)].isspace())
             continue
         if found:
             body.append(line)
