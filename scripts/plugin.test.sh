@@ -67,6 +67,15 @@ if [ -f "$PJ" ] && [ -f "$MJ" ]; then
   check "CHANGELOG のリストの中のフェンスでも失敗する" "$(section "$WORK/cl-listfence.md" 9.9.9 >/dev/null && echo ok || echo fail)" fail
   printf '## [1.1.0] - 2026-12-10\n- a\xe2\x80\xa8## [9.9.9] x\n- b\n' >"$WORK/cl-ls.md"
   check "CHANGELOG の行は改行だけで分ける（U+2028 のあとを見出しとみなさない）" "$(section "$WORK/cl-ls.md" 1.1.0 | tail -1)" "- b"
+  printf '## [1.1.0] - 2026-12-10\n- a\n<!--\n## [1.2.3]\n下書き\n-->\n\n## [1.0.0]\n- old\n' >"$WORK/cl-comment.md"
+  check "CHANGELOG の HTML コメントの中の見出しは節にしない" "$(section "$WORK/cl-comment.md" 1.2.3 >/dev/null && echo ok || echo fail)" fail
+  check "CHANGELOG の HTML コメントは本文から除く" "$(section "$WORK/cl-comment.md" 1.1.0)" "- a"
+  printf '## [1.1.0] - 2026-12-10\n<!-- TODO -->\n\n## [1.0.0]\n- old\n' >"$WORK/cl-comment-only.md"
+  check "CHANGELOG の本文がコメントだけなら空とみなして失敗する" "$(section "$WORK/cl-comment-only.md" 1.1.0 >/dev/null && echo ok || echo fail)" fail
+  printf '## [1.1.0] - 2026-12-10\n- a\n<!-- 閉じ忘れ\n## [1.0.0]\n- old\n' >"$WORK/cl-comment-open.md"
+  check "CHANGELOG に閉じていない HTML コメントがあれば失敗する" "$(section "$WORK/cl-comment-open.md" 1.0.0 >/dev/null && echo ok || echo fail)" fail
+  printf '## [1.1.0] - 2026-12-10\n- マーカー（`<!-- x: 2 -->`）と `<!--` を読む\n' >"$WORK/cl-comment-code.md"
+  check "CHANGELOG のインラインコードの中の <!-- はコメントとみなさない" "$(section "$WORK/cl-comment-code.md" 1.1.0)" '- マーカー（`<!-- x: 2 -->`）と `<!--` を読む'
   printf '## [1.1.0] - 2026-12-10\n##\t[1.0.0] - 2026-12-01\n- old\n' >"$WORK/cl-tabnext.md"
   check "CHANGELOG の空の節は、タブ区切りの次の見出しの本文で埋めずに失敗する" "$(section "$WORK/cl-tabnext.md" 1.1.0 >/dev/null && echo ok || echo fail)" fail
   printf '## [1.1.0] - 2026-12-10\n   ## [1.0.0] - 2026-12-01\n- old\n' >"$WORK/cl-indnext.md"

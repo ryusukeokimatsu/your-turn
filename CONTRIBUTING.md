@@ -9,7 +9,7 @@
 3. マージ条件は、GitHub Actions の CI 4 ジョブ（`scripts`・`scripts-macos`・`third-party-notices`・`gitleaks`）すべての成功とメンテナのレビュー承認です。
    - **初回コントリビュータの CI 実行**: GitHub Actions の保護設定（`first_time_contributors`）により、このリポジトリへ初めて PR を出した場合はメンテナが実行を承認してから CI が回ります（手元で下の検証コマンドを実行しておけば同じスクリプト検査を事前に確認できます）。
    - **バージョンの扱い**: `.claude-plugin/plugin.json`・`.claude-plugin/marketplace.json`・`CHANGELOG.md`（`## [X.Y.Z]` 見出し）の 3 か所はバージョン一致が検査されます（1 か所だけ変えると CI で失敗します）。リリース時にメンテナ側でまとめて上げられるため、迷う場合は **3 か所とも据え置きのまま** PR を出してください。
-   - **リリース**: 版を上げた PR が `main` にマージされると、`.github/workflows/release.yml` が注釈付きタグ `vX.Y.Z` と GitHub Release（本文は `CHANGELOG.md` の同じ版の節）を作ります。タグと Release を手で作らないでください（タグはルールセットで更新・削除できず、手で作り損ねた軽量タグなどをあとから直せません）。版を上げた PR をマージしたら、次の PR をマージする前に `Release` の run が成功したことを確かめてください。落ちたとき（待ちの run が次のマージで取り消されたときを含む）は、その版上げの push の run を再実行します。検証で落ちたときは、直す PR で版をもう一度上げます。タグが無いまま版を上げていない push が来たときは、別のコミットにタグを付けずに、その run が失敗します。
+   - **リリース**: 版を上げた PR が `main` にマージされると、`.github/workflows/release.yml` が注釈付きタグ `vX.Y.Z` と GitHub Release（本文は `CHANGELOG.md` の同じ版の節）を作ります。タグと Release を手で作らないでください（タグはルールセットで更新・削除できず、手で作り損ねた軽量タグなどをあとから直せません）。版を上げた PR をマージしたら、次の PR をマージする前に `Release` の run が成功したことを確かめてください。落ちたとき（待ちの run が次のマージで取り消されたときを含む）は、その版上げの push の run を再実行します（GitHub が再実行を受け付けるのは 30 日以内です）。手動実行（`workflow_dispatch`）はタグを作らず、タグのコミットが `main` の先頭にある間だけ、無い Release を作り直せます。再実行でもタグを push できないとき（後続のマージで `.github/workflows/` が変わると拒否されることがあります）は、直す PR で版をもう一度上げます。検証で落ちたときは、直す PR で版をもう一度上げます。タグが無いまま版を上げていない push が来たときは、別のコミットにタグを付けずに、その run が失敗します。
 
 ## 2. 育ったルールの寄稿形式（公開デフォルトへの卒業）
 
@@ -63,7 +63,7 @@ YOUR TURN!!! では、個人の運用で試して効果が出たルールを、�
 CI で初めて失敗することがないよう、`scripts/check-skills.sh`・`scripts/plugin.test.sh`・`scripts/check-third-party-notices.py` が検査している規則を一覧します。
 
 - **Plugin 構成・マニフェスト**（`scripts/plugin.test.sh`）:
-  - `.claude-plugin/plugin.json`（`name: "your-turn"`、`author.name` 非空、`license: "MIT"`）と `.claude-plugin/marketplace.json`（`plugins[0].source: "./"`）の `version`、および `CHANGELOG.md` の `## [X.Y.Z]` 見出しがすべて一致し、その節の本文（`scripts/changelog-section.py` が抜き出す、GitHub Release の本文）が空でないこと。`CHANGELOG.md` にコードフェンス（` ``` ` や `~~~` を含む行）を書かないこと（フェンスの中の見出しの例を本物の版の節と取り違えないよう、抜き出しはフェンスのある CHANGELOG を受け付けません）。
+  - `.claude-plugin/plugin.json`（`name: "your-turn"`、`author.name` 非空、`license: "MIT"`）と `.claude-plugin/marketplace.json`（`plugins[0].source: "./"`）の `version`、および `CHANGELOG.md` の `## [X.Y.Z]` 見出しがすべて一致し、その節の本文（`scripts/changelog-section.py` が抜き出す、GitHub Release の本文）が空でないこと。`CHANGELOG.md` にコードフェンス（` ``` ` や `~~~` を含む行）を書かないこと（フェンスの中の見出しの例を本物の版の節と取り違えないよう、抜き出しはフェンスのある CHANGELOG を受け付けません）。HTML コメント（`<!-- -->`）は表示されないので、抜き出しはインラインコードの外のコメントを除いてから節を判定します（コメントだけの節は空とみなし、閉じていない `<!--` は失敗）。版の節は行頭の `## [X.Y.Z]` で書き、Setext 見出し・リストの中で字下げした見出し・コメント以外の HTML ブロックは使わないでください（抜き出しが扱わない形です）。
   - `hooks/hooks.json` の `SessionStart` matcher が `startup|resume|clear|compact` であり、参照するスクリプトがすべて実在し、`assets/icon.png` が 512〜2048px の正方形 PNG であること。
   - `images/` および `assets/` の全ファイルが現行文書・マニフェスト・スキル（GitHub リポジトリ設定のソーシャルプレビュー原版である `images/ogp.png`、および [2026-12-03 公開の Zenn 記事](https://zenn.dev/ryskokmt/articles/db91969413acf9) から raw URL で外部参照されている `images/decision-queue.png`・`images/acceptance-rate.png`・`images/morning.png` を含む）のいずれかから参照されており、未参照の孤児アセットが存在しないこと。
 - **必須ファイルとディレクトリ構造**（`scripts/check-skills.sh`）:
