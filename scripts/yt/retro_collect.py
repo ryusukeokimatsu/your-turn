@@ -255,6 +255,24 @@ def _iso_gt(a: str, b: str) -> bool:
     return a > b
 
 
+_CIRCLED_MAP = str.maketrans("①②③④⑤⑥⑦⑧⑨", "123456789")
+_CHOICE_KEY_RE = re.compile(
+    r"^\s*(?:案\s*|Option\s+|Choice\s+)?([A-Za-z]|[0-9]|[①-⑨])(?:\s*[:：.)）】、\s]|$)",
+    re.I,
+)
+_REC_KEY_RE = re.compile(
+    r"^\s*(?:[「『（(])?(?:"
+    r"(?:案\s*|Option\s+|Choice\s+)([A-Za-z]|[0-9]|[①-⑨])(?:\s*[:：.)）】、\s「（(]|に|を|$)"
+    r"|([A-Za-z]|[0-9]|[①-⑨])(?:\s*[:：.)）】、]|に|を|案|$)"
+    r")",
+    re.I,
+)
+
+
+def _norm_choice_key(raw: str) -> str:
+    return raw.translate(_CIRCLED_MAP).upper()
+
+
 def recommended(detail, choices):
     """detail の「おすすめ」（推奨・Recommended・Recommendation）の行が挙げる答え。行の中でいちばん前に出る答えを、同じ位置なら長いほうを取る。"""
     lines = detail.splitlines()
@@ -287,6 +305,19 @@ def recommended(detail, choices):
         hits = [(rest.find(c), -len(c), c) for c in choices if c and c in rest]
         if hits:
             return min(hits)[2]
+        # 表記揺れフォールバック: 「おすすめ: 案 A」と選択肢「A：...」「① ...」の先頭キーを正規化照合
+        rk = _REC_KEY_RE.match(rest.strip())
+        if rk:
+            want_key = _norm_choice_key(rk.group(1) or rk.group(2))
+            key_matches = []
+            for c in choices:
+                if not c:
+                    continue
+                ck = _CHOICE_KEY_RE.match(c)
+                if ck and _norm_choice_key(ck.group(1)) == want_key:
+                    key_matches.append(c)
+            if len(key_matches) == 1:
+                return key_matches[0]
     return ""
 
 

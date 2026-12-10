@@ -11,11 +11,148 @@ import tempfile
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from yt.config import config_paths, state_dir
-from yt.retro_collect import exported_replies
+from yt.retro_collect import exported_replies, recommended as _extract_recommended
 
 EXCLUDED_REPLIES = {"already done", "済んだ"}
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
+DEFERRED_RE = re.compile(
+    r"^(?:やらない|保留|スキップ|見送|後で|あとで|今はやらない|今は残す|今回は見送"
+    r"|(?:skip|defer|later|won'?t do|not now|cancel)(?:\s+(?:for now|this|it))?\s*(?:[.,!?:;（(]|$))",
+    re.I,
+)
+CHOICE_PREFIX_RE = re.compile(r"^(?:案\s*[A-Za-z0-9]|[A-Za-z]\s*[:：]|Option\s+[A-Za-z0-9]|[①-⑨]|\d+[.)]\s)")
+IRREVERSIBLE_RE = re.compile(r"マージ|merge|force.?push|強制.?push|デプロイ|deploy|リリース|release|削除|delete|destroy", re.I)
+EXTERNAL_RE = re.compile(r"投稿|送信|返信|コメント|共有|通知|slack|gmail|email|post|send|reply|comment", re.I)
+POLICY_RE = re.compile(r"方針|設計|案|比較|優先|残す|外す|ルール|仕組み|整理|policy|design|architecture|option", re.I)
+SNAPSHOT_LIMIT = 500
+
+
+def classify_domain(row: Dict[str, Any]) -> str:
+    existing = str(row.get("domain") or "").strip()
+    if existing:
+        return existing
+    did = str(row.get("id") or "").lower()
+    text = f"{row.get('title') or ''} {row.get('reply') or ''} {row.get('recommended') or ''}"
+    if did.startswith("pr-"):
+        return "pr_merge" if re.search(r"マージ|merge", text, re.I) else "pr_review"
+    if did.startswith("slack-") or re.search(r"投稿|送信|slack|gmail|メール", text, re.I):
+        return "external_post"
+    if did.startswith("issue-"):
+        return "issue_triage"
+    if did.startswith(("chat-", "proposal-", "note-", "measure-")):
+        return "design_policy"
+    return "other"
+
+
+def classify_stop_reason(row: Dict[str, Any]) -> str:
+    existing = str(row.get("stopReason") or "").strip()
+    if existing:
+        return existing
+    did = str(row.get("id") or "").lower()
+    text = f"{row.get('title') or ''} {row.get('reply') or ''} {row.get('recommended') or ''}"
+    if IRREVERSIBLE_RE.search(text):
+        return "irreversible"
+    if did.startswith("slack-") or EXTERNAL_RE.search(text):
+        return "external"
+    if did.startswith(("chat-", "proposal-", "note-", "measure-")) or POLICY_RE.search(text):
+        return "policy"
+    return "routine"
+
+
+def classify_outcome(row: Dict[str, Any]) -> str:
+    reply = str(row.get("reply") or "").strip()
+    note = str(row.get("replyNote") or "").strip()
+    rec = str(row.get("recommended") or "").strip()
+    adopted = bool(row.get("adopted"))
+    choices = row.get("choices") if isinstance(row.get("choices"), list) else []
+    if reply and DEFERRED_RE.match(reply):
+        return "deferred"
+    if rec:
+        if adopted:
+            return "adopted_modified" if note else "adopted_clean"
+        return "rejected"
+    if choices or (reply and CHOICE_PREFIX_RE.match(reply)):
+        return "unresolved_choice"
+    return "freeform"
+
+
+def classify_recommended_status(row: Dict[str, Any]) -> str:
+    rec = str(row.get("recommended") or "").strip()
+    if rec:
+        return "resolved"
+    outcome = classify_outcome(row)
+    if outcome == "unresolved_choice":
+        return "unresolved"
+    return "no_recommendation"
+
+
+def _load_snapshots_unlocked(sdir: str) -> Dict[str, Dict[str, Any]]:
+    path = os.path.join(sdir, "item-snapshots.json")
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_snapshots_unlocked(sdir: str, snaps: Dict[str, Dict[str, Any]]) -> None:
+    if len(snaps) > SNAPSHOT_LIMIT:
+        ordered = sorted(snaps.items(), key=lambda kv: str((kv[1] or {}).get("capturedAt") or ""))
+        snaps = dict(ordered[-SNAPSHOT_LIMIT:])
+    path = os.path.join(sdir, "item-snapshots.json")
+    fd, tmp = tempfile.mkstemp(prefix=".item-snapshots.", suffix=".tmp", dir=sdir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(snaps, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, Any]], now_iso: str) -> bool:
+    changed = False
+    for folder in board_dirs:
+        if not folder or not os.path.isdir(folder):
+            continue
+        for path in sorted(glob.glob(os.path.join(folder, "**", "*.json"), recursive=True)):
+            doc_id = os.path.splitext(os.path.basename(path))[0]
+            if not doc_id or doc_id.startswith("_"):
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    raw = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(raw, dict):
+                continue
+            data = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+            col = str(data.get("column") or "you").strip()
+            if col != "you":
+                continue
+            detail = str(data.get("detail") or "")
+            choices = [c for c in (data.get("choices") or []) if isinstance(c, str) and c]
+            if not detail and not choices:
+                continue
+            rec_guess = _extract_recommended(detail, choices) if (detail and choices) else ""
+            prev = snaps.get(doc_id)
+            entry = {
+                "state": str(data.get("state") or ""),
+                "choices": choices,
+                "recommended": rec_guess,
+                "capturedAt": now_iso,
+            }
+            if prev is None or prev.get("state") != entry["state"] or prev.get("choices") != entry["choices"] or prev.get("recommended") != entry["recommended"]:
+                snaps[doc_id] = entry
+                changed = True
+    return changed
 DEFAULT_NUDGE_MIN_DECISIONS = 20
 DEFAULT_NUDGE_MIN_DAYS = 14
 NUDGE_DISABLE_VALUES = {"なし", "none", "off", "false", "disable", "disabled", "無効", "しない", "使わない", "no"}
@@ -124,28 +261,44 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -
             if key not in collected:
                 collected[key] = r
 
-    if not collected:
-        return 0
-
     now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     lock_path = os.path.join(sdir, ".decisions.lock")
     appended = 0
     with open(lock_path, "a+", encoding="utf-8") as lock_f:
         fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
         try:
+            snaps = _load_snapshots_unlocked(sdir)
+            if _capture_board_snapshots(board_dirs, snaps, now_iso):
+                _save_snapshots_unlocked(sdir, snaps)
+            if not collected:
+                return 0
             seen = _existing_keys(sdir)
             by_month: Dict[str, List[Dict[str, Any]]] = {}
             for key, r in sorted(collected.items(), key=lambda kv: (kv[1]["repliedAt"], kv[0][0])):
                 if key in seen:
                     continue
                 seen.add(key)
-                rec = {
+                rec_val = str(r.get("recommended") or "")
+                choices_val = [c for c in (r.get("choices") or []) if isinstance(c, str) and c]
+                reply_val = str(r.get("reply") or "")
+                adopted_val = bool(r.get("adopted"))
+                snap = snaps.get(key[0]) if (not rec_val or not choices_val) else None
+                if isinstance(snap, dict):
+                    snap_state = str(snap.get("state") or "")
+                    r_state = str(r.get("state") or "")
+                    if not snap_state or not r_state or snap_state == r_state:
+                        if not choices_val and isinstance(snap.get("choices"), list):
+                            choices_val = [c for c in snap["choices"] if isinstance(c, str) and c]
+                        if not rec_val and snap.get("recommended"):
+                            rec_val = str(snap["recommended"])
+                            adopted_val = bool(rec_val) and reply_val == rec_val
+                rec: Dict[str, Any] = {
                     "id": key[0],
                     "repliedAt": key[1],
-                    "reply": str(r.get("reply") or ""),
+                    "reply": reply_val,
                     "replyNote": str(r.get("replyNote") or ""),
-                    "recommended": str(r.get("recommended") or ""),
-                    "adopted": bool(r.get("adopted")),
+                    "recommended": rec_val,
+                    "adopted": adopted_val,
                     "title": str(r.get("title") or ""),
                     "url": str(r.get("url") or ""),
                     "work": str(r.get("work") or ""),
@@ -154,6 +307,12 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -
                     "source": "board",
                     "recordedAt": now_iso,
                 }
+                if choices_val:
+                    rec["choices"] = choices_val
+                rec["outcome"] = classify_outcome(rec)
+                rec["domain"] = classify_domain(rec)
+                rec["stopReason"] = classify_stop_reason(rec)
+                rec["recommendedStatus"] = classify_recommended_status(rec)
                 by_month.setdefault(_month_key(key[1]), []).append(rec)
 
             for ym, rows in sorted(by_month.items()):
@@ -619,4 +778,247 @@ def main_nudge(argv: Optional[List[str]] = None) -> int:
         return 0
     if res["shouldNudge"]:
         print(res["message"])
+    return 0
+
+
+def build_insights(
+    rows: List[Dict[str, Any]],
+    days: int = 7,
+    now_dt: Optional[datetime.datetime] = None,
+) -> Dict[str, Any]:
+    """判断履歴から 4 象限アウトカム・委譲マップ・仕組み化候補・期間トレンド・計器健全性を集計する。"""
+    if now_dt is None:
+        now_dt = datetime.datetime.now(datetime.timezone.utc)
+    counts = {
+        "adopted_clean": 0,
+        "adopted_modified": 0,
+        "rejected": 0,
+        "deferred": 0,
+        "unresolved_choice": 0,
+        "freeform": 0,
+    }
+    matrix: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    steering_examples: List[Dict[str, Any]] = []
+    recent_cut = now_dt - datetime.timedelta(days=days)
+    prev_cut = now_dt - datetime.timedelta(days=days * 2)
+    recent_counts = {k: 0 for k in counts}
+    prev_counts = {k: 0 for k in counts}
+
+    for r in rows:
+        out = classify_outcome(r)
+        dom = classify_domain(r)
+        sr = classify_stop_reason(r)
+        counts[out] = counts.get(out, 0) + 1
+
+        dt = _parse_iso_utc(str(r.get("repliedAt") or ""))
+        if dt is not None:
+            if recent_cut <= dt <= now_dt:
+                recent_counts[out] += 1
+            elif prev_cut <= dt < recent_cut:
+                prev_counts[out] += 1
+
+        cell = matrix.setdefault(
+            (dom, sr),
+            {
+                "domain": dom,
+                "stopReason": sr,
+                "total": 0,
+                "adopted_clean": 0,
+                "adopted_modified": 0,
+                "rejected": 0,
+                "deferred": 0,
+                "unresolved_choice": 0,
+                "freeform": 0,
+                "examples": [],
+            },
+        )
+        cell["total"] += 1
+        cell[out] += 1
+
+        note = str(r.get("replyNote") or "").strip()
+        if out in ("adopted_modified", "rejected") or note:
+            ex = {
+                "id": str(r.get("id") or ""),
+                "repliedAt": str(r.get("repliedAt") or ""),
+                "domain": dom,
+                "stopReason": sr,
+                "outcome": out,
+                "recommended": str(r.get("recommended") or ""),
+                "reply": str(r.get("reply") or ""),
+                "replyNote": note,
+            }
+            steering_examples.append(ex)
+            if out in ("adopted_modified", "rejected"):
+                cell["examples"].insert(0, ex)
+                del cell["examples"][3:]
+            elif len(cell["examples"]) < 3:
+                cell["examples"].append(ex)
+
+    total = len(rows)
+    structured_denom = total - counts["freeform"]
+    unresolved = counts["unresolved_choice"]
+    unresolved_rate = (unresolved / structured_denom) if structured_denom > 0 else 0.0
+    health_ok = unresolved_rate <= 0.05
+
+    delegate_candidates = []
+    automate_candidates = []
+    human_owned = []
+    for key in sorted(matrix):
+        c = matrix[key]
+        eval_n = c["adopted_clean"] + c["adopted_modified"] + c["rejected"] + c["deferred"]
+        clean_rate = (c["adopted_clean"] / eval_n) if eval_n > 0 else 0.0
+        friction = c["adopted_modified"] + c["rejected"]
+        friction_rate = (friction / eval_n) if eval_n > 0 else 0.0
+        entry = {
+            "domain": c["domain"],
+            "stopReason": c["stopReason"],
+            "total": c["total"],
+            "evaluated": eval_n,
+            "cleanRate": round(clean_rate, 4),
+            "frictionCount": friction,
+            "deferredCount": c["deferred"],
+            "examples": c["examples"],
+        }
+        if eval_n > 0 and (c["stopReason"] in ("irreversible", "external") or (eval_n >= 3 and friction_rate >= 0.3)):
+            human_owned.append(entry)
+        elif eval_n >= 5 and clean_rate >= 0.85:
+            delegate_candidates.append(entry)
+        if friction >= 2 or c["deferred"] >= 3:
+            automate_candidates.append(entry)
+
+    def _pct_map(cdict: Dict[str, int]) -> Dict[str, Any]:
+        tot = sum(cdict.values())
+        denom = tot - cdict["freeform"]
+        return {
+            "total": tot,
+            "structured": denom,
+            "counts": dict(cdict),
+            "cleanPct": round(cdict["adopted_clean"] * 100.0 / denom, 1) if denom > 0 else None,
+            "modifiedPct": round(cdict["adopted_modified"] * 100.0 / denom, 1) if denom > 0 else None,
+            "rejectedPct": round(cdict["rejected"] * 100.0 / denom, 1) if denom > 0 else None,
+            "deferredPct": round(cdict["deferred"] * 100.0 / denom, 1) if denom > 0 else None,
+        }
+
+    return {
+        "total": total,
+        "structured": structured_denom,
+        "health": {
+            "ok": health_ok,
+            "unresolvedChoice": unresolved,
+            "unresolvedRatePct": round(unresolved_rate * 100.0, 1),
+            "steeringWithNoteOrReject": len(steering_examples),
+        },
+        "overall": _pct_map(counts),
+        "trend": {
+            "windowDays": days,
+            "recent": _pct_map(recent_counts),
+            "previous": _pct_map(prev_counts),
+        },
+        "delegationMap": {
+            "delegateCandidates": delegate_candidates,
+            "automateCandidates": automate_candidates,
+            "humanOwned": human_owned,
+        },
+        "steeringExamples": steering_examples,
+    }
+
+
+def main_insights(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="yt retro insights")
+    p.add_argument("--since", default="", help="この日（UTC）以降の判断を集計（YYYY-MM-DD）")
+    p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
+    p.add_argument("--days", type=int, default=7, help="トレンド比較の窓日数（既定 7）")
+    p.add_argument("--now", default="", help="基準日時の上書き（YYYY-MM-DD または ISO8601）")
+    p.add_argument("--json", dest="json_out", default="", help="JSON を指定パスに書き出す（- で標準出力）")
+    p.add_argument("--strict", action="store_true", help="計器健全性ゲート（未解決率 5%% 超）で終了コード 1 を返す")
+    args = p.parse_args(argv)
+
+    if args.since:
+        try:
+            datetime.date.fromisoformat(args.since)
+        except ValueError:
+            print(f"--since は実在する YYYY-MM-DD で指定してください: {args.since}", file=sys.stderr)
+            return 2
+    if args.days <= 0:
+        print("--days は 1 以上で指定してください", file=sys.stderr)
+        return 2
+    now_dt = _parse_iso_utc(args.now) if args.now else datetime.datetime.now(datetime.timezone.utc)
+    if args.now and now_dt is None:
+        print(f"--now の形式が不正です: {args.now}", file=sys.stderr)
+        return 2
+
+    rows = load_decisions(args.state_dir or None)
+    if args.since:
+        since_iso = f"{args.since}T00:00:00Z"
+        rows = [r for r in rows if _ts_ge(str(r.get("repliedAt") or ""), since_iso)]
+
+    res = build_insights(rows, days=args.days, now_dt=now_dt)
+
+    if args.json_out:
+        dumped = json.dumps(res, ensure_ascii=False, indent=2) + "\n"
+        if args.json_out == "-":
+            sys.stdout.write(dumped)
+        else:
+            out_p = os.path.abspath(os.path.expanduser(args.json_out))
+            os.makedirs(os.path.dirname(out_p) or ".", exist_ok=True)
+            with open(out_p, "w", encoding="utf-8") as f:
+                f.write(dumped)
+    else:
+        h = res["health"]
+        ov = res["overall"]
+        tr = res["trend"]
+        lines = [f"# 判断育成インサイト（対象: {res['total']} 件 / 構造化分母: {res['structured']} 件）", ""]
+        if not h["ok"]:
+            lines.append(
+                f"⚠️ **計器異常**: 選択肢形式なのに `recommended` 未解決が **{h['unresolvedChoice']} 件（{h['unresolvedRatePct']}%）** あります（5% 超）。出題スナップショットまたは表記照合を確認してください。"
+            )
+            lines.append("")
+        else:
+            lines.append(f"- 計器健全性: OK（未解決選択肢 {h['unresolvedChoice']} 件 / {h['unresolvedRatePct']}%）")
+        lines.append(f"- 軌道修正・非採用・補足付き件数: {h['steeringWithNoteOrReject']} 件")
+        lines.append("")
+        lines.append("## 1. 4 象限アウトカム（判断の質）")
+        c = ov["counts"]
+        lines.append(f"- 無修正採用 (`adopted_clean`): {c['adopted_clean']} 件" + (f"（{ov['cleanPct']}%）" if ov["cleanPct"] is not None else ""))
+        lines.append(f"- 条件付き採用 (`adopted_modified`): {c['adopted_modified']} 件" + (f"（{ov['modifiedPct']}%）" if ov["modifiedPct"] is not None else ""))
+        lines.append(f"- 別案選択 (`rejected`): {c['rejected']} 件" + (f"（{ov['rejectedPct']}%）" if ov["rejectedPct"] is not None else ""))
+        lines.append(f"- 見送り・やらない (`deferred`): {c['deferred']} 件" + (f"（{ov['deferredPct']}%）" if ov["deferredPct"] is not None else ""))
+        lines.append(f"- 未解決選択肢 (`unresolved_choice`): {c['unresolved_choice']} 件 / 自由相談 (`freeform`): {c['freeform']} 件")
+        rec_p, prv_p = tr["recent"], tr["previous"]
+        if rec_p["structured"] > 0 and prv_p["structured"] > 0:
+            dc = round((rec_p["cleanPct"] or 0.0) - (prv_p["cleanPct"] or 0.0), 1)
+            sign = "+" if dc >= 0 else ""
+            lines.append(f"- 直近 {tr['windowDays']} 日 vs 前 {tr['windowDays']} 日: 無修正採用 {rec_p['cleanPct']}%（{sign}{dc}pt）")
+        lines.append("")
+        lines.append("## 2. 委譲マップ（domain × stopReason）")
+        dm = res["delegationMap"]
+        lines.append("### 🟢 AI 委譲候補（高無修正採用・非破壊・非外部）")
+        if dm["delegateCandidates"]:
+            for e in dm["delegateCandidates"]:
+                lines.append(f"- `{e['domain']} × {e['stopReason']}`: 無修正採用 {e['cleanRate']*100:.1f}%（{e['evaluated']} 件）")
+        else:
+            lines.append("- （該当なし）")
+        lines.append("### 🟡 要仕組み化・ルール化（軌道修正・非採用 2 件以上、または見送り 3 件以上）")
+        if dm["automateCandidates"]:
+            for e in dm["automateCandidates"]:
+                lines.append(
+                    f"- `{e['domain']} × {e['stopReason']}`: 修正/非採用 {e['frictionCount']} 件・見送り {e['deferredCount']} 件（計 {e['total']} 件）"
+                )
+                for ex in e["examples"][:2]:
+                    detail = ex["replyNote"] or ex["reply"]
+                    lines.append(f"  - {ex['id']} ({ex['outcome']}): `{detail[:70]}`")
+        else:
+            lines.append("- （該当なし）")
+        lines.append("### 🔴 人間が握るべき領域（破壊的・外部送信・または摩擦 30% 超）")
+        if dm["humanOwned"]:
+            for e in dm["humanOwned"]:
+                lines.append(
+                    f"- `{e['domain']} × {e['stopReason']}`: 評価 {e['evaluated']} 件（無修正 {e['cleanRate']*100:.1f}% / 修正・非採用 {e['frictionCount']} 件）"
+                )
+        else:
+            lines.append("- （該当なし）")
+        print("\n".join(lines))
+
+    if args.strict and not res["health"]["ok"]:
+        return 1
     return 0

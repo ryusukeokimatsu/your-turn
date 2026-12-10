@@ -420,4 +420,76 @@ check "summary: 実在しない --since 2026-02-30 は拒否し retro-state.json
   "${bad_since_rc}|$([ ! -e "$BAD_SINCE_STATE/retro-state.json" ] && echo nostate || echo hasstate)" \
   "1|nostate"
 
+# 10. 表記揺れ正規化照合・出題時スナップショット復元・yt retro insights（4 象限・委譲マップ・--strict 計器ゲート）
+INS_BOARD="$WORK/ins-board/items"
+INS_STATE="$WORK/ins-state"
+mkdir -p "$INS_BOARD" "$INS_STATE"
+cat >"$INS_BOARD/issue-SNAP-1.json" <<'EOF'
+{
+  "title": "認証方式の選択",
+  "column": "you",
+  "state": "s1",
+  "detail": "おすすめ: 案 A\n根拠: 既存実装と整合",
+  "choices": ["A：既存と同じ方式で書く", "B：新規ライブラリを入れる"]
+}
+EOF
+cat >"$INS_BOARD/issue-CIRC-1.json" <<'EOF'
+{
+  "title": "レビュー再依頼",
+  "column": "you",
+  "state": "s2",
+  "detail": "おすすめ: ①\n根拠: 差分あり",
+  "choices": ["① レビューを依頼する", "② 今は直さない"],
+  "reply": "① レビューを依頼する",
+  "replyNote": "テスト結果も添えて",
+  "repliedAt": "2026-12-10T01:00:00Z"
+}
+EOF
+# 1 回目同期: issue-SNAP-1 は未返事なのでスナップショットのみ保存、issue-CIRC-1 は丸数字表記揺れ照合＋条件付き採用で記録
+python3 -B "$YT" retro sync-decisions --board "$WORK/ins-board" --state-dir "$INS_STATE" >/dev/null
+# 2 回目同期: issue-SNAP-1 が列移動（done）＋返事された状態で同期 -> スナップショットから recommended を復元
+cat >"$INS_BOARD/issue-SNAP-1.json" <<'EOF'
+{
+  "title": "認証方式の選択",
+  "column": "done",
+  "state": "s1",
+  "detail": "対応済み",
+  "choices": [],
+  "reply": "A：既存と同じ方式で書く",
+  "replyNote": "",
+  "repliedAt": "2026-12-10T02:00:00Z"
+}
+EOF
+python3 -B "$YT" retro sync-decisions --board "$WORK/ins-board" --state-dir "$INS_STATE" >/dev/null
+ins_json="$(python3 -B "$YT" retro insights --state-dir "$INS_STATE" --now "2026-12-10T12:00:00Z" --json -)"
+ins_strict_ok="$(python3 -B "$YT" retro insights --state-dir "$INS_STATE" --now "2026-12-10T12:00:00Z" --strict >/dev/null 2>&1; echo "$?")"
+check "表記揺れ（案A・①）と列移動後スナップショット復元により 4 象限と --strict 健全性ゲートが通る" \
+  "$(jq -r '[.health.ok, .health.unresolvedChoice, .overall.counts.adopted_clean, .overall.counts.adopted_modified] | join("|")' <<<"$ins_json")|${ins_strict_ok}" \
+  "true|0|1|1|0"
+
+# 未解決選択肢が 5% を超えると --strict が exit 1 で落ち、Markdown に計器異常警告が出る
+BAD_INS_STATE="$WORK/bad-ins-state"
+mkdir -p "$BAD_INS_STATE"
+cat >"$BAD_INS_STATE/decisions-2026-12.jsonl" <<'EOF'
+{"id":"issue-U-1","repliedAt":"2026-12-10T01:00:00Z","reply":"A：方式1","replyNote":"","recommended":"","adopted":false,"title":"未解決"}
+{"id":"slack-U-2","repliedAt":"2026-12-10T02:00:00Z","reply":"やらない","replyNote":"","recommended":"","adopted":false,"title":"見送り"}
+EOF
+bad_ins_out="$(python3 -B "$YT" retro insights --state-dir "$BAD_INS_STATE" --now "2026-12-10T12:00:00Z")"
+bad_ins_rc="$(python3 -B "$YT" retro insights --state-dir "$BAD_INS_STATE" --now "2026-12-10T12:00:00Z" --strict >/dev/null 2>&1; echo "$?")"
+check "未解決選択肢が 5% 超のとき --strict は rc=1 を返し警告と deferred 件数を出す" \
+  "${bad_ins_rc}|$(grep -c '計器異常' <<<"$bad_ins_out")|$(grep -c '見送り・やらない (`deferred`): 1 件' <<<"$bad_ins_out")" \
+  "1|1|1"
+
+# 誤爆防止: 英語散文の先頭 "A simple..." や "skip していたテストを有効化する" を誤分類しない
+guard_out="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
+from yt.retro_collect import recommended
+from yt.decisions import classify_outcome
+r1 = recommended("Recommended: A simple script works", ["A: 全面書き換え", "B: そのまま"])
+o1 = classify_outcome({"reply": "skip していたテストを有効化する", "recommended": "", "adopted": False, "replyNote": ""})
+o2 = classify_outcome({"reply": "skip for now", "recommended": "", "adopted": False, "replyNote": ""})
+print(f"{r1}|{o1}|{o2}")
+PY
+)"
+check "英語冠詞 A や skip を含む実務返事を誤マッチ・誤分類しない" "$guard_out" "|freeform|deferred"
+
 exit "$FAILED"
