@@ -1,0 +1,7 @@
+month,line_item,amount_usd
+2026-10,ingestion,2100
+2026-10,retention_storage,160
+2026-10,query,190
+2026-11,ingestion,3050
+2026-11,retention_storage,175
+2026-11,query,205

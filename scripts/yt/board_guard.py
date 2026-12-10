@@ -28,6 +28,41 @@ EVIDENCE_RE = re.compile(
     r"|(?:[0-9]+行目?|\b[Ll](?:ine)?\s*#?\s*[0-9]+\b)"
     r"|`[^`\n]+`"
 )
+# decide（work の playbooks/decide.md 手順 4）の項目は、「残す先:」の行で見分ける。build や PR の項目には書かない行。
+# ボードが箇条書きとして出す「・」も、行の頭の印として読む（board.html）
+# 空白は、ボード（board.html の REC_LINE_RE）がおすすめの行として読む空白にそろえる（全角空白など）。
+# 大文字・小文字を無視する照合は ASCII に限る（点のない ı を i と読まない。board.html の /i と同じ）。
+DECIDE_WS = r"[ \t\x1f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]"
+DECIDE_PREFIX = r"(?:^|\n)(?:" + DECIDE_WS + r"|>)*(?:(?:#{1,6}|[-*+・]|\d+[.)])" + DECIDE_WS + r"*)?[*_]{0,3}"
+DECIDE_RECOMMEND_RE = re.compile(
+    DECIDE_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))(?:[*_]|" + DECIDE_WS + r")*[:：]", re.ASCII
+)
+DECIDE_MARKER_RE = re.compile(
+    DECIDE_PREFIX + r"(?:残す先|(?i:record(?:ed)? (?:to|in)|write[- ]?back to))(?:[*_]|" + DECIDE_WS + r")*[:：]", re.ASCII
+)
+# decide の「ペア:」は、決まった形の 1 行だけを読む（複数行の Markdown は切り分けない）。
+#   ペア: 相手=<当てた相手> / 採否=<指摘ごとの採否か「指摘なし」>
+#   ペア: 相手=<代わりに当てた相手> / 採否=<…> / 呼べなかった=<呼べなかった外部モデルと理由>
+#   ペア: 対象外=<事実を確かめる Issue など、当てない理由>
+# 英語では Pair: peer=… / verdict=… / unreached=… と Pair: exempt=…。
+# 欄名は、頭の語に合わせて日本語か英語のどちらかにそろえる（混ぜたら止める）。
+# 欄の区切りは、前後に空白のある「 / 」と、そのあとの欄名と「=」。値の中の「/」（reports/verdict=old.json など）は値の一部になる。
+PAIR_LINE_RE = re.compile(r"^[ \t]*(?:[-*・][ \t]*)?(?P<label>ペア|(?i:pair))[ \t]*[:：][ \t]*(?P<rest>[^\n]*)$", re.M | re.ASCII)
+PAIR_KEYS = {
+    "ja": ("相手", "採否", "呼べなかった", "対象外"),
+    "en": ("peer", "verdict", "unreached", "exempt"),
+}
+PAIR_KEY_RE = re.compile(r"(?:^|[ \t]+/[ \t]+)(相手|採否|呼べなかった|対象外|(?i:peer|verdict|unreached|exempt))[ \t]*=", re.ASCII)
+# 欄の並びは、この 3 つのどれかだけ（重複・順番違い・欠けは形が違う）
+PAIR_SHAPES = ((0, 1), (0, 1, 2), (3,))
+# 相手に書いても、当てたことにならない値
+PAIR_NO_PEER_RE = re.compile(r"^(?:なし|無し|自分|自分自身|-|ー|(?i:none|self|n/a))?$")
+# 呼べなかった相手は、相手= ではなく呼べなかった= に書く
+PAIR_UNREACHED_RE = re.compile(r"呼べ(?:なかった|ず|ない)|使えなかった|(?i:unavailable|could not|couldn't)")
+PAIR_VERDICT_RE = re.compile(
+    r"採用|不採用|採る|採らない|採った|採らなかった|反映|退け|直した|直さない|指摘(?:は)?(?:なし|無し|ゼロ|0 ?件)"
+    r"|(?i:\b(?:accepted|adopted|applied|rejected|declined|dismissed|no findings)\b)"
+)
 BOARD_TODO_ID_RE = re.compile(
     r"(?<![A-Za-z0-9_-])(?:pr|issue|slack|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
 )
@@ -132,6 +167,44 @@ def _has_https_link(links: Any) -> bool:
     return False
 
 
+def _pair_fields(label: str, rest: str) -> Optional[Dict[int, str]]:
+    """「ペア:」の後ろを欄に分ける。決まった並びで、どの欄も空でなければ {欄の番号: 値} を返す。"""
+    keys = PAIR_KEYS["ja" if label == "ペア" else "en"]
+    marks = list(PAIR_KEY_RE.finditer(rest))
+    # 最初の欄は行の頭から始まる（「ペア: / 相手=…」のような余分な区切りは止める）
+    if not marks or marks[0].start() != 0:
+        return None
+    names = [m.group(1) if label == "ペア" else m.group(1).lower() for m in marks]
+    # 頭の語と違う言語の欄名が 1 つでもあれば止める
+    if any(n not in keys for n in names):
+        return None
+    order = tuple(keys.index(n) for n in names)
+    if order not in PAIR_SHAPES:
+        return None
+    fields: Dict[int, str] = {}
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(rest)
+        value = rest[m.end():end].strip()
+        if not value:
+            return None
+        fields[order[i]] = value
+    return fields
+
+
+def _pair_reported(detail: str) -> bool:
+    """decide の「ペア:」が決まった形の 1 行で書かれ、相手と採否（または対象外の理由）があるか。"""
+    for m in PAIR_LINE_RE.finditer(detail.replace("\r\n", "\n")):
+        fields = _pair_fields(m.group("label"), m.group("rest"))
+        if fields is None:
+            continue
+        if 3 in fields:
+            return True
+        peer = fields[0]
+        if not PAIR_NO_PEER_RE.match(peer) and not PAIR_UNREACHED_RE.search(peer) and PAIR_VERDICT_RE.search(fields[1]):
+            return True
+    return False
+
+
 def run() -> int:
     raw = sys.stdin.read()
     if not raw.strip():
@@ -192,6 +265,18 @@ def run() -> int:
             if not (has_source and has_evidence):
                 hard_problems.append(
                     f"- {doc_id}: detail におすすめがあるのに、原典（読んだもの / Sources / links）と具体的な根拠（ファイル:行・PR/Issue番号・コマンド出力・根拠: …）の両方が揃っていない。links に URL を置くだけでも通らないため、detail に確認した原典と具体的根拠を書く"
+                )
+        # decide のペアの欄は、TODO に出ると分かる書き込み（column に you を書いたか、列を書かずに新しく作る set）なら、
+        # waitFor が残っていても見る。列を書かない update は、今の列が WAITING かもしれないので見ない。
+        # ボード（board.html の colOf）は、waiting・done 以外の列（null や知らない値を含む）を TODO に出す。
+        if "column" in d:
+            decide_todo = d.get("column") not in ("waiting", "done")
+        else:
+            decide_todo = entry["op"] == "set"
+        if decide_todo and isinstance(detail, str) and (RECOMMEND_RE.search(detail) or DECIDE_RECOMMEND_RE.search(detail)):
+            if DECIDE_MARKER_RE.search(detail) and not _pair_reported(detail):
+                hard_problems.append(
+                    f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、決まった形の「ペア:」の 1 行が無い。「ペア: 相手=<当てた相手> / 採否=<指摘ごとの採否か「指摘なし」>」と 1 行で書く。外部モデルを呼べなかったときは、代わりに当てた相手を相手= に書き、行の末尾に「 / 呼べなかった=<相手と理由>」を足す。事実を確かめれば終わる Issue なら「ペア: 対象外=事実を確かめる Issue」と書く（work の playbooks/decide.md 手順 3・4）"
                 )
         ask = d.get("ask")
         if (

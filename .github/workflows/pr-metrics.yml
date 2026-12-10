@@ -1,0 +1,32 @@
+name: PR Metrics
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-metrics:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Check the metrics section of the PR body for changes to skills/ procedures
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for sha in "$BASE_SHA" "$HEAD_SHA"; do
+            if [ -z "$sha" ] || ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
+              echo "::error::PR の base か head のコミット（${sha:-空}）を読めない。変えたファイルを確かめられないので止める"
+              exit 1
+            fi
+          done
+          printf '%s' "$PR_BODY" >"$RUNNER_TEMP/pr-body.md"
+          # 移動の元と先の両方を、引用符を付けないパスで、NUL 区切りで出す
+          git -c core.quotepath=false diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" >"$RUNNER_TEMP/changed-files.txt"
+          python3 scripts/check-pr-metrics.py --body-file "$RUNNER_TEMP/pr-body.md" --changed-files "$RUNNER_TEMP/changed-files.txt"
