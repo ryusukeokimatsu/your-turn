@@ -4,6 +4,7 @@
 標準入力の Claude Code PreToolUse JSON を読み、不可逆・外部露出操作（merge / force_push / deploy /
 external_post）に該当する場合、ローカルの一回限り承認レコード（approval.py）を照合・消費する。
 承認レコードが無ければ PreToolUse permissionDecision: "ask" の JSON を標準出力に返す（承認レコードの発行と同じ Bash 呼び出しに操作を含めるものは "deny"）。
+ボード由来のスコープ検証済み承認レコード（--from-board）で安全境界を満たす単一操作に一致したときは PreToolUse permissionDecision: "allow" の JSON を返し、自己申告（--chat-approved）や複合コマンド等は従来どおりパススルーする。
 """
 
 import hashlib
@@ -20,6 +21,9 @@ from urllib.parse import unquote, urlparse
 
 from yt.approval import (
     DEFAULT_LEASE_SECONDS,
+    EMAIL_RE,
+    LINEAR_ID_RE,
+    SLUG_ONLY_RE,
     PrMetaFetcher,
     PureBaseMergeVerifier,
     RemoteShaFetcher,
@@ -28,9 +32,11 @@ from yt.approval import (
     commit_reserved,
     encode_git_force_push_key,
     encode_pr_merge_key,
+    normalize_targets,
     release_reserved,
     release_token_ids,
     reserve_record,
+    reserve_record_with_meta,
 )
 from yt.config import approval_dir as resolve_approval_dir, config_paths, plugin_root
 from yt.stop_check import record_commit_from_post
@@ -1943,6 +1949,11 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             endpoint_norm,
                             re.I,
                         )
+                        m_pr_reply = re.match(
+                            r"^(?:api/v3/)?repos/([^/]+)/([^/]+)/pulls/(\d+)/comments/\d+/replies$",
+                            endpoint_norm,
+                            re.I,
+                        )
                         if is_pulls_merge_norm and eff_method not in ("GET", "HEAD", "OPTIONS"):
                             api_shas = []
                             has_malformed_sha_field = False
@@ -2001,6 +2012,17 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                                 tgts = [f"{o}/{r}#{num}"] if num else [f"{o}/{r}"]
                             hits.append(
                                 {"action": "external_post", "label": f"gh api {eff_method} {endpoint_norm}", "targets": tgts, "chainedGrant": has_grant}
+                            )
+                        elif m_pr_reply and eff_method == "POST" and not (was_obfuscated or non_default_api_host):
+                            o, r, pnum = m_pr_reply.groups()
+                            hits.append(
+                                {
+                                    "action": "external_post",
+                                    "label": f"gh api POST {endpoint_norm}",
+                                    "targets": [f"{o}/{r}#{pnum}"],
+                                    "chainedGrant": has_grant,
+                                    "optional": True,
+                                }
                             )
 
                 elif len(rem) >= 2:
@@ -2147,11 +2169,12 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             "-b", "--body", "-F", "--body-file", "-t", "--title",
                             "--match-head-commit", "--target", "--notes", "--notes-file",
                             "--reviewer", "--assignee", "-l", "--label", "--comment",
-                            "-A", "--author-email",
+                            "-A", "--author-email", "--reason", "-p", "--project",
+                            "-m", "--milestone", "-T", "--template", "--recover",
                         }
                         if not (dom == "pr" and verb == "review"):
                             val_opts.update({"-a", "-r"})
-                        if dom == "pr" and verb == "close":
+                        if (dom == "pr" and verb == "close") or (dom == "issue" and verb == "close"):
                             val_opts.add("-c")
                         pos = []
                         saw_other_gh_help = False
@@ -2197,9 +2220,30 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
 
                         if dom == "pr" and verb in ("comment", "review", "close"):
                             p_tgts = targets if pos else [f"gh-pr-current:{eff_slug or real_cwd}"]
-                            hits.append({"action": "external_post", "label": f"gh pr {verb}", "targets": p_tgts, "chainedGrant": has_grant})
+                            hits.append(
+                                {
+                                    "action": "external_post",
+                                    "label": f"gh pr {verb}",
+                                    "targets": p_tgts,
+                                    "chainedGrant": has_grant,
+                                    "allowExtraPos": len(pos) > 1,
+                                }
+                            )
                         elif dom == "issue" and verb in ("create", "comment", "close", "delete"):
-                            hits.append({"action": "external_post", "label": f"gh issue {verb}", "targets": targets, "chainedGrant": has_grant})
+                            i_tgts = list(targets)
+                            if verb == "create":
+                                repo_tgt = eff_slug if eff_slug else f"gh:{real_cwd}"
+                                if repo_tgt not in i_tgts:
+                                    i_tgts.insert(0, repo_tgt)
+                            hits.append(
+                                {
+                                    "action": "external_post",
+                                    "label": f"gh issue {verb}",
+                                    "targets": i_tgts,
+                                    "chainedGrant": has_grant,
+                                    "allowExtraPos": (len(pos) > 0 if verb == "create" else len(pos) > 1),
+                                }
+                            )
                         elif dom == "release" and verb in ("create", "delete"):
                             rel_tgts = [f"gh-release:{eff_slug}"] if eff_slug else [f"gh-release:{real_cwd}"]
                             for p in pos:
@@ -2320,9 +2364,16 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
         if isinstance(tool_input, dict):
             owner = str(tool_input.get("owner") or "").strip()
             repo = str(tool_input.get("repo") or "").strip()
-            pn = tool_input.get("pullNumber") or tool_input.get("pull_number") or tool_input.get("issue_number")
-            if owner and repo and pn:
-                targets.append(f"{owner}/{repo}#{pn}")
+            pn_vals = []
+            for pk in ("pullNumber", "pull_number", "issue_number", "number"):
+                pv = tool_input.get(pk)
+                if pv is not None and str(pv).strip():
+                    s = str(pv).strip()
+                    if s not in pn_vals:
+                        pn_vals.append(s)
+            if owner and repo and pn_vals:
+                for pv in pn_vals:
+                    targets.append(f"{owner}/{repo}#{pv}")
             elif owner and repo:
                 targets.append(f"{owner}/{repo}")
             for k in ("channel", "channel_id", "room_id", "issueId", "issue_id", "url", "to"):
@@ -2352,11 +2403,17 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
         elif re.search(r"github.*update_issue", tl) and isinstance(tool_input, dict) and str(tool_input.get("state") or "").lower() == "closed":
             hits.append({"action": "external_post", "label": f"{tool_name} (close)", "targets": targets, "chainedGrant": False})
         elif re.search(r"linear.*(update_issue|save_issue)", tl) and isinstance(tool_input, dict):
-            issue_ref = str(tool_input.get("id") or tool_input.get("issueId") or tool_input.get("issue_id") or "").strip()
+            issue_refs = []
+            for ik in ("id", "issueId", "issue_id"):
+                iv = tool_input.get(ik)
+                if iv is not None and str(iv).strip():
+                    s = str(iv).strip()
+                    if s not in issue_refs:
+                        issue_refs.append(s)
             st_val = str(tool_input.get("state") or tool_input.get("status") or "").strip().lower()
-            if ("save_issue" in tl and not issue_ref) or st_val in ("done", "canceled", "cancelled", "completed"):
+            if ("save_issue" in tl and not issue_refs) or st_val in ("done", "canceled", "cancelled", "completed"):
                 # 既存の Issue の変更は Issue の ID だけで照合する。ツール名を残すとツール名の承認がどの Issue にも効き、url などのほかの欄を残すとその欄に書いた別の Issue の承認が使われる。
-                issue_targets = [issue_ref] if issue_ref else targets
+                issue_targets = issue_refs if issue_refs else targets
                 hits.append({"action": "external_post", "label": f"{tool_name} (create/Done/Canceled)", "targets": issue_targets, "chainedGrant": False})
         elif re.search(r"calendar.*(create_event|update_event|patch_event)", tl) and isinstance(tool_input, dict) and tool_input.get("attendees"):
             hits.append({"action": "external_post", "label": f"{tool_name} (with attendees)", "targets": targets, "chainedGrant": False})
@@ -2384,6 +2441,395 @@ def _invocation_key(payload: dict, fallback_cwd: str = "") -> str:
     return f"fp:{digest}"
 
 
+EXPLICIT_ALLOW_BARE_PROGS = {
+    "gh",
+    "git",
+    "aws",
+    "gcloud",
+    "kubectl",
+    "helm",
+    "terraform",
+    "serverless",
+    "sls",
+    "vercel",
+    "fly",
+    "flyctl",
+    "wrangler",
+    "cdk",
+    "pulumi",
+    "npm",
+    "cargo",
+}
+
+DESTRUCTIVE_ALLOW_WORDS = ("delete", "destroy", "uninstall", "remove")
+
+
+def _strip_safe_quoted_heredocs(command_str: str) -> Optional[str]:
+    """クォート外の非展開 heredoc（<<'TAG' / <<"TAG" / <<\\TAG）のみをクォート追跡付きで除去する。
+
+    無クォート heredoc、here-string（<<<）、閉じデリミタ欠落があれば None を返す。
+    クォート内の偽 <<'EOF' は heredoc として扱わずそのまま残す。
+    """
+    n = len(command_str)
+    i = 0
+    q = None
+    out = []
+    pending = []  # list of (tag, strip_tabs)
+    while i < n:
+        ch = command_str[i]
+        if ch == "\n":
+            out.append("\n")
+            i += 1
+            if q is None and pending:
+                for tag, strip_tabs in pending:
+                    found = False
+                    while i <= n:
+                        nl = command_str.find("\n", i)
+                        if nl < 0:
+                            line = command_str[i:]
+                            next_i = n
+                        else:
+                            line = command_str[i:nl]
+                            next_i = nl + 1
+                        cmp_line = line.lstrip("\t") if strip_tabs else line
+                        i = next_i
+                        if cmp_line == tag:
+                            found = True
+                            break
+                        if nl < 0:
+                            break
+                    if not found:
+                        return None
+                pending = []
+            continue
+
+        if q == "'":
+            out.append(ch)
+            if ch == "'":
+                q = None
+            i += 1
+            continue
+
+        if q == '"':
+            if ch == "\\" and i + 1 < n:
+                out.append(command_str[i : i + 2])
+                i += 2
+                continue
+            out.append(ch)
+            if ch == '"':
+                q = None
+            i += 1
+            continue
+
+        # q is None
+        if ch == "#" and (i == 0 or command_str[i - 1] in (" ", "\t", "\n", ";", "&", "|", "(", ")")):
+            return None  # クォート外コメントは allow 対象外（# <<'tag' 偽装の根絶）
+        if ch == "\\" and i + 1 < n:
+            out.append(command_str[i : i + 2])
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            q = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "<" and i + 1 < n and command_str[i + 1] == "<":
+            if i + 2 < n and command_str[i + 2] == "<":
+                return None  # here-string (<<<) は対象外
+            j = i + 2
+            strip_tabs = False
+            if j < n and command_str[j] == "-":
+                strip_tabs = True
+                j += 1
+            while j < n and command_str[j] in (" ", "\t"):
+                j += 1
+            if j >= n:
+                return None
+            # クォート付きデリミタのみ許可: 'TAG', "TAG", \TAG
+            if command_str[j] == "'":
+                end_q = command_str.find("'", j + 1)
+                if end_q < 0 or end_q == j + 1:
+                    return None
+                tag = command_str[j + 1 : end_q]
+                if "\n" in tag:
+                    return None
+                j = end_q + 1
+            elif command_str[j] == '"':
+                end_q = command_str.find('"', j + 1)
+                if end_q < 0 or end_q == j + 1:
+                    return None
+                tag = command_str[j + 1 : end_q]
+                if any(c in tag for c in ("\n", "$", "`", "\\")):
+                    return None
+                j = end_q + 1
+            elif command_str[j] == "\\":
+                k = j + 1
+                while k < n and command_str[k] not in (" ", "\t", "\n", ";", "&", "|", "<", ">", "(", ")", "'", '"', "$", "`", "\\"):
+                    k += 1
+                if k == j + 1:
+                    return None
+                tag = command_str[j + 1 : k]
+                j = k
+            else:
+                return None  # 無クォート heredoc は展開が起きるため不可
+            # デリミタ直後が区切り文字であることを確認
+            if j < n and command_str[j] not in (" ", "\t", "\n", ";", "&", "|"):
+                return None
+            pending.append((tag, strip_tabs))
+            out.append(" ")
+            i = j
+            continue
+
+        out.append(ch)
+        i += 1
+
+    if pending:
+        return None
+    return "".join(out)
+
+
+def _has_dollar_or_backtick_outside_single_quotes(cleaned: str) -> bool:
+    """無クォート・ダブルクォート内（シングルクォート外）に $ または ` が 1 文字でも含まれるか。
+
+    クォート状態（None / ' / "）とバックスラッシュを追跡し、"don't ..." や \\' による反転を防ぐ。
+    """
+    q = None
+    n = len(cleaned)
+    i = 0
+    while i < n:
+        ch = cleaned[i]
+        if q == "'":
+            if ch == "'":
+                q = None
+            i += 1
+            continue
+        if q == '"':
+            if ch == "\\" and i + 1 < n:
+                if cleaned[i + 1] in ("$", "`"):
+                    return True
+                i += 2
+                continue
+            if ch == '"':
+                q = None
+                i += 1
+                continue
+            if ch in ("$", "`"):
+                return True
+            i += 1
+            continue
+        # q is None
+        if ch == "\\" and i + 1 < n:
+            if cleaned[i + 1] in ("$", "`"):
+                return True
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            q = ch
+            i += 1
+            continue
+        if ch in ("$", "`"):
+            return True
+        i += 1
+    return False
+
+
+def _is_simple_cd_segment(seg: str) -> bool:
+    if _strip_unquoted_redirections(seg) != seg:
+        return False
+    try:
+        toks = shlex.split(seg, posix=True)
+    except ValueError:
+        return False
+    if len(toks) != 2 or toks[0] != "cd":
+        return False
+    dest = toks[1]
+    if not dest or dest == "-" or dest.startswith("-") or any(c in dest for c in ("$", "`", "*", "?", "[")):
+        return False
+    return True
+
+
+MAIL_ALLOWED_KEYS = {
+    "to",
+    "subject",
+    "body",
+    "text",
+    "html",
+    "content",
+    "message",
+    "threadid",
+    "thread_id",
+    "in_reply_to",
+    "references",
+    "reply_to_message_id",
+}
+SIMPLE_CHANNEL_ID_RE = re.compile(r"^[A-Za-z0-9._#-]+$")
+
+
+def _is_strict_allow_bash(command_str: str, hit: dict, meta: dict) -> bool:
+    """ボード承認済みトークンで通過した単一 Bash コマンドに限り明示 allow を許可してよいか判定する。"""
+    if not command_str or not command_str.strip():
+        return False
+    if hit.get("allowExtraPos"):
+        return False
+    cleaned = _strip_safe_quoted_heredocs(command_str)
+    if cleaned is None:
+        return False
+    # 非 heredoc コマンドでは detect_hits 側の単一コマンド指標とも整合を要求
+    if cleaned == command_str and (hit.get("viaWrapper") or hit.get("nonCdCmds") != 1 or hit.get("trailingCmd")):
+        return False
+    if _has_unquoted_function_def(cleaned):
+        return False
+    if _has_dollar_or_backtick_outside_single_quotes(cleaned):
+        return False
+    if extract_substitutions(cleaned):
+        return False
+
+    events = split_shell_events(cleaned)
+    segs = []
+    for ev_kind, seg, op in events:
+        if ev_kind in ("OPEN_SUB", "CLOSE_SUB"):
+            return False
+        s = seg.strip()
+        if not s:
+            if op not in ("", "\n"):
+                return False
+            continue
+        segs.append((s, op))
+
+    if len(segs) == 1:
+        cmd_seg, cmd_op = segs[0]
+        if cmd_op not in ("", "\n"):
+            return False
+    elif len(segs) == 2:
+        cd_seg, cd_op = segs[0]
+        cmd_seg, cmd_op = segs[1]
+        if cd_op != "&&" or cmd_op not in ("", "\n"):
+            return False
+        if not _is_simple_cd_segment(cd_seg):
+            return False
+    else:
+        return False
+
+    if _strip_unquoted_redirections(cmd_seg) != cmd_seg:
+        return False
+    try:
+        raw_toks = shlex.split(cmd_seg, posix=True)
+    except ValueError:
+        return False
+    if not raw_toks:
+        return False
+
+    prog = raw_toks[0]
+    if prog not in EXPLICIT_ALLOW_BARE_PROGS:
+        return False
+
+    if prog == "git":
+        for tok in raw_toks[1:]:
+            if (tok.startswith("-c") and not tok.startswith("--")) or tok in (
+                "--config-env",
+                "--exec",
+                "--receive-pack",
+            ) or tok.startswith(("--config-env=", "--exec=", "--receive-pack=")):
+                return False
+    elif prog == "terraform":
+        for tok in raw_toks[1:]:
+            if tok in ("-destroy", "--destroy") or tok.startswith(("-destroy=", "--destroy=")):
+                return False
+
+    label_low = str(hit.get("label") or "").lower()
+    if any(re.search(rf"(?:^|[\s:/_-]){w}(?:$|[\s:/_-])", label_low) for w in DESTRUCTIVE_ALLOW_WORDS):
+        return False
+
+    # external_post は全ターゲットがトークンの正規化ターゲットに一致することを要求
+    if hit.get("action") == "external_post":
+        hit_targets = [str(t) for t in (hit.get("targets") or []) if str(t)]
+        token_norms = {str(x) for x in (meta.get("normalizedTargets") or []) if str(x)}
+        if not hit_targets or not token_norms:
+            return False
+        if not all(bool(normalize_targets(t) & token_norms) for t in hit_targets):
+            return False
+
+    return True
+
+
+def _is_strict_allow_mcp(tool_name: str, tool_input: object, hit: dict, meta: dict) -> bool:
+    """ボード承認済みトークンで通過した MCP 呼び出しに限りサービス別の閉じた必須宛先検証で allow を判定する。"""
+    if not (meta.get("isBoardOrigin") and meta.get("boardScoped")):
+        return False
+    if not isinstance(tool_input, dict):
+        return False
+    tl = tool_name.lower()
+    if any(re.search(rf"(?:^|[_-]){w}(?:$|[_-])", tl) for w in DESTRUCTIVE_ALLOW_WORDS):
+        return False
+    token_norms = {str(x).lower() for x in (meta.get("normalizedTargets") or []) if str(x)}
+    if not token_norms:
+        return False
+
+    # 1. Mail (gmail / mail): 純粋単一メールアドレスのみ・許可キー以外禁止
+    if "gmail" in tl or "mail" in tl:
+        for k, v in tool_input.items():
+            kl = str(k).lower()
+            if kl not in MAIL_ALLOWED_KEYS and v is not None and v != "":
+                return False
+        to_val = str(tool_input.get("to") or "").strip()
+        if not to_val or not EMAIL_RE.fullmatch(to_val):
+            return False
+        return to_val.lower() in token_norms
+
+    # 2. Slack / Discord / Chatwork: 必須チャネル/ルーム ID キーの全値が単純識別子で完全一致
+    if any(svc in tl for svc in ("slack", "discord", "chatwork")):
+        ch_vals = []
+        for ck in ("channel", "channel_id", "room_id"):
+            cv = tool_input.get(ck)
+            if cv is not None and str(cv).strip():
+                ch_vals.append(str(cv).strip())
+        if not ch_vals:
+            return False
+        return all(bool(SIMPLE_CHANNEL_ID_RE.fullmatch(v)) and (v.lower() in token_norms) for v in ch_vals)
+
+    # 3. GitHub: owner/repo 必須スラグ + 番号付きは全番号一致 / create_issue は repo 一致
+    if "github" in tl or re.search(r"(?:^|__)merge_pull_request$", tl):
+        owner = str(tool_input.get("owner") or "").strip()
+        repo = str(tool_input.get("repo") or "").strip()
+        slug = f"{owner}/{repo}"
+        if not owner or not repo or not SLUG_ONLY_RE.fullmatch(slug):
+            return False
+        slug_low = slug.lower()
+        if hit.get("action") == "merge":
+            pns = []
+            for pk in ("pullNumber", "pull_number"):
+                pv = tool_input.get(pk)
+                if pv is not None and str(pv).strip():
+                    pns.append(str(pv).strip())
+            if not pns or len(set(pns)) != 1 or not pns[0].isdigit():
+                return False
+            return True
+        if "create_issue" in tl:
+            return slug_low in token_norms
+        pns = []
+        for pk in ("pullNumber", "pull_number", "issue_number", "number"):
+            pv = tool_input.get(pk)
+            if pv is not None and str(pv).strip():
+                pns.append(str(pv).strip())
+        if not pns:
+            return False
+        return all(pv.isdigit() and (f"{slug_low}#{pv}" in token_norms) for pv in pns)
+
+    # 4. Linear: id / issueId / issue_id が 1 件以上あり全値が LINEAR_ID_RE 完全一致
+    if "linear" in tl:
+        l_ids = []
+        for ik in ("id", "issueId", "issue_id"):
+            iv = tool_input.get(ik)
+            if iv is not None and str(iv).strip():
+                l_ids.append(str(iv).strip())
+        if not l_ids:
+            return False
+        return all(bool(LINEAR_ID_RE.fullmatch(v)) and (v.lower() in token_norms) for v in l_ids)
+
+    # その他（Notion / Jira / Teams / Calendar 等）は自動 allow せず passthrough
+    return False
+
+
 def _try_reserve_record(
     action: str,
     targets: list,
@@ -2396,7 +2842,7 @@ def _try_reserve_record(
     deadline: float,
 ):
     try:
-        return reserve_record(
+        return reserve_record_with_meta(
             action,
             targets,
             lease_seconds=DEFAULT_LEASE_SECONDS,
@@ -2451,6 +2897,7 @@ def _run(
     unspecific = False
     had_chained_grant = False
     reserved_token_ids = []
+    reserved_metas = []
     try:
         for h in hits:
             if h.get("chainedGrant"):
@@ -2460,7 +2907,7 @@ def _run(
                 must_deny = True
                 had_chained_grant = True
                 continue
-            tid = _try_reserve_record(
+            res_meta = _try_reserve_record(
                 h["action"],
                 [str(t) for t in (h.get("targets") or [])],
                 invocation_id=inv_id,
@@ -2471,8 +2918,11 @@ def _run(
                 repo_dir=payload_cwd,
                 deadline=deadline,
             )
-            if tid:
-                reserved_token_ids.append(tid)
+            if res_meta:
+                reserved_token_ids.append(str(res_meta["id"]))
+                reserved_metas.append(res_meta)
+                continue
+            if h.get("optional"):
                 continue
             tgts = h.get("targets") or []
             raw_hint = str(tgts[-1] if (len(tgts) >= 2 and str(tgts[0]).startswith("mcp__")) else (tgts[0] if tgts else "<対象>"))
@@ -2518,6 +2968,28 @@ def _run(
         raise
 
     if not blocked:
+        if (
+            len(hits) == 1
+            and len(reserved_metas) == 1
+            and reserved_metas[0].get("isBoardOrigin")
+            and reserved_metas[0].get("boardScoped")
+        ):
+            tname = str(payload.get("tool_name") or "")
+            tinput = payload.get("tool_input")
+            allow_ok = False
+            if tname == "Bash" and isinstance(tinput, dict):
+                allow_ok = _is_strict_allow_bash(str(tinput.get("command") or ""), hits[0], reserved_metas[0])
+            elif tname.startswith("mcp__"):
+                allow_ok = _is_strict_allow_mcp(tname, tinput, hits[0], reserved_metas[0])
+            if allow_ok:
+                allow_out = {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "allow",
+                        "permissionDecisionReason": "ボードで承認済みの操作（一回限り承認レコード確認済み）のため自動許可しました。",
+                    }
+                }
+                print(json.dumps(allow_out, ensure_ascii=False))
         return 0
 
     partial_rollback = False

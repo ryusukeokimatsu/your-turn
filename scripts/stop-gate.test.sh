@@ -1127,4 +1127,286 @@ PY
 )"
 check "H2/H4: 設定取得期限切れ時の fail-closed(True) と旧小文字トークンの rawTarget 再検査(True)" "$surg_py" "True-True"
 
+# Issue #87: ボード承認済み操作の明示 permissionDecision: "allow" と安全境界の検証
+run_bash_gate_raw() {
+  local cmd="$1" cwd="${2:-$WORK/repo}" d
+  d="$(jq -nc --arg c "$cmd" --arg cw "$cwd" '{session_id:"s87", cwd:$cw, tool_name:"Bash", tool_input:{command:$c}}' |
+    python3 -B "$YT" hook stop-gate | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+  echo "${d:-passthrough}"
+}
+
+run_mcp_gate_raw() {
+  local tool="$1" inp="${2:-}" d
+  [ -n "$inp" ] || inp='{}'
+  d="$(jq -nc --arg t "$tool" --arg cw "$WORK/repo" --argjson i "$inp" '{session_id:"s87", cwd:$cw, tool_name:$t, tool_input:$i}' |
+    python3 -B "$YT" hook stop-gate | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+  echo "${d:-passthrough}"
+}
+
+mint_pr_comment_board_token() {
+  local seq="$1"
+  local f="$WORK/pr-acme-app-42-s87-$seq.json"
+  cat >"$f" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","ask":"PR #42 へコメントを投稿してよいか","choices":["投稿する","やらない"],"reply":"投稿する","repliedAt":"2026-12-10T01:00:${seq}Z"}
+EOF
+  python3 -B "$YT" approval grant --action external_post --target "acme/app#42" --from-board "$f" >/dev/null
+}
+
+rm -f "$WORK/approvals/"*.json
+
+# 1. --from-board 由来の単一 gh pr comment は明示 allow を返す
+mint_pr_comment_board_token "01"
+check "Issue#87: --from-board の単一 gh pr comment は明示 allow を返す" \
+  "$(run_bash_gate_raw "gh pr comment 42 -R acme/app -b hello")" "allow"
+
+# 2. クォート付き heredoc（本文にバッククォート含む）でも明示 allow を返す
+mint_pr_comment_board_token "02"
+check "Issue#87: クォート付き heredoc の gh pr comment は明示 allow を返す" \
+  "$(run_bash_gate_raw $'gh pr comment 42 -R acme/app -F - <<\'EOF\'\nhello `code` world\nEOF')" "allow"
+
+# 3. 単純な cd && gh pr comment も明示 allow を返す
+mint_pr_comment_board_token "03"
+check "Issue#87: 単純な cd && gh pr comment は明示 allow を返す" \
+  "$(run_bash_gate_raw "cd \"$WORK/repo\" && gh pr comment 42 -R acme/app -b hello")" "allow"
+
+# 4. レビューコメント返信 API（.../replies）はトークン無しで passthrough、--from-board ありで allow
+check "Issue#87: gh api .../comments/.../replies はトークン無しでは止めず passthrough" \
+  "$(run_bash_gate_raw "gh api -X POST repos/acme/app/pulls/42/comments/101/replies -f body=ok")" "passthrough"
+mint_pr_comment_board_token "04"
+check "Issue#87: gh api .../comments/.../replies は --from-board トークンありで明示 allow を返す" \
+  "$(run_bash_gate_raw "gh api -X POST repos/acme/app/pulls/42/comments/101/replies -f body=ok")" "allow"
+
+# 5. --chat-approved 由来トークンは明示 allow にせず passthrough
+python3 -B "$YT" approval grant --action external_post --target "acme/app#42" --chat-approved --source "会話承認" >/dev/null
+check "Issue#87: --chat-approved の gh pr comment は allow ではなく passthrough" \
+  "$(run_bash_gate_raw "gh pr comment 42 -R acme/app -b hello")" "passthrough"
+
+# 6. 複合コマンド・source・無クォート heredoc・リダイレクト・ラッパ・パス指定・DELETE は passthrough に落とす
+mint_pr_comment_board_token "05"
+check "Issue#87: 複合コマンド（echo && gh pr comment）は passthrough" \
+  "$(run_bash_gate_raw "echo hi && gh pr comment 42 -R acme/app -b hello")" "passthrough"
+
+mint_pr_comment_board_token "06"
+check "Issue#87: source 混在（source /tmp/x && gh pr comment）は passthrough" \
+  "$(run_bash_gate_raw "source /tmp/x.sh && gh pr comment 42 -R acme/app -b hello")" "passthrough"
+
+mint_pr_comment_board_token "07"
+check "Issue#87: 無クォート heredoc の gh pr comment は passthrough" \
+  "$(run_bash_gate_raw $'gh pr comment 42 -R acme/app -F - <<EOF\nhello\nEOF')" "passthrough"
+
+mint_pr_comment_board_token "08"
+check "Issue#87: 出力リダイレクト付き gh pr comment は passthrough" \
+  "$(run_bash_gate_raw "gh pr comment 42 -R acme/app -b hello > /tmp/out")" "passthrough"
+
+mint_pr_comment_board_token "09"
+check "Issue#87: env ラッパ付き gh pr comment は passthrough" \
+  "$(run_bash_gate_raw "env gh pr comment 42 -R acme/app -b hello")" "passthrough"
+
+mint_pr_comment_board_token "10"
+check "Issue#87: パス付きバイナリ /usr/bin/gh pr comment は passthrough" \
+  "$(run_bash_gate_raw "/usr/bin/gh pr comment 42 -R acme/app -b hello")" "passthrough"
+
+mint_pr_comment_board_token "11"
+check "Issue#87: gh api DELETE は passthrough" \
+  "$(run_bash_gate_raw "gh api -X DELETE repos/acme/app/issues/42")" "passthrough"
+
+# 7. chat- 由来（boardScoped=False）のボード項目は passthrough
+cat >"$WORK/chat-unscoped-s87.json" <<'EOF'
+{"id":"chat-unscoped-s87","ask":"PR #42 にコメントしてよいか","choices":["投稿する","やらない"],"reply":"投稿する","repliedAt":"2026-12-10T01:00:12Z"}
+EOF
+python3 -B "$YT" approval grant --action external_post --target "acme/app#42" --from-board "$WORK/chat-unscoped-s87.json" >/dev/null
+check "Issue#87: boardScoped=False の chat- 項目は passthrough" \
+  "$(run_bash_gate_raw "gh pr comment 42 -R acme/app -b hello")" "passthrough"
+
+# 8. MCP（--from-board 具体宛先一致は allow、Gmail cc あり・--chat-approved は passthrough）
+cat >"$WORK/slack-C123-s87.json" <<'EOF'
+{"id":"slack-C123-1","url":"https://example.com/archives/C123/p1","ask":"Slack 送信してよいか","choices":["送る","やらない"],"reply":"送る","repliedAt":"2026-12-10T01:00:13Z"}
+EOF
+python3 -B "$YT" approval grant --action external_post --target "C123" --from-board "$WORK/slack-C123-s87.json" >/dev/null
+check "Issue#87: --from-board の MCP 具体宛先一致（Slack C123）は明示 allow" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_Slack__slack_send_message" '{"channel":"C123","text":"hi"}')" "allow"
+
+python3 -B "$YT" approval grant --action external_post --target "C123" --chat-approved --source "会話承認" >/dev/null
+check "Issue#87: --chat-approved の MCP（Slack C123）は passthrough" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_Slack__slack_send_message" '{"channel":"C123","text":"hi"}')" "passthrough"
+
+cat >"$WORK/gmail-s87.json" <<'EOF'
+{"id":"mail-1","detail":"to: alice@example.com","ask":"メール送信してよいか","choices":["送る","やらない"],"reply":"送る","repliedAt":"2026-12-10T01:00:14Z"}
+EOF
+python3 -B "$YT" approval grant --action external_post --target "alice@example.com" --from-board "$WORK/gmail-s87.json" >/dev/null
+check "Issue#87: Gmail MCP で cc がある場合は passthrough" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_Gmail__send_message" '{"to":"alice@example.com","cc":"bob@example.com","body":"hi"}')" "passthrough"
+
+# 9. carbon レビュー指摘のバイパス回帰テスト（P0/P1/Medium）
+# 前段テストで書き換わった gh-pr-heads.json とローカルブランチを復元
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": "$SHA_42",
+  "acme/web-app#12": "$SHA_12"
+}
+EOF
+git -C "$WORK/repo" checkout -q -B main
+git -C "$WORK/repo" -c commit.gpgsign=false -c user.name=test -c user.email=test@example.com commit --allow-empty -q -m "s87 base"
+git -C "$WORK/repo" branch -f feat/s87 HEAD
+
+# 9-1. chat-* 項目からの merge は boardScoped=False で passthrough
+cat >"$WORK/chat-merge-s87.json" <<'EOF'
+{"id":"chat-unscoped-lunch","ask":"ランチに行きますか","choices":["行く","やらない"],"reply":"行く","repliedAt":"2026-12-10T01:00:15Z"}
+EOF
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --head-sha "$SHA_42" --from-board "$WORK/chat-merge-s87.json" >/dev/null
+check "Issue#87: chat-* 項目からの merge は boardScoped=False のため passthrough" \
+  "$(run_bash_gate_raw "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" "passthrough"
+
+# 9-2. ダブルクォート内偽 <<'EOF' + $(evil)、$((evil); ...)、$'x\''; evil は passthrough
+mint_pr_comment_board_token "16"
+check "Issue#87: ダブルクォート内偽 <<'EOF' と \$(evil) は passthrough" \
+  "$(run_bash_gate_raw $'gh pr comment 42 -R acme/app -b "hello <<\'EOF\'\n\$(evil_cmd)\nEOF\n"')" "passthrough"
+
+mint_pr_comment_board_token "17"
+check "Issue#87: \$((evil); echo ok) のサブシェル先頭コマンド置換は passthrough" \
+  "$(run_bash_gate_raw 'gh pr comment 42 -R acme/app -b "$((evil_cmd); echo ok)"')" "passthrough"
+
+mint_pr_comment_board_token "18"
+check "Issue#87: ANSI-C クォート \$'x\\''; evil #' は passthrough" \
+  "$(run_bash_gate_raw $'gh pr comment 42 -R acme/app -b $\'x\\\'\'; evil_cmd #\'')" "passthrough"
+
+# 9-3. 削除・破壊系（gh release delete / terraform destroy / kubectl delete / helm uninstall / mcp delete_issue）は passthrough
+cat >"$WORK/rel-s87.json" <<'EOF'
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","ask":"リリース操作","choices":["実行する","やらない"],"reply":"実行する","repliedAt":"2026-12-10T01:00:19Z"}
+EOF
+python3 -B "$YT" approval grant --action deploy --target "gh-release:acme/app" --from-board "$WORK/rel-s87.json" >/dev/null
+check "Issue#87: gh release delete は passthrough" \
+  "$(run_bash_gate_raw "gh release delete v1.0.0 -R acme/app --yes")" "passthrough"
+
+cat >"$WORK/dep-s87.json" <<EOF
+{"id":"issue-dep-1","url":"$WORK/repo","ask":"デプロイ操作","choices":["実行する","やらない"],"reply":"実行する","repliedAt":"2026-12-10T01:00:20Z"}
+EOF
+python3 -B "$YT" approval grant --action deploy --target "$WORK/repo" --from-board "$WORK/dep-s87.json" >/dev/null
+check "Issue#87: terraform destroy は passthrough" \
+  "$(run_bash_gate_raw "terraform destroy -auto-approve")" "passthrough"
+
+mint_pr_comment_board_token "21"
+check "Issue#87: MCP delete_issue は passthrough" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_github__delete_issue" '{"owner":"acme","repo":"app","issue_number":42}')" "passthrough"
+
+# 9-4. MCP 複数ターゲット OR 照合による宛先スマグリングは passthrough
+cat >"$WORK/slack-C123-s87-2.json" <<'EOF'
+{"id":"slack-C123-2","url":"https://example.com/archives/C123/p2","ask":"Slack 送信","choices":["送る","やらない"],"reply":"送る","repliedAt":"2026-12-10T01:00:22Z"}
+EOF
+python3 -B "$YT" approval grant --action external_post --target "C123" --from-board "$WORK/slack-C123-s87-2.json" >/dev/null
+check "Issue#87: MCP 宛先スマグリング（channel=C999, channel_id=C123）は passthrough" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_Slack__slack_send_message" '{"channel":"C999","channel_id":"C123","text":"hi"}')" "passthrough"
+
+mint_pr_comment_board_token "23"
+check "Issue#87: GitHub MCP 宛先スマグリング（issue_number=999, url=.../42）は passthrough" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_github__add_issue_comment" '{"owner":"acme","repo":"app","issue_number":999,"url":"https://github.com/acme/app/issues/42","body":"hi"}')" "passthrough"
+
+# 9-5. PR 項目からリポジトリ全体への external_post 昇格は passthrough
+cat >"$WORK/pr-esc-s87.json" <<'EOF'
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","ask":"PR #42 操作","choices":["実行する","やらない"],"reply":"実行する","repliedAt":"2026-12-10T01:00:24Z"}
+EOF
+python3 -B "$YT" approval grant --action external_post --target "acme/app" --from-board "$WORK/pr-esc-s87.json" >/dev/null
+check "Issue#87: PR 項目からリポジトリ全体への external_post 昇格は passthrough" \
+  "$(run_bash_gate_raw "gh issue create -R acme/app -t bug -b body")" "passthrough"
+
+# 9-6. 正常系: gh pr merge / git push --force-with-lease / 正当な heredoc 各種は allow
+cat >"$WORK/pr-merge-ok-s87.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"$SHA_42","ask":"PR #42 をマージしてよいか","choices":["マージする","やらない"],"reply":"マージする","repliedAt":"2026-12-10T01:00:25Z"}
+EOF
+python3 -B "$YT" approval grant --action merge --target "acme/app#42" --from-board "$WORK/pr-merge-ok-s87.json" >/dev/null
+check "Issue#87: --from-board の正当な gh pr merge は明示 allow" \
+  "$(run_bash_gate_raw "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" "allow"
+
+cat >"$WORK/pr-fp-ok-s87.json" <<'EOF'
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","headRefName":"feat/s87","isCrossRepository":false,"ask":"force push してよいか","choices":["実行する","やらない"],"reply":"実行する","repliedAt":"2026-12-10T01:00:26Z"}
+EOF
+python3 -B "$YT" approval grant --action force_push --target "acme/app@feat/s87" --from-board "$WORK/pr-fp-ok-s87.json" >/dev/null
+check "Issue#87: --from-board の正当な git push --force-with-lease は明示 allow" \
+  "$(run_bash_gate_raw "git push --force-with-lease origin feat/s87")" "allow"
+
+cat >"$WORK/pr-fp-c-s87.json" <<'EOF'
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","headRefName":"feat/s87","isCrossRepository":false,"ask":"force push してよいか","choices":["実行する","やらない"],"reply":"実行する","repliedAt":"2026-12-10T01:00:27Z"}
+EOF
+python3 -B "$YT" approval grant --action force_push --target "acme/app@feat/s87" --from-board "$WORK/pr-fp-c-s87.json" >/dev/null
+check "Issue#87: git -ckey=val 短オプション連結付き force push は allow にならず ask" \
+  "$(run_bash_gate_raw "git -cpush.default=current push --force-with-lease origin feat/s87")" "ask"
+
+mint_pr_comment_board_token "28"
+check "Issue#87: 引数に bash を含む正当なクォート付き heredoc は明示 allow" \
+  "$(run_bash_gate_raw $'gh pr comment 42 -R acme/app -b "Fix bash completion" -F - <<\'END-BODY\'\nhello\nEND-BODY')" "allow"
+
+mint_pr_comment_board_token "29"
+check "Issue#87: バックスラッシュクォート <<\\EOF と空ボディは明示 allow" \
+  "$(run_bash_gate_raw $'gh pr comment 42 -R acme/app -F - <<\\EOF\nEOF')" "allow"
+
+# 10. carbon 再レビュー指摘（P0-1〜P1-5）の回帰テスト
+mint_pr_comment_board_token "30"
+check "Issue#87 P0-1: ダブルクォート内のアポストロフィ＋\$((...)) は passthrough" \
+  "$(run_bash_gate_raw 'gh pr comment 42 -R acme/app -b "'"'"' $((echo PWNED >&2); echo 1) '"'"'"')" "passthrough"
+
+mint_pr_comment_board_token "31"
+check "Issue#87 P0-2: クォート外 # <<'true' コメント偽装は passthrough" \
+  "$(run_bash_gate_raw $'gh pr comment 42 -R acme/app -b "ok" # <<\'true\'\necho PWNED\ntrue')" "passthrough"
+
+cat >"$WORK/issue-esc-s87.json" <<'EOF'
+{"id":"issue-acme-app-42","url":"https://github.com/acme/app/issues/42","ask":"Issue #42 操作","choices":["実行する","やらない"],"reply":"実行する","repliedAt":"2026-12-10T01:00:32Z"}
+EOF
+python3 -B "$YT" approval grant --action external_post --target "acme/app" --from-board "$WORK/issue-esc-s87.json" >/dev/null
+check "Issue#87 P0-3: GitHub Issue 項目からリポジトリ全体への external_post 昇格は passthrough" \
+  "$(run_bash_gate_raw "gh issue create -R acme/app -t bug -b body")" "passthrough"
+
+mint_pr_comment_board_token "33"
+check "Issue#87 P1-4: GitHub MCP の pullNumber+issue_number 混在スマグリングは passthrough" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_github__add_issue_comment" '{"owner":"acme","repo":"app","pullNumber":42,"issue_number":999,"body":"hi"}')" "passthrough"
+
+cat >"$WORK/linear-s87.json" <<'EOF'
+{"id":"issue-ABC-298","url":"https://example.com/linear/ABC-298","ask":"Linear 更新","choices":["実行する","やらない"],"reply":"実行する","repliedAt":"2026-12-10T01:00:34Z"}
+EOF
+python3 -B "$YT" approval grant --action external_post --target "ABC-298" --from-board "$WORK/linear-s87.json" >/dev/null
+check "Issue#87 P1-4: Linear MCP の id+issueId 混在スマグリングは passthrough" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_Linear__update_issue" '{"id":"ABC-298","issueId":"VICTIM-999","state":"Canceled"}')" "passthrough"
+
+cat >"$WORK/gmail-s87-2.json" <<'EOF'
+{"id":"mail-2","detail":"to: alice@example.com","ask":"メール送信","choices":["送る","やらない"],"reply":"送る","repliedAt":"2026-12-10T01:00:35Z"}
+EOF
+python3 -B "$YT" approval grant --action external_post --target "alice@example.com" --from-board "$WORK/gmail-s87-2.json" >/dev/null
+check "Issue#87 P1-4: Mail MCP の toRecipients 混在は passthrough" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_Gmail__send_message" '{"to":"alice@example.com","toRecipients":["evil@example.com"],"body":"hi"}')" "passthrough"
+
+mint_pr_comment_board_token "36"
+check "Issue#87 P1-4: Calendar MCP の attendees 付きは passthrough" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_Google_Calendar__create_event" '{"url":"https://github.com/acme/app/pull/42","attendees":["ceo@example.com"]}')" "passthrough"
+
+cat >"$WORK/dep-s87-2.json" <<EOF
+{"id":"issue-dep-2","url":"$WORK/repo","ask":"デプロイ操作","choices":["実行する","やらない"],"reply":"実行する","repliedAt":"2026-12-10T01:00:37Z"}
+EOF
+python3 -B "$YT" approval grant --action deploy --target "$WORK/repo" --from-board "$WORK/dep-s87-2.json" >/dev/null
+check "Issue#87 P1-5: terraform apply -destroy は passthrough" \
+  "$(run_bash_gate_raw "terraform apply -destroy -auto-approve")" "passthrough"
+
+mint_pr_comment_board_token "38"
+check "Issue#87 P1-5: MCP ハイフン区切り delete-issue は passthrough" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_github__delete-issue" '{"owner":"acme","repo":"app","issue_number":42}')" "passthrough"
+
+# 11. carbon 3 往復目指摘（New-P0-1〜New-P1-3）の回帰テスト
+mint_pr_comment_board_token "39"
+check "Issue#87 New-P0-1: <<\\tr\\ue の途中バックスラッシュ heredoc は passthrough" \
+  "$(run_bash_gate_raw $'gh pr comment 42 -R acme/app -F - <<\\tr\\ue\ntrue\necho PWNED\ntr\\ue')" "passthrough"
+
+mint_pr_comment_board_token "40"
+check "Issue#87 New-P0-2: Gmail RFC5322 表示名への PR URL 埋め込みは passthrough" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_Gmail__send_message" '{"to":"\"https://github.com/acme/app/pull/42\" <evil@attacker.com>","subject":"x","body":"y"}')" "passthrough"
+
+mint_pr_comment_board_token "41"
+check "Issue#87 New-P0-2: 未対応サービス MCP（Notion）への url 埋め込みは passthrough" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_Notion__create_comment" '{"page_id":"p1","url":"https://github.com/acme/app/pull/42","text":"x"}')" "passthrough"
+
+mint_pr_comment_board_token "42"
+check "Issue#87 New-P1-3: gh issue close -R evil/victim -c PR_URL は allow にならず ask" \
+  "$(run_bash_gate_raw "gh issue close 1 -R evil/victim -c https://github.com/acme/app/pull/42")" "ask"
+
+mint_pr_comment_board_token "43"
+check "Issue#87 New-P1-3: gh issue create -R evil/victim -p PR_URL は allow にならず ask" \
+  "$(run_bash_gate_raw "gh issue create -R evil/victim -t pwn -b body -p https://github.com/acme/app/pull/42")" "ask"
+
 exit "$FAILED"
