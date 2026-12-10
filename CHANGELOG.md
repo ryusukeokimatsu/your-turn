@@ -2,6 +2,13 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.2.0] - 2026-12-10
+
+### 追加・改善
+- **判断育成インサイト `yt retro insights` と出題スナップショット復元・表記揺れ照合を追加**（`scripts/yt/decisions.py`・`scripts/yt/retro_collect.py`・`scripts/yt/cli.py`・`skills/retro/SKILL.md`・`docs/output-usage.md`）: `recommended` 抽出に先頭キー正規化照合（`案 A` / `Option A` / `①`→`1` 等）と未回答 `column == "you"` 項目の出題スナップショット（`item-snapshots.json`）復元を追加し、列移動や表記揺れによる欠損を防ぎました。あわせて `decisions-*.jsonl` へ後方互換の `choices`・`outcome`（4 象限＋未解決選択肢＋自由相談）・`domain`・`stopReason`・`recommendedStatus` を記録し、4 象限アウトカム・期間トレンド・`domain × stopReason` 委譲マップ・仕組み化候補・計器健全性チェック（`--strict`）を出す `yt retro insights` を追加しています。
+- **窓口の応答数・読み直しトークンを圧縮する `yt board pending --plan`・空文脈サブエージェント並列委譲・コスト予算警告を追加**（`scripts/yt/board.py`・`skills/board/playbooks/answer.md`・`scripts/yt/retro_metrics.py`）: `yt board pending --plan` でルーティング（`forward_session` / `close_only` / `hold` / `handle_in_hub`）・`session`・`url`・ファイルパスを 1 発取得し、`answer.md` で承認済み PR マージ・調査をモデルを落とさず空の文脈のサブエージェント（`Agent` ツール）へ並列委譲・ボード読み書きを先頭 1 回／末尾 `write_db(batch)` 1 回へ集約しました。あわせて `yt retro metrics` に窓口 `Bash` / `Artifact` 回数（`tool_use.id` 重複排除）とコスト予算警告・`--strict-cost` を追加しています。
+- **`decide` ペア手順の eval に大資料プローブ 2 本を追加**（`evals/decide-pair-review/`）: 複数文書に前提の食い違いが埋もれたプローブ `04-large-premise-auth-migration`・`05-large-premise-webhook-retry` を追加し、再計測結果を記録しました。
+
 ## [3.1.5] - 2026-12-10
 
 ### 追加・修正
