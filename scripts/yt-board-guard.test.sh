@@ -321,6 +321,12 @@ check "decide: 空白を含む欄名（Record to:）でペアの欄を終える"
 check "decide: 太字の「**ペア**:」の次の指摘の行を読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_BOLD")")")")" none
 check "decide: 列を書かない update は、WAITING かもしれないので見ない" "$(decision "$(run "$(call s21 "$(one update "$D_DEC_NOCOL")")")")" none
 check "decide: 列を書かない set は TODO なので見る" "$(decision "$(run "$(call s20 "$(one set "$D_DEC_NOCOL")")")")" deny
+D_DEC_DOT_LABEL="$(dec "$DEC_BASE\nペア:\n相手: Codex\n費用・リスク: 採用時は月1万円")"
+D_DEC_ZEN_REC="$(dec '　おすすめ: B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue')"
+D_DEC_BOLD_COLON="$(dec "$DEC_BASE\n**ペア:**\nCodex。指摘なし")"
+check "decide: 欄名の途中に「・」がある別の欄（費用・リスク:）で終える" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_DOT_LABEL")")")")" deny
+check "decide: 行頭の全角空白のおすすめも見る" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_ZEN_REC")")")")" deny
+check "decide: コロンまで太字の「**ペア:**」の次の行を読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_BOLD_COLON")")")")" none
 check "decide: 待ちの項目は見ない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_WAIT")")")")" none
 
 # --- settings.json の配線（SETTINGS を渡したときだけ）

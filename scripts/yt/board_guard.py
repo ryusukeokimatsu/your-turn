@@ -30,7 +30,7 @@ EVIDENCE_RE = re.compile(
 )
 # decide（work の playbooks/decide.md 手順 4）の項目は、「残す先:」の行で見分ける。build や PR の項目には書かない行。
 # ボードが箇条書きとして出す「・」も、行の頭の印として読む（board.html）
-DECIDE_PREFIX = r"(?:^|\n)[ \t>]*(?:(?:#{1,6}|[-*+・]|\d+[.)])[ \t]*)?[*_]{0,3}"
+DECIDE_PREFIX = r"(?:^|\n)[ \t\u3000>]*(?:(?:#{1,6}|[-*+・]|\d+[.)])[ \t\u3000]*)?[*_]{0,3}"
 DECIDE_RECOMMEND_RE = re.compile(DECIDE_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))[*_]{0,3}[ \t]*[:：]")
 DECIDE_MARKER_RE = re.compile(
     DECIDE_PREFIX + r"(?:残す先|(?i:record(?:ed)? (?:to|in)|write[- ]?back to))[*_]{0,3}[ \t]*[:：]"
@@ -38,14 +38,14 @@ DECIDE_MARKER_RE = re.compile(
 # 「ペア:」の欄の頭。見出し（## ペア）、箇条書き（- ペア:）、行の頭（ペア:）の 3 つの形で書ける。
 PAIR_LABEL = r"[*_]{0,3}(?:ペア(?:の(?:レビュー|指摘|結果))?|(?i:pair(?: review)?))[*_]{0,3}"
 # 見出しは名前が「ペア」などに一致するときだけ読む（「## ペア以外の補足」は読まない）
-PAIR_HEADING_RE = re.compile(r"^[ \t>]*(#{1,6})[ \t]+" + PAIR_LABEL + r"[ \t]*(?:[:：][ \t]*(.*))?$")
-PAIR_ITEM_RE = re.compile(r"^([ \t>]*)(?:(?:[-*+]|\d+[.)])[ \t]+|・[ \t]*)" + PAIR_LABEL + r"[ \t]*[:：][ \t]*(.*)$")
-PAIR_LINE_RE = re.compile(r"^[ \t>]*" + PAIR_LABEL + r"[ \t]*[:：][ \t]*(.*)$")
+PAIR_HEADING_RE = re.compile(r"^[ \t\u3000>]*(#{1,6})[ \t]+" + PAIR_LABEL + r"[ \t]*(?:[:：][*_]{0,3}[ \t]*(.*))?$")
+PAIR_ITEM_RE = re.compile(r"^([ \t\u3000>]*)(?:(?:[-*+]|\d+[.)])[ \t\u3000]+|・[ \t\u3000]*)" + PAIR_LABEL + r"[ \t]*[:：][*_]{0,3}[ \t]*(.*)$")
+PAIR_LINE_RE = re.compile(r"^[ \t\u3000>]*" + PAIR_LABEL + r"[ \t]*[:：][*_]{0,3}[ \t]*(.*)$")
 HEADING_LINE_RE = re.compile(r"^[ \t>]*(#{1,6})[ \t]+")
 # 「ペア:」の欄の続きとして読む行（相手・指摘・採否の行）。これ以外の「〇〇:」の行は別の欄として止める。
 PAIR_CONT_RE = re.compile(r"^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+|・[ \t]*)?[*_]{0,2}(?:相手|指摘|採否|(?i:peer|finding|verdict))")
 # 欄名は空白を含んでよい（Record to: など）
-OTHER_LABEL_RE = re.compile(r"^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+|・[ \t]*)?[*_]{0,2}[^\s:：|・][^:：|・\n]{0,23}[*_]{0,2}[ \t]*[:：]")
+OTHER_LABEL_RE = re.compile(r"^[ \t\u3000>]*(?:(?:[-*+]|\d+[.)])[ \t\u3000]+|・[ \t\u3000]*)?[*_]{0,2}[^\s:：|・][^:：|\n]{0,23}[*_]{0,2}[ \t\u3000]*[:：]")
 # 当てた相手（別のモデル、サブエージェントなど）と、指摘ごとの採否（または指摘なし）の両方が要る。
 PAIR_PEER_RE = re.compile(
     r"サブエージェント|エージェント|モデル|レビュー役|Codex|Gemini|Claude|GPT|Mistral|Llama|DeepSeek|Grok|Qwen"
@@ -164,7 +164,7 @@ def _has_https_link(links: Any) -> bool:
 
 
 def _indent(line: str) -> int:
-    return len(line) - len(line.lstrip(" \t>"))
+    return len(line) - len(line.lstrip(" \t\u3000>"))
 
 
 def _pair_sections(detail: str) -> List[str]:
