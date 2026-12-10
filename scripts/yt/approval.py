@@ -826,7 +826,36 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         elif item_scopes and not is_local_origin_doc and (not target_slug or target_slug not in item_scopes):
             sys.exit(f"ボード項目のスコープと force_push のリポジトリが一致しません: {sorted(item_scopes)} vs {target_slug or '(push origin なし)'}")
 
-    if item_scopes and not is_local_origin_doc and not (item_scopes & req_scopes):
+    linear_team_req = ""
+    if action == "external_post":
+        raw_t = raw_target.strip()
+        if raw_t.lower().startswith("linear-team:"):
+            lt_val = raw_t.split(":", 1)[1].strip()
+            if not lt_val or not re.fullmatch(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?", lt_val):
+                sys.exit(f"linear-team: のチームキー/ID が不正です（英数字・_・.・- のみ、末尾ドット不可）: {raw_target}")
+            linear_team_req = lt_val
+    linear_team_grounded = False
+    if linear_team_req:
+        lt_low = linear_team_req.lower()
+        url_str = str(item.get("url") or "")
+        body_str = "\n".join(str(item.get(k) or "") for k in ("ask", "detail"))
+        # チーム起票の明示的根拠（item.url の Linear Team URL または ask/detail の明示タグ linear-team:<KEY>）のみ認める
+        linear_url_teams = {
+            m.group(1).rstrip(".").lower()
+            for m in re.finditer(r"https?://linear\.app/[^/\s]+/team/([A-Za-z0-9_.-]+)(?:/|[\s)>\]\"']|$)", url_str, re.I)
+            if m.group(1).rstrip(".")
+        }
+        explicit_team_refs = {
+            m.group(1).rstrip(".").lower()
+            for m in re.finditer(r"(?<![A-Za-z0-9_./-])linear-team:([A-Za-z0-9_.-]+)(?![A-Za-z0-9_.-])", body_str, re.I)
+            if m.group(1).rstrip(".")
+        }
+        if lt_low in (linear_url_teams | explicit_team_refs):
+            linear_team_grounded = True
+        else:
+            sys.exit(f"ボード項目に Linear チーム（{linear_team_req}）の明示的根拠（Linear Team URL または linear-team:{linear_team_req}）がありません")
+
+    if item_scopes and not is_local_origin_doc and not (item_scopes & req_scopes) and not linear_team_grounded:
         sys.exit(f"ボード項目のスコープと --target が一致しません: {sorted(item_scopes)} vs {sorted(req_scopes)}")
 
     board_sha = ""
@@ -891,7 +920,10 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
             or AMBIGUOUS_BOARD_PR_ID_RE.match(doc_id)
         )
         repo_escalation = bool(action == "external_post" and item_has_numbered_gh and not req_numbered)
-        board_scoped = bool((not is_local_origin_doc) and (not repo_escalation) and item_scopes and bool(item_scopes & req_scopes))
+        if linear_team_req:
+            board_scoped = bool((not is_local_origin_doc) and linear_team_grounded)
+        else:
+            board_scoped = bool((not is_local_origin_doc) and (not repo_escalation) and item_scopes and bool(item_scopes & req_scopes))
     return {
         "source": f"board:{doc_id}@{replied_at}",
         "replayKey": replay_key,
