@@ -395,7 +395,7 @@ body.dragging .drop.over{border-color:var(--you)}
     var head = document.createElement("div");
     var what = text("div", d.title || d.work || id, "what");
     var ask = text("div", d.ask || "", "ask");
-    if(waitingForClaude(d)) ask.appendChild(text("span", "REPLIED", "badge"));
+    if(waitingForClaude(d) && !isDispatched(d)) ask.appendChild(text("span", "REPLIED", "badge"));
     // TODO は、することを大きく出す。ほかの列は、対象の名前を先に出す。
     if(isYou){ head.appendChild(what); head.appendChild(ask); var why = whyLine(d); if(why) head.appendChild(why); }
     else { head.appendChild(what); if(d.ask) head.appendChild(ask); }
@@ -741,7 +741,7 @@ body.dragging .drop.over{border-color:var(--you)}
       if(c === "done" && !isToday(d.updatedAt)) return;
       groups[c].push([id, d]);
     });
-    // 作業セッションへ配送済みの項目（you / waiting 列を問わず）を先に抽出し、WAITING 先頭の DISPATCHED にまとめる。
+    // 作業セッションへ配送済みの項目（you / waiting 列を問わず）を先に抽出し、WAITING 先頭にまとめる。
     var dispatched = [];
     ["you", "waiting"].forEach(function(colKey){
       groups[colKey] = groups[colKey].filter(function(p){
@@ -778,7 +778,6 @@ body.dragging .drop.over{border-color:var(--you)}
         bar.hidden = !moved;
       }
       if(c === "waiting" && dispatched.length){
-        var dsep = document.createElement("li"); dsep.className = "sep"; dsep.appendChild(text("span", "DISPATCHED", "label")); dsep.appendChild(document.createTextNode(String(dispatched.length))); ul.appendChild(dsep);
         dispatched.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
       }
       list.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
