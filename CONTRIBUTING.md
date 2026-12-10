@@ -7,7 +7,7 @@
 1. このリポジトリを fork し、`main` からトピックブランチを切って変更を加えます。
 2. 下の「3. 手元での検証」をすべて成功させてから、`.github/pull_request_template.md` に沿って Pull Request を作成します。
 3. マージ条件は、GitHub Actions の CI 5 ジョブ（`scripts`・`scripts-macos`・`third-party-notices`・`gitleaks`・`pr-metrics`）すべての成功とメンテナのレビュー承認です。
-   - **手順・スキルを変える PR の計測欄**: `skills/` の下の `.md`（`SKILL.md`・`playbooks`・`references` など）を変える PR は、エージェントの判断を変えるので、PR テンプレートの計測欄を「該当しない」にできません。実測値を添えるか、「未計測の提案」と測り方を本文に書きます（下の「未計測の提案を出す場合」）。`pr-metrics` ジョブ（`scripts/check-pr-metrics.py`）が PR 本文を読んで確かめます。
+   - **手順・スキルを変える PR の計測欄**: `skills/` の下の `.md`（`SKILL.md`・`playbooks`・`references` など）を変える PR は、エージェントの判断を変えるので、PR テンプレートの計測欄を「該当しない」にできません。実測値を添えるか、「未計測の提案」と測り方を本文に書きます（下の「未計測の提案を出す場合」）。`pr-metrics` ジョブ（`scripts/check-pr-metrics.py`）が PR 本文を読んで確かめます（HTML コメントと、記入例などのコードブロックの中は数えません）。
    - **初回コントリビュータの CI 実行**: GitHub Actions の保護設定（`first_time_contributors`）により、このリポジトリへ初めて PR を出した場合はメンテナが実行を承認してから CI が回ります（手元で下の検証コマンドを実行しておけば同じスクリプト検査を事前に確認できます）。
    - **バージョンの扱い**: `.claude-plugin/plugin.json`・`.claude-plugin/marketplace.json`・`CHANGELOG.md`（`## [X.Y.Z]` 見出し）の 3 か所はバージョン一致が検査されます（1 か所だけ変えると CI で失敗します）。リリース時にメンテナ側でまとめて上げられるため、迷う場合は **3 か所とも据え置きのまま** PR を出してください。
 
