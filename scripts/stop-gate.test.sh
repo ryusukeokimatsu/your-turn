@@ -1409,4 +1409,88 @@ mint_pr_comment_board_token "43"
 check "Issue#87 New-P1-3: gh issue create -R evil/victim -p PR_URL は allow にならず ask" \
   "$(run_bash_gate_raw "gh issue create -R evil/victim -t pwn -b body -p https://github.com/acme/app/pull/42")" "ask"
 
+# 12. Issue #90: stop-gate シェルパーサの検出バイパス回帰テスト（トークン無しで確実に止める）
+rm -f "$WORK/approvals/"*.json
+check "Issue#90: コメント内 # <<'true' 偽装の後続 gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'echo ok # <<\'true\'\ngh pr merge 42 -R acme/app --squash\ntrue')" "deny"
+
+check "Issue#90: ダブルクォート内偽 <<'EOF' と \$(gh pr merge) は素通りせず deny" \
+  "$(run_bash_gate_raw $'echo "hello <<\'EOF\'\n$(gh pr merge 42 -R acme/app --squash)\nEOF\n"')" "deny"
+
+check "Issue#90: サブシェル先頭コマンド置換 \$((gh pr merge); echo ok) は素通りせず deny" \
+  "$(run_bash_gate_raw 'echo "$((gh pr merge 42 -R acme/app --squash); echo ok)"')" "deny"
+
+check "Issue#90: 通常の算術展開 echo \$((1 + 2)) は止めない" \
+  "$(run_bash_gate_raw 'echo $((1 + 2))')" "passthrough"
+
+check "Issue#90: ANSI-C クォート \$'x\\''; gh pr merge #' は素通りせず deny" \
+  "$(run_bash_gate_raw $'echo $\'x\\\'\'; gh pr merge 42 -R acme/app --squash #\'')" "deny"
+
+check "Issue#90: <<\\tr\\ue の Bash 準拠デリミタ解除後の gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'cat <<\\tr\\ue\ntrue\ngh pr merge 42 -R acme/app --squash\ntr\\ue')" "deny"
+
+mint_pr_comment_board_token "44"
+check "Issue#90: 引数に bash を含む正当な <<'EOF' 本文内の git push --force で誤爆せず allow" \
+  "$(run_bash_gate_raw $'gh pr comment 42 -R acme/app -b "Fix bash completion" -F - <<\'EOF\'\ngit push --force\nEOF')" "allow"
+
+# Issue #90 carbon レビュー 6 指摘の回帰テスト
+rm -f "$WORK/approvals/"*.json
+check "Issue#90-1: VAR=\$'x\\'>' gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'VAR=$\'x\\\'>\' gh pr merge 42 -R acme/app --squash')" "deny"
+
+mint_pr_comment_board_token "45"
+check "Issue#90-1: \$'Don\\'t forget this' を含む正当な gh pr comment はターゲット破損せず passthrough" \
+  "$(run_bash_gate_raw $'gh pr comment 42 -R acme/app -b $\'Don\\\'t forget this\'')" "passthrough"
+
+check "Issue#90-2: cat <<\$'true' 偽装の後続 gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'cat <<$\'true\' >/dev/null\ntrue\ngh pr merge 42 -R acme/app --squash\n$true')" "deny"
+
+check "Issue#90-3: ダブルクォート内 \$(echo \" <<'true' \") の後続 gh pr merge は deny" \
+  "$(run_bash_gate_raw $'echo "$(echo " <<\'true\' ")"\ngh pr merge 42 -R acme/app --squash\ntrue')" "deny"
+
+check "Issue#90-3: git -c user.name=\"\$(echo \"a;b\")\" push --force は ask" \
+  "$(run_bash_gate_raw 'git -c user.name="$(echo "a;b")" push --force origin main')" "ask"
+
+check "Issue#90-4: \$((gh pr merge) < <(true)) は素通りせず deny" \
+  "$(run_bash_gate_raw 'echo "$((gh pr merge 42 -R acme/app --squash) < <(true))"')" "deny"
+
+check "Issue#90-4: \$(...) 内 # ( コメント後の gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'echo "$( # (\ngh pr merge 42 -R acme/app --squash\n)"')" "deny"
+
+check "Issue#90-5: 無クォート <<EOF 本文の '...' 内 \$(gh pr merge) は素通りせず deny" \
+  "$(run_bash_gate_raw $'cat <<EOF\n\'$(gh pr merge 42 -R acme/app --squash)\'\nEOF')" "deny"
+
+check "Issue#90-5: 無クォート <<EOF 本文の # 行内 \$(gh pr merge) は素通りせず deny" \
+  "$(run_bash_gate_raw $'cat <<EOF\n# $(gh pr merge 42 -R acme/app --squash)\nEOF')" "deny"
+
+check "Issue#90-6: /bin/bash <<'EOF' 内の gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'/bin/bash <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
+check "Issue#90-6: cat <<'EOF' > skill-eval/notes.md は誤爆せず passthrough" \
+  "$(run_bash_gate_raw $'cat <<\'EOF\' > skill-eval/notes.md\ngit push --force\nEOF')" "passthrough"
+
+check "Issue#90-3A: 2段ネスト \"\$(echo \"\$(echo \")\" ) <<'true'\")\" の後続 gh pr merge は deny" \
+  "$(run_bash_gate_raw $'echo "$(echo "$(echo ")" ) <<\'true\'")"\ngh pr merge 42 -R acme/app --squash\ntrue')" "deny"
+
+check "Issue#90-3B: VAR=\"\$(echo \">\" '\"')\" gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw 'VAR="$(echo ">" '"'"'"'"'"')" gh pr merge 42 -R acme/app --squash')" "deny"
+
+check "Issue#90-6B: { echo \"\$(bash)\"; } <<'EOF' 内の gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'{ echo "$(bash)"; } <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
+check "Issue#90-6C: source /dev/stdin <<'EOF' 内の gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'source /dev/stdin <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
+check "Issue#90-3C: クォート外 VAR=\$(echo a) gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw 'VAR=$(echo a) gh pr merge 42 -R acme/app --squash')" "deny"
+
+check "Issue#90-3D: gh api graphql -f query=\"\$(echo x)\" の動的クエリ検知が退行せず deny" \
+  "$(run_bash_gate_raw 'gh api graphql -f query="$(echo x)"')" "deny"
+
+check "Issue#90-6D: FOO=1 builtin source /dev/stdin <<'EOF' 内の gh pr merge は deny" \
+  "$(run_bash_gate_raw $'FOO=1 builtin source /dev/stdin <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
+check "Issue#90-6E: 行末パイプ継続 cat <<'EOF' | ... bash は fail-closed で deny" \
+  "$(run_bash_gate_raw $'cat <<\'EOF\' |\ngh pr merge 42 -R acme/app --squash\nEOF\nbash')" "deny"
+
 exit "$FAILED"
