@@ -304,6 +304,14 @@ D_DEC_UNREACHED_SELF="$(dec "$DEC_BASE\nペア: Codex を呼べなかったた�
 D_DEC_EN_UNREACHED="$(dec "$DEC_BASE\nPair review: Codex was unavailable, so I checked it myself. No findings")"
 check "decide: 呼べなかった相手の名前は、当てた相手に数えない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_UNREACHED_SELF")")")")" deny
 check "decide: 英語の unavailable の節も、当てた相手に数えない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_EN_UNREACHED")")")")" deny
+D_DEC_INDENT_OTHER="$(dec "$DEC_BASE\n  ペア: Codex\n  リスク: 採用コストが高い")"
+D_DEC_DOT_MARKER="$(dec 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n・ 残す先: Issue')"
+D_DEC_DOT_PAIR="$(dec "$DEC_BASE\n・ ペア: Codex。指摘なし")"
+D_DEC_YOU_WAITFOR='{"column":"you","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
+check "decide: 字下げした「リスク:」の行もペアの欄に数えない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_INDENT_OTHER")")")")" deny
+check "decide: 「・ 残す先:」でも decide と見分ける" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_DOT_MARKER")")")")" deny
+check "decide: 「・ ペア:」の欄も読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_DOT_PAIR")")")")" none
+check "decide: column が you なら waitFor が残っていても見る" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_YOU_WAITFOR")")")")" deny
 check "decide: 待ちの項目は見ない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_WAIT")")")")" none
 
 # --- settings.json の配線（SETTINGS を渡したときだけ）
