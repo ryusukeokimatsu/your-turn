@@ -291,7 +291,25 @@ def run_reversals(args: argparse.Namespace) -> int:
         print("--window-days は 1 以上で指定してください", file=sys.stderr)
         return 2
 
-    replies = load_jsonl(os.path.expanduser(args.replies))
+    if args.replies:
+        replies = load_jsonl(os.path.expanduser(args.replies))
+    else:
+        from yt.config import state_dir as _default_state_dir
+        from yt.retro_collect import _reply_sort_key, _since_match, decisions_replies, merge_reply
+
+        sdir = os.path.expanduser(args.state_dir) if args.state_dir else _default_state_dir()
+        merged: Dict[Tuple[str, str], Dict[str, object]] = {}
+        for r in decisions_replies(sdir):
+            if _since_match(str(r.get("repliedAt") or ""), args.since or ""):
+                merge_reply(merged, r)
+        replies = sorted(merged.values(), key=_reply_sort_key)
+        if not replies:
+            print("集計には --replies が必要です（または判断履歴 decisions-*.jsonl がありません）", file=sys.stderr)
+            return 2
+    if args.replies and args.since:
+        from yt.retro_collect import _since_match
+
+        replies = [r for r in replies if _since_match(str(r.get("repliedAt") or ""), args.since)]
     messages = load_jsonl(os.path.expanduser(args.messages)) if args.messages else []
     prs_extra: List[Dict[str, object]] = []
     has_prs_file = bool(args.prs_json and os.path.isfile(os.path.expanduser(args.prs_json)))
@@ -624,6 +642,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--skills", default="")
     p.add_argument("--projects", default="")
     p.add_argument("--replies", default="")
+    p.add_argument("--since", default="")
+    p.add_argument("--state-dir", default="")
     p.add_argument("--messages", default="")
     p.add_argument("--repo", action="append")
     p.add_argument("--prs-json", default="")
@@ -635,14 +655,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--cause", action="append", default=[], help="人が確定した撤回の原因 <項目ID>=<判断ミス|材料ミス|状況変化>（複数指定可）")
     args = p.parse_args(argv)
 
+    if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
+        print("--since は YYYY-MM-DD で指定してください", file=sys.stderr)
+        return 2
     if args.prose_audit:
         if not args.skills:
             print("--prose-audit には --skills が必要です", file=sys.stderr)
             return 2
         return run_prose_audit(args)
-    if not args.replies:
-        print("集計には --replies が必要です", file=sys.stderr)
-        return 2
     return run_reversals(args)
 
 

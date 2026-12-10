@@ -12,6 +12,7 @@ raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
+export YOUR_TURN_STATE_DIR="$WORK/state"
 FAILED=0
 
 check() {
@@ -97,5 +98,17 @@ python3 -B "$YT" retro reversals --prose-audit --skills "$WORK/nonexistent" >/de
 rc_bad_skills=$?
 check "--prose-audit が実際の Read tool_use のみを数え、存在しない --skills は rc=2 で拒否する" \
   "$(jq -r '[.files[] | select(.file == "principles/references/test-first.md") | .transcriptReads][0]' "$WORK/audit.json")-${rc_bad_skills}" "1-2"
+
+# 5. --replies 省略時に decisions-*.jsonl から自動読み込みし、空/不在時は rc=2 で拒否する
+python3 -B "$YT" retro reversals --state-dir "$WORK/empty-dec" >/dev/null 2>&1
+rc_empty_dec=$?
+mkdir -p "$WORK/dec-auto"
+cat >"$WORK/dec-auto/decisions-2026-12.jsonl" <<'EOF'
+{"id":"issue-AUTO-1","repliedAt":"2026-12-01T09:00:00Z","reply":"A","recommended":"A","adopted":true,"url":"","work":"AUTO-1","title":"old"}
+{"id":"issue-AUTO-2","repliedAt":"2026-12-05T09:00:00Z","reply":"B","recommended":"B","adopted":true,"url":"","work":"AUTO-2","title":"new"}
+EOF
+python3 -B "$YT" retro reversals --state-dir "$WORK/dec-auto" --since 2026-12-05 --today 2026-12-10 --json "$WORK/dec_rev.json" >/dev/null
+check "--replies 省略時は decisions-*.jsonl を自動読み込みし、--since で絞り込み、空なら rc=2 を返す" \
+  "${rc_empty_dec}-$(jq -r '"\(.overall.totalReplies)-\(.overall.adopted)"' "$WORK/dec_rev.json")" "2-1-1"
 
 exit "$FAILED"

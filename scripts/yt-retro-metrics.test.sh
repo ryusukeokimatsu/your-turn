@@ -10,6 +10,7 @@ raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
+export YOUR_TURN_CONFIG="$WORK/no-config.json"
 FAILED=0
 check() {
   if grep -qF -- "$3" <<<"$2"; then r=yes; else r=no; fi
@@ -92,6 +93,25 @@ out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/q" --un
 check "時刻の順でない記録も、境界より前の応答は読む" "$out" '| s4 | 1 |' yes
 out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/q" --until 2026-12-01T23:10:01.000Z)"
 check "--until は日時として比べる（小数の秒を含む境界）" "$out" '| s3 | 2 |' yes
+
+# 構造的な窓口判定（Skill(your-turn:board) / Artifact(read_db) は検出、work ワーカーは誤検出しない）と artifact-view-context 除外
+mkdir -p "$WORK/struct/win" "$WORK/struct/worker"
+{
+  human 2026-12-01T23:00:00Z '<artifact-view-context artifact=\"a1\">{}</artifact-view-context>'
+  human 2026-12-01T23:01:00Z 'おはよー今日もやろうぜ〜'
+  echo '{"type":"assistant","timestamp":"2026-12-01T23:01:01Z","message":{"id":"sw1","content":[{"type":"tool_use","id":"tu1","name":"Skill","input":{"skill":"your-turn:board"}}],"usage":{"input_tokens":10000,"cache_read_input_tokens":90000,"cache_creation_input_tokens":0}}}'
+  human 2026-12-01T23:05:00Z '<artifact-view-context artifact=\"a1\">{}</artifact-view-context>\n答えた！'
+  resp 2026-12-01T23:05:01Z sw2 100000 10000
+} >"$WORK/struct/win/b1.jsonl"
+{
+  human 2026-12-01T23:02:00Z '実装進めて'
+  echo '{"type":"assistant","timestamp":"2026-12-01T23:02:01Z","message":{"id":"wk1","content":[{"type":"tool_use","id":"tu2","name":"Skill","input":{"skill":"your-turn:work"}},{"type":"tool_use","id":"tu3","name":"Bash","input":{"command":"yt board writes"}}],"usage":{"input_tokens":10000,"cache_read_input_tokens":200000,"cache_creation_input_tokens":0}}}'
+} >"$WORK/struct/worker/w1.jsonl"
+sout="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/struct")"
+check "COLLECT フレーズが無くても Skill(your-turn:board) のセッションを窓口として検出する" "$sout" '| b1 | 2 |' yes
+check "work スキルや Bash(board writes) だけのワーカーは窓口に誤検出しない" "$sout" '| w1 |' no
+check "artifact-view-context 単体を除外し同居の答えた！を返事 1 回として数える" "$sout" '「答えた」1 回あたりの応答数: 1.0（1 回' yes
+check "システム注入単体のメッセージを届いたメッセージ件数に含めない" "$sout" '届いたメッセージ 1 件あたりの読み直し: 9.5 万トークン（2 件' yes
 
 if [ "${YT_CDPATH_SUBTEST:-0}" != "1" ]; then
   REPO_ROOT="$(cd "$(dirname "$YT")/.." && pwd)"

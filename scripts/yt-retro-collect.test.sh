@@ -10,6 +10,7 @@ raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
+export YOUR_TURN_STATE_DIR="$WORK/state"
 FAILED=0
 check() {
   if grep -qF -- "$3" <<<"$2"; then r=yes; else r=no; fi
@@ -155,5 +156,33 @@ check "Skill 呼び出し表に未正規化の your-turn:flow-build や unrelate
 check "Read/Bash 読み込み表で cache/team/your-turn を拾い cache/your-turn/other-plugin を除外する" "$ns_reads" '| review/SKILL.md | 1 | 0 |' yes
 check "依頼文の英語一般語 review/board や unrelated:review を拾わず明示の work スキルのみを 1 件数える" "$ns_deleg" '| work | 1 | 0 |' yes
 check "英語一般語だけの review が依頼文表に入らない" "$ns_deleg" '| review |' no
+
+# --- yt.py --version、decisions-*.jsonl 補完、システム自動注入タグ除去 ---
+ver_expected="your-turn $(jq -r '.version' "$(dirname "$YT")/../.claude-plugin/plugin.json")"
+check "yt.py --version が plugin.json のバージョンを返す" "$(python3 -B "$YT" --version)" "$ver_expected" yes
+
+mkdir -p "$WORK/dec-state" "$WORK/dec-proj/p"
+cat >"$WORK/dec-state/decisions-2026-11.jsonl" <<'J'
+{"id":"issue-OLD-1","repliedAt":"2026-11-30T23:00:00Z","reply":"A","replyNote":"","recommended":"A","adopted":true,"title":"old"}
+{"id":"issue-TZ-1","repliedAt":"2026-12-02T00:30:00+09:00","reply":"B","replyNote":"","recommended":"B","adopted":true,"title":"tz-before-utc"}
+J
+cat >"$WORK/dec-state/decisions-2026-12.jsonl" <<'J'
+{"id":"issue-NEW-1","repliedAt":"2026-12-02T01:00:00Z","reply":"進める","replyNote":"確認済み","recommended":"進める","adopted":true,"title":"new"}
+{"id":"issue-NEW-0","repliedAt":"2026-12-02T09:00:00+09:00","reply":"先に進める","replyNote":"","recommended":"先に進める","adopted":true,"title":"earlier-utc"}
+J
+cat >"$WORK/dec-proj/p/s1.jsonl" <<'J'
+{"type":"user","timestamp":"2026-12-02T01:00:00Z","origin":{"kind":"human"},"message":{"content":"<artifact-view-context artifact=\"a1\">{\"mode\":\"view\"}</artifact-view-context>"}}
+{"type":"user","timestamp":"2026-12-02T01:01:00Z","origin":{"kind":"human"},"message":{"content":"<artifact-view-context artifact=\"a1\">{\"mode\":\"view\"}</artifact-view-context>\n答えた！"}}
+{"type":"user","timestamp":"2026-12-02T01:02:00Z","origin":{"kind":"human"},"message":{"content":"<command-message>your-turn:help</command-message> <command-name>/your-turn:help</command-name>"}}
+J
+dec_out="$(python3 -B "$YT" retro collect --since 2026-12-02 --out "$WORK/out-dec" --projects "$WORK/dec-proj" --skills "$WORK/skills" --state-dir "$WORK/dec-state")"
+dec_msgs="$(cat "$WORK/out-dec/messages.jsonl")"
+dec_reps="$(cat "$WORK/out-dec/replies.jsonl")"
+check "--board なしでも decisions-*.jsonl から返事を拾う" "$dec_reps" '"id": "issue-NEW-1"' yes
+check "UTC 時系列順で +09:00（UTC 00:00）が Z（UTC 01:00）より先に並ぶ" "$(head -n 1 "$WORK/out-dec/replies.jsonl")" '"id": "issue-NEW-0"' yes
+check "--since より前（UTC 換算で前日になる +09:00 含む）の decisions は拾わない" "$dec_reps" '"id": "issue-TZ-1"' no
+check "artifact-view-context 単体と command-message 単体を除外し同居の本物発言だけ残す" "$dec_out" '人が打った発言: 1 件（セッション 1 本）' yes
+check "同居メッセージから artifact-view-context を剥がして本物発言を残す" "$dec_msgs" '"text": "答えた！"' yes
+check "messages.jsonl に artifact-view-context タグが残らない" "$dec_msgs" 'artifact-view-context' no
 
 exit "$FAILED"
