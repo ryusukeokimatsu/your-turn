@@ -275,6 +275,14 @@ dcheck "空の対象外= のあとに別の欄があっても止める" 'Recomme
 dcheck "相手の中の「/」は相手の一部として読む" "$DEC_BASE\nペア: 相手=team/reviewer / 採否=指摘なし" none
 dcheck "日英の欄名の混在を止める" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc\nPair: 相手=Codex / verdict=no findings' deny
 dcheck "日本語の頭に英語の欄名を混ぜたら止める" "$DEC_BASE\nペア: 相手=Codex / verdict=no findings" deny
+# 形の読み違い（判定 c21ddd8 の指摘）
+EN_BASE='Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc'
+dcheck "採否の中のパスの「/verdict=」は値の一部として読む" "$EN_BASE\nPair: peer=Codex / verdict=accepted the fix to reports/verdict=old.json" none
+dcheck "対象外の理由の中のパスの「/対象外=」は値の一部として読む" "$DEC_BASE\nペア: 対象外=ログの reports/対象外=旧.csv を確認する Issue" none
+dcheck "英語の行の途中の日本語の欄名を止める" "$EN_BASE\nPair: peer=Codex / 相手=Gemini / verdict=no findings" deny
+dcheck "空の exempt= のあとの日本語の欄を止める" "$EN_BASE\nPair: exempt= / 採否=採用" deny
+dcheck "日本語の行の末尾の英語の欄名を止める" "$DEC_BASE\nペア: 相手=Codex / 採否=指摘なし / unreached=Gemini（CLI が無い）" deny
+dcheck "最初の欄の前の余分な「/」を止める" "$DEC_BASE\nペア: / 相手=Codex / 採否=指摘なし" deny
 # decide の見分けと、見ない項目
 dcheck "英語の Record to: で decide と見分ける" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc' deny
 dcheck "「・ 残す先:」でも decide と見分ける" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n・ 残す先: Issue' deny

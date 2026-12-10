@@ -40,16 +40,14 @@ DECIDE_MARKER_RE = re.compile(
 #   ペア: 相手=<代わりに当てた相手> / 採否=<…> / 呼べなかった=<呼べなかった外部モデルと理由>
 #   ペア: 対象外=<事実を確かめる Issue など、当てない理由>
 # 英語では Pair: peer=… / verdict=… / unreached=… と Pair: exempt=…。
-# 欄名は、頭の語に合わせて日本語か英語のどちらかにそろえる。欄は「 / 欄名=」で区切るので、値の中の「/」は値の一部になる。
+# 欄名は、頭の語に合わせて日本語か英語のどちらかにそろえる（混ぜたら止める）。
+# 欄の区切りは、前後に空白のある「 / 」と、そのあとの欄名と「=」。値の中の「/」（reports/verdict=old.json など）は値の一部になる。
 PAIR_LINE_RE = re.compile(r"^[ \t]*(?:[-*・][ \t]*)?(?P<label>ペア|(?i:pair))[ \t]*[:：][ \t]*(?P<rest>[^\n]*)$", re.M)
 PAIR_KEYS = {
     "ja": ("相手", "採否", "呼べなかった", "対象外"),
     "en": ("peer", "verdict", "unreached", "exempt"),
 }
-PAIR_KEY_RE = {
-    "ja": re.compile(r"(?:^|[ \t]*/[ \t]*)(相手|採否|呼べなかった|対象外)[ \t]*="),
-    "en": re.compile(r"(?:^|[ \t]*/[ \t]*)(peer|verdict|unreached|exempt)[ \t]*=", re.I),
-}
+PAIR_KEY_RE = re.compile(r"(?:^|[ \t]+/[ \t]+)(相手|採否|呼べなかった|対象外|(?i:peer|verdict|unreached|exempt))[ \t]*=")
 # 欄の並びは、この 3 つのどれかだけ（重複・順番違い・欠けは形が違う）
 PAIR_SHAPES = ((0, 1), (0, 1, 2), (3,))
 # 相手に書いても、当てたことにならない値
@@ -166,12 +164,16 @@ def _has_https_link(links: Any) -> bool:
 
 def _pair_fields(label: str, rest: str) -> Optional[Dict[int, str]]:
     """「ペア:」の後ろを欄に分ける。決まった並びで、どの欄も空でなければ {欄の番号: 値} を返す。"""
-    lang = "ja" if label == "ペア" else "en"
-    keys = [k.lower() for k in PAIR_KEYS[lang]]
-    marks = list(PAIR_KEY_RE[lang].finditer(rest))
+    keys = PAIR_KEYS["ja" if label == "ペア" else "en"]
+    marks = list(PAIR_KEY_RE.finditer(rest))
+    # 最初の欄は行の頭から始まる（「ペア: / 相手=…」のような余分な区切りは止める）
     if not marks or marks[0].start() != 0:
         return None
-    order = tuple(keys.index(m.group(1).lower()) for m in marks)
+    names = [m.group(1) if label == "ペア" else m.group(1).lower() for m in marks]
+    # 頭の語と違う言語の欄名が 1 つでもあれば止める
+    if any(n not in keys for n in names):
+        return None
+    order = tuple(keys.index(n) for n in names)
     if order not in PAIR_SHAPES:
         return None
     fields: Dict[int, str] = {}
