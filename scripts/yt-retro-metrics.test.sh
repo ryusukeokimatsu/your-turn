@@ -99,7 +99,8 @@ mkdir -p "$WORK/struct/win" "$WORK/struct/worker"
 {
   human 2026-12-01T23:00:00Z '<artifact-view-context artifact=\"a1\">{}</artifact-view-context>'
   human 2026-12-01T23:01:00Z 'おはよー今日もやろうぜ〜'
-  echo '{"type":"assistant","timestamp":"2026-12-01T23:01:01Z","message":{"id":"sw1","content":[{"type":"tool_use","id":"tu1","name":"Skill","input":{"skill":"your-turn:board"}}],"usage":{"input_tokens":10000,"cache_read_input_tokens":90000,"cache_creation_input_tokens":0}}}'
+  echo '{"type":"assistant","timestamp":"2026-12-01T23:01:01Z","message":{"id":"sw1","content":[{"type":"tool_use","id":"tu1","name":"Skill","input":{"skill":"your-turn:board"}},{"type":"tool_use","id":"tb1","name":"Bash","input":{"command":"yt board pending"}}],"usage":{"input_tokens":10000,"cache_read_input_tokens":90000,"cache_creation_input_tokens":0}}}'
+  echo '{"type":"assistant","timestamp":"2026-12-01T23:01:01Z","message":{"id":"sw1","content":[{"type":"tool_use","id":"tb1","name":"Bash","input":{"command":"yt board pending"}}],"usage":{"input_tokens":10000,"cache_read_input_tokens":90000,"cache_creation_input_tokens":0}}}'
   human 2026-12-01T23:05:00Z '<artifact-view-context artifact=\"a1\">{}</artifact-view-context>\n答えた！'
   resp 2026-12-01T23:05:01Z sw2 100000 10000
 } >"$WORK/struct/win/b1.jsonl"
@@ -118,6 +119,9 @@ cost_out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/st
 cost_fail_rc="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/struct" --max-reply-responses 0.5 --strict-cost >/dev/null 2>&1; echo "rc=$?")"
 cost_ok_rc="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/struct" --max-reply-responses 6.0 --strict-cost >/dev/null 2>&1; echo "rc=$?")"
 check "「答えた」応答数が予算上限を超えるとコスト予算警告を出す" "$cost_out" 'コスト予算警告' yes
+check "窓口のツール呼び出し（1 メッセージあたり）の行を出す" "$cost_out" '窓口のツール呼び出し（1 メッセージあたり）: Bash 0.5 回（計 1 回）' yes
+bash_fail_rc="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/struct" --max-bash-per-turn 0.4 --strict-cost >/dev/null 2>&1; echo "rc=$?")"
+check "tool_use.id 重複排除しつつ --max-bash-per-turn 超過時に --strict-cost が rc=1 を返す" "$bash_fail_rc" "rc=1" yes
 check "--strict-cost は予算超過で rc=1、予算内で rc=0 を返す" "${cost_fail_rc}|${cost_ok_rc}" "rc=1|rc=0" yes
 
 if [ "${YT_CDPATH_SUBTEST:-0}" != "1" ]; then
