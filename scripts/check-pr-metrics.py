@@ -126,7 +126,8 @@ def main(argv: List[str]) -> int:
     ap.add_argument("--changed-files", required=True)
     args = ap.parse_args(argv)
     with open(args.body_file, encoding="utf-8") as f:
-        body = f.read().replace("\r\n", "\n")
+        # HTML コメントは PR を読む人に見えないので、除いてから判定する
+        body = re.sub(r"<!--.*?-->", "", f.read().replace("\r\n", "\n"), flags=re.S)
     paths = read_paths(args.changed_files)
     problems = check(body, paths)
     if problems:

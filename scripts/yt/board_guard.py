@@ -51,6 +51,8 @@ PAIR_VERDICT_RE = re.compile(
     r"採用|不採用|採る|採らない|採った|採らなかった|反映|退け|直した|直さない|指摘(?:は)?(?:なし|無し|ゼロ|0 ?件)"
     r"|(?i:\b(?:accepted|adopted|applied|rejected|declined|dismissed|no findings)\b)"
 )
+# 「〇〇を呼べなかった…」の節は、相手を探す前に除く（呼べなかった相手を、当てた相手と数えない）
+PAIR_UNREACHED_RE = re.compile(r"[^。、,\n]*(?:呼べ|使え|つなが|動か)(?:なかった|ない|ず)[^。、,\n]*|(?i:[^.,\n]*\b(?:unavailable|could not|couldn't)\b[^.,\n]*)")
 # 事実を確かめれば終わる Issue は、ペアに当てなくてよい（decide.md 手順 3）。その旨を「ペア:」に書けば通す。
 PAIR_EXEMPT_RE = re.compile(r"事実を確かめ[^\n]*?(?:当てない|当てていない|対象外)|(?i:fact[- ]finding[^\n]*?(?:not|no) (?:pair|review))")
 BOARD_TODO_ID_RE = re.compile(
@@ -212,7 +214,7 @@ def _pair_reported(detail: str) -> bool:
     for body in _pair_sections(detail):
         if PAIR_EXEMPT_RE.search(body):
             return True
-        if PAIR_PEER_RE.search(body) and PAIR_VERDICT_RE.search(body):
+        if PAIR_PEER_RE.search(PAIR_UNREACHED_RE.sub("", body)) and PAIR_VERDICT_RE.search(body):
             return True
     return False
 

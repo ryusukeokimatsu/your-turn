@@ -82,4 +82,6 @@ body 該当しない '' >"$WORK/body.md"
 python3 -B "$CHECK" --body-file "$WORK/body.md" --changed-files "$WORK/files0n.txt" >/dev/null 2>&1
 check "NUL 区切りのとき、改行を含むパスを割らない" "$?" 1
 
+check "HTML コメントの中の明記と測り方は数えない" "$(run "$(body 未計測の提案 $'\n<!--\n未計測の提案。\n測り方: 撤回件数を数える\n-->')" "$SKILL_FILES")" 1
+
 exit "$FAILED"

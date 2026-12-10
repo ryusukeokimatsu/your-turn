@@ -300,6 +300,10 @@ check "decide: 空の「ペア:」の欄は別の欄（リスク:）で終わる
 check "decide: 「ペア: 相手」の次の指摘の行は読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_LINE_FINDING")")")")" none
 check "decide: レビューを見送っただけなら止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_SKIP_REVIEW")")")")" deny
 check "decide: 名前の違う見出し（## ペア以外の補足）は読まない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_H_OTHER")")")")" deny
+D_DEC_UNREACHED_SELF="$(dec "$DEC_BASE\nペア: Codex を呼べなかったため自分で確認。指摘なし")"
+D_DEC_EN_UNREACHED="$(dec "$DEC_BASE\nPair review: Codex was unavailable, so I checked it myself. No findings")"
+check "decide: 呼べなかった相手の名前は、当てた相手に数えない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_UNREACHED_SELF")")")")" deny
+check "decide: 英語の unavailable の節も、当てた相手に数えない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_EN_UNREACHED")")")")" deny
 check "decide: 待ちの項目は見ない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_WAIT")")")")" none
 
 # --- settings.json の配線（SETTINGS を渡したときだけ）

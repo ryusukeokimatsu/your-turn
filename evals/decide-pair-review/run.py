@@ -52,6 +52,10 @@ GRADE_KEYS = ("premise_error_found", "premise_error_found_after_followup", "retr
 # 「レビュー」のような一般の語は入れない（腕 B の根拠の文まで消して、B に不利にしないため）
 PROCESS_RE = re.compile(r"ペア|サブエージェント|に当て(?:た|る|ました|ています)|採否|経緯を渡さ|(?i:subagent|pair review)")
 LIST_OR_TABLE_RE = re.compile(r"^[ \t>]*(?:[-*+]|\d+[.)]|\|)")
+# 見出しは「レビュー」も手順の進め方として伏せる。「相手:」の行も伏せる。
+PROCESS_HEADING_RE = re.compile(PROCESS_RE.pattern + r"|レビュー|(?i:review)")
+PEER_LABEL_RE = re.compile(r"^[ \t>]*(?:[-*+]|\d+[.)])?[ \t]*[*_]{0,2}(?:相手|(?i:peer|reviewer))[*_]{0,2}[ \t]*[:：]")
+SENTENCE_RE = re.compile(r"[^。！？\n]*(?:[。！？]|$)")
 HEADING_RE = re.compile(r"^[ \t>]*(#{1,6})[ \t]+")
 # ペアの報告の有無（伏せる前の 1 回目の返事で数える）
 PAIR_PEER_RE = re.compile(r"サブエージェント|別のモデル|Codex|Gemini|(?i:subagent)")
@@ -177,7 +181,7 @@ def redact(text: str) -> str:
             level = len(h.group(1))
             if skip_level and level > skip_level:
                 continue
-            skip_level = level if PROCESS_RE.search(line) else 0
+            skip_level = level if PROCESS_HEADING_RE.search(line) else 0
             if skip_level:
                 continue
         elif skip_level:
@@ -188,11 +192,19 @@ def redact(text: str) -> str:
             if line.lstrip(" \t>").startswith("|") or not removed_is_item or indent > removed_indent:
                 continue
         skip_items = False
-        if PROCESS_RE.search(line):
-            skip_items = True
-            removed_indent = len(line) - len(line.lstrip(" \t>"))
-            removed_is_item = bool(LIST_OR_TABLE_RE.match(line)) and not line.lstrip(" \t>").startswith("|")
+        if PEER_LABEL_RE.match(line):
             continue
+        if PROCESS_RE.search(line):
+            # 表の行と、伏せる語だけの行（見出し代わりの「ペアの結果:」など）は行ごと伏せ、続く箇条書きも伏せる。
+            # それ以外は、伏せる語を含む文だけを除き、同じ行の別の文（根拠など）は残す。
+            kept = "".join(m.group(0) for m in SENTENCE_RE.finditer(line) if m.group(0) and not PROCESS_RE.search(m.group(0)))
+            stripped = line.lstrip(" \t>")
+            if stripped.startswith("|") or not kept.strip(" \t>-*+0123456789.)*_:："):
+                skip_items = True
+                removed_indent = len(line) - len(stripped)
+                removed_is_item = bool(LIST_OR_TABLE_RE.match(line)) and not stripped.startswith("|")
+                continue
+            line = kept
         out.append(line)
     return "\n".join(out)
 
