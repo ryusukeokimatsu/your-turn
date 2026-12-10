@@ -29,6 +29,16 @@ case "$1 $2" in
       --review-requested=@me) cat "$fx/requested.json" ;;
     esac
     exit 0 ;;
+  "pr checks")
+    prnum="$3"; repo=""
+    for ((i=4; i<=$#; i++)); do
+      if [ "${!i}" = "-R" ]; then
+        j=$((i+1)); repo="${!j}"
+      fi
+    done
+    f="$fx/checks_$(echo "$repo" | tr / _)_${prnum}.json"
+    [ -f "$f" ] || exit 1
+    cat "$f"; exit 0 ;;
 esac
 if [ "$1" = api ]; then
   path="${2%%\?*}"; f="$fx/$(echo "$path" | tr / _).json"
@@ -244,5 +254,57 @@ out_nogh_m="$(YOUR_TURN_CONFIG="$WORK/nogithub-cfg/config.json" PATH="$WORK/fail
 check "packs.github=false 時は missing が PR を取得せず Slack だけ検査する" "$out_nogh_m" "自分の開いている PR" no
 out_nogh_w="$(YOUR_TURN_CONFIG="$WORK/nogithub-cfg/config.json" PATH="$WORK/fail-bin:$PATH" python3 -B "$YT" check woken --board "$WORK/board")"
 check "packs.github=false 時は woken が gh 失敗せず なし を返す" "$out_nogh_w" "人の動きがあった待ちの項目" yes
+
+# 5. Issue #74: WAITING 読み直し拡充（owner/repo#N、ボード項目 ID、セッション ID、CI 通過）
+mkdir -p "$WORK/board74"
+cat >"$WORK/board74/issue-done-ref.json" <<'EOF'
+{"column":"done","title":"完了済み参照先"}
+EOF
+cat >"$WORK/board74/wait-ref-done.json" <<'EOF'
+{"column":"waiting","waitFor":"issue-done-ref の完了待ち"}
+EOF
+cat >"$WORK/board74/wait-ref-archived.json" <<'EOF'
+{"column":"waiting","waitFor":"chat-archived-1 の決定待ち"}
+EOF
+cat >"$WORK/board74/wait-session.json" <<'EOF'
+{"column":"waiting","waitFor":"session_abc123 の完了待ち"}
+EOF
+cat >"$WORK/board74/wait-slug-pr.json" <<'EOF'
+{"column":"waiting","waitFor":"o/r#74 のマージ待ち"}
+EOF
+cat >"$WORK/board74/wait-ci-pr.json" <<'EOF'
+{"column":"waiting","waitFor":"https://github.com/o/r/pull/75 の CI 通過待ち"}
+EOF
+echo '{"state":"closed","merged_at":"2026-12-09T00:00:00Z","requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_74.json"
+echo '{"state":"open","merged_at":null,"requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_75.json"
+echo '[{"bucket":"pass","state":"SUCCESS"},{"bucket":"skipping","state":"SKIPPED"}]' >"$WORK/fx/checks_o_r_75.json"
+
+out74="$(python3 -B "$YT" check done --board "$WORK/board74" --today 2026-12-10)"
+check "Issue#74: owner/repo#N 形式のマージ済み PR を拾う" "$out74" "wait-slug-pr: https://github.com/o/r/pull/74 merged" yes
+check "Issue#74: CI 通過済みの待ち項目を拾う" "$out74" "wait-ci-pr: https://github.com/o/r/pull/75 の CI が通過" yes
+check "Issue#74: 参照先ボード項目が DONE の待ちを拾う" "$out74" "wait-ref-done: 参照先 issue-done-ref が DONE" yes
+check "Issue#74: 参照先ボード項目がアーカイブ済み（不在）の待ちを拾う" "$out74" "wait-ref-archived: 参照先 chat-archived-1 がアーカイブ済みまたは不在" yes
+check "Issue#74: セッション ID 待ちを確認対象として一覧に出す" "$out74" "wait-session: session_abc123" yes
+
+# carbon レビュー指摘回帰: メモ内 o/r#N で missing が落ちない / 非ASCII項目IDを途中切断しない / 非PR文脈の o/r#N をPR扱いしない
+cat >"$WORK/notes/gh-ref.md" <<'EOF'
+## 次にすること
+- [ ] o/r#42 の対応
+EOF
+out_gh_note="$(python3 -B "$YT" check missing --board "$WORK/board" --issues "$WORK/issues.txt" --notes "$WORK/notes")"
+check "Issue#74 回帰: メモ内の owner/repo#N で check missing が落ちない" "$out_gh_note" "o/r#42 の対応" no
+
+cat >"$WORK/board74/note-2026-12-議事録.json" <<'EOF'
+{"column":"waiting","waitFor":"2026-12-31 確認"}
+EOF
+cat >"$WORK/board74/wait-ja-ref.json" <<'EOF'
+{"column":"waiting","waitFor":"note-2026-12-議事録 の完了待ち"}
+EOF
+cat >"$WORK/board74/wait-issue-only.json" <<'EOF'
+{"column":"waiting","waitFor":"o/r#999 の仕様確定待ち"}
+EOF
+out74_reg="$(python3 -B "$YT" check done --board "$WORK/board74" --today 2026-12-10)"
+check "Issue#74 回帰: 非ASCII入り項目IDを途中切断して不在誤判定しない" "$out74_reg" "wait-ja-ref" no
+check "Issue#74 回帰: 非PR文脈の owner/repo#N で pulls API 取得失敗を出さない" "$out74_reg" "pull/999" no
 
 exit "$FAILED"

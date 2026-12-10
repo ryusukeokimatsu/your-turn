@@ -40,6 +40,7 @@ import json
 import math
 import os
 import sys
+import time
 
 _SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if _SCRIPTS_DIR not in sys.path:
@@ -134,6 +135,31 @@ def waiting(args):
         print("WAITING の項目はない")
 
 
+def _check_board_freshness(folder: str, changes: dict, max_age_minutes: float) -> None:
+    """変更対象に含まれる既存項目の書き出し mtime が古すぎるときは上書き事故を防ぐため止める。"""
+    if max_age_minutes <= 0:
+        return
+    all_paths = glob.glob(os.path.join(folder, "**", "*.json"), recursive=True)
+    if not all_paths:
+        return
+    by_id = {os.path.splitext(os.path.basename(p))[0]: p for p in all_paths}
+    target_paths = [by_id[iid] for iid in changes if iid in by_id]
+    if not target_paths:
+        return
+    try:
+        oldest_mtime = min(os.path.getmtime(p) for p in target_paths)
+    except OSError:
+        return
+    age_minutes = (time.time() - oldest_mtime) / 60.0
+    if age_minutes > max_age_minutes:
+        sys.exit(
+            f"{folder}: 変更対象項目の書き出しが {age_minutes:.1f} 分前の古いものです（上限 {max_age_minutes:g} 分）。"
+            "処理済み返事の巻き戻りを防ぐため、read_db で書き出し直してから再実行してください"
+            "（返事対応時は board pending で新しい返事を確認するか handled に進めた返事の repliedAt 文字列を指定。"
+            "意図的に古い書き出しを使うときは --max-age-minutes 0 を指定）"
+        )
+
+
 def writes(args):
     _best_effort_sync_decisions(args.board)
     board = load_board(args.board)
@@ -144,6 +170,7 @@ def writes(args):
         sys.exit(f"変更のファイルを読めない: {e}")
     if not isinstance(changes, dict) or not all(isinstance(v, dict) for v in changes.values()):
         sys.exit('変更のファイルは {"<項目の ID>": {欄: 値}} の形で書く')
+    _check_board_freshness(args.board, changes, getattr(args, "max_age_minutes", 30.0))
     now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = []
     for item_id, change in changes.items():
@@ -151,6 +178,17 @@ def writes(args):
             sys.exit(f"{item_id}: handledAt は直接書かず handled を使う")
         old = board.get(item_id)
         moved = old is not None and any(k in change and change[k] != old.get(k) for k in ("column", "ask"))
+        # 列か ask が変わるときに既存 detail を意図せず空で潰す事故を防ぐ（done 移行と明示 detail: "" は許可）
+        if (
+            moved
+            and "detail" not in change
+            and str(old.get("detail") or "").strip()
+            and change.get("column") != "done"
+        ):
+            sys.exit(
+                f"{item_id}: column または ask を変える変更に detail がありません（既存の detail が空で消えます）。"
+                '引き継ぐ本文を detail に書くか、意図的に空にするときは "detail": "" を明示してください'
+            )
         # 列か ask が変わるときだけ、前の聞き方の欄を空にする。どちらも変わらなければ、指定した欄だけを書く
         # （ユーザーが付けた hold などを、関係の無い書き込みで消さないため）
         cleaned = {k: v for k, v in change.items() if k not in FORBIDDEN}
@@ -235,6 +273,7 @@ def main(argv=None):
     w.add_argument("--board", required=True)
     w.add_argument("--changes", required=True)
     w.add_argument("--now", default="")
+    w.add_argument("--max-age-minutes", type=float, default=30.0)
     rc = sub.add_parser("receipt")
     rc.add_argument("--board", required=True)
     rc.add_argument("--sources", required=True)
