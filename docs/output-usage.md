@@ -26,7 +26,7 @@
 
 ### 例 2: 「あのとき OK したけど数日後に手戻りした」サイレント事故を捕まえる（`retro reversals`）
 
-ボードで推奨どおり進めた判断でも、数日後に `git revert` や後続対応が発生することがあります。`/your-turn:retro` が集めた返事履歴・発言ファイル（JSONL）と対象リポジトリを渡して `yt.py retro reversals --replies replies.jsonl --messages messages.jsonl --repo /path/to/repo --json reversals.json` を実行すると、判定ウィンドウ（既定 7 日）を過ぎた採用推奨から**事後の手戻り**を洗い出せます。
+ボードで推奨どおり進めた判断でも、数日後に `git revert` や後続対応が発生することがあります。`/your-turn:retro` が集めた返事履歴・発言ファイル（JSONL）と対象リポジトリを渡して `yt.py retro reversals --replies replies.jsonl --messages messages.jsonl --repo /path/to/repo --json reversals.json` を実行すると、判定ウィンドウ（既定 7 日）を過ぎた採用推奨から**事後の手戻り**を洗い出せます（`--replies` 省略時は `decisions-*.jsonl` を直接読み込みます。なお `--messages` を省略して CLI 単体実行した場合は、後続発言による曖昧候補は走査されず、コードの修正コミットと履歴上の見送り変化のみが検出されます）。
 
 - **計測できる範囲と限界**:
   - **コード変更（`merge` / `review`）**: `--repo`（複数指定可）や `--prs-json` の `git revert` / revert PR を確定撤回（分母は検証ソースありかつ対象紐付け済みのコード案件のみ。`--repo` に渡していない別リポジトリの PR は検証対象外となり、成熟 0 件のときは `-`、検証ソース未指定のときは `unknown`）、後続 `fix` コミットを曖昧候補として検出します。7 日未満でも既に起きた revert は「早期確定（速報・分母外）」として早期検証対象件数とともに件数サマリに並記します。
@@ -42,9 +42,15 @@
 - 確定した撤回（revert）: 成熟 1/10 件（確定撤回率: 10.0%） + 早期確定（7日未満・検証対象 3 件中）: 0 件
 - 人が確定する曖昧候補（修正コミット／後続発言）: 2 件
 - 見送り・取り下げ変化候補（履歴上の要確認・非コード含む）: 1 件
+
+## 確定した撤回
+- `pr-acme-payments-38` (2026-12-01, merge): revert commit a1b2c3d4 (2026-12-03): Revert "migration change (#38)"
+
+## 曖昧な撤回候補（retro の場で人が確定）
+- `pr-acme-payments-41` (2026-12-02, merge): 後続修正コミット e5f6g7h8 (2026-12-04): fix: migration timeout (#41)
 ```
 
-- **ここで分かること**: コード検証可能な採用 10 件のうち、revert 確定 1 件と、人が確認すべき曖昧候補（修正コミットまたは対象への後続発言）2 件、履歴上の見送り・取り下げ変化候補 1 件が見つかった。人が該当コミットやスレッドを確認したうえで `--cause <項目ID>=材料ミス --json reversals.json`（原因は `判断ミス` / `材料ミス` / `状況変化` の 3 択）を付けて再実行すると JSON 内に `cause` が記録され、「ボードに出す前のテスト結果の集め方が足りない（材料ミス）」といった再発防止の急所が溜まっていきます。
+- **ここで分かること**: コード検証可能な採用 10 件のうち、revert 確定 1 件（`pr-acme-payments-38`）と、人が確認すべき曖昧候補 2 件、履歴上の見送り・取り下げ変化候補 1 件が見つかった。末尾の個別セクション（または `--json` 出力）に出る項目 ID を確認したうえで、人が該当コミットやスレッドを見て `--cause pr-acme-payments-38=材料ミス --json reversals.json`（原因は `判断ミス` / `材料ミス` / `状況変化` の 3 択）を付けて再実行すると JSON 内に `cause` が記録され、「ボードに出す前のテスト結果の集め方が足りない（材料ミス）」といった再発防止の急所が溜まっていきます。
 
 ### 例 3: 毎ターン文脈を食う「使っていない MCP・スキル・許可」を安全に棚卸しする（`retro audit`）
 
@@ -73,45 +79,55 @@ MCP サーバーやルールを増やし続けると、使っていないツー�
 
 ### 例 4: ルール変更やフック導入が「本当に効いたか」を前後比較で証明する（`retro metrics`）
 
-「この改善を足したら本当に窓口セッションが軽くなったのか？」を勘ではなくトークン数と応答数で測れます。効果測定すると決めた修正をボードやタスクの `waitFor` に登録しておき、計測日になったら `yt.py retro metrics --day YYYY-MM-DD` を導入前後で比べます（日付指定時はその日の応答に基づく指標で比較します。下の表は小規模な日の例示であり、実運用ではセッション長や並列件数に応じて数十万〜数億トークン規模になります）。
+「この改善を足したら本当に窓口セッションが軽くなったのか？」を勘ではなくトークン数と応答数で測れます。効果測定すると決めた修正をボードやタスクの `waitFor` に登録しておき、計測日になったら `yt.py retro metrics --day YYYY-MM-DD` を導入前後で比べます（日付指定時はその日の応答に基づく指標で比較します。日によってメッセージ件数や回の種類・要約回数が変わるため、同程度の稼働日または複数日平均で比較してください。窓口セッションが複数行出る日は応答数最多の主セッション行を見るか、日全体の指標である「メッセージ 1 件あたりの読み直し」を主軸に比べます。また自動要約が多く走った日は見かけの「1 応答あたり文脈」が小さく出るため、`要約回数` 列もあわせて確認してください。下の表は小規模な日の例示であり、実運用ではセッション長や並列件数に応じて数十万〜数億トークン規模になります）。
 
 | 指標（`retro metrics --day` の出力例） | 変更前（12/02） | 変更後（12/09） | 読み取れる変化 |
 |---|---|---|---|
-| 窓口の 1 応答あたり文脈 | 5.2万 | 2.9万 | サブエージェント委譲で 1 応答あたりの文脈負荷が減少 |
+| 主セッションの 1 応答あたり文脈（セッション表） | 5.2万 | 2.9万 | サブエージェント委譲で 1 応答あたりの文脈負荷が減少 |
 | メッセージ 1 件あたりの読み直し | 4.8万 | 2.6万 | 件数の増減をならしても読み直しコストが低下 |
 | 「答えた」1 回あたりの応答数 | 9.0 | 4.5 | 手順の見直しで 1 回のやり取りが手早く完了 |
+| 窓口のツール呼び出し（1 メッセージあたり） | Bash 4.20 / Artifact 2.50 | Bash 1.80 / Artifact 1.20 | サブエージェント委譲と batch 集約で窓口ツール呼び出しが削減 |
 
 - **ここで分かること**: 効いた改善は残し、数字が動かなかった過剰な制約は潔く削る判断ができます。
 
-### 例 5: 個人ログを根拠にチームの CI・`CODEOWNERS`・`CLAUDE.md` へ昇格 PR を出し、個人設定から引く
+### 例 5: 個人ログをきっかけにチームの CI・`CODEOWNERS`・`CLAUDE.md` へ昇格 PR を出し、個人設定から引く
 
-例 1 のように個人の `profile.md` に 1 行足す方法は手早い反面、チーム全員・CI・別エージェントには効かず、同じ事故が別の PR でも起きます。そこで例 1・例 2 の続編として、溜まった「マージ推奨 3 件すべてを人レビューへ差し戻した（例 1 の非採用 3 件：DB マイグレーション／IAM 変更）」「テスト未実行の `材料ミス` で revert 1 件 / 10 件（例 2 の確定撤回率 10.0%）」という定量データを根拠にして、対象リポジトリのチーム共通ルール・機械検査へ昇格する PR を上げます。
+例 1 のように個人の `profile.md` に 1 行足す方法は手早い反面、チーム全員・CI・別エージェントには効かず、同じ事故が別の PR でも起きます。そこで例 1・例 2 の続編として、対象リポジトリ（例: `acme/payments`）に絞った差し戻し履歴と revert 事実を整理し、対象リポジトリのチーム共通ルール・機械検査へ昇格する PR を上げます。
+
+- **対象リポジトリへの絞り込み方**: `retro summary` にはリポジトリ絞り込みオプションが無く、非採用一覧に出るのは別案選択（`rejected`）のみで URL も含まれないため、簡易確認には `yt.py retro summary --since YYYY-MM-DD` の ID から該当 PR を拾い、URL での確実なリポジトリ絞り込みや条件付き採用（`adopted_modified`）の軌道修正まで拾う場合は補足の `jq` に `select((.url // "") | startswith("https://github.com/acme/payments/"))`（および `.outcome == "rejected" or .outcome == "adopted_modified"`）を足して抽出します。`retro reversals --repo /path/to/acme-payments` を対象リポジトリ単独で実行すると、そのリポジトリに紐づくコード検証可能件数・早期確定・revert コミットが特定できます（※全体の総返事数・採用率は全案件合算のまま出るため、対象リポジトリ単独の数字として使えるのはコード検証可能件数と revert 件数のみです）。なお本番影響の大きい revert や差し戻しは、7 日経過（成熟撤回率の確定）を待たず「早期確定」（該当があれば標準出力の `## 早期確定した撤回` セクションおよび `--json` の `earlyConfirmedReversals` に項目 ID・revert コミットが出る）や差し戻し発生時点で昇格 PR を出して構いません。
+- **PR 本文での見せ方**: チームメンバーは個人の `your-turn` ログを直接見られないため、ツール出力で特定した該当 PR 番号・revert コミットを起点に**人が該当 PR や CI ログを確認して具体的事実（例: dry-run 未確認）を言語化**し、個人集計値は課題に気づいた補足として添えます。なお `⚠️ 計器異常` が出る期間（旧スキーマや `unresolved_choice` を含む期間）は未解決行が非採用抽出からも `reversals` の検証母数からも除外されるため、PR 本文に補足集計値を載せる場合はスナップショット導入後の健全な期間に絞るか、集計値は載せず個別 PR・revert の事実のみを根拠にします。
 
 1. **昇格先を選ぶ（強い順に落とす）**: プラグイン固有ファイルではなく、チーム全員と CI に効く場所へ移す（例: **① CI でマイグレーションの dry-run 検査を必須化 ＋ `.github/CODEOWNERS` 指定 → ② 機械化できない判断境界だけ `CLAUDE.md` / `AGENTS.md` へ追記**）。
-2. **個人設定から引く**: 昇格 PR がマージされたら、自分の `profile.md` に仮置きしていた 1 行を消して重複と陳腐化を防ぎます。
+2. **個人設定から引く（スコープ確認後）**: 昇格 PR がマージされたあと、対象となる全リポジトリへの昇格が完了し、不要になった仮置きルールだけを自分の `profile.md` から消します（他リポジトリが未昇格のうちは `profile.md` 側の適用範囲を狭めるに留めます。また朝のボード収集自体はリポジトリ外の窓口で動くため、リポジトリ内 `CLAUDE.md` は作業セッションや CI レビューに効く一方、ボード出題時の推奨制御には引き続き `profile.md` 側のルールが必要な場合があります）。
 
 > [!NOTE]
-> 生の `~/.local/state/your-turn/decisions-*.jsonl` や会話ログには他案件の情報が混ざるため、対象リポジトリへコミットせず、PR 本文には集計値だけを貼ります。
+> 生の `~/.local/state/your-turn/decisions-*.jsonl` や会話ログには他案件・他リポジトリの情報が混ざるため、対象リポジトリへコミットせず、PR 本文には対象リポジトリの具体的な PR / revert 事実と抽出集計だけを貼ります。
 
 ```markdown
-### 根拠データ（your-turn retro 集計）
-- 対象期間 / 判断件数: 2026-12-01..2026-12-15（例 2 の 24 件）
-- 非採用の偏り: DB マイグレーション／IAM 関連の PR で推奨「マージする」を 3 件すべて差し戻し（人レビューを選択）
-- 事後手戻り（`retro reversals`）: revert 確定 1 件 / 10 件（確定撤回率 10.0%、原因分類: `材料ミス` — マイグレーション dry-run 未確認）
+### 背景・根拠
+- 対象リポジトリ / 期間: `acme/payments` / 2026-12-01..2026-12-09
+- 該当 PR / 事実（主根拠）:
+  - `#38` (revert commit `a1b2c3d4`): マイグレーション dry-run 未確認のままマージされ 2 日後に revert（原因分類: `材料ミス`）
+  - `#42`: DB マイグレーション変更に対し人レビューへ差し戻し
+- 補足（`your-turn` 対象リポ単独集計 `retro reversals --repo /path/to/acme-payments`）: 該当リポのコード検証可能採用のうち revert 確定 1 件
 - 変更内容: CI に dry-run 必須チェックと `CODEOWNERS` を追加し、`CLAUDE.md` に自動承認外の範囲を明記
 ```
 
 ### 補足: 手元の `decisions-*.jsonl` を `jq` でそのまま集計する
 
-履歴は vendor lock-in のない標準 JSONL なので、外部ツール無しで手元のターミナルから自在に集計できます（公式 CLI の採用率分母と揃えるため、見送り `deferred` を除外した評価対象で絞り込みます。`outcome` 未記録の旧スキーマ行が混ざる場合は公式 CLI の `yt.py retro summary` / `insights` を使ってください）。
+履歴は vendor lock-in のない標準 JSONL なので、外部ツール無しで手元のターミナルから自在に集計できます（公式 CLI の採用率分母と揃えるため、見送り `deferred` を除外した評価対象で絞り込み、同時に旧スキーマ・未解決件数 `unresolvedOrLegacy` も出力してサイレントな母数欠損を防ぎます。なお旧スキーマ行［`.outcome == null`］に当時の自由相談・見送りが含まれる場合は `unresolvedOrLegacy` が公式 CLI の `unresolvedChoice` より多く出るため、厳密な一致が必要なときは `yt.py retro summary --json` を使ってください）。
 
 ```bash
-# 月別のおすすめ採用数と採用率（%）を出す（見送り deferred を除外し公式 CLI と分母を一致）
-jq -s 'map(select(.outcome == "adopted_clean" or .outcome == "adopted_modified" or .outcome == "rejected")) | {total: length, adopted: (map(select(.adopted)) | length)} | . + {adoptionRatePct: (if .total > 0 then ((.adopted * 1000 / .total | round) / 10) else null end)}' \
+# 指定した月（1 ファイル）のおすすめ採用数・採用率（%）と未解決・旧スキーマ件数を同時に出す
+jq -s '{
+  evaluated: (map(select(.outcome == "adopted_clean" or .outcome == "adopted_modified" or .outcome == "rejected")) | length),
+  adopted: (map(select(.outcome == "adopted_clean" or .outcome == "adopted_modified")) | length),
+  unresolvedOrLegacy: (map(select(.outcome == null or .outcome == "unresolved_choice")) | length)
+} | . + {adoptionRatePct: (if .evaluated > 0 then ((.adopted * 1000 / .evaluated | round) / 10) else null end)}' \
   ~/.local/state/your-turn/decisions-2026-12.jsonl
 
-# おすすめと違う答えを選んだ案件（見送り除く）＋補足メモだけを一覧する
-jq -r 'select(.outcome == "rejected") | "\(.repliedAt) | \(.title) | 推奨:\(.recommended) -> 選択:\(.reply) \(.replyNote)"' \
+# おすすめと違う答えを選んだ案件（見送り除く）＋ID・URL・補足メモを一覧する
+jq -r 'select(.outcome == "rejected") | "\(.repliedAt) | \(.id) | \(.url // "") | \(.title) | 推奨:\(.recommended) -> 選択:\(.reply) \(.replyNote // "")"' \
   ~/.local/state/your-turn/decisions-*.jsonl
 ```
 
