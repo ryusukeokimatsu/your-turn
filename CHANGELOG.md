@@ -2,6 +2,12 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.1.2] - 2026-12-10
+
+### 修正・改善
+- **ボード承認済み操作の二重 Allow を解消し、作業セッションへの承認レコード発行手順を追記**（`scripts/yt/approval.py`・`scripts/yt/stop_gate.py`・`skills/board/worker.md`・`docs/internals.md`）: ボード由来（`--from-board`）かつスコープ検証済みの一回限り承認レコードに一致し、安全境界（Bash は非展開クォート付き heredoc と先頭の単純な `cd <dir> &&` を除く単一裸コマンド、MCP はサービス別の閉じた必須宛先検証、削除系除外）を満たす操作で `PreToolUse` の `permissionDecision: "allow"` を返すようにしました（`--chat-approved` や条件外コマンドは従来どおりパススルー）。あわせて PR レビューコメント返信 API（`pulls/<n>/comments/<id>/replies`）をオプトイン消費とし、`worker.md` に `yt.py approval grant --from-board` の手順を追記しています。
+- **作業セッションへの返事転送・立て直し手順と参照の重複を整理**（`skills/board/playbooks/answer.md`・`dispatch.md`・`collect.md`・`scripts/yt/session_start.py`）: 作業セッションへの返事転送時の `handledAt` 更新順やセッション起動確認・やり直し時の新規セッション起動条件を整理し、置き場と返事扱いの参照を正本への直接参照へ揃えました。
+
 ## [3.1.1] - 2026-12-10
 
 ### 修正・改善
