@@ -1363,8 +1363,8 @@ cat >"$WORK/linear-s87.json" <<'EOF'
 {"id":"issue-ABC-298","url":"https://example.com/linear/ABC-298","ask":"Linear 更新","choices":["実行する","やらない"],"reply":"実行する","repliedAt":"2026-12-10T01:00:34Z"}
 EOF
 python3 -B "$YT" approval grant --action external_post --target "ABC-298" --from-board "$WORK/linear-s87.json" >/dev/null
-check "Issue#87 P1-4: Linear MCP の id+issueId 混在スマグリングは passthrough" \
-  "$(run_mcp_gate_raw "mcp__claude_ai_Linear__update_issue" '{"id":"ABC-298","issueId":"VICTIM-999","state":"Canceled"}')" "passthrough"
+check "Issue#87 P1-4: Linear MCP の id+issueId 混在スマグリングは ask でブロック" \
+  "$(run_mcp_gate_raw "mcp__claude_ai_Linear__update_issue" '{"id":"ABC-298","issueId":"VICTIM-999","state":"Canceled"}')" "ask"
 
 cat >"$WORK/gmail-s87-2.json" <<'EOF'
 {"id":"mail-2","detail":"to: alice@example.com","ask":"メール送信","choices":["送る","やらない"],"reply":"送る","repliedAt":"2026-12-10T01:00:35Z"}
@@ -1547,5 +1547,53 @@ check "Issue#90-7Q: exec -cla fake_name bash <<'EOF' 内の gh pr merge は deny
 
 check "Issue#90-7R: command -p -- exec -a foo bash <<'EOF' 内の gh pr merge は deny" \
   "$(run_bash_gate_raw $'command -p -- exec -a foo bash <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
+# Linear 新規 Issue 起票（save_issue/create_issue）: linear-team:<team> の --from-board と昇格禁止
+lt_board="$WORK/issue-APP-406.json"
+cat >"$lt_board" <<'EOF'
+{
+  "id": "issue-APP-406",
+  "title": "APP-406 の残作業を別 Issue で起票",
+  "detail": "起票先: linear-team:APP",
+  "url": "https://github.com/acme/app/pull/370",
+  "work": "APP-406",
+  "choices": ["別 Issue として起票する", "やらない"],
+  "reply": "別 Issue として起票する",
+  "repliedAt": "2026-12-11T02:00:00Z",
+  "handledAt": ""
+}
+EOF
+lt_bad_rc="$(python3 -B "$YT" approval grant --action external_post --target "linear-team:UNRELATED" --from-board "$lt_board" >/dev/null 2>&1; echo "$?")"
+lt_url_word_rc="$(python3 -B "$YT" approval grant --action external_post --target "linear-team:ACME" --from-board "$lt_board" >/dev/null 2>&1; echo "$?")"
+lt_space_rc="$(python3 -B "$YT" approval grant --action external_post --target "linear-team:APP BAD" --from-board "$lt_board" >/dev/null 2>&1; echo "$?")"
+check "Linear create: 無関係チーム・GitHub URL 語・空白入りチーム名は --from-board で拒否される" "${lt_bad_rc}|${lt_url_word_rc}|${lt_space_rc}" "1|1|1"
+
+python3 -B "$YT" approval grant --action external_post --target "linear-team:APP" --from-board "$lt_board" >/dev/null
+lt_other_dec="$(python3 -B "$YT" hook stop-gate <<<"{\"tool_name\":\"mcp__claude_ai_Linear__save_issue\",\"tool_input\":{\"team\":\"OTHER\",\"title\":\"x\"}}" | jq -r '.hookSpecificOutput.permissionDecision // "pass"')"
+lt_multi_dec="$(python3 -B "$YT" hook stop-gate <<<"{\"tool_name\":\"mcp__claude_ai_Linear__save_issue\",\"tool_input\":{\"team\":\"OTHER\",\"teamId\":\"APP\",\"title\":\"x\"}}" | jq -r '.hookSpecificOutput.permissionDecision // "pass"')"
+lt_dummy_id_dec="$(python3 -B "$YT" hook stop-gate <<<"{\"tool_name\":\"mcp__linear__create_issue\",\"tool_input\":{\"team\":\"APP\",\"id\":\"dummy\",\"title\":\"x\"}}" | jq -r '.hookSpecificOutput.permissionDecision // "pass"')"
+lt_done_dec="$(python3 -B "$YT" hook stop-gate <<<"{\"tool_name\":\"mcp__claude_ai_Linear__save_issue\",\"tool_input\":{\"id\":\"APP-406\",\"team\":\"APP\",\"state\":\"Done\"}}" | jq -r '.hookSpecificOutput.permissionDecision // "pass"')"
+lt_done_noid_dec="$(python3 -B "$YT" hook stop-gate <<<"{\"tool_name\":\"mcp__claude_ai_Linear__save_issue\",\"tool_input\":{\"team\":\"APP\",\"title\":\"x\",\"state\":\"Done\"}}" | jq -r '.hookSpecificOutput.permissionDecision // "pass"')"
+lt_ok_dec="$(python3 -B "$YT" hook stop-gate <<<"{\"tool_name\":\"mcp__claude_ai_Linear__save_issue\",\"tool_input\":{\"team\":\"APP\",\"title\":\"follow-up\"}}" | jq -r '.hookSpecificOutput.permissionDecision // "pass"')"
+check "Linear create: 明示 linear-team:APP トークンは別チーム/複数チーム矛盾/ダミーid/既存クローズ/Done付きcreateをすべて ask で防ぎ、対象チーム新規起票のみ allow する" \
+  "${lt_other_dec:-pass}|${lt_multi_dec:-pass}|${lt_dummy_id_dec:-pass}|${lt_done_dec:-pass}|${lt_done_noid_dec:-pass}|${lt_ok_dec:-pass}" "ask|ask|ask|ask|ask|allow"
+
+lt_implicit="$WORK/issue-APP-408.json"
+sed -e '/linear-team:APP/d' -e 's/02:00:00Z/02:02:00Z/' "$lt_board" >"$lt_implicit"
+lt_imp_rc="$(python3 -B "$YT" approval grant --action external_post --target "linear-team:APP" --from-board "$lt_implicit" >/dev/null 2>&1; echo "$?")"
+check "Linear create: 個別 Issue(work) 由来のみのボード項目からは linear-team:APP の発行を拒否する" "$lt_imp_rc" "1"
+
+python3 -B "$YT" approval grant --action external_post --target "APP-406" --from-board "$lt_implicit" >/dev/null
+lt_pollute_dec="$(python3 -B "$YT" hook stop-gate <<<"{\"tool_name\":\"mcp__claude_ai_Linear__save_issue\",\"tool_input\":{\"id\":\"APP-999\",\"identifier\":\"APP-406\",\"state\":\"Done\"}}" | jq -r '.hookSpecificOutput.permissionDecision // "pass"')"
+lt_obj_state_dec="$(python3 -B "$YT" hook stop-gate <<<"{\"tool_name\":\"mcp__claude_ai_Linear__save_issue\",\"tool_input\":{\"id\":\"APP-406\",\"state\":{\"name\":\"Done\"}}}" | jq -r '.hookSpecificOutput.permissionDecision // "pass"')"
+lt_empty_state_dec="$(python3 -B "$YT" hook stop-gate <<<"{\"tool_name\":\"mcp__claude_ai_Linear__save_issue\",\"tool_input\":{\"id\":\"APP-406\",\"state\":\"\"}}" | jq -r '.hookSpecificOutput.permissionDecision // "pass"')"
+lt_del_noid_dec="$(python3 -B "$YT" hook stop-gate <<<"{\"tool_name\":\"mcp__claude_ai_Linear__delete_issue\",\"tool_input\":{}}" | jq -r '.hookSpecificOutput.permissionDecision // "pass"')"
+check "Linear update/delete: 複数 ID 矛盾・非文字列 state・空文字 state・ID なし delete_issue はすべて ask で止める" \
+  "${lt_pollute_dec:-pass}|${lt_obj_state_dec:-pass}|${lt_empty_state_dec:-pass}|${lt_del_noid_dec:-pass}" "ask|ask|ask|ask"
+
+lt_prefix="$WORK/issue-APP-409.json"
+sed -e 's/linear-team:APP/foo-linear-team:APP/' -e 's/02:00:00Z/02:03:00Z/' "$lt_board" >"$lt_prefix"
+lt_prefix_rc="$(python3 -B "$YT" approval grant --action external_post --target "linear-team:APP" --from-board "$lt_prefix" >/dev/null 2>&1; echo "$?")"
+check "Linear create: ハイフン連結された foo-linear-team:APP からは linear-team:APP の発行を拒否する" "$lt_prefix_rc" "1"
 
 exit "$FAILED"

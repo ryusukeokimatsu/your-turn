@@ -2955,6 +2955,78 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
             hits.append({"action": "merge", "label": tool_name, "targets": mcp_m_tgts, "displayHint": mcp_disp, "chainedGrant": False})
         elif re.search(r"(slack|chatwork|discord|teams|gmail|mail).*(post|send|reply|forward|schedule_message|create_message|add_message)", tl):
             hits.append({"action": "external_post", "label": tool_name, "targets": targets, "chainedGrant": False})
+        elif re.search(r"linear.*(update_issue|save_issue|create_issue|delete_issue|create_comment|save_comment|add_issue_comment)", tl):
+            if not isinstance(tool_input, dict):
+                hits.append({"action": "external_post", "label": f"{tool_name} (Linear)", "targets": ["linear:invalid-or-ambiguous-target"], "chainedGrant": False})
+            else:
+                issue_refs = []
+                bad_id_field = False
+                for ik in ("id", "issueId", "issue_id", "identifier", "issueKey", "issue_key"):
+                    if ik in tool_input and tool_input.get(ik) is not None:
+                        iv = tool_input.get(ik)
+                        if not isinstance(iv, str) or not iv.strip():
+                            bad_id_field = True
+                        else:
+                            s = iv.strip()
+                            if s not in issue_refs:
+                                issue_refs.append(s)
+                if re.search(r"(delete_issue|create_comment|save_comment|add_issue_comment)", tl):
+                    uniq_ids = {r.lower() for r in issue_refs}
+                    if not bad_id_field and len(uniq_ids) == 1:
+                        c_targets = issue_refs
+                    else:
+                        c_targets = ["linear:invalid-or-ambiguous-target"]
+                    hits.append({"action": "external_post", "label": tool_name, "targets": c_targets, "chainedGrant": False})
+                else:
+                    bad_state_field = False
+                    has_closed_or_opaque_state = False
+                    has_non_initial_state = False
+                    for sk in ("state", "status", "stateName", "state_name", "statusName", "status_name"):
+                        if sk in tool_input and tool_input.get(sk) is not None:
+                            sv = tool_input.get(sk)
+                            if not isinstance(sv, str) or not sv.strip():
+                                bad_state_field = True
+                                has_closed_or_opaque_state = True
+                                has_non_initial_state = True
+                            else:
+                                sl = sv.strip().lower()
+                                is_uuid = bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", sl))
+                                if is_uuid or sl in ("done", "canceled", "cancelled", "completed", "duplicate", "won't fix", "wontfix", "closed", "archived"):
+                                    has_closed_or_opaque_state = True
+                                if sl not in ("backlog", "todo", "triage", "unstarted"):
+                                    has_non_initial_state = True
+                    for sk in ("stateId", "state_id", "statusId", "status_id"):
+                        if sk in tool_input and tool_input.get(sk) is not None:
+                            sv = tool_input.get(sk)
+                            if not isinstance(sv, str) or not sv.strip():
+                                bad_state_field = True
+                            has_closed_or_opaque_state = True
+                            has_non_initial_state = True
+                    is_create_call = ("create_issue" in tl) or ("save_issue" in tl and not issue_refs)
+                    if is_create_call or has_closed_or_opaque_state:
+                        # 既存の Issue の変更は Issue の ID だけで照合する。新規起票は単一の linear-team:* のみとし、不正型・空文字 state・終了/未知 state・複数 ID/チーム矛盾・create_issue のダミー id 混入時は既存ツール名トークンでも通過できない一致不能ターゲットに落とす。
+                        if bad_id_field or bad_state_field or ("create_issue" in tl and issue_refs):
+                            issue_targets = ["linear:invalid-or-ambiguous-target"]
+                        elif issue_refs:
+                            uniq_ids = {r.lower() for r in issue_refs}
+                            issue_targets = issue_refs if len(uniq_ids) == 1 else ["linear:invalid-or-ambiguous-target"]
+                        elif has_non_initial_state:
+                            issue_targets = ["linear:invalid-or-ambiguous-target"]
+                        else:
+                            lt_targets = []
+                            bad_team_field = False
+                            for tk in ("team", "teamId", "team_id", "teamKey", "team_key", "teamName", "team_name"):
+                                if tk in tool_input and tool_input.get(tk) is not None:
+                                    tv = tool_input.get(tk)
+                                    if not isinstance(tv, str) or not tv.strip():
+                                        bad_team_field = True
+                                    else:
+                                        lt_tok = f"linear-team:{tv.strip()}"
+                                        if lt_tok not in lt_targets:
+                                            lt_targets.append(lt_tok)
+                            uniq_lt = {t.lower() for t in lt_targets}
+                            issue_targets = lt_targets if (not bad_team_field and len(uniq_lt) == 1) else ["linear:invalid-or-ambiguous-target"]
+                        hits.append({"action": "external_post", "label": f"{tool_name} (create/Done/Canceled)", "targets": issue_targets, "chainedGrant": False})
         elif re.search(
             r"(github|linear|jira|notion).*(create_issue|delete_issue|add_issue_comment|create_comment|save_comment|create_pull_request_review|pull_request_review_write)",
             tl,
@@ -2962,19 +3034,6 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
             hits.append({"action": "external_post", "label": tool_name, "targets": targets, "chainedGrant": False})
         elif re.search(r"github.*update_issue", tl) and isinstance(tool_input, dict) and str(tool_input.get("state") or "").lower() == "closed":
             hits.append({"action": "external_post", "label": f"{tool_name} (close)", "targets": targets, "chainedGrant": False})
-        elif re.search(r"linear.*(update_issue|save_issue)", tl) and isinstance(tool_input, dict):
-            issue_refs = []
-            for ik in ("id", "issueId", "issue_id"):
-                iv = tool_input.get(ik)
-                if iv is not None and str(iv).strip():
-                    s = str(iv).strip()
-                    if s not in issue_refs:
-                        issue_refs.append(s)
-            st_val = str(tool_input.get("state") or tool_input.get("status") or "").strip().lower()
-            if ("save_issue" in tl and not issue_refs) or st_val in ("done", "canceled", "cancelled", "completed"):
-                # 既存の Issue の変更は Issue の ID だけで照合する。ツール名を残すとツール名の承認がどの Issue にも効き、url などのほかの欄を残すとその欄に書いた別の Issue の承認が使われる。
-                issue_targets = issue_refs if issue_refs else targets
-                hits.append({"action": "external_post", "label": f"{tool_name} (create/Done/Canceled)", "targets": issue_targets, "chainedGrant": False})
         elif re.search(r"calendar.*(create_event|update_event|patch_event)", tl) and isinstance(tool_input, dict) and tool_input.get("attendees"):
             hits.append({"action": "external_post", "label": f"{tool_name} (with attendees)", "targets": targets, "chainedGrant": False})
 
@@ -3375,16 +3434,49 @@ def _is_strict_allow_mcp(tool_name: str, tool_input: object, hit: dict, meta: di
             return False
         return all(pv.isdigit() and (f"{slug_low}#{pv}" in token_norms) for pv in pns)
 
-    # 4. Linear: id / issueId / issue_id が 1 件以上あり全値が LINEAR_ID_RE 完全一致
+    # 4. Linear: 既存 Issue 更新・コメントは LINEAR_ID_RE 単一一致、新規起票（id なし・初期状態のみ）は team が linear-team:<team> に一致
     if "linear" in tl:
-        l_ids = []
-        for ik in ("id", "issueId", "issue_id"):
-            iv = tool_input.get(ik)
-            if iv is not None and str(iv).strip():
-                l_ids.append(str(iv).strip())
-        if not l_ids:
+        if not re.search(r"(update_issue|save_issue|create_issue|create_comment|save_comment|add_issue_comment)", tl):
             return False
-        return all(bool(LINEAR_ID_RE.fullmatch(v)) and (v.lower() in token_norms) for v in l_ids)
+        l_ids = []
+        for ik in ("id", "issueId", "issue_id", "identifier", "issueKey", "issue_key"):
+            if ik in tool_input and tool_input.get(ik) is not None:
+                iv = tool_input.get(ik)
+                if not isinstance(iv, str) or not iv.strip():
+                    return False
+                l_ids.append(iv.strip())
+        for sk in ("state", "status", "stateName", "state_name", "statusName", "status_name", "stateId", "state_id", "statusId", "status_id"):
+            if sk in tool_input and tool_input.get(sk) is not None:
+                sv = tool_input.get(sk)
+                if not isinstance(sv, str) or not sv.strip():
+                    return False
+        if l_ids:
+            if "create_issue" in tl or len({v.lower() for v in l_ids}) != 1:
+                return False
+            return all(bool(LINEAR_ID_RE.fullmatch(v)) and (v.lower() in token_norms) for v in l_ids)
+        if "save_issue" in tl or "create_issue" in tl:
+            for sk in ("state", "status", "stateName", "state_name", "statusName", "status_name"):
+                if sk in tool_input and tool_input.get(sk) is not None:
+                    sv = tool_input.get(sk)
+                    if not isinstance(sv, str) or sv.strip().lower() not in ("backlog", "todo", "triage", "unstarted"):
+                        return False
+            for sk in ("stateId", "state_id", "statusId", "status_id"):
+                if sk in tool_input and tool_input.get(sk) is not None:
+                    return False
+            t_vals = []
+            for tk in ("team", "teamId", "team_id", "teamKey", "team_key", "teamName", "team_name"):
+                if tk in tool_input and tool_input.get(tk) is not None:
+                    tv = tool_input.get(tk)
+                    if not isinstance(tv, str) or not tv.strip():
+                        return False
+                    t_vals.append(tv.strip())
+            if not t_vals or len({v.lower() for v in t_vals}) != 1:
+                return False
+            return all(
+                bool(re.fullmatch(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?", v)) and (f"linear-team:{v.lower()}" in token_norms)
+                for v in t_vals
+            )
+        return False
 
     # その他（Notion / Jira / Teams / Calendar 等）は自動 allow せず passthrough
     return False
