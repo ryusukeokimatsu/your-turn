@@ -2,6 +2,13 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.1] - 2026-12-11
+
+### 修正・改善
+- **サブエージェント委譲と Linear 新規 Issue 起票のボード承認連携を修正**（`scripts/yt/approval.py`・`scripts/yt/stop_gate.py`・`skills/board/playbooks/answer.md`）: 空のサブエージェントへ `stop-gate` 対象操作を委譲する際の 3 段階手順（版確認→`yt.py approval grant --from-board`→本体操作）を明記し、Linear 新規起票（`save_issue` / `create_issue`）を単一 `linear-team:<KEY>` スコープと初期状態ホワイトリストで自動承認に対応しました（不正型・空/終了状態・複数 ID 矛盾・ID 不在時は一致不能ターゲットへ fail-closed 化）。
+- **ボード返事の `forwardedAt` 3 状態管理を追加**（`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`skills/board/assets/board.html`・`skills/board/playbooks/answer.md`・`skills/board/playbooks/collect.md`）: 作業セッションへ配送済みの返事に `forwardedAt` を記録し、未通知の返事（`REPLIED`）は TODO 下に残しつつ配送済み（`DISPATCHED`）を WAITING 先頭へ表示（進行中配送の Undo 破壊も防止）・`pending --plan` の二重配送を除外できるようにしました。
+- **出力ガイドの可読性を改善**（`docs/output-usage.md`）: 活用例 1〜5・出力サンプル・`jq` 集計式・早見表の内容を維持しつつ、長文注釈やスキーマ・旧版互換仕様を折りたたみ表示へ整理しました。
+
 ## [3.3.0] - 2026-12-11
 
 ### 追加・改善
