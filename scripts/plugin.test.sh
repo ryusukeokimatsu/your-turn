@@ -90,6 +90,8 @@ if [ -f "$YT" ]; then
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c "$WORK/cfg/profile.md")" "1"
   check "注入文に stop-rules.md のパスが含まれる" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'skills/board/references/stop-rules.md')" "1"
+  check "注入文に records.md のパスが含まれる" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | sed -n 's/^置き場の決まり: \([^（]*\)（.*/\1/p')" "$ROOT/skills/principles/references/records.md"
   check "口調未指定の profile.md では口調を注入しない" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c '^会話の口調:')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'ギャルの口調')" "0-0"
 
