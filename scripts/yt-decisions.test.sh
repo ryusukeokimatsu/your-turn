@@ -490,9 +490,46 @@ o2 = classify_outcome({"reply": "skip for now", "recommended": "", "adopted": Fa
 o3 = classify_outcome({"reply": "", "recommended": "", "adopted": False, "replyNote": "やらない"})
 o4 = classify_outcome({"reply": "", "recommended": "", "adopted": False, "replyNote": "ここはどう思う？"})
 d1 = classify_domain({"id": "issue-APP-10", "title": "バグ修正", "reply": "マージする", "recommended": "マージする"})
-print(f"{r1}|{o1}|{o2}|{o3}|{o4}|{d1}")
+d2 = classify_domain({"id": "issue-APP-11", "title": "Slack通知の設計", "reply": "A案", "recommended": "A案"})
+print(f"{r1}|{o1}|{o2}|{o3}|{o4}|{d1}|{d2}")
 PY
 )"
-check "英語冠詞 A・skip 実務返事・replyNote 見送り・issue 上の PR マージ分類が正確" "$guard_out" "|unresolved_choice|deferred|deferred|freeform|pr_merge"
+check "英語冠詞 A・skip 実務返事・replyNote 見送り・issue 上の PR マージ/Slack 題名分類が正確" "$guard_out" "|unresolved_choice|deferred|deferred|freeform|pr_merge|issue_triage"
+
+# 11. 停止下限（policy 等 != routine）の委譲禁止・⚪データ蓄積の漏れゼロ・ノイズ発生源分析（URL 優先）
+CALIB_STATE="$WORK/calib-state"
+mkdir -p "$CALIB_STATE"
+python3 -B - "$CALIB_STATE/decisions-2026-12.jsonl" <<'PY'
+import json, sys
+rows = []
+# policy x 10 (100% clean) -> 停止下限なので必ず humanOwned、delegateCandidates に入らない
+for i in range(10):
+    rows.append({"id": f"chat-pol-{i}", "repliedAt": f"2026-12-10T01:{i:02d}:00Z", "reply": "A案", "replyNote": "", "recommended": "A案", "adopted": True, "title": f"方針決定 {i}"})
+# routine x 10 (10/10 clean) -> delegateCandidates に入る
+for i in range(10):
+    rows.append({"id": f"issue-RT-{i}", "repliedAt": f"2026-12-10T02:{i:02d}:00Z", "reply": "着手する", "replyNote": "", "recommended": "着手する", "adopted": True, "title": f"定型タスク {i}"})
+# routine x 3 (3/3 clean だが n<10) -> monitoring に入る（蒸発しない）
+for i in range(3):
+    rows.append({"id": f"other-mon-{i}", "repliedAt": f"2026-12-10T03:{i:02d}:00Z", "reply": "OK", "replyNote": "", "recommended": "OK", "adopted": True, "title": f"その他定型 {i}"})
+# ノイズ源: slack:C999 に見送り 4 件 + ハイフン入り GitHub repo に見送り 2/2 件
+for i in range(4):
+    rows.append({"id": f"slack-C999-{i}", "repliedAt": f"2026-12-10T04:{i:02d}:00Z", "reply": "やらない", "replyNote": "", "recommended": "", "adopted": False, "title": f"雑談拾い {i}"})
+for i in range(2):
+    rows.append({"id": f"pr-my-org-my-repo-{i}", "repliedAt": f"2026-12-10T05:{i:02d}:00Z", "reply": "やらない", "replyNote": "", "recommended": "", "adopted": False, "title": f"不要PR {i}", "url": f"https://github.com/my-org/my-repo/pull/{i+1}"})
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    for r in rows:
+        f.write(json.dumps(r, ensure_ascii=False) + "\n")
+PY
+calib_json="$(python3 -B "$YT" retro insights --state-dir "$CALIB_STATE" --now "2026-12-10T12:00:00Z" --json -)"
+check "policy は委譲禁止(🔴)、routine 10/10 のみ🟢、n<10 routine は⚪で漏れゼロ、ノイズ源が URL/チャンネル単位で抽出される" \
+  "$(jq -r '[
+    ([.delegationMap.delegateCandidates[].stopReason] | join(",")),
+    ([.delegationMap.humanOwned[] | select(.stopReason=="policy")] | length),
+    ([.delegationMap.monitoring[].domain] | join(",")),
+    (([.delegationMap.delegateCandidates[].total] + [.delegationMap.humanOwned[].total] + [.delegationMap.monitoring[].total]) | add),
+    (.total),
+    ([.noiseSources[].sourceKey] | join(","))
+  ] | join("|")' <<<"$calib_json")" \
+  "routine|1|other,pr_review|29|29|slack:C999,github:my-org/my-repo"
 
 exit "$FAILED"

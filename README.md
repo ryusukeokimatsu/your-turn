@@ -2,13 +2,13 @@
   <source media="(prefers-color-scheme: dark)" srcset="images/logo-en-dark.svg">
   <img src="images/logo-en-light.svg" alt="YOUR TURN!!!" width="760">
 </picture></h1>
-<p align="center"><img src="https://img.shields.io/badge/%E2%9C%93-macOS-brightgreen" alt="macOS"> <a href="https://github.com/ryusukeokimatsu/your-turn/releases/latest"><img src="https://img.shields.io/github/v/release/ryusukeokimatsu/your-turn" alt="Release"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a></p>
+<p align="center"><img src="https://img.shields.io/badge/%E2%9C%93-macOS%20%2F%20Linux-brightgreen" alt="macOS / Linux"> <a href="https://github.com/ryusukeokimatsu/your-turn/releases/latest"><img src="https://img.shields.io/github/v/release/ryusukeokimatsu/your-turn" alt="Release"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a></p>
 
-<p align="center"><strong>朝、ボードを開くと「自分が決めること」だけが根拠と選択肢つきで並んでいる。</strong><br><a href="README.en.md">English</a></p>
+<p align="center"><strong>朝、ボードを開くと「自分が決めること」が根拠と選択肢つきで並んでいる。</strong><br><a href="README.en.md">English</a></p>
 
-GitHub・Linear・Slack などの手元の連携ツールと並列の作業セッションから、人の判断待ちだけをブラウザ上の 1 枚のボードに集める、「判断の集約」を行う Claude Code プラグインです。ボードで選択肢を選んで保存し、チャットで「答えた」と伝えると、承認した操作や作業セッションが進みます。
+GitHub・Linear・Slack などの手元の連携ツールと並列の作業セッションから、人の判断待ちをブラウザ上の 1 枚のボードに集める、「判断の集約」を行う Claude Code プラグインです。標準の収集境界で対象を絞り、ボードで選択肢を選んで保存しチャットで「答えた」と伝えると、承認した操作や作業セッションが進みます。
 
-推奨の採用と撤回が集計され、止める条件とスキルが見直されていくことで、「何を任せ、どこで止めるかの判断」が育ちます。実運用での計測結果を [2026-12-03 公開の記録](https://zenn.dev/ryskokmt/articles/db91969413acf9) にまとめています。
+推奨の採用・見送り（不要提案の発生源）と事後の手戻りが集計され、収集条件・止める条件・スキルが見直されていくことで、「自分が決めること」への絞り込みと「何を任せ、どこで止めるかの判断」が育ちます。実運用での計測結果を [2026-12-03 公開の記録](https://zenn.dev/ryskokmt/articles/db91969413acf9) にまとめています。
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! のボード画面"></p>
 

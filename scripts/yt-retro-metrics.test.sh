@@ -64,7 +64,7 @@ check "集める回は最初の応答から測る" "$out" '| 集める | 1 | 10.
 check "返事の回は前の回の終わりから測り、要約を挟んだ回を除く" "$out" '| 返事 | 2 | 3.0 万 | 3.0 万 | 1.5 | 23.0 万 |' yes
 check "報告の回を分ける" "$out" '| 報告 | 1 | 1.0 万 | 1.0 万 | 1.0 | 23.0 万 |' yes
 check "要約のあとの回は要約後の文脈から測り、日をまたいだ応答も始めの日の回に入れる" "$out" '| そのほか | 1 | 1.0 万 | 1.0 万 | 2.0 | 10.0 万 |' yes
-check "要約を挟んだ回を知らせる" "$out" '自動の要約を挟んだ 1 回は' yes
+check "要約を挟んだ回を知らせる" "$out" '自動の要約を挟んだメッセージ 1 件は' yes
 
 out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/p" --window s2)"
 check "--window で渡したセッションを窓口にする" "$out" '| s2 | 2 |' yes
@@ -119,7 +119,9 @@ cost_out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/st
 cost_fail_rc="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/struct" --max-reply-responses 0.5 --strict-cost >/dev/null 2>&1; echo "rc=$?")"
 cost_ok_rc="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/struct" --max-reply-responses 6.0 --strict-cost >/dev/null 2>&1; echo "rc=$?")"
 check "「答えた」応答数が予算上限を超えるとコスト予算警告を出す" "$cost_out" 'コスト予算警告' yes
-check "窓口のツール呼び出し（1 メッセージあたり）の行を出す" "$cost_out" '窓口のツール呼び出し（1 メッセージあたり）: Bash 0.5 回（計 1 回）' yes
+check "窓口のツール呼び出し（1 メッセージあたり）の行を出す" "$cost_out" '窓口のツール呼び出し（1 メッセージあたり）: Bash 0.50 回（計 1 回）' yes
+tiny_out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/struct" --max-bash-per-turn 0.499)"
+check "極小の予算超過でも丸め矛盾（0.50 > 0.50）を起こさず桁を自動拡張する" "$tiny_out" '0.500 > 上限 0.499' yes
 bash_fail_rc="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/struct" --max-bash-per-turn 0.4 --strict-cost >/dev/null 2>&1; echo "rc=$?")"
 check "tool_use.id 重複排除しつつ --max-bash-per-turn 超過時に --strict-cost が rc=1 を返す" "$bash_fail_rc" "rc=1" yes
 check "--strict-cost は予算超過で rc=1、予算内で rc=0 を返す" "${cost_fail_rc}|${cost_ok_rc}" "rc=1|rc=0" yes

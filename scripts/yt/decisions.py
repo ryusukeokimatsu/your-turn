@@ -39,12 +39,14 @@ def classify_domain(row: Dict[str, Any]) -> str:
         return "pr_merge"
     if did.startswith("pr-"):
         return "pr_merge" if re.search(r"マージ|merge", text, re.I) else "pr_review"
-    if did.startswith("slack-") or re.search(r"投稿|送信|slack|gmail|メール", text, re.I):
+    if did.startswith("slack-"):
         return "external_post"
     if did.startswith("issue-"):
         return "issue_triage"
     if did.startswith(("chat-", "proposal-", "note-", "measure-")):
         return "design_policy"
+    if re.search(r"投稿|送信|slack|gmail|メール", text, re.I):
+        return "external_post"
     return "other"
 
 
@@ -690,10 +692,17 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
     else:
         rows, window_label = _select_unsummarized(all_rows, state)
 
-    with_rec = [r for r in rows if str(r.get("recommended") or "").strip()]
+    deferred_rows = [r for r in rows if classify_outcome(r) == "deferred"]
+    unresolved_rows = [r for r in rows if classify_outcome(r) == "unresolved_choice"]
+    freeform_rows = [r for r in rows if classify_outcome(r) == "freeform"]
+    with_rec = [r for r in rows if classify_outcome(r) in ("adopted_clean", "adopted_modified", "rejected")]
     adopted = [r for r in with_rec if r.get("adopted")]
     rejected = [r for r in with_rec if not r.get("adopted")]
     rate = (len(adopted) / len(with_rec) * 100.0) if with_rec else 0.0
+    struct_denom = len(rows) - len(freeform_rows)
+    unres_rate = (len(unresolved_rows) / struct_denom) if struct_denom > 0 else 0.0
+    health_ok = unres_rate <= 0.05
+    legacy_unres = sum(1 for r in unresolved_rows if not str(r.get("recommendedStatus") or "").strip())
 
     if args.update_cursor:
         merged_keys = set(existing_keys)
@@ -717,6 +726,10 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
                     "withRecommendation": len(with_rec),
                     "adopted": len(adopted),
                     "rejected": len(rejected),
+                    "deferred": len(deferred_rows),
+                    "unresolvedChoice": len(unresolved_rows),
+                    "freeform": len(freeform_rows),
+                    "healthOk": health_ok,
                     "adoptionRate": round(rate, 1) if with_rec else None,
                     "nonAdopted": [
                         {
@@ -736,9 +749,18 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
 
     lines = [
         f"# 判断履歴サマリ（{window_label}）",
-        f"- 判断件数: {len(rows)} 件",
-        f"- おすすめ付き: {len(with_rec)} 件",
     ]
+    if not health_ok:
+        leg_s = f"（うち旧スキーマ履歴 {legacy_unres} 件）" if legacy_unres else ""
+        lines.append(
+            f"⚠️ **計器異常**: 選択肢形式なのに `recommended` 未解決が **{len(unresolved_rows)} 件（{unres_rate*100:.1f}%）** あります（5% 超）{leg_s}。"
+        )
+    lines.extend(
+        [
+            f"- 判断件数: {len(rows)} 件（おすすめ付き評価対象: {len(with_rec)} 件 / 未解決選択肢: {len(unresolved_rows)} 件 / 見送り: {len(deferred_rows)} 件 / 自由相談: {len(freeform_rows)} 件）",
+            f"- おすすめ付き: {len(with_rec)} 件",
+        ]
+    )
     if with_rec:
         lines.append(f"- おすすめ採用: {len(adopted)}/{len(with_rec)} 件（{rate:.1f}%）")
     else:
@@ -784,12 +806,57 @@ def main_nudge(argv: Optional[List[str]] = None) -> int:
     return 0
 
 
+_GITHUB_URL_RE = re.compile(r"https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/|$)", re.I)
+_SLACK_URL_RE = re.compile(r"https?://[^/\s]+\.slack\.com/archives/([A-Za-z0-9_]+)(?:/|$)", re.I)
+_LINEAR_URL_RE = re.compile(r"https?://linear\.app/[^/\s]+/issue/([A-Z][A-Z0-9]*-\d+)", re.I)
+
+
+def _extract_source_key(row: Dict[str, Any]) -> str:
+    """URL 優先で発生源キーを抽出し、無い場合のみ ID プレフィックスにフォールバックする。"""
+    url = str(row.get("url") or "").strip()
+    if url:
+        m = _GITHUB_URL_RE.match(url)
+        if m:
+            return f"github:{m.group(1).lower()}"
+        m = _SLACK_URL_RE.match(url)
+        if m:
+            return f"slack:{m.group(1)}"
+        m = _LINEAR_URL_RE.match(url)
+        if m:
+            team = m.group(1).split("-", 1)[0].upper()
+            return f"linear:{team}"
+    did = str(row.get("id") or "").strip()
+    if not did:
+        return "unknown"
+    m = re.match(r"^slack-([A-Za-z0-9_]+)(?:-|$)", did, re.I)
+    if m:
+        return f"slack:{m.group(1)}"
+    m = re.match(r"^issue-([A-Za-z][A-Za-z0-9]*)-\d+", did, re.I)
+    if m:
+        return f"issue:{m.group(1).upper()}"
+    for prefix in ("chat", "note", "proposal", "measure", "pr", "issue", "slack"):
+        if did.lower().startswith(prefix + "-") or did.lower() == prefix:
+            return prefix
+    return did.split("-", 1)[0].lower()
+
+
+def _format_cell_counts(e: Dict[str, Any]) -> str:
+    parts = [f"評価 {e['evaluated']} 件"]
+    if e.get("unresolvedCount"):
+        parts.append(f"未解決 {e['unresolvedCount']} 件")
+    if e.get("freeformCount"):
+        parts.append(f"自由相談 {e['freeformCount']} 件")
+    if len(parts) > 1:
+        parts.append(f"計 {e['total']} 件")
+    return " / ".join(parts)
+
+
 def build_insights(
     rows: List[Dict[str, Any]],
     days: int = 7,
     now_dt: Optional[datetime.datetime] = None,
 ) -> Dict[str, Any]:
-    """判断履歴から 4 象限アウトカム・委譲マップ・仕組み化候補・期間トレンド・計器健全性を集計する。"""
+    """判断履歴から 4 象限アウトカム・委譲マップ・仕組み化候補・ノイズ発生源・期間トレンド・計器健全性を集計する。"""
     if now_dt is None:
         now_dt = datetime.datetime.now(datetime.timezone.utc)
     counts = {
@@ -801,7 +868,10 @@ def build_insights(
         "freeform": 0,
     }
     matrix: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    source_stats: Dict[str, Dict[str, int]] = {}
     steering_examples: List[Dict[str, Any]] = []
+    steering_other_note = 0
+    legacy_unresolved = 0
     recent_cut = now_dt - datetime.timedelta(days=days)
     prev_cut = now_dt - datetime.timedelta(days=days * 2)
     recent_counts = {k: 0 for k in counts}
@@ -812,6 +882,14 @@ def build_insights(
         dom = classify_domain(r)
         sr = classify_stop_reason(r)
         counts[out] = counts.get(out, 0) + 1
+        if out == "unresolved_choice" and not str(r.get("recommendedStatus") or "").strip():
+            legacy_unresolved += 1
+
+        skey = _extract_source_key(r)
+        ss = source_stats.setdefault(skey, {"total": 0, "deferred": 0})
+        ss["total"] += 1
+        if out == "deferred":
+            ss["deferred"] += 1
 
         dt = _parse_iso_utc(str(r.get("repliedAt") or ""))
         if dt is not None:
@@ -840,6 +918,8 @@ def build_insights(
 
         note = str(r.get("replyNote") or "").strip()
         if out in ("adopted_modified", "rejected") or note:
+            if out not in ("adopted_modified", "rejected"):
+                steering_other_note += 1
             ex = {
                 "id": str(r.get("id") or ""),
                 "repliedAt": str(r.get("repliedAt") or ""),
@@ -854,8 +934,21 @@ def build_insights(
             if out in ("adopted_modified", "rejected"):
                 cell["examples"].insert(0, ex)
                 del cell["examples"][3:]
-            elif len(cell["examples"]) < 3:
+            elif out == "deferred" and len(cell["examples"]) < 3:
                 cell["examples"].append(ex)
+        elif out == "deferred" and len(cell["examples"]) < 3:
+            cell["examples"].append(
+                {
+                    "id": str(r.get("id") or ""),
+                    "repliedAt": str(r.get("repliedAt") or ""),
+                    "domain": dom,
+                    "stopReason": sr,
+                    "outcome": out,
+                    "recommended": str(r.get("recommended") or ""),
+                    "reply": str(r.get("reply") or ""),
+                    "replyNote": note,
+                }
+            )
 
     total = len(rows)
     structured_denom = total - counts["freeform"]
@@ -866,28 +959,51 @@ def build_insights(
     delegate_candidates = []
     automate_candidates = []
     human_owned = []
+    monitoring = []
     for key in sorted(matrix):
         c = matrix[key]
         eval_n = c["adopted_clean"] + c["adopted_modified"] + c["rejected"] + c["deferred"]
-        clean_rate = (c["adopted_clean"] / eval_n) if eval_n > 0 else 0.0
+        clean_rate: Optional[float] = (c["adopted_clean"] / eval_n) if eval_n > 0 else None
         friction = c["adopted_modified"] + c["rejected"]
         friction_rate = (friction / eval_n) if eval_n > 0 else 0.0
+        is_human_owned = c["stopReason"] != "routine" or (eval_n >= 3 and friction_rate >= 0.3)
         entry = {
             "domain": c["domain"],
             "stopReason": c["stopReason"],
             "total": c["total"],
             "evaluated": eval_n,
-            "cleanRate": round(clean_rate, 4),
+            "unresolvedCount": c["unresolved_choice"],
+            "freeformCount": c["freeform"],
+            "cleanRate": round(clean_rate, 4) if clean_rate is not None else None,
             "frictionCount": friction,
             "deferredCount": c["deferred"],
+            "humanOwnedOverlap": is_human_owned,
             "examples": c["examples"],
         }
-        if eval_n > 0 and (c["stopReason"] in ("irreversible", "external") or (eval_n >= 3 and friction_rate >= 0.3)):
+        if is_human_owned:
             human_owned.append(entry)
-        elif eval_n >= 5 and clean_rate >= 0.85:
+        elif eval_n >= 10 and clean_rate is not None and clean_rate > 0.90:
             delegate_candidates.append(entry)
+        else:
+            monitoring.append(entry)
         if friction >= 2 or c["deferred"] >= 3:
             automate_candidates.append(entry)
+
+    noise_sources = []
+    for skey, ss in source_stats.items():
+        d_cnt = ss["deferred"]
+        t_cnt = ss["total"]
+        d_rate = (d_cnt / t_cnt) if t_cnt > 0 else 0.0
+        if d_cnt >= 3 or (d_cnt >= 2 and d_rate >= 0.5):
+            noise_sources.append(
+                {
+                    "sourceKey": skey,
+                    "deferred": d_cnt,
+                    "total": t_cnt,
+                    "deferredRate": round(d_rate, 4),
+                }
+            )
+    noise_sources.sort(key=lambda x: (-int(x["deferred"]), -float(x["deferredRate"]), str(x["sourceKey"])))
 
     def _pct_map(cdict: Dict[str, int]) -> Dict[str, Any]:
         tot = sum(cdict.values())
@@ -908,8 +1024,10 @@ def build_insights(
         "health": {
             "ok": health_ok,
             "unresolvedChoice": unresolved,
+            "legacySchemaUnresolved": legacy_unresolved,
             "unresolvedRatePct": round(unresolved_rate * 100.0, 1),
             "steeringWithNoteOrReject": len(steering_examples),
+            "steeringOtherNote": steering_other_note,
         },
         "overall": _pct_map(counts),
         "trend": {
@@ -919,9 +1037,11 @@ def build_insights(
         },
         "delegationMap": {
             "delegateCandidates": delegate_candidates,
-            "automateCandidates": automate_candidates,
             "humanOwned": human_owned,
+            "monitoring": monitoring,
+            "automateCandidates": automate_candidates,
         },
+        "noiseSources": noise_sources,
         "steeringExamples": steering_examples,
     }
 
@@ -972,16 +1092,23 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         tr = res["trend"]
         lines = [f"# 判断育成インサイト（対象: {res['total']} 件 / 構造化分母: {res['structured']} 件）", ""]
         if not h["ok"]:
+            legacy_note = (
+                f"（うち旧スキーマ＝出題スナップショット導入前の追記履歴が {h['legacySchemaUnresolved']} 件）"
+                if h.get("legacySchemaUnresolved")
+                else ""
+            )
             lines.append(
-                f"⚠️ **計器異常**: 選択肢形式なのに `recommended` 未解決が **{h['unresolvedChoice']} 件（{h['unresolvedRatePct']}%）** あります（5% 超）。出題スナップショットまたは表記照合を確認してください。"
+                f"⚠️ **計器異常**: 選択肢形式なのに `recommended` 未解決が **{h['unresolvedChoice']} 件（{h['unresolvedRatePct']}%）** あります（5% 超）{legacy_note}。出題スナップショットまたは表記照合を確認してください。"
             )
             lines.append("")
         else:
             lines.append(f"- 計器健全性: OK（未解決選択肢 {h['unresolvedChoice']} 件 / {h['unresolvedRatePct']}%）")
-        lines.append(f"- 軌道修正・非採用・補足付き件数: {h['steeringWithNoteOrReject']} 件")
+        c = ov["counts"]
+        lines.append(
+            f"- 軌道修正・非採用・補足メモ付き: {h['steeringWithNoteOrReject']} 件（条件付き採用 {c['adopted_modified']} + 別案 {c['rejected']} + その他補足メモ付き {h['steeringOtherNote']}）"
+        )
         lines.append("")
         lines.append("## 1. 4 象限アウトカム（判断の質）")
-        c = ov["counts"]
         lines.append(f"- 無修正採用 (`adopted_clean`): {c['adopted_clean']} 件" + (f"（{ov['cleanPct']}%）" if ov["cleanPct"] is not None else ""))
         lines.append(f"- 条件付き採用 (`adopted_modified`): {c['adopted_modified']} 件" + (f"（{ov['modifiedPct']}%）" if ov["modifiedPct"] is not None else ""))
         lines.append(f"- 別案選択 (`rejected`): {c['rejected']} 件" + (f"（{ov['rejectedPct']}%）" if ov["rejectedPct"] is not None else ""))
@@ -991,35 +1118,65 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         if rec_p["structured"] > 0 and prv_p["structured"] > 0:
             dc = round((rec_p["cleanPct"] or 0.0) - (prv_p["cleanPct"] or 0.0), 1)
             sign = "+" if dc >= 0 else ""
-            lines.append(f"- 直近 {tr['windowDays']} 日 vs 前 {tr['windowDays']} 日: 無修正採用 {rec_p['cleanPct']}%（{sign}{dc}pt）")
+            lines.append(f"- 期間トレンド（直近 {tr['windowDays']} 日 vs 前 {tr['windowDays']} 日）: 無修正採用 {rec_p['cleanPct']}%（{sign}{dc}pt）")
+        else:
+            lines.append(f"- 期間トレンド（直近 {tr['windowDays']} 日 vs 前 {tr['windowDays']} 日）: 比較対象の前期間データなし")
         lines.append("")
-        lines.append("## 2. 委譲マップ（domain × stopReason）")
+        lines.append("## 2. 委譲マップ（domain × stopReason / 責任軸は排他 3 分類・漏れなし）")
         dm = res["delegationMap"]
-        lines.append("### 🟢 AI 委譲候補（高無修正採用・非破壊・非外部）")
+        def _fmt_clean_rate(e: Dict[str, Any]) -> str:
+            return f"{e['cleanRate']*100:.1f}%" if e.get("cleanRate") is not None else "-"
+
+        lines.append("### 🟢 AI 委譲候補（routine 限定・評価 10 件以上・見送り含む無修正採用 > 90%。確定撤回 0 件は retro reversals で別途確認）")
         if dm["delegateCandidates"]:
             for e in dm["delegateCandidates"]:
-                lines.append(f"- `{e['domain']} × {e['stopReason']}`: 無修正採用 {e['cleanRate']*100:.1f}%（{e['evaluated']} 件）")
+                lines.append(
+                    f"- `{e['domain']} × {e['stopReason']}`: 無修正採用 {_fmt_clean_rate(e)}（{_format_cell_counts(e)}）"
+                )
         else:
             lines.append("- （該当なし）")
-        lines.append("### 🟡 要仕組み化・ルール化（軌道修正・非採用 2 件以上、または見送り 3 件以上）")
+        lines.append("### 🔴 人間が握るべき領域（停止下限＝routine 以外すべて、または摩擦 30% 以上）")
+        if dm["humanOwned"]:
+            for e in dm["humanOwned"]:
+                lines.append(
+                    f"- `{e['domain']} × {e['stopReason']}`: {_format_cell_counts(e)}（無修正 {_fmt_clean_rate(e)} / 修正・非採用 {e['frictionCount']} 件 / 見送り {e['deferredCount']} 件）"
+                )
+        else:
+            lines.append("- （該当なし）")
+        lines.append("### ⚪ データ蓄積・様子見（routine で委譲基準未達）")
+        if dm["monitoring"]:
+            for e in dm["monitoring"]:
+                lines.append(
+                    f"- `{e['domain']} × {e['stopReason']}`: {_format_cell_counts(e)}（無修正 {_fmt_clean_rate(e)} / 修正・非採用 {e['frictionCount']} 件 / 見送り {e['deferredCount']} 件）"
+                )
+        else:
+            lines.append("- （該当なし）")
+        lines.append("### 🟡 要仕組み化・較正（別軸のアクション候補：修正・非採用 2 件以上、または見送り 3 件以上）")
         if dm["automateCandidates"]:
             for e in dm["automateCandidates"]:
+                overlap = " [🔴判断は人間維持・前段のフィルタ/材料集めを仕組み化]" if e.get("humanOwnedOverlap") else ""
                 lines.append(
-                    f"- `{e['domain']} × {e['stopReason']}`: 修正/非採用 {e['frictionCount']} 件・見送り {e['deferredCount']} 件（計 {e['total']} 件）"
+                    f"- `{e['domain']} × {e['stopReason']}`: 修正/非採用 {e['frictionCount']} 件・見送り {e['deferredCount']} 件（{_format_cell_counts(e)}）{overlap}"
                 )
                 for ex in e["examples"][:2]:
                     detail = ex["replyNote"] or ex["reply"]
                     lines.append(f"  - {ex['id']} ({ex['outcome']}): `{detail[:70]}`")
         else:
             lines.append("- （該当なし）")
-        lines.append("### 🔴 人間が握るべき領域（破壊的・外部送信・または摩擦 30% 超）")
-        if dm["humanOwned"]:
-            for e in dm["humanOwned"]:
+        lines.append("")
+        lines.append("## 3. 不要提案・見送り（ノイズ）の発生源分析")
+        ns = res["noiseSources"]
+        shown_deferred = sum(int(item["deferred"]) for item in ns)
+        if ns:
+            lines.append(
+                f"※表示条件: 見送り 3 件以上、または見送り率 50% 以上かつ 2 件以上の発生源（計 {shown_deferred}/{c['deferred']} 件。残りは 1 件散発）。標準収集外の独自拡張（`profile.md` の追加チャンネル等）やフィルタの緩さがノイズ源になっていないか確認し、収集条件を較正してください。"
+            )
+            for item in ns:
                 lines.append(
-                    f"- `{e['domain']} × {e['stopReason']}`: 評価 {e['evaluated']} 件（無修正 {e['cleanRate']*100:.1f}% / 修正・非採用 {e['frictionCount']} 件）"
+                    f"- `{item['sourceKey']}`: 見送り {item['deferred']}/{item['total']} 件（見送り率 {item['deferredRate']*100:.1f}%）"
                 )
         else:
-            lines.append("- （該当なし）")
+            lines.append(f"- （表示条件［見送り 3 件以上、または見送り率 50% 以上かつ 2 件以上］を満たす発生源はありません。全見送り {c['deferred']} 件）")
         print("\n".join(lines))
 
     if args.strict and not res["health"]["ok"]:

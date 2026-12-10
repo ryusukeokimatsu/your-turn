@@ -111,4 +111,19 @@ python3 -B "$YT" retro reversals --state-dir "$WORK/dec-auto" --since 2026-12-05
 check "--replies 省略時は decisions-*.jsonl を自動読み込みし、--since で絞り込み、空なら rc=2 を返す" \
   "${rc_empty_dec}-$(jq -r '"\(.overall.totalReplies)-\(.overall.adopted)"' "$WORK/dec_rev.json")" "2-1-1"
 
+# 6. 非コード n/a（全体分母から除外）・deferred 並記・7日未満の早期確定 revert・同一 ID 再返事の検出
+printf 'e\n' >"$WORK/repo/a.txt"
+git -C "$WORK/repo" add a.txt
+GIT_AUTHOR_DATE="2026-12-05T10:00:00Z" GIT_COMMITTER_DATE="2026-12-05T10:00:00Z" git -C "$WORK/repo" commit -q --no-gpg-sign -m "Revert \"early bad PR #99\""
+cat >"$WORK/replies-ext.jsonl" <<'EOF'
+{"id":"pr-acme-app-10","repliedAt":"2026-11-20T09:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://github.com/acme/app/pull/10","work":"","title":"PR #10","detail":"おすすめ: マージする"}
+{"id":"pr-acme-app-99","repliedAt":"2026-12-04T09:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://github.com/acme/app/pull/99","work":"","title":"PR #99（7日未満早期revert）","detail":"おすすめ: マージする"}
+{"id":"slack-C01-1","repliedAt":"2026-11-20T10:00:00Z","reply":"投稿する","recommended":"投稿する","adopted":true,"url":"https://example.com/slack/1","work":"","title":"Slack報告","detail":"おすすめ: 投稿する"}
+{"id":"slack-C01-1","repliedAt":"2026-11-22T10:00:00Z","reply":"やらない","recommended":"","adopted":false,"url":"https://example.com/slack/1","work":"","title":"Slack報告","detail":""}
+EOF
+ext_md="$(python3 -B "$YT" retro reversals --replies "$WORK/replies-ext.jsonl" --repo "$WORK/repo" --today 2026-12-06 --json "$WORK/ext.json")"
+check "非コード n/a・分母厳格化(observableMatured=1)・deferred並記・早期確定revert=1・同一ID再返事=1が正確" \
+  "$(jq -r '[.overall.observableMatured, .overall.reversed, .overall.earlyReversed, .overall.deferred, .byCategory.post.nonCodeCategory, (.earlyConfirmedReversals|length), (.reopenedOrChangedCandidates|length)] | join("|")' "$WORK/ext.json")|$(grep -c 'n/a（非コード）' <<<"$ext_md")" \
+  "1|1|1|1|true|1|1|1"
+
 exit "$FAILED"
