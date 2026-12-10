@@ -88,6 +88,6 @@ WAITING に置いた PR の動き（人のレビューとコメント、CI の�
 ## 自分の項目を書き換える
 
 - 仕事の状態が変わったセッションは、その仕事の項目 1 件を書き換える。ユーザーの判断や操作が要るようになったときは TODO に、ほかの人や bot を待つようになったときは WAITING に置く。
-- ボードを書く道具（Artifact）を持たないセッションは、自分を作ったセッションに知らせ、そのセッションが書き換える。そのセッションが聞いた項目に返事が来たときの書き換え（`handledAt`・列・`waitFor`）は、[playbooks/answer.md](playbooks/answer.md) の手順 2 にある。
+- ボードを書く道具（Artifact）を持たないセッションは、自分を作ったセッションに知らせ、そのセッションが書き換える。
 
 出典: 「項目の書き方」の受け入れ基準・`unknown` 明記・文字数と図の制約は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/ketchup/SKILL.md` を、戻しにくい変更における「証明の階段」と `確認済み`（Cleared）の区分は同 `skills/blast-radius/SKILL.md` を参考に構成した。
