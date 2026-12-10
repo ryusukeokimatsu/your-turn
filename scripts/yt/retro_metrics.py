@@ -29,10 +29,16 @@ import re
 import sys
 from datetime import datetime, timedelta, timezone
 
-REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+from yt.config import resolve_board_id
+
+REMINDER = re.compile(
+    r"<(system-reminder|artifact-view-context|command-message|command-name|command-args|local-command-stdout)\b[^>]*>.*?</\1>",
+    re.S,
+)
 # 集める回と返事の回の合図。board の description の起動の言葉に合わせる
 COLLECT = re.compile(r"さあ.{0,8}(やる|やろ)|今日やること|窓口を引き継いで|ボードを更新|今どうなって")
-REPLY = re.compile(r"答えた|返事した")
+REPLY = re.compile(r"答えた|返事した|\b(?:replied|answered)\b", re.I)
+BOARD_SKILLS = {"board", "your-turn:board", "flow-board", "your-turn:flow-board"}
 KINDS = ("集める", "返事", "報告", "そのほか")
 
 
@@ -41,7 +47,7 @@ def context_of(usage):
 
 
 def human_text(d):
-    """人が打った発言の本文。人の発言でなければ None。"""
+    """人が打った発言の本文。人の発言でなければ（システム自動注入のみの行を含め）None。"""
     origin = d.get("origin")
     if not isinstance(origin, dict) or origin.get("kind") != "human" or d.get("isMeta") or d.get("isSidechain"):
         return None
@@ -50,7 +56,10 @@ def human_text(d):
         if any(isinstance(x, dict) and x.get("type") == "tool_result" for x in content):
             return None
         content = "\n".join(x.get("text", "") for x in content if isinstance(x, dict) and x.get("type") == "text")
-    return REMINDER.sub("", content or "").strip() if isinstance(content, str) else None
+    if not isinstance(content, str):
+        return None
+    cleaned = REMINDER.sub("", content).strip()
+    return cleaned if cleaned else None
 
 
 def incoming_kind(d):
@@ -83,10 +92,31 @@ def local_day(ts, tz):
     return t.astimezone(tz).strftime("%Y-%m-%d") if t else ""
 
 
-def read_session(path, tz, until=None):
+def _is_board_tool_use(item, board_id):
+    if not isinstance(item, dict) or item.get("type") != "tool_use":
+        return False
+    name = item.get("name") or ""
+    inp = item.get("input") or {}
+    if not isinstance(inp, dict):
+        return False
+    if name == "Skill":
+        return str(inp.get("skill") or "").strip() in BOARD_SKILLS
+    if name == "Artifact" and inp.get("action") in ("read_db", "write_db"):
+        url = str(inp.get("url") or "")
+        if board_id and url:
+            return board_id in url
+        if inp.get("collection") == "items":
+            return True
+        writes = inp.get("writes")
+        return isinstance(writes, list) and any(isinstance(w, dict) and w.get("collection") == "items" for w in writes)
+    return False
+
+
+def read_session(path, tz, until=None, board_id=""):
     """1 つの記録を読み、応答と、届いたメッセージと、要約の位置を順に返す。side はサブエージェントの応答。"""
-    events = []  # ("resp", id, day, context, cache_read, model, side) / ("in", kind, day) / ("compact",)
+    events = []  # ("resp", id, day, context, cache_read, model, side) / ("in", kind, day) / ("compact",) / ("window",)
     seen = {}
+    has_window_marker = False
     with open(path, errors="ignore") as f:
         for line in f:
             try:
@@ -107,7 +137,14 @@ def read_session(path, tz, until=None):
                 events.append(("in", kind, local_day(ts, tz)))
                 continue
             msg = d.get("message") or {}
-            if d.get("type") != "assistant" or not isinstance(msg.get("usage"), dict):
+            if d.get("type") != "assistant":
+                continue
+            if not has_window_marker and not d.get("isSidechain"):
+                content = msg.get("content")
+                if isinstance(content, list) and any(_is_board_tool_use(x, board_id) for x in content):
+                    events.append(("window",))
+                    has_window_marker = True
+            if not isinstance(msg.get("usage"), dict):
                 continue
             rid = msg.get("id") or d.get("requestId") or d.get("uuid")
             u = msg["usage"]
@@ -156,7 +193,7 @@ def turns_of(events, seen):
 
 
 def is_window(path, events):
-    return any(e[0] == "in" and e[1] == "集める" for e in events)
+    return any((e[0] == "in" and e[1] == "集める") or e[0] == "window" for e in events)
 
 
 def man(n):
@@ -186,8 +223,9 @@ def main(argv=None):
     until = parse_ts(a.until) if a.until else None
     if a.until and (until is None or not re.search(r"(Z|[+-]\d\d:?\d\d)$", a.until)):
         sys.exit(f"--until は、Z か +09:00 のような時差の付いた時刻で渡す: {a.until}")
+    board_id = resolve_board_id()
     for path in sorted(glob.glob(os.path.join(a.projects, "**", "*.jsonl"), recursive=True)):
-        events = read_session(path, tz, until)
+        events = read_session(path, tz, until, board_id=board_id)
         for e in events:
             if e[0] == "resp" and e[2] == a.day and e[1] not in counted:
                 counted.add(e[1])

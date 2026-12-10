@@ -30,7 +30,12 @@ import re
 import subprocess
 import sys
 
-REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+from yt.config import state_dir as _default_state_dir
+
+REMINDER = re.compile(
+    r"<(system-reminder|artifact-view-context|command-message|command-name|command-args|local-command-stdout)\b[^>]*>.*?</\1>",
+    re.S,
+)
 READERS = {"cat", "sed", "head", "tail", "less", "more", "bat", "nl", "view"}
 SKILL_FILE = re.compile(r"(?:^|[\s'\"/=])([a-z0-9-]+)/(SKILL\.md|(?:references|playbooks)/[^\s'\"|;&)<>]+\.md)")
 DELEGATE = ("create_session", "start_session", "send_message")
@@ -361,6 +366,69 @@ def count_skill_commits(skills_dir, since):
     return len(log.stdout.splitlines()) if log.returncode == 0 else None
 
 
+def decisions_replies(sdir):
+    """状態フォルダの decisions-*.jsonl（追記専用の判断履歴）から返事レコードを読む。"""
+    if not sdir or not os.path.isdir(sdir):
+        return []
+    out = []
+    for path in sorted(glob.glob(os.path.join(sdir, "decisions-*.jsonl"))):
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(d, dict):
+                        continue
+                    did = _clean_str(d.get("id")).strip()
+                    ra = _clean_str(d.get("repliedAt")).strip()
+                    if not did or did.startswith("_") or not ISO_DATE_RE.match(ra):
+                        continue
+                    reply_s = _clean_str(d.get("reply"))
+                    note_s = _clean_str(d.get("replyNote"))
+                    if not (reply_s or note_s):
+                        continue
+                    rec = _clean_str(d.get("recommended"))
+                    adopted = bool(d.get("adopted")) if isinstance(d.get("adopted"), bool) else (bool(rec) and reply_s == rec)
+                    out.append({
+                        "id": did,
+                        "repliedAt": ra,
+                        "reply": reply_s,
+                        "replyNote": note_s,
+                        "title": _clean_str(d.get("title")),
+                        "url": _clean_str(d.get("url")),
+                        "work": _clean_str(d.get("work")),
+                        "state": _clean_str(d.get("state")),
+                        "doneBy": _clean_str(d.get("doneBy")),
+                        "detail": _clean_str(d.get("detail")),
+                        "choices": [c for c in (d.get("choices") or []) if isinstance(c, str)],
+                        "recommended": rec,
+                        "adopted": adopted,
+                    })
+        except OSError:
+            continue
+    return out
+
+
+def _since_match(replied_at: str, since: str) -> bool:
+    if not since:
+        return True
+    dt = _parse_iso_utc(replied_at)
+    since_dt = _parse_iso_utc(since)
+    if dt is not None and since_dt is not None:
+        return dt >= since_dt
+    return replied_at[:10] >= since
+
+
+def _reply_sort_key(r):
+    ra = str(r.get("repliedAt") or "")
+    dt = _parse_iso_utc(ra)
+    return (dt.timestamp() if dt is not None else float("inf"), ra, str(r.get("id") or ""))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--since", default="", help="この日（UTC）以降の記録を数える。YYYY-MM-DD（省略時は全期間）")
@@ -369,6 +437,8 @@ def main(argv=None):
     p.add_argument("--skills", default=DEFAULT_SKILLS)
     p.add_argument("--board", action="append", default=[],
                    help="read_db の out_dir で書き出したボードのフォルダ（items、archive）。複数を渡せる")
+    p.add_argument("--state-dir", default="",
+                   help="判断履歴 decisions-*.jsonl を読む状態フォルダ（省略時は既定の your-turn 状態フォルダ）")
     p.add_argument("--replies-only", action="store_true",
                    help="--board から replies.jsonl だけを書き出す（セッション記録の走査と集計出力を行わない）")
     p.add_argument("--digest", default="",
@@ -378,17 +448,18 @@ def main(argv=None):
         sys.exit("--since は YYYY-MM-DD で書く")
     if a.replies_only and not a.board:
         sys.exit("--replies-only には --board を 1 つ以上指定する")
+    sdir = os.path.expanduser(a.state_dir) if a.state_dir else _default_state_dir()
 
     replies = {}
     if a.replies_only:
         for folder in a.board:
             for r in exported_replies(folder):
-                if not a.since or r["repliedAt"][:10] >= a.since:
+                if _since_match(r["repliedAt"], a.since):
                     merge_reply(replies, r)
         os.makedirs(a.out, exist_ok=True)
         out_path = os.path.join(a.out, "replies.jsonl")
         with open(out_path, "w", encoding="utf-8") as f:
-            for r in sorted(replies.values(), key=lambda r: r["repliedAt"]):
+            for r in sorted(replies.values(), key=_reply_sort_key):
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
         print(f"返事履歴書き出し完了: {out_path}（{len(replies)} 件）")
         return
@@ -473,8 +544,11 @@ def main(argv=None):
 
     for folder in a.board:
         for r in exported_replies(folder):
-            if not a.since or r["repliedAt"][:10] >= a.since:
+            if _since_match(r["repliedAt"], a.since):
                 merge_reply(replies, r)
+    for r in decisions_replies(sdir):
+        if _since_match(r["repliedAt"], a.since):
+            merge_reply(replies, r)
 
     os.makedirs(a.out, exist_ok=True)
     messages.sort(key=lambda m: m["time"])
@@ -482,7 +556,7 @@ def main(argv=None):
         for m in messages:
             f.write(json.dumps(m, ensure_ascii=False) + "\n")
     with open(os.path.join(a.out, "replies.jsonl"), "w") as f:
-        for r in sorted(replies.values(), key=lambda r: r["repliedAt"]):
+        for r in sorted(replies.values(), key=_reply_sort_key):
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
     changes = count_skill_commits(skills_dir, a.since)
