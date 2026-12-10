@@ -20,7 +20,8 @@ def section(text, version):
     fence = None  # 開いているフェンスの (文字, 長さ)
     found = False
     body = []
-    for line in text.splitlines():
+    # str.splitlines() は U+2028 や改ページでも行を分けるので、Markdown の行の終わり（\n・\r\n・\r）だけで分ける
+    for line in re.split(r"\r\n|\r|\n", text):
         m = FENCE.match(line)
         if fence:
             if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1] and not m.group(2).strip(" \t"):
