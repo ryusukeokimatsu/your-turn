@@ -78,9 +78,11 @@ def run() -> int:
         return 0
 
     stop_rules = os.path.join(plugin_root(), "skills", "board", "references", "stop-rules.md")
+    records = os.path.join(plugin_root(), "skills", "principles", "references", "records.md")
     ctx_lines = [
         f"YOUR TURN!!! 運用プロフィール: {profile_file}（関連スキルの実行前に未読なら読む）",
-        f"止まる条件と記録の既定: {stop_rules}（判断が要る操作や、会話で渡されたリンク・気づきの残し方は未読なら読む。同梱の 4 条件を下限とし、profile.md の委任の強さ・優先規則は追加の制約として重ねる）",
+        f"止まる条件: {stop_rules}（判断が要る操作の前に未読なら読む。同梱の 4 条件を下限とし、profile.md の委任の強さ・優先規則は追加の制約として重ねる）",
+        f"置き場の決まり: {records}（会話で決まったこと、渡されたリンク、気づき、頼まれごとを残すときに未読なら読む）",
     ]
     tone_line = parse_tone_line(profile_file)
     if tone_line:
