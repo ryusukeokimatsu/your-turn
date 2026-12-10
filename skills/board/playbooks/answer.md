@@ -13,7 +13,7 @@
 4. その操作に続く別の操作（直したあとにマージするなど）に承認が要るかは、「止まる所」に従う。マージすると決まった PR が base のブランチに遅れていれば、base の取り込みは、このときに行う（回数と止める条件は work の `playbooks/pr-fix.md` の手順 5）。base の取り込みで PR の `headRefOid` が変わったとき、承認時点と同一の base リポジトリ・ブランチからの純粋なベースマージのみであれば元の `merge` トークンでも通過できるが、それ以外の差分変化・rebase・コンフリクト解消・base 変更・追加コミットが入った場合は、CI の通過を確かめたうえで新しい `state`（`headRefOid`）にボード項目を更新して再確認（または新しい `headRefOid` を明示した会話承認）を得てから `yt.py approval grant` と `gh pr merge --match-head-commit <OID>` を実行する。PR をマージしたあとは、紐づく Issue のチェックボックスと残作業を読み直し、[SKILL.md](../SKILL.md) の「項目の書き方」に従って DONE にするか次の TODO / WAITING に更新するかを決める。Slack 等の連絡ツールへの投稿は、文面を返すところまでにする。
 5. 進めた項目は、今の状態に合わせて列、`ask`、`detail` などの変更を JSON に書く。質問への答えは `detail` に書き、ユーザーが次にすることが残る項目は TODO に置く。手順 1 で読んだ最新の返事まで進めたら、変更に `"handled": true` を入れる。途中までなら、`handled` に最後に進めた返事の `repliedAt` を指定する。
     - `python3 -B <プラグインのルート>/scripts/yt.py board writes --board <手順 1 で書き出したフォルダ> --changes <変更のファイル>` の出力を、`write_db` の batch の `writes` に渡す。同じ書き出しを使うと、そのあとに届いた返事は未処理のまま残る。
-6. 進めた項目が DONE になり（PR のマージ完了や「やらない」等）、Claude Code のデスクトップアプリで `list_sessions` と `archive_session` が使え、その仕事のために立てたリンク済みの作業セッションが残っていれば、`list_sessions` でそのセッションが作業中でも別の確認待ちでもなく残作業が無いことを確かめたうえで `archive_session`（`unarchive_session` でいつでも復元可能）でアーカイブする。ツールが使えない環境では飛ばし、完全削除（`delete_session`）は行わない。
+6. 進めた項目が DONE になり（PR のマージ完了や「やらない」等）、Claude Code のデスクトップアプリで `list_sessions` と `archive_session` が使え、その仕事のために立てたリンク済みの作業セッションが残っていれば、`list_sessions` でそのセッションが作業中でも別の確認待ちでもなく残作業が無いことを確かめたうえで `archive_session` でアーカイブする（あとで同じ仕事をやり直すときは、戻さずに新しく立てる。[dispatch.md](dispatch.md) の「やり直すとき」）。ツールが使えない環境では飛ばし、完全削除（`delete_session`）は行わない。
 7. 進めた結果（アーカイブした作業セッションがあればその名前も）を、項目ごとに会話で報告する。返事のない項目には触れない。
 8. 返事で決まったことは、principles スキルの `references/records.md` に従って置き場に残す案を出す。ボードの返事は、置き場の代わりにしない。
 
