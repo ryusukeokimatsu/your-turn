@@ -18,7 +18,7 @@
     - `python3 -B <プラグインのルート>/scripts/yt.py board writes --board <手順 1 で書き出したフォルダ> --changes <変更のファイル>` の出力を、`write_db` の batch の `writes` に渡す。同じ書き出しを使うと、そのあとに届いた返事は未処理のまま残る。
 6. 進めた項目が DONE になり（PR のマージ完了や「やらない」等）、Claude Code のデスクトップアプリで `list_sessions` と `archive_session` が使え、その仕事のために立てたリンク済みの作業セッションが残っていれば、`list_sessions` でそのセッションが作業中でも別の確認待ちでもなく残作業が無いことを確かめたうえで `archive_session` でアーカイブする（あとで同じ仕事をやり直すときは、戻さずに新しく立てる。[dispatch.md](dispatch.md) の「やり直すとき」）。ツールが使えない環境では飛ばし、完全削除（`delete_session`）は行わない。
 7. 進めた結果（アーカイブした作業セッションがあればその名前も）を、項目ごとに会話で報告する。返事のない項目には触れない。
-8. 返事で決まったことは、[../references/stop-rules.md](../references/stop-rules.md) の「会話で決まったこと」（principles スキルの `references/records.md`）に従って置き場に残す案を出す。ボードの返事は、置き場の代わりにしない。
+8. 返事で決まったことは、principles スキルの `references/records.md` に従って置き場に残す案を出す。ボードの返事は、置き場の代わりにしない。
 
 ## 返事の扱い
 
