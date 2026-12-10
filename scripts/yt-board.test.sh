@@ -186,4 +186,24 @@ check "Issue#72: _receipt.json が新しくても変更対象項目が古けれ�
 check "Issue#72: --max-age-minutes 0 なら古い書き出しでも明示許可できる" \
   "$(python3 -B "$YT" board writes --board "$B_STALE" --changes "$WORK/clear-detail.json" --max-age-minutes 0 | jq -c '.[0].data.column')" '"waiting"' yes
 
+# --- pending --plan（4 ルート分類・session/url/file マニフェスト一括取得） ---
+PLAN_DIR="$WORK/plan-board"
+mkdir -p "$PLAN_DIR"
+cat >"$PLAN_DIR/pr-acme-1.json" <<'EOF'
+{"title":"PR #1","session":"session_w1","url":"https://github.com/acme/app/pull/1","work":"acme/app#1","reply":"マージする","repliedAt":"2026-12-10T01:00:00Z","handledAt":""}
+EOF
+cat >"$PLAN_DIR/issue-acme-2.json" <<'EOF'
+{"title":"Issue #2","reply":"やらない","replyNote":"","repliedAt":"2026-12-10T01:01:00Z","handledAt":""}
+EOF
+cat >"$PLAN_DIR/issue-acme-3.json" <<'EOF'
+{"title":"Issue #3","reply":"あとで","replyNote":"","repliedAt":"2026-12-10T01:02:00Z","handledAt":""}
+EOF
+cat >"$PLAN_DIR/issue-acme-4.json" <<'EOF'
+{"title":"Issue #4","reply":"A案で進める","replyNote":"テストも追加","repliedAt":"2026-12-10T01:03:00Z","handledAt":""}
+EOF
+plan_json="$(YOUR_TURN_STATE_DIR="$WORK/plan-state" python3 -B "$YT" board pending --board "$PLAN_DIR" --plan)"
+check "pending --plan が 4 ルートを分類し session・url・file パスを 1 発で返す" \
+  "$(jq -r '[.count, .summary.forward_session, .summary.close_only, .summary.hold, .summary.handle_in_hub, (.items | map("\(.id):\(.route)") | join(",")), (.items[0].session), (.items[0].file | endswith("pr-acme-1.json"))] | join("|")' <<<"$plan_json")" \
+  "4|1|1|1|1|pr-acme-1:forward_session,issue-acme-2:close_only,issue-acme-3:hold,issue-acme-4:handle_in_hub|session_w1|true" yes
+
 exit "$FAILED"

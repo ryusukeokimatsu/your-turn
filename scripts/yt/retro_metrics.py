@@ -208,6 +208,9 @@ def main(argv=None):
     p.add_argument("--projects", default=os.path.expanduser("~/.claude/projects"))
     p.add_argument("--until", default="", help="この時刻（UTC の ISO 8601。例 2026-12-01T09:40:00Z）より後の記録を読まない。前に数えた値を出し直すときに使う")
     p.add_argument("--window", action="append", default=[], help="窓口として数えるセッション ID。複数を渡せる")
+    p.add_argument("--max-reply-responses", type=float, default=6.0, help="「答えた」1 回あたり応答数の予算上限（既定 6.0）")
+    p.add_argument("--min-cheap-subagent-pct", type=int, default=50, help="サブエージェント安いモデル比率の予算下限 %%（既定 50）")
+    p.add_argument("--strict-cost", action="store_true", help="コスト予算超過時に終了コード 1 を返す")
     a = p.parse_args(argv)
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.day):
         sys.exit("--day は YYYY-MM-DD で書く")
@@ -284,6 +287,27 @@ def main(argv=None):
     if skipped:
         print(f"\n自動の要約を挟んだ {skipped} 回は、増え方に数えていない。")
 
+    cost_warnings = []
+    if replies:
+        avg_reply_resp = sum(t["responses"] for t in replies) / len(replies)
+        if avg_reply_resp > a.max_reply_responses:
+            cost_warnings.append(
+                f"「答えた」1 回あたりの応答数が予算超過（{avg_reply_resp:.1f} > 上限 {a.max_reply_responses:.1f}）。`board pending --plan` と並列転送・`write_db(batch)` 一括化を確認してください"
+            )
+    if subs >= 5:
+        cheap_pct = sub_models["安いモデル"] * 100 // subs
+        if cheap_pct < a.min_cheap_subagent_pct:
+            cost_warnings.append(
+                f"サブエージェントの安いモデル比率が予算未満（{cheap_pct}% < 下限 {a.min_cheap_subagent_pct}%、計 {subs} 回）。定型調査には sonnet / haiku を指定してください"
+            )
+    if cost_warnings:
+        print("\n## コスト予算警告\n")
+        for w in cost_warnings:
+            print(f"- ⚠️ {w}")
+        if a.strict_cost:
+            return 1
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

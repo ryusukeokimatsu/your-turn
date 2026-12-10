@@ -113,6 +113,13 @@ check "work スキルや Bash(board writes) だけのワーカーは窓口に誤
 check "artifact-view-context 単体を除外し同居の答えた！を返事 1 回として数える" "$sout" '「答えた」1 回あたりの応答数: 1.0（1 回' yes
 check "システム注入単体のメッセージを届いたメッセージ件数に含めない" "$sout" '届いたメッセージ 1 件あたりの読み直し: 9.5 万トークン（2 件' yes
 
+# コスト予算超過警告と --strict-cost ゲート（上限 0.5 応答で意図的に超過させる）
+cost_out="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/struct" --max-reply-responses 0.5)"
+cost_fail_rc="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/struct" --max-reply-responses 0.5 --strict-cost >/dev/null 2>&1; echo "rc=$?")"
+cost_ok_rc="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WORK/struct" --max-reply-responses 6.0 --strict-cost >/dev/null 2>&1; echo "rc=$?")"
+check "「答えた」応答数が予算上限を超えるとコスト予算警告を出す" "$cost_out" 'コスト予算警告' yes
+check "--strict-cost は予算超過で rc=1、予算内で rc=0 を返す" "${cost_fail_rc}|${cost_ok_rc}" "rc=1|rc=0" yes
+
 if [ "${YT_CDPATH_SUBTEST:-0}" != "1" ]; then
   REPO_ROOT="$(cd "$(dirname "$YT")/.." && pwd)"
   cdpath_rc="$(cd "$REPO_ROOT" && CDPATH=. YT_CDPATH_SUBTEST=1 "${TEST_BASH:-bash}" "scripts/yt-retro-metrics.test.sh" >/dev/null 2>&1; echo "rc=$?")"
