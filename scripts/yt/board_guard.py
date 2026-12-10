@@ -249,7 +249,7 @@ def run() -> int:
         if doc_id == "_receipt":
             continue
         d = entry["data"]
-        for k in ("updatedAt", "handledAt"):
+        for k in ("updatedAt", "handledAt", "forwardedAt"):
             ep = _parse_iso_epoch(d.get(k))
             if ep is not None and ep > limit:
                 hard_problems.append(

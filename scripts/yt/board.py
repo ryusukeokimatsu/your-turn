@@ -52,7 +52,7 @@ from yt.decisions import sync_board_decisions
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "doneBy": "",
          "rank": None, "rankReason": ""}
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
-FORBIDDEN = {"handled", "reply", "replyNote", "repliedAt", "replies", "userAfter", "userMovedAt"}
+FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "userAfter", "userMovedAt"}
 # 並べる順だけの欄。これだけを書く変更では updatedAt を変えない（updatedAt は中身を書いた日時で、待っている長さの目安に使う）。
 ORDER_ONLY = {"rank", "rankReason"}
 
@@ -133,11 +133,21 @@ def _classify_route(item, pending_replies):
     return "handle_in_hub"
 
 
+def _is_forwarded(item, pending_replies):
+    fwd = str(item.get("forwardedAt") or "")
+    if not fwd or not pending_replies:
+        return False
+    latest_at = str(pending_replies[-1].get("repliedAt") or item.get("repliedAt") or "")
+    return bool(latest_at) and fwd >= latest_at
+
+
 def pending(args):
     _best_effort_sync_decisions(args.board)
     items_map, paths_map = _load_board_with_paths(args.board)
     if getattr(args, "plan", False):
+        include_forwarded = getattr(args, "include_forwarded", False)
         plan_items = []
+        already_forwarded = []
         summary = {"forward_session": 0, "close_only": 0, "hold": 0, "handle_in_hub": 0}
         for item_id, item in items_map.items():
             if item_id.startswith("_"):
@@ -146,6 +156,15 @@ def pending(args):
             if not uh:
                 continue
             route = _classify_route(item, uh)
+            forwarded = _is_forwarded(item, uh)
+            if forwarded and not include_forwarded:
+                already_forwarded.append({
+                    "id": item_id,
+                    "session": str(item.get("session") or ""),
+                    "repliedAt": str(uh[-1].get("repliedAt") or ""),
+                    "forwardedAt": str(item.get("forwardedAt") or ""),
+                })
+                continue
             summary[route] += 1
             plan_items.append({
                 "id": item_id,
@@ -156,6 +175,7 @@ def pending(args):
                 "work": str(item.get("work") or ""),
                 "file": paths_map.get(item_id, ""),
                 "route": route,
+                "forwarded": forwarded,
                 "replies": [
                     {
                         "repliedAt": str(h.get("repliedAt") or ""),
@@ -169,8 +189,15 @@ def pending(args):
         plan_items.sort(key=lambda x: (x["firstRepliedAt"], x["id"]))
         for entry in plan_items:
             entry.pop("firstRepliedAt", None)
+        already_forwarded.sort(key=lambda x: (x["repliedAt"], x["id"]))
         json.dump(
-            {"count": len(plan_items), "summary": summary, "items": plan_items},
+            {
+                "count": len(plan_items),
+                "alreadyForwardedCount": len(already_forwarded),
+                "alreadyForwarded": already_forwarded,
+                "summary": summary,
+                "items": plan_items,
+            },
             sys.stdout,
             ensure_ascii=False,
             indent=2,
@@ -240,6 +267,8 @@ def writes(args):
     for item_id, change in changes.items():
         if "handledAt" in change:
             sys.exit(f"{item_id}: handledAt は直接書かず handled を使う")
+        if "forwardedAt" in change:
+            sys.exit(f"{item_id}: forwardedAt は直接書かず forwarded を使う")
         old = board.get(item_id)
         moved = old is not None and any(k in change and change[k] != old.get(k) for k in ("column", "ask"))
         # 列か ask が変わるときに既存 detail を意図せず空で潰す事故を防ぐ（done 移行と明示 detail: "" は許可）
@@ -256,10 +285,11 @@ def writes(args):
         # 列か ask が変わるときだけ、前の聞き方の欄を空にする。どちらも変わらなければ、指定した欄だけを書く
         # （ユーザーが付けた hold などを、関係の無い書き込みで消さないため）
         cleaned = {k: v for k, v in change.items() if k not in FORBIDDEN}
-        if not cleaned and "handled" not in change:
+        if not cleaned and "handled" not in change and "forwarded" not in change:
             continue
         check_rank(item_id, cleaned)
-        order_only = old is not None and set(cleaned) <= ORDER_ONLY and "handled" not in change
+        # 並べる順（ORDER_ONLY）または配送済み印（forwarded）だけの更新では updatedAt を変えない（待っている長さの目安を保つため）。
+        keep_updated_at = old is not None and set(cleaned) <= ORDER_ONLY and "handled" not in change
         data = dict(CLEAR) if moved else {}
         data.update(cleaned)
         old = old or {}
@@ -285,7 +315,14 @@ def writes(args):
             # 進めた返事が無いときは、いまの handledAt（新しい項目は空）を入れる。board-guard は、ask・column・choices を
             # 書くのに handledAt の無い書き込みを止めるため。
             data["handledAt"] = old.get("handledAt") or ""
-        if not order_only:
+        if "forwarded" in change:
+            forwarded = change.get("forwarded")
+            if forwarded is not True:
+                sys.exit(f"{item_id}: forwarded は true のみ指定できる（書き出しの repliedAt を forwardedAt へ転写する）")
+            if item_id not in board or not old.get("repliedAt"):
+                sys.exit(f"{item_id}: forwarded が true だが、書き出しに repliedAt が無い")
+            data["forwardedAt"] = old["repliedAt"]
+        if not keep_updated_at:
             data["updatedAt"] = now
         op = "update" if item_id in board else "set"
         out.append({"op": op, "collection": "items", "doc_id": item_id, "data": data})
@@ -334,6 +371,7 @@ def main(argv=None):
     pp = sub.add_parser("pending")
     pp.add_argument("--board", required=True)
     pp.add_argument("--plan", action="store_true", help="項目ごとのルーティング・session・url・ファイルパスを含む JSON マニフェストを出力する")
+    pp.add_argument("--include-forwarded", action="store_true", help="--plan 時に配送済み（forwardedAt >= repliedAt）の項目も items に含める")
     sub.add_parser("waiting").add_argument("--board", required=True)
     w = sub.add_parser("writes")
     w.add_argument("--board", required=True)

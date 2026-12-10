@@ -59,7 +59,7 @@
 | ない | 作る |
 | ユーザーが DONE にした項目（列が DONE で、`doneBy` が `user`。ページの「Won't do」「Already done」で DONE にしたものを含む）で、`state` が対象のいまの版と同じ | 変えない。ただし、メモの項目（ID が `note-` で始まる）で、元のメモの「次にすること」にまだチェックが付いていなければ、返事（「やらない」「済んだ」）を理由に添えてチェックを付ける |
 | ユーザーが DONE にした項目で、`state` が対象のいまの版と違う | 分類した列に戻し、変わったことを `ask` に書く |
-| まだ進めていない返事がある（`repliedAt` があり、`handledAt` がそれより前か、ない） | 変えない。返事が残っていることを報告に出す |
+| まだ進めていない返事がある（`repliedAt` があり、`handledAt` がそれより前か、ない。`forwardedAt` がある配送済みも含む） | 変えない。返事が残っていること（配送済みで作業セッション未完了ならその旨）を報告に出す |
 | 上のどれでもない | 列か `ask` が変わるときは、今の状態に合わせて聞き方を書き直す。列も `ask` も変わらなければ、変わった内容だけを反映する |
 
 新規・既存の項目は、`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <書き出したフォルダ> --changes <変更のファイル>` の出力と、今回の収集結果を記録した証跡レシート `python3 -B <プラグインのルート>/scripts/yt.py board receipt --board <書き出したフォルダ> --sources <レシート JSON>`（各発生源の `name`・`status`［`ok` / `unverified` / `skipped`］・`checkedAt`・`found`・`placed`・失敗時の `reason` を記録）を合わせて `write_db` の batch の `writes` に渡す。変更に含める欄は [SKILL.md](../SKILL.md) の「項目の書き方」に、`handledAt` の決め方は [answer.md](answer.md) の「返事の扱い」に従う。
