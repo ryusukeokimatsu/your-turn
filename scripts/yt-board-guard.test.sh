@@ -312,6 +312,15 @@ check "decide: 字下げした「リスク:」の行もペアの欄に数えな�
 check "decide: 「・ 残す先:」でも decide と見分ける" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_DOT_MARKER")")")")" deny
 check "decide: 「・ ペア:」の欄も読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_DOT_PAIR")")")")" none
 check "decide: column が you なら waitFor が残っていても見る" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_YOU_WAITFOR")")")")" deny
+D_DEC_DOT_REC="$(dec '・ おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue')"
+D_DEC_RECORD_FILE="$(dec 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\nPair review:\nPeer: Codex\nRecord to: docs/accepted-decisions.md')"
+D_DEC_BOLD="$(dec "$DEC_BASE\n**ペア**: Codex\n- 指摘 1 → 採用")"
+D_DEC_NOCOL='{"handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
+check "decide: 「・ おすすめ:」でも見る" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_DOT_REC")")")")" deny
+check "decide: 空白を含む欄名（Record to:）でペアの欄を終える" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_RECORD_FILE")")")")" deny
+check "decide: 太字の「**ペア**:」の次の指摘の行を読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_BOLD")")")")" none
+check "decide: 列を書かない update は、WAITING かもしれないので見ない" "$(decision "$(run "$(call s21 "$(one update "$D_DEC_NOCOL")")")")" none
+check "decide: 列を書かない set は TODO なので見る" "$(decision "$(run "$(call s20 "$(one set "$D_DEC_NOCOL")")")")" deny
 check "decide: 待ちの項目は見ない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_WAIT")")")")" none
 
 # --- settings.json の配線（SETTINGS を渡したときだけ）

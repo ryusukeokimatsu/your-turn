@@ -31,6 +31,7 @@ EVIDENCE_RE = re.compile(
 # decide（work の playbooks/decide.md 手順 4）の項目は、「残す先:」の行で見分ける。build や PR の項目には書かない行。
 # ボードが箇条書きとして出す「・」も、行の頭の印として読む（board.html）
 DECIDE_PREFIX = r"(?:^|\n)[ \t>]*(?:(?:#{1,6}|[-*+・]|\d+[.)])[ \t]*)?[*_]{0,3}"
+DECIDE_RECOMMEND_RE = re.compile(DECIDE_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))[*_]{0,3}[ \t]*[:：]")
 DECIDE_MARKER_RE = re.compile(
     DECIDE_PREFIX + r"(?:残す先|(?i:record(?:ed)? (?:to|in)|write[- ]?back to))[*_]{0,3}[ \t]*[:：]"
 )
@@ -38,12 +39,13 @@ DECIDE_MARKER_RE = re.compile(
 PAIR_LABEL = r"[*_]{0,3}(?:ペア(?:の(?:レビュー|指摘|結果))?|(?i:pair(?: review)?))[*_]{0,3}"
 # 見出しは名前が「ペア」などに一致するときだけ読む（「## ペア以外の補足」は読まない）
 PAIR_HEADING_RE = re.compile(r"^[ \t>]*(#{1,6})[ \t]+" + PAIR_LABEL + r"[ \t]*(?:[:：][ \t]*(.*))?$")
-PAIR_ITEM_RE = re.compile(r"^([ \t>]*)(?:[-*+]|\d+[.)]|・)[ \t]*" + PAIR_LABEL + r"[ \t]*[:：][ \t]*(.*)$")
+PAIR_ITEM_RE = re.compile(r"^([ \t>]*)(?:(?:[-*+]|\d+[.)])[ \t]+|・[ \t]*)" + PAIR_LABEL + r"[ \t]*[:：][ \t]*(.*)$")
 PAIR_LINE_RE = re.compile(r"^[ \t>]*" + PAIR_LABEL + r"[ \t]*[:：][ \t]*(.*)$")
 HEADING_LINE_RE = re.compile(r"^[ \t>]*(#{1,6})[ \t]+")
 # 「ペア:」の欄の続きとして読む行（相手・指摘・採否の行）。これ以外の「〇〇:」の行は別の欄として止める。
-PAIR_CONT_RE = re.compile(r"^[ \t>]*(?:[-*+・]|\d+[.)])?[ \t]*[*_]{0,2}(?:相手|指摘|採否|(?i:peer|finding|verdict))")
-OTHER_LABEL_RE = re.compile(r"^[ \t>]*(?:[-*+・]|\d+[.)])?[ \t]*[*_]{0,2}[^\s:：|・]{1,20}[*_]{0,2}[ \t]*[:：]")
+PAIR_CONT_RE = re.compile(r"^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+|・[ \t]*)?[*_]{0,2}(?:相手|指摘|採否|(?i:peer|finding|verdict))")
+# 欄名は空白を含んでよい（Record to: など）
+OTHER_LABEL_RE = re.compile(r"^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+|・[ \t]*)?[*_]{0,2}[^\s:：|・][^:：|・\n]{0,23}[*_]{0,2}[ \t]*[:：]")
 # 当てた相手（別のモデル、サブエージェントなど）と、指摘ごとの採否（または指摘なし）の両方が要る。
 PAIR_PEER_RE = re.compile(
     r"サブエージェント|エージェント|モデル|レビュー役|Codex|Gemini|Claude|GPT|Mistral|Llama|DeepSeek|Grok|Qwen"
@@ -286,8 +288,10 @@ def run() -> int:
                 hard_problems.append(
                     f"- {doc_id}: detail におすすめがあるのに、原典（読んだもの / Sources / links）と具体的な根拠（ファイル:行・PR/Issue番号・コマンド出力・根拠: …）の両方が揃っていない。links に URL を置くだけでも通らないため、detail に確認した原典と具体的根拠を書く"
                 )
-        # decide のペアの欄は、waitFor が残っていても、TODO（column が you）に出るおすすめなら見る
-        if col == "you" and isinstance(detail, str) and RECOMMEND_RE.search(detail):
+        # decide のペアの欄は、TODO に出ると分かる書き込み（column に you を書いたか、列を書かずに新しく作る set）なら、
+        # waitFor が残っていても見る。列を書かない update は、今の列が WAITING かもしれないので見ない。
+        decide_todo = d.get("column") == "you" or ("column" not in d and entry["op"] == "set")
+        if decide_todo and isinstance(detail, str) and (RECOMMEND_RE.search(detail) or DECIDE_RECOMMEND_RE.search(detail)):
             if DECIDE_MARKER_RE.search(detail) and not _pair_reported(detail):
                 hard_problems.append(
                     f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、「ペア:」の欄に、当てた相手（別のモデルやサブエージェント）と指摘ごとの採否（採用・不採用・指摘なし など）が無い。外部モデルを呼べなかったときは、その理由と、代わりに当てた相手と、その指摘ごとの採否を書く。事実を確かめれば終わる Issue なら「ペア: 事実を確かめる Issue なので当てていない」と書く（work の playbooks/decide.md 手順 3・4）"
