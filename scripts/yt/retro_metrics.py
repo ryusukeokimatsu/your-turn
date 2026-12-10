@@ -213,6 +213,16 @@ def man(n):
     return f"{n / 10000:.1f} 万"
 
 
+def _fmt_budget_exceeded(val, limit):
+    """比較結果（val > limit）と表示文字列の丸め矛盾（例: 2.0 > 2.0）を防ぐ。"""
+    for digits in (2, 3, 4):
+        sv = f"{val:.{digits}f}"
+        sl = f"{limit:.{digits}f}"
+        if sv != sl:
+            return f"{sv} > 上限 {sl}"
+    return f"{val:.6f} > 上限 {limit:.2f}"
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--day", required=True, help="数える日。YYYY-MM-DD（--tz の時刻で）")
@@ -262,15 +272,19 @@ def main(argv=None):
         for e in resp:
             win_by_id.setdefault(e[1], e[4])
     win_read = sum(win_by_id.values())
+    win_resp_count = len(win_by_id)
+    subs = sum(sub_models.values())
+    other_main_count = max(0, len(counted) - win_resp_count - subs)
     print(f"# 物差し（{a.day}、UTC{a.tz}）\n")
-    print(f"- 1 日の読み直しの合計: {man(total_read)}トークン（応答 {len(counted)} 回。本体とサブエージェント）")
+    print(
+        f"- 1 日の読み直しの合計: {man(total_read)}トークン（応答 {len(counted)} 回。本体: 窓口 {win_resp_count} 回・他セッション {other_main_count} 回 / サブエージェント {subs} 回）"
+    )
     share = f"{win_read * 100 // total_read}%" if total_read else "-"
     print(f"- うち窓口: {man(win_read)}トークン（{share}）")
-    subs = sum(sub_models.values())
     cheap = f"{sub_models['安いモデル'] * 100 // subs}%" if subs else "-"
     print(f"- サブエージェントの応答: {subs} 回（うち sonnet・haiku {cheap}）")
 
-    print("\n## 窓口\n\n| セッション | 応答 | 1 応答あたりの文脈 | 最初の文脈 | 最大の文脈 | 自動の要約 |\n|---|---|---|---|---|---|")
+    print("\n## 窓口\n\n| セッション | 応答 | 1 応答あたりの文脈 | 初回応答の文脈 | 最大の文脈 | 要約回数 |\n|---|---|---|---|---|---|")
     all_turns, seen = [], set()
     for sid, events, resp in windows:
         ctx = [e[3] for e in resp]
@@ -282,7 +296,7 @@ def main(argv=None):
 
     # 分子と分母を同じ回から数える（回は、始めのメッセージの日に数える）。
     per_in = man(sum(t["read"] for t in all_turns) // len(all_turns)) if all_turns else "-"
-    print(f"\n- 窓口に届いたメッセージ 1 件あたりの読み直し: {per_in}トークン（{len(all_turns)} 件。届いた件数で仕事の量の差をならす）")
+    print(f"\n- 窓口に届いたメッセージ 1 件あたりの読み直し: {per_in}トークン（{len(all_turns)} 件。当日開始の回のみ集計するため、日をまたぐ回やメッセージ外の応答を含む上の窓口合計とは差が出ることがある）")
     replies = [t for t in all_turns if t["kind"] == "返事"]
     per_reply = f"{sum(t['responses'] for t in replies) / len(replies):.1f}" if replies else "-"
     print(f"- 「答えた」1 回あたりの応答数: {per_reply}（{len(replies)} 回。その回の応答だけを数え、続いて届いた報告の回は含めない）")
@@ -306,29 +320,29 @@ def main(argv=None):
     if all_turns:
         bash_per_turn = win_bash / len(all_turns)
         art_per_turn = win_art / len(all_turns)
-        print(f"- 窓口のツール呼び出し（1 メッセージあたり）: Bash {bash_per_turn:.1f} 回（計 {win_bash} 回）・Artifact {art_per_turn:.1f} 回（計 {win_art} 回）")
+        print(f"- 窓口のツール呼び出し（1 メッセージあたり）: Bash {bash_per_turn:.2f} 回（計 {win_bash} 回）・Artifact {art_per_turn:.2f} 回（計 {win_art} 回）")
     else:
         bash_per_turn = 0.0
         art_per_turn = 0.0
 
     skipped = sum(1 for t in all_turns if t["compacted"])
     if skipped:
-        print(f"\n自動の要約を挟んだ {skipped} 回は、増え方に数えていない。")
+        print(f"\n自動の要約を挟んだメッセージ {skipped} 件は、増え方に数えていない（要約発生の延べ回数とは異なる）。")
 
     cost_warnings = []
     if replies:
         avg_reply_resp = sum(t["responses"] for t in replies) / len(replies)
         if avg_reply_resp > a.max_reply_responses:
             cost_warnings.append(
-                f"「答えた」1 回あたりの応答数が予算超過（{avg_reply_resp:.1f} > 上限 {a.max_reply_responses:.1f}）。`board pending --plan`・空のサブエージェント並列委譲・`write_db(batch)` 1 回集約を確認してください"
+                f"「答えた」1 回あたりの応答数が予算超過（{_fmt_budget_exceeded(avg_reply_resp, a.max_reply_responses)}）。`board pending --plan`・空のサブエージェント並列委譲・`write_db(batch)` 1 回集約を確認してください"
             )
     if all_turns and bash_per_turn > a.max_bash_per_turn:
         cost_warnings.append(
-            f"窓口の 1 メッセージあたり Bash 回数が予算超過（{bash_per_turn:.1f} > 上限 {a.max_bash_per_turn:.1f}、計 {win_bash} 回）。PR 操作・調査のサブエージェント委譲を確認してください"
+            f"窓口の 1 メッセージあたり Bash 回数が予算超過（{_fmt_budget_exceeded(bash_per_turn, a.max_bash_per_turn)}、計 {win_bash} 回）。PR 操作・調査のサブエージェント委譲を確認してください"
         )
     if all_turns and art_per_turn > a.max_artifact_per_turn:
         cost_warnings.append(
-            f"窓口の 1 メッセージあたり Artifact 回数が予算超過（{art_per_turn:.1f} > 上限 {a.max_artifact_per_turn:.1f}、計 {win_art} 回）。先頭 read_db 1 回・末尾 write_db(batch) 1 回への集約を確認してください"
+            f"窓口の 1 メッセージあたり Artifact 回数が予算超過（{_fmt_budget_exceeded(art_per_turn, a.max_artifact_per_turn)}、計 {win_art} 回）。先頭 read_db 1 回・末尾 write_db(batch) 1 回への集約を確認してください"
         )
     if cost_warnings:
         print("\n## コスト予算警告\n")

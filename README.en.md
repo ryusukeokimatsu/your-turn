@@ -2,13 +2,13 @@
   <source media="(prefers-color-scheme: dark)" srcset="images/logo-en-dark.svg">
   <img src="images/logo-en-light.svg" alt="YOUR TURN!!!" width="760">
 </picture></h1>
-<p align="center"><img src="https://img.shields.io/badge/%E2%9C%93-macOS-brightgreen" alt="macOS"> <a href="https://github.com/ryusukeokimatsu/your-turn/releases/latest"><img src="https://img.shields.io/github/v/release/ryusukeokimatsu/your-turn" alt="Release"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a></p>
+<p align="center"><img src="https://img.shields.io/badge/%E2%9C%93-macOS%20%2F%20Linux-brightgreen" alt="macOS / Linux"> <a href="https://github.com/ryusukeokimatsu/your-turn/releases/latest"><img src="https://img.shields.io/github/v/release/ryusukeokimatsu/your-turn" alt="Release"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a></p>
 
-<p align="center"><strong>Open your board in the morning to find only the decisions waiting on you — each with sources and options ready to pick.</strong><br><a href="README.md">日本語</a></p>
+<p align="center"><strong>Open your board in the morning to find the decisions waiting on you — each with sources and options ready to pick.</strong><br><a href="README.md">日本語</a></p>
 
 YOUR TURN!!! is a Claude Code plugin that gathers pending human decisions from parallel worker sessions and connected tools such as GitHub, Linear, and Slack onto one browser board. It performs "decision aggregation". You pick an option on the board, save your reply, and tell the chat "Replied" to run approved actions or dispatch worker sessions.
 
-Adoptions and later reversals of recommendations are tallied, and the stop conditions and skills keep being revised, so the judgment of what to delegate and where to stop grows. Production measurements are summarized in the [2026-12-03 write-up](https://zenn.dev/ryskokmt/articles/db91969413acf9).
+Adoptions, deferrals, and later reversals of recommendations are tallied, and the collection rules, stop conditions, and skills keep being revised, so the judgment of what to delegate and where to stop grows. Production measurements are summarized in the [2026-12-03 write-up](https://zenn.dev/ryskokmt/articles/db91969413acf9).
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! board view"></p>
 

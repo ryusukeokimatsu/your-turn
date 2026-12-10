@@ -1,6 +1,7 @@
 """Read-only retro audit for unused MCP servers, unused skills, and stale allow rules."""
 import argparse
 import collections
+import datetime
 import fnmatch
 import glob
 import json
@@ -19,6 +20,7 @@ from yt.retro_collect import (
 
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 ALLOW_RULE_RE = re.compile(r"^([A-Za-z0-9_.*-]+)(?:\((.*)\))?$")
+ON_DEMAND_SKILLS = {"setup", "help"}
 
 
 def _load_json(path: str) -> Any:
@@ -265,9 +267,12 @@ def run_audit(
 
     configured_mcps = _discover_config_mcps(cjson, mjson)
     transcript_mcps: Set[str] = set()
+    historical_mcps: Set[str] = set()
     mcp_calls: collections.Counter = collections.Counter()
     observed_mcp_tools: Set[str] = set()
     observed_bash_cmds: List[str] = []
+    min_date: str = ""
+    max_date: str = ""
 
     if os.path.isdir(proj):
         for path in sorted(glob.glob(os.path.join(proj, "**", "*.jsonl"), recursive=True)):
@@ -278,6 +283,7 @@ def run_audit(
             file_in_window = not since
             dated_sys_mcps: Set[str] = set()
             undated_sys_mcps: Set[str] = set()
+            out_of_window_mcps: Set[str] = set()
             with f:
                 for line in f:
                     try:
@@ -292,6 +298,11 @@ def run_audit(
                     in_window = (not since) or (ts_valid and ts[:10] >= since)
                     if in_window and ts_valid:
                         file_in_window = True
+                        d_str = ts[:10]
+                        if not min_date or d_str < min_date:
+                            min_date = d_str
+                        if not max_date or d_str > max_date:
+                            max_date = d_str
 
                     if d.get("type") == "system":
                         row_mcps: Set[str] = set()
@@ -308,10 +319,20 @@ def run_audit(
                         if ts_valid:
                             if in_window:
                                 dated_sys_mcps.update(row_mcps)
+                            else:
+                                out_of_window_mcps.update(row_mcps)
                         else:
                             undated_sys_mcps.update(row_mcps)
                         continue
                     if not in_window:
+                        msg_old = d.get("message") or {}
+                        content_old = msg_old.get("content") if isinstance(msg_old, dict) else None
+                        if d.get("type") == "assistant" and isinstance(content_old, list):
+                            for x in content_old:
+                                if isinstance(x, dict) and x.get("type") == "tool_use":
+                                    srv = _mcp_server_of_tool(str(x.get("name") or ""))
+                                    if srv:
+                                        out_of_window_mcps.add(srv)
                         continue
                     msg = d.get("message") or {}
                     content = msg.get("content") if isinstance(msg, dict) else None
@@ -345,10 +366,15 @@ def run_audit(
             transcript_mcps.update(dated_sys_mcps)
             if file_in_window:
                 transcript_mcps.update(undated_sys_mcps)
+            else:
+                historical_mcps.update(undated_sys_mcps)
+            historical_mcps.update(out_of_window_mcps)
 
     all_mcps = sorted(configured_mcps | transcript_mcps | set(mcp_calls.keys()))
+    historical_only_mcps = sorted(historical_mcps - set(all_mcps))
     unused_mcps = [m for m in all_mcps if mcp_calls[m] == 0]
-    unused_skills = [s for s in own_skills if skill_uses[s] == 0]
+    unused_skills = [s for s in own_skills if skill_uses[s] == 0 and s not in ON_DEMAND_SKILLS]
+    unused_on_demand_skills = [s for s in own_skills if skill_uses[s] == 0 and s in ON_DEMAND_SKILLS]
 
     allow_rules = _read_allow_rules(sp)
     stale_allow: List[str] = []
@@ -368,13 +394,28 @@ def run_audit(
         else:
             unclassified_allow.append(rule)
 
+    observed_days: Optional[int] = None
+    if min_date and max_date:
+        try:
+            d0 = datetime.date.fromisoformat(min_date)
+            d1 = datetime.date.fromisoformat(max_date)
+            observed_days = (d1 - d0).days + 1
+        except ValueError:
+            observed_days = None
+
     return {
         "since": since or "all",
+        "observedFrom": min_date or None,
+        "observedTo": max_date or None,
+        "observedDays": observed_days,
+        "configuredMcps": sorted(configured_mcps),
         "discoveredMcps": all_mcps,
+        "historicalOnlyMcps": historical_only_mcps,
         "mcpCalls": {m: int(mcp_calls[m]) for m in all_mcps},
         "unusedMcps": unused_mcps,
         "ownSkills": own_skills,
         "unusedSkills": unused_skills,
+        "unusedOnDemandSkills": unused_on_demand_skills,
         "staleAllowCandidates": stale_allow,
         "unclassifiedAllowRules": unclassified_allow,
     }
@@ -407,22 +448,41 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     lines = [
         f"# 振り返り棚卸し監査（{res['since']}）",
-        "",
-        "## 0 呼び出しの MCP サーバー",
-        f"- 検出された MCP: {len(res['discoveredMcps'])} 件",
     ]
+    if res.get("observedFrom") and res.get("observedTo"):
+        span = f"{res['observedFrom']} 〜 {res['observedTo']}（{res['observedDays']} 日間）"
+        if res["since"] == "all":
+            lines.append(f"- 集計期間: {span}（全期間走査。※直近使っていないツールを棚卸しするには `--since YYYY-MM-DD` を指定してください）")
+        else:
+            lines.append(f"- 集計期間: {span}")
+    elif res["since"] == "all":
+        lines.append("- 集計期間: 対象ログなし（※直近の棚卸しには `--since YYYY-MM-DD` を指定してください）")
+    lines.extend(
+        [
+            "",
+            "## 0 呼び出しの MCP サーバー",
+            f"- 期間内・設定から検出された MCP: {len(res['discoveredMcps'])} 件（うち設定ファイル定義: {len(res['configuredMcps'])} 件）",
+        ]
+    )
     if res["unusedMcps"]:
         for m in res["unusedMcps"]:
             lines.append(f"- `{m}` (0 calls)")
     else:
         lines.append("- 0 呼び出しの MCP はありません")
+    if res.get("historicalOnlyMcps"):
+        lines.append(
+            f"- （参考）期間外ログにのみ登場した MCP: {len(res['historicalOnlyMcps'])} 件（削除済みまたは別プロジェクト専用のため対象外）"
+        )
 
-    lines.extend(["", "## 未使用の同梱スキル"])
+    lines.extend(["", "## 未使用の同梱スキル（日常運用）"])
     if res["unusedSkills"]:
         for s in res["unusedSkills"]:
             lines.append(f"- `{s}` (0 uses)")
     else:
-        lines.append("- 未使用の同梱スキルはありません")
+        lines.append("- 未使用の日常運用スキルはありません")
+    if res.get("unusedOnDemandSkills"):
+        od = ", ".join(f"`{s}`" for s in res["unusedOnDemandSkills"])
+        lines.append(f"- （参考）非常駐・初回用スキル（0 uses）: {od}")
 
     lines.extend(["", "## 未使用候補の permissions.allow ルール（読み取り専用・自動削除なし）"])
     if res["staleAllowCandidates"]:

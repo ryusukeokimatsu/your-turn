@@ -107,4 +107,9 @@ PY
 )"
 check "R5-L2: ヒアドキュメント本文のコマンド記述を実行済みルールとして誤認しない" "$heredoc_res" "2|False-True"
 
+all_md="$(python3 -B "$YT" retro audit --projects "$WORK/projects" --skills "$WORK/skills" --claude-json "$WORK/claude.json" --mcp-json "$WORK/mcp.json" --settings "$WORK/settings.json")"
+check "observedFrom/To/Days・historicalOnlyMcps が出力され、--since 省略時は全期間走査の注記が出る" \
+  "$(jq -r '[.observedFrom, .observedTo, .observedDays, (.historicalOnlyMcps | join(","))] | join("|")' <<<"$out_json")|$(grep -c '全期間走査' <<<"$all_md")" \
+  "2026-12-05|2026-12-05|1|out_of_window_old|1"
+
 exit "$FAILED"

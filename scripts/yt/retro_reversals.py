@@ -234,28 +234,52 @@ def load_jsonl(path: str) -> List[Dict[str, object]]:
     return out
 
 
+CODE_CATEGORIES = {"merge", "review"}
+DEFERRED_RE = re.compile(
+    r"^(?:やらない|保留|スキップ|見送|後で|あとで|今はやらない|今は残す|今回は見送"
+    r"|(?:skip|defer|later|won'?t do|not now|cancel)(?:\s+(?:for now|this|it))?\s*(?:[.,!?:;（(]|$))",
+    re.I,
+)
+
+
+def is_deferred_reply(r: Dict[str, object]) -> bool:
+    reply = str(r.get("reply") or "").strip()
+    note = str(r.get("replyNote") or "").strip()
+    return bool((reply and DEFERRED_RE.match(reply)) or (not reply and note and DEFERRED_RE.match(note)))
+
+
 def new_bucket() -> Dict[str, int]:
     return {
         "totalReplies": 0,
+        "deferred": 0,
         "withRecommendation": 0,
         "adopted": 0,
         "maturedAdopted": 0,
+        "observableMatured": 0,
         "reversed": 0,
+        "earlyReversed": 0,
     }
 
 
-def finalize_bucket(b: Dict[str, int], verified: bool) -> Dict[str, object]:
+def finalize_bucket(b: Dict[str, int], verified: bool, is_non_code: bool = False) -> Dict[str, object]:
+    tot = b["totalReplies"]
     w = b["withRecommendation"]
     m = b["maturedAdopted"]
+    obs = b["observableMatured"]
     return {
-        "totalReplies": b["totalReplies"],
+        "totalReplies": tot,
+        "deferred": b["deferred"],
+        "deferredRate": round(b["deferred"] / tot, 4) if tot > 0 else None,
         "withRecommendation": w,
         "adopted": b["adopted"],
         "maturedAdopted": m,
-        "reversalVerified": verified,
-        "reversed": b["reversed"] if verified else None,
+        "observableMatured": 0 if is_non_code else obs,
+        "reversalVerified": False if is_non_code else verified,
+        "nonCodeCategory": is_non_code,
+        "reversed": None if (is_non_code or not verified) else b["reversed"],
+        "earlyReversed": None if (is_non_code or not verified) else b["earlyReversed"],
         "adoptionRate": round(b["adopted"] / w, 4) if w > 0 else None,
-        "reversalRate": (round(b["reversed"] / m, 4) if (verified and m > 0) else None),
+        "reversalRate": (round(b["reversed"] / obs, 4) if (not is_non_code and verified and obs > 0) else None),
     }
 
 
@@ -333,8 +357,64 @@ def run_reversals(args: argparse.Namespace) -> int:
     by_cat: Dict[str, Dict[str, int]] = collections.defaultdict(new_bucket)
     by_proof: Dict[str, Dict[str, int]] = collections.defaultdict(new_bucket)
     immature_adopted = 0
+    early_observable = 0
+    adopted_clean = 0
+    adopted_modified = 0
+    deferred_with_rec = 0
+    unresolved_choice = 0
+    legacy_unresolved = 0
+    freeform_count = 0
     confirmed_list: List[Dict[str, str]] = []
+    early_confirmed_list: List[Dict[str, str]] = []
     candidate_list: List[Dict[str, str]] = []
+    reopened_list: List[Dict[str, str]] = []
+
+    # 判断履歴自身から見送り・取り下げへの変化候補（非コード含む）を検出する（正常な次フェーズ進行を誤検知しないよう deferred への変化に限定）
+    prev_by_id: Dict[str, Tuple[datetime.datetime, str, bool]] = {}
+    prev_by_url: Dict[str, Tuple[datetime.datetime, str, str, bool]] = {}
+    for r in replies:
+        r_dt = parse_iso_dt(str(r.get("repliedAt") or ""))
+        if r_dt is None:
+            continue
+        rid = str(r.get("id") or "").strip()
+        url = str(r.get("url") or "").strip()
+        rep = str(r.get("reply") or "").strip()
+        cat = classify_category(r)
+        is_def = is_deferred_reply(r)
+        has_rec = bool(str(r.get("recommended") or "").strip())
+        adopted_now = has_rec and bool(r.get("adopted"))
+        if rid and rid in prev_by_id:
+            p_dt, p_rep, p_def = prev_by_id[rid]
+            if (not p_def) and is_def:
+                p_disp = p_rep or "(補足メモのみ)"
+                c_disp = rep or str(r.get("replyNote") or "") or "(補足メモのみ)"
+                reopened_list.append(
+                    {
+                        "id": rid,
+                        "repliedAt": str(r.get("repliedAt") or ""),
+                        "category": cat,
+                        "kind": "same_id_deferred",
+                        "evidence": f"同一 ID の見送り・取り下げへ変化 ({p_dt.date().isoformat()} `{p_disp}` → {r_dt.date().isoformat()} `{c_disp}`)",
+                    }
+                )
+        elif url and url in prev_by_url:
+            p_dt, p_id, p_rep, p_adopted = prev_by_url[url]
+            if p_adopted and is_def and (r_dt - p_dt).days <= window_days:
+                p_disp = p_rep or "(補足メモのみ)"
+                c_disp = rep or str(r.get("replyNote") or "") or "(補足メモのみ)"
+                reopened_list.append(
+                    {
+                        "id": rid or p_id,
+                        "repliedAt": str(r.get("repliedAt") or ""),
+                        "category": cat,
+                        "kind": "same_url_deferred",
+                        "evidence": f"同一 URL の {window_days} 日以内の見送り変化 ({p_id}:{p_dt.date().isoformat()} `{p_disp}` → {rid}:{r_dt.date().isoformat()} `{c_disp}`)",
+                    }
+                )
+        if rid:
+            prev_by_id[rid] = (r_dt, rep, is_def)
+        if url:
+            prev_by_url[url] = (r_dt, rid, rep, adopted_now)
 
     for r in replies:
         r_dt = parse_iso_dt(str(r.get("repliedAt") or ""))
@@ -344,18 +424,44 @@ def run_reversals(args: argparse.Namespace) -> int:
         cat = classify_category(r)
         pstep = extract_proof_step(str(r.get("detail") or ""))
         has_rec = bool(str(r.get("recommended") or "").strip())
-        adopted = has_rec and bool(r.get("adopted"))
+        is_def = is_deferred_reply(r)
+        # 排他分類: deferred（見送り）を最優先とし、推奨あり評価対象（withRecommendation）と重複計上しない
+        eval_with_rec = has_rec and (not is_def)
+        adopted = eval_with_rec and bool(r.get("adopted"))
+        rep_s = str(r.get("reply") or "").strip()
+        note_s = str(r.get("replyNote") or "").strip()
+        choices_v = r.get("choices") if isinstance(r.get("choices"), list) else []
+
+        if is_def:
+            if has_rec:
+                deferred_with_rec += 1
+        elif not has_rec:
+            if rep_s or choices_v:
+                unresolved_choice += 1
+                if not str(r.get("recommendedStatus") or "").strip():
+                    legacy_unresolved += 1
+            else:
+                freeform_count += 1
+        elif adopted:
+            if note_s:
+                adopted_modified += 1
+            else:
+                adopted_clean += 1
 
         for b in (overall, by_cat[cat]):
             b["totalReplies"] += 1
-            if has_rec:
+            if is_def:
+                b["deferred"] += 1
+            if eval_with_rec:
                 b["withRecommendation"] += 1
             if adopted:
                 b["adopted"] += 1
         if pstep:
             bp = by_proof[pstep]
             bp["totalReplies"] += 1
-            if has_rec:
+            if is_def:
+                bp["deferred"] += 1
+            if eval_with_rec:
                 bp["withRecommendation"] += 1
             if adopted:
                 bp["adopted"] += 1
@@ -363,18 +469,27 @@ def run_reversals(args: argparse.Namespace) -> int:
         if not adopted:
             continue
 
-        if (today - r_date).days < window_days:
-            immature_adopted += 1
-            continue
+        is_immature = (today - r_date).days < window_days
+        toks, pr_ref = target_tokens(r)
+        is_code_obs = has_reversal_source and (cat in CODE_CATEGORIES) and (pr_ref is not None or bool(toks))
 
-        overall["maturedAdopted"] += 1
-        by_cat[cat]["maturedAdopted"] += 1
-        if pstep:
-            by_proof[pstep]["maturedAdopted"] += 1
+        if is_immature:
+            immature_adopted += 1
+            if is_code_obs:
+                early_observable += 1
+        else:
+            overall["maturedAdopted"] += 1
+            by_cat[cat]["maturedAdopted"] += 1
+            if pstep:
+                by_proof[pstep]["maturedAdopted"] += 1
+            if is_code_obs:
+                overall["observableMatured"] += 1
+                by_cat[cat]["observableMatured"] += 1
+                if pstep:
+                    by_proof[pstep]["observableMatured"] += 1
 
         win_end_dt = r_dt + datetime.timedelta(days=window_days, hours=23, minutes=59, seconds=59)
         min_commit_dt = r_dt - datetime.timedelta(minutes=5)
-        toks, pr_ref = target_tokens(r)
         if not toks and pr_ref is None:
             continue
 
@@ -404,8 +519,11 @@ def run_reversals(args: argparse.Namespace) -> int:
             if re.search(r"\brevert\b|差し戻し|ロールバック", subj, re.I):
                 if r_is_revert_pr and not re.search(r'revert\s+"?revert\b', subj, re.I):
                     continue
-                confirmed_ev = f"revert commit {c['sha']} ({c['date']}): {subj}"
-                break
+                if cat in CODE_CATEGORIES:
+                    confirmed_ev = f"revert commit {c['sha']} ({c['date']}): {subj}"
+                    break
+                cand_evs.append(f"関連 revert コミット {c['sha']} ({c['date']}): {subj}")
+                continue
             if re.search(r"\b(?:fix|hotfix|bugfix)\b|修正|手戻り|不具合", subj, re.I):
                 cand_evs.append(f"後続修正コミット {c['sha']} ({c['date']}): {subj}")
 
@@ -421,12 +539,15 @@ def run_reversals(args: argparse.Namespace) -> int:
                 if not any(token_in_text(t, pr_text) for t in toks):
                     continue
                 if re.search(r"\brevert\b|差し戻し|ロールバック", str(pr.get("title") or ""), re.I):
-                    confirmed_ev = f"revert PR {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}"
-                    break
+                    if cat in CODE_CATEGORIES:
+                        confirmed_ev = f"revert PR {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}"
+                        break
+                    cand_evs.append(f"関連 revert PR {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}")
+                    continue
                 if re.search(r"\b(?:fix|hotfix)\b|修正|手戻り", str(pr.get("title") or ""), re.I):
                     cand_evs.append(f"後続修正 PR {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}")
 
-        if not confirmed_ev:
+        if not confirmed_ev and not is_immature:
             for m in messages:
                 m_dt = parse_iso_dt(str(m.get("time") or ""))
                 if m_dt is None or m_dt < min_commit_dt or m_dt > win_end_dt:
@@ -437,38 +558,52 @@ def run_reversals(args: argparse.Namespace) -> int:
                     cand_evs.append(f"対象への後続発言 ({m_dt.date().isoformat()}): {snippet}")
 
         if confirmed_ev:
-            overall["reversed"] += 1
-            by_cat[cat]["reversed"] += 1
-            if pstep:
-                by_proof[pstep]["reversed"] += 1
-            confirmed_list.append(
-                {
-                    "id": str(r.get("id") or ""),
-                    "repliedAt": str(r.get("repliedAt") or ""),
-                    "category": cat,
-                    "evidence": confirmed_ev,
-                }
-            )
+            if is_immature:
+                overall["earlyReversed"] += 1
+                by_cat[cat]["earlyReversed"] += 1
+                if pstep:
+                    by_proof[pstep]["earlyReversed"] += 1
+                early_confirmed_list.append(
+                    {
+                        "id": str(r.get("id") or ""),
+                        "repliedAt": str(r.get("repliedAt") or ""),
+                        "category": cat,
+                        "evidence": confirmed_ev,
+                    }
+                )
+            else:
+                overall["reversed"] += 1
+                by_cat[cat]["reversed"] += 1
+                if pstep:
+                    by_proof[pstep]["reversed"] += 1
+                confirmed_list.append(
+                    {
+                        "id": str(r.get("id") or ""),
+                        "repliedAt": str(r.get("repliedAt") or ""),
+                        "category": cat,
+                        "evidence": confirmed_ev,
+                    }
+                )
         elif cand_evs:
-            candidate_list.append(
-                {
-                    "id": str(r.get("id") or ""),
-                    "repliedAt": str(r.get("repliedAt") or ""),
-                    "category": cat,
-                    "evidence": " / ".join(cand_evs[:2]),
-                }
-            )
+            entry_cand: Dict[str, str] = {
+                "id": str(r.get("id") or ""),
+                "repliedAt": str(r.get("repliedAt") or ""),
+                "category": cat,
+                "evidence": ("【早期検出】" if is_immature else "") + " / ".join(cand_evs[:2]),
+            }
+            candidate_list.append(entry_cand)
 
     causes, cause_err = parse_cause_args(args.cause or [])
     if cause_err:
         print(cause_err, file=sys.stderr)
         return 2
-    known_ids = {item["id"] for item in confirmed_list + candidate_list}
+    all_cause_targets = confirmed_list + early_confirmed_list + candidate_list + reopened_list
+    known_ids = {item["id"] for item in all_cause_targets}
     unknown = sorted(set(causes) - known_ids)
     if unknown:
         print(f"--cause の項目 ID が、確定した撤回にも曖昧な撤回候補にもありません: {', '.join(unknown)}", file=sys.stderr)
         return 2
-    for item in confirmed_list + candidate_list:
+    for item in all_cause_targets:
         if item["id"] in causes:
             item["cause"] = causes[item["id"]]
 
@@ -479,16 +614,35 @@ def run_reversals(args: argparse.Namespace) -> int:
             if isinstance(dg, dict) and isinstance(dg.get("periods"), list):
                 past_periods = dg["periods"]
 
+    structured_denom = overall["totalReplies"] - freeform_count
+    unresolved_rate = (unresolved_choice / structured_denom) if structured_denom > 0 else 0.0
+    health_ok = unresolved_rate <= 0.05
+
     payload = {
         "today": today.isoformat(),
         "windowDays": window_days,
         "reversalVerified": has_reversal_source,
         "immatureAdoptedExcluded": immature_adopted,
+        "earlyObservable": early_observable,
+        "health": {
+            "ok": health_ok,
+            "unresolvedChoice": unresolved_choice,
+            "legacySchemaUnresolved": legacy_unresolved,
+            "unresolvedRatePct": round(unresolved_rate * 100.0, 1),
+            "freeform": freeform_count,
+            "adoptedClean": adopted_clean,
+            "adoptedModified": adopted_modified,
+        },
         "overall": finalize_bucket(overall, has_reversal_source),
-        "byCategory": {k: finalize_bucket(v, has_reversal_source) for k, v in sorted(by_cat.items())},
+        "byCategory": {
+            k: finalize_bucket(v, has_reversal_source, is_non_code=(k not in CODE_CATEGORIES))
+            for k, v in sorted(by_cat.items())
+        },
         "byProofStep": {k: finalize_bucket(v, has_reversal_source) for k, v in sorted(by_proof.items())},
         "confirmedReversals": confirmed_list,
+        "earlyConfirmedReversals": early_confirmed_list,
         "ambiguousCandidates": candidate_list,
+        "reopenedOrChangedCandidates": reopened_list,
         "pastDigestPeriodsCount": len(past_periods),
     }
 
@@ -501,32 +655,57 @@ def run_reversals(args: argparse.Namespace) -> int:
 
     ov = payload["overall"]
     ar = f"{ov['adoptionRate']:.1%}" if ov["adoptionRate"] is not None else "-"  # type: ignore[index]
+    dr = f"{ov['deferredRate']:.1%}" if ov["deferredRate"] is not None else "-"  # type: ignore[index]
     print(f"# 採用率・撤回率の集計（基準日: {today.isoformat()}、判定ウィンドウ: {window_days} 日）\n")
-    print(f"- 総返事数: {ov['totalReplies']} 件（推奨あり: {ov['withRecommendation']} 件）")  # type: ignore[index]
-    print(f"- 推奨そのまま採用: {ov['adopted']} 件（採用率: {ar}）")  # type: ignore[index]
+    if not health_ok:
+        legacy_s = f"（うち旧スキーマ＝スナップショット導入前の履歴が {legacy_unresolved} 件）" if legacy_unresolved else ""
+        print(
+            f"⚠️ **計器異常**: 選択肢形式なのに `recommended` 未解決が **{unresolved_choice} 件（{unresolved_rate*100:.1f}%）** あります（5% 超）{legacy_s}。以下の採用率は推奨解決済みのみを分母としています。\n"
+        )
+    def_rec_note = f"、うち推奨付き {deferred_with_rec} 件" if deferred_with_rec else ""
     print(
-        f"- 判定ウィンドウ経過済みの採用: {ov['maturedAdopted']} 件（期間未満のため分母除外: {immature_adopted} 件）"  # type: ignore[index]
+        f"- 総返事数: {ov['totalReplies']} 件（推奨あり評価対象: {ov['withRecommendation']} 件 / 未解決選択肢: {unresolved_choice} 件 / 見送り・不要提案: {ov['deferred']} 件 [{dr}{def_rec_note}] / 自由相談: {freeform_count} 件）"  # type: ignore[index]
+    )
+    print(
+        f"- 推奨採用（無修正 {adopted_clean} + 条件付き {adopted_modified}）: {ov['adopted']} 件 / 推奨あり {ov['withRecommendation']} 件（採用率: {ar}。※見送り {ov['deferred']} 件・未解決 {unresolved_choice} 件は別集計）"  # type: ignore[index]
+    )
+    print(
+        f"- 判定ウィンドウ経過済みの採用: {ov['maturedAdopted']} 件（うちコード検証可能: {ov['observableMatured']} 件） / 期間未満: {immature_adopted} 件（うちコード早期検証対象: {early_observable} 件）"  # type: ignore[index]
     )
     if has_reversal_source:
         rr = f"{ov['reversalRate']:.1%}" if ov["reversalRate"] is not None else "-"  # type: ignore[index]
-        print(f"- 確定した撤回（revert）: {ov['reversed']} 件（確定撤回率: {rr}）")  # type: ignore[index]
+        print(
+            f"- 確定した撤回（revert）: 成熟 {ov['reversed']}/{ov['observableMatured']} 件（確定撤回率: {rr}） + 早期確定（{window_days}日未満・検証対象 {early_observable} 件中）: {ov['earlyReversed']} 件"  # type: ignore[index]
+        )
     else:
         print("- 確定した撤回（revert）: unknown（--repo / --prs-json 未指定のため未検証）")
-    print(f"- 人が確定する曖昧候補（修正コミット／後続発言）: {len(candidate_list)} 件\n")
+    print(f"- 人が確定する曖昧候補（修正コミット／後続発言）: {len(candidate_list)} 件")
+    print(f"- 見送り・取り下げ変化候補（履歴上の要確認・非コード含む）: {len(reopened_list)} 件\n")
 
-    print("## 種類別の内訳\n\n| 種類 | 推奨あり | 採用数（採用率） | 判定対象採用数 | 確定撤回数（撤回率） |\n|---|---|---|---|---|")
+    print("## 種類別の内訳\n\n| 種類 | 推奨あり | 見送り | 採用数（採用率） | 判定対象採用数（検証可能） | 確定撤回数（撤回率） |\n|---|---|---|---|---|---|")
     for cat, st in payload["byCategory"].items():  # type: ignore[attr-defined]
         car = f"{st['adoptionRate']:.1%}" if st["adoptionRate"] is not None else "-"
-        if has_reversal_source:
+        if st.get("nonCodeCategory"):
+            rev_col = "n/a（非コード）"
+            mat_col = f"{st['maturedAdopted']} (0)"
+        elif has_reversal_source:
             crr = f"{st['reversalRate']:.1%}" if st["reversalRate"] is not None else "-"
-            rev_col = f"{st['reversed']} ({crr})"
+            early_s = f" + 早期{st['earlyReversed']}" if st.get("earlyReversed") else ""
+            rev_col = f"{st['reversed']} ({crr}){early_s}"
+            mat_col = f"{st['maturedAdopted']} ({st['observableMatured']})"
         else:
             rev_col = "unknown"
-        print(f"| {cat} | {st['withRecommendation']} | {st['adopted']} ({car}) | {st['maturedAdopted']} | {rev_col} |")
+            mat_col = f"{st['maturedAdopted']} (0)"
+        print(f"| {cat} | {st['withRecommendation']} | {st['deferred']} | {st['adopted']} ({car}) | {mat_col} | {rev_col} |")
 
     if confirmed_list:
         print("\n## 確定した撤回\n")
         for item in confirmed_list:
+            print(f"- `{item['id']}` ({item['repliedAt'][:10]}, {item['category']}): {item['evidence']}")
+
+    if early_confirmed_list:
+        print(f"\n## 早期確定した撤回（判定ウィンドウ {window_days} 日未満の速報・分母外）\n")
+        for item in early_confirmed_list:
             print(f"- `{item['id']}` ({item['repliedAt'][:10]}, {item['category']}): {item['evidence']}")
 
     print("\n## 曖昧な撤回候補（retro の場で人が確定）\n")
@@ -535,6 +714,11 @@ def run_reversals(args: argparse.Namespace) -> int:
             print(f"- `{item['id']}` ({item['repliedAt'][:10]}, {item['category']}): {item['evidence']}")
     else:
         print("なし")
+
+    if reopened_list:
+        print("\n## 再浮上・見送り変化候補（要確認：正常な次フェーズ進行と区別して人が判定）\n")
+        for item in reopened_list:
+            print(f"- `{item['id']}` ({item['repliedAt'][:10]}, {item['category']}): {item['evidence']}")
 
     if past_periods:
         print("\n## ダイジェストから読み戻した過去期間の推移\n\n| 期間 | 採用率 | 撤回率 |\n|---|---|---|")
