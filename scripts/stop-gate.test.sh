@@ -1493,4 +1493,59 @@ check "Issue#90-6D: FOO=1 builtin source /dev/stdin <<'EOF' 内の gh pr merge �
 check "Issue#90-6E: 行末パイプ継続 cat <<'EOF' | ... bash は fail-closed で deny" \
   "$(run_bash_gate_raw $'cat <<\'EOF\' |\ngh pr merge 42 -R acme/app --squash\nEOF\nbash')" "deny"
 
+check "Issue#90-7A: \$(cat <<'EOF' ...) 内の ) 後の gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'echo "$(cat <<\'EOF\'\n)\nEOF\ngh pr merge 42 -R acme/app --squash\n)"')" "deny"
+
+mint_pr_comment_board_token "46"
+check "Issue#90-7B: --body \"\$(cat <<'EOF' ...)\" 内の 1) 5\" と git push --force で誤爆せず passthrough" \
+  "$(run_bash_gate_raw $'gh pr comment 42 -R acme/app --body "$(cat <<\'EOF\'\n1) 5" screen\ngit push --force\nEOF\n)"')" "passthrough"
+
+check "Issue#90-7C: command -p . /dev/stdin <<'EOF' 内の gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'command -p . /dev/stdin <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
+check "Issue#90-7D: \$((1 << 2)) の左シフトで誤爆せず後続の gh pr merge は deny" \
+  "$(run_bash_gate_raw 'echo "$(echo $((1 << 2)); gh pr merge 42 -R acme/app --squash)"')" "deny"
+
+check "Issue#90-7E: : \$((1 << true)) の左シフトを heredoc と誤認せず後続 gh pr merge は deny" \
+  "$(run_bash_gate_raw $': $((1 << true))\ngh pr merge 42 -R acme/app --squash\ntrue')" "deny"
+
+check "Issue#90-7F: \$(cat <<\$'EOF' ...) 内の後続 gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'echo "$(cat <<$\'EOF\'\nhello\nEOF\ngh pr merge 42 -R acme/app --squash\n)"')" "deny"
+
+check "Issue#90-7G: \$(cat <<'' ...) の空デリミタ heredoc 後の gh pr merge は deny" \
+  "$(run_bash_gate_raw $'echo "$(cat <<\'\'\n\ngh pr merge 42 -R acme/app --squash\n)"')" "deny"
+
+check "Issue#90-7H: command -pp . /dev/stdin <<'EOF' 内の gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'command -pp . /dev/stdin <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
+check "Issue#90-7I: time -p . /dev/stdin <<'EOF' 内の gh pr merge は素通りせず deny" \
+  "$(run_bash_gate_raw $'time -p . /dev/stdin <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
+check "Issue#90-7J: 行継続デリミタ <<EO\\\\nF 内のクォート同期ズレ＋後続 gh pr merge は deny" \
+  "$(run_bash_gate_raw $'echo "$(cat <<EO\\\nF\n"\nEOF\n)" ; echo "dummy $(gh pr merge 42 -R acme/app --squash)"')" "deny"
+
+check "Issue#90-7K: \$( (( 1 << 2 )) ) 後のクォート位相を壊さず後続 gh pr merge は deny" \
+  "$(run_bash_gate_raw 'echo "$( (( 1 << 2 )) )" "'"'"'" "$(gh pr merge 42 -R acme/app --squash)" "'"'"'"')" "deny"
+
+check "Issue#90-7L: 未解決 \$( 後の \"'\" クォート位相反転で後続 gh pr merge を隠せず deny" \
+  "$(run_bash_gate_raw 'echo "$(cat <<$'\''EOF'\'' )" "'"'"'" "$(gh pr merge 42 -R acme/app --squash)" "'"'"'"')" "deny"
+
+check "Issue#90-7M: exec -c . /dev/stdin <<'EOF' 内の gh pr merge は deny" \
+  "$(run_bash_gate_raw $'exec -c . /dev/stdin <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
+check "Issue#90-7N: exec -a foo bash <<'EOF' 内の gh pr merge は deny" \
+  "$(run_bash_gate_raw $'exec -a foo bash <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
+check "Issue#90-7O: command -- . /dev/stdin <<'EOF' 内の gh pr merge は deny" \
+  "$(run_bash_gate_raw $'command -- . /dev/stdin <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
+check "Issue#90-7P: << \\\\n  'EOF' 行継続デリミタ内の ) 後の gh pr merge は deny" \
+  "$(run_bash_gate_raw $'echo "$(cat << \\\n  \'EOF\'\n)\nEOF\ngh pr merge 42 -R acme/app --squash\n)"')" "deny"
+
+check "Issue#90-7Q: exec -cla fake_name bash <<'EOF' 内の gh pr merge は deny" \
+  "$(run_bash_gate_raw $'exec -cla fake_name bash <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
+check "Issue#90-7R: command -p -- exec -a foo bash <<'EOF' 内の gh pr merge は deny" \
+  "$(run_bash_gate_raw $'command -p -- exec -a foo bash <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF')" "deny"
+
 exit "$FAILED"
