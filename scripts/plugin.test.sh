@@ -106,6 +106,31 @@ if [ -f "$HJ" ]; then
     sed -n 's#.*\${CLAUDE_PLUGIN_ROOT}/\([^"]*\)".*#\1#p' |
     while IFS= read -r rel; do [ -f "$ROOT/$rel" ] || echo "$rel"; done)"
   check "hooks.json が指すスクリプトがすべて実在する" "${missing_scripts:-none}" "none"
+  on_failure_check="$(python3 - "$HJ" <<'PY'
+import json, sys
+h = json.load(open(sys.argv[1], encoding="utf-8")).get("hooks", {})
+errs = []
+pre = h.get("PreToolUse", [])
+if len(pre) != 4:
+    errs.append(f"PreToolUse count={len(pre)}")
+for i, entry in enumerate(pre):
+    hks = entry.get("hooks", [])
+    if not hks:
+        errs.append(f"PreToolUse[{i}] empty hooks")
+    for hk in hks:
+        if hk.get("onFailure") != "block":
+            errs.append(f"PreToolUse[{i}] missing onFailure=block")
+for ev, entries in h.items():
+    if ev == "PreToolUse":
+        continue
+    for entry in entries:
+        for hk in entry.get("hooks", []):
+            if "onFailure" in hk:
+                errs.append(f"{ev} should not set onFailure")
+print("ok" if not errs else "; ".join(errs))
+PY
+)"
+  check "hooks.json の PreToolUse 4 フックのみ onFailure: block が付いている" "$on_failure_check" "ok"
   check "SessionStart が startup|resume|clear|compact を受ける" \
     "$(jq -r '.hooks.SessionStart[0].matcher // empty' "$HJ")" "startup|resume|clear|compact"
 fi
