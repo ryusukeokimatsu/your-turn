@@ -133,8 +133,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if rc == "metrics":
             from yt import retro_metrics
 
-            retro_metrics.main(rem)
-            return 0
+            return int(retro_metrics.main(rem) or 0)
         if rc == "sync-decisions":
             from yt import decisions
 

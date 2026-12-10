@@ -114,8 +114,9 @@ def _is_board_tool_use(item, board_id):
 
 def read_session(path, tz, until=None, board_id=""):
     """1 つの記録を読み、応答と、届いたメッセージと、要約の位置を順に返す。side はサブエージェントの応答。"""
-    events = []  # ("resp", id, day, context, cache_read, model, side) / ("in", kind, day) / ("compact",) / ("window",)
+    events = []  # ("resp", id, day, context, cache_read, model, side) / ("in", kind, day) / ("compact",) / ("window",) / ("tool", day, tid, name)
     seen = {}
+    seen_tools = set()
     has_window_marker = False
     with open(path, errors="ignore") as f:
         for line in f:
@@ -139,11 +140,22 @@ def read_session(path, tz, until=None, board_id=""):
             msg = d.get("message") or {}
             if d.get("type") != "assistant":
                 continue
-            if not has_window_marker and not d.get("isSidechain"):
-                content = msg.get("content")
-                if isinstance(content, list) and any(_is_board_tool_use(x, board_id) for x in content):
+            content = msg.get("content")
+            if not d.get("isSidechain") and isinstance(content, list):
+                if not has_window_marker and any(_is_board_tool_use(x, board_id) for x in content):
                     events.append(("window",))
                     has_window_marker = True
+                day = local_day(ts, tz)
+                for idx, x in enumerate(content):
+                    if not isinstance(x, dict) or x.get("type") != "tool_use":
+                        continue
+                    tname = x.get("name") or ""
+                    if tname not in ("Bash", "Artifact"):
+                        continue
+                    tid = str(x.get("id") or "") or f"{msg.get('id') or d.get('uuid') or ts}:{idx}:{tname}"
+                    if tid not in seen_tools:
+                        seen_tools.add(tid)
+                        events.append(("tool", day, tid, tname))
             if not isinstance(msg.get("usage"), dict):
                 continue
             rid = msg.get("id") or d.get("requestId") or d.get("uuid")
@@ -208,6 +220,10 @@ def main(argv=None):
     p.add_argument("--projects", default=os.path.expanduser("~/.claude/projects"))
     p.add_argument("--until", default="", help="この時刻（UTC の ISO 8601。例 2026-12-01T09:40:00Z）より後の記録を読まない。前に数えた値を出し直すときに使う")
     p.add_argument("--window", action="append", default=[], help="窓口として数えるセッション ID。複数を渡せる")
+    p.add_argument("--max-reply-responses", type=float, default=6.0, help="「答えた」1 回あたり応答数の予算上限（既定 6.0）")
+    p.add_argument("--max-bash-per-turn", type=float, default=3.0, help="窓口 1 メッセージあたり Bash 呼び出し数の予算上限（既定 3.0）")
+    p.add_argument("--max-artifact-per-turn", type=float, default=2.0, help="窓口 1 メッセージあたり Artifact 呼び出し数の予算上限（既定 2.0）")
+    p.add_argument("--strict-cost", action="store_true", help="コスト予算超過時に終了コード 1 を返す")
     a = p.parse_args(argv)
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.day):
         sys.exit("--day は YYYY-MM-DD で書く")
@@ -280,10 +296,48 @@ def main(argv=None):
         avg = man(sum(grown) // len(grown)) if grown else "-"
         top = man(max(grown)) if grown else "-"
         print(f"| {kind} | {len(ts)} | {avg} | {top} | {sum(t['responses'] for t in ts) / len(ts):.1f} | {man(sum(t['read'] for t in ts) // len(ts))} |")
+    win_tools_seen = {}
+    for _, evs, _ in windows:
+        for e in evs:
+            if e[0] == "tool" and e[1] == a.day:
+                win_tools_seen.setdefault(e[2], e[3])
+    win_bash = sum(1 for t in win_tools_seen.values() if t == "Bash")
+    win_art = sum(1 for t in win_tools_seen.values() if t == "Artifact")
+    if all_turns:
+        bash_per_turn = win_bash / len(all_turns)
+        art_per_turn = win_art / len(all_turns)
+        print(f"- 窓口のツール呼び出し（1 メッセージあたり）: Bash {bash_per_turn:.1f} 回（計 {win_bash} 回）・Artifact {art_per_turn:.1f} 回（計 {win_art} 回）")
+    else:
+        bash_per_turn = 0.0
+        art_per_turn = 0.0
+
     skipped = sum(1 for t in all_turns if t["compacted"])
     if skipped:
         print(f"\n自動の要約を挟んだ {skipped} 回は、増え方に数えていない。")
 
+    cost_warnings = []
+    if replies:
+        avg_reply_resp = sum(t["responses"] for t in replies) / len(replies)
+        if avg_reply_resp > a.max_reply_responses:
+            cost_warnings.append(
+                f"「答えた」1 回あたりの応答数が予算超過（{avg_reply_resp:.1f} > 上限 {a.max_reply_responses:.1f}）。`board pending --plan`・空のサブエージェント並列委譲・`write_db(batch)` 1 回集約を確認してください"
+            )
+    if all_turns and bash_per_turn > a.max_bash_per_turn:
+        cost_warnings.append(
+            f"窓口の 1 メッセージあたり Bash 回数が予算超過（{bash_per_turn:.1f} > 上限 {a.max_bash_per_turn:.1f}、計 {win_bash} 回）。PR 操作・調査のサブエージェント委譲を確認してください"
+        )
+    if all_turns and art_per_turn > a.max_artifact_per_turn:
+        cost_warnings.append(
+            f"窓口の 1 メッセージあたり Artifact 回数が予算超過（{art_per_turn:.1f} > 上限 {a.max_artifact_per_turn:.1f}、計 {win_art} 回）。先頭 read_db 1 回・末尾 write_db(batch) 1 回への集約を確認してください"
+        )
+    if cost_warnings:
+        print("\n## コスト予算警告\n")
+        for w in cost_warnings:
+            print(f"- ⚠️ {w}")
+        if a.strict_cost:
+            return 1
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

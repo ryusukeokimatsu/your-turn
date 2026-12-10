@@ -71,8 +71,9 @@ def check_rank(item_id, change):
             sys.exit(f"{item_id}: rankReason は改行の無い 1 行の文字列で書く")
 
 
-def load_board(folder):
+def _load_board_with_paths(folder):
     items = {}
+    paths = {}
     for path in sorted(glob.glob(os.path.join(folder, "**", "*.json"), recursive=True)):
         try:
             with open(path, encoding="utf-8") as f:
@@ -83,7 +84,14 @@ def load_board(folder):
         if isinstance(item, dict) and isinstance(item.get("data"), dict):
             item = item["data"]
         if isinstance(item, dict):
-            items[os.path.splitext(os.path.basename(path))[0]] = item
+            item_id = os.path.splitext(os.path.basename(path))[0]
+            items[item_id] = item
+            paths[item_id] = os.path.abspath(path)
+    return items, paths
+
+
+def load_board(folder):
+    items, _ = _load_board_with_paths(folder)
     return items
 
 
@@ -112,10 +120,66 @@ def _best_effort_sync_decisions(board_dir: str) -> None:
         pass
 
 
+def _classify_route(item, pending_replies):
+    if str(item.get("session") or "").strip():
+        return "forward_session"
+    latest = pending_replies[-1] if pending_replies else {}
+    rep = str(latest.get("reply") or "").strip()
+    note = str(latest.get("replyNote") or "").strip()
+    if rep == "やらない" and not note:
+        return "close_only"
+    if rep == "あとで" and not note:
+        return "hold"
+    return "handle_in_hub"
+
+
 def pending(args):
     _best_effort_sync_decisions(args.board)
+    items_map, paths_map = _load_board_with_paths(args.board)
+    if getattr(args, "plan", False):
+        plan_items = []
+        summary = {"forward_session": 0, "close_only": 0, "hold": 0, "handle_in_hub": 0}
+        for item_id, item in items_map.items():
+            if item_id.startswith("_"):
+                continue
+            uh = unhandled(item)
+            if not uh:
+                continue
+            route = _classify_route(item, uh)
+            summary[route] += 1
+            plan_items.append({
+                "id": item_id,
+                "firstRepliedAt": str(uh[0].get("repliedAt") or ""),
+                "title": str(item.get("title") or ""),
+                "session": str(item.get("session") or ""),
+                "url": str(item.get("url") or ""),
+                "work": str(item.get("work") or ""),
+                "file": paths_map.get(item_id, ""),
+                "route": route,
+                "replies": [
+                    {
+                        "repliedAt": str(h.get("repliedAt") or ""),
+                        "reply": str(h.get("reply") or ""),
+                        "replyNote": str(h.get("replyNote") or ""),
+                        "state": str(h.get("state") or ""),
+                    }
+                    for h in uh
+                ],
+            })
+        plan_items.sort(key=lambda x: (x["firstRepliedAt"], x["id"]))
+        for entry in plan_items:
+            entry.pop("firstRepliedAt", None)
+        json.dump(
+            {"count": len(plan_items), "summary": summary, "items": plan_items},
+            sys.stdout,
+            ensure_ascii=False,
+            indent=2,
+        )
+        print()
+        return
+
     rows = []
-    for item_id, item in load_board(args.board).items():
+    for item_id, item in items_map.items():
         if item_id.startswith("_"):
             continue
         for h in unhandled(item):
@@ -267,8 +331,10 @@ def receipt(args):
 def main(argv=None):
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("pending", "waiting"):
-        sub.add_parser(name).add_argument("--board", required=True)
+    pp = sub.add_parser("pending")
+    pp.add_argument("--board", required=True)
+    pp.add_argument("--plan", action="store_true", help="項目ごとのルーティング・session・url・ファイルパスを含む JSON マニフェストを出力する")
+    sub.add_parser("waiting").add_argument("--board", required=True)
     w = sub.add_parser("writes")
     w.add_argument("--board", required=True)
     w.add_argument("--changes", required=True)
