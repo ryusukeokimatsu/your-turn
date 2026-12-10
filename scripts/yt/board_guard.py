@@ -35,30 +35,26 @@ DECIDE_RECOMMEND_RE = re.compile(DECIDE_PREFIX + r"(?:おすすめ|推奨|(?i:re
 DECIDE_MARKER_RE = re.compile(
     DECIDE_PREFIX + r"(?:残す先|(?i:record(?:ed)? (?:to|in)|write[- ]?back to))[*_]{0,3}[ \t]*[:：]"
 )
-# 「ペア:」の欄の頭。見出し（## ペア）、箇条書き（- ペア:）、行の頭（ペア:）の 3 つの形で書ける。
-PAIR_LABEL = r"[*_]{0,3}(?:ペア(?:の(?:レビュー|指摘|結果))?|(?i:pair(?: review)?))[*_]{0,3}"
-# 見出しは名前が「ペア」などに一致するときだけ読む（「## ペア以外の補足」は読まない）
-PAIR_HEADING_RE = re.compile(r"^[ \t\u3000>]*(#{1,6})[ \t]+" + PAIR_LABEL + r"[ \t]*(?:[:：][*_]{0,3}[ \t]*(.*))?$")
-PAIR_ITEM_RE = re.compile(r"^([ \t\u3000>]*)(?:(?:[-*+]|\d+[.)])[ \t\u3000]+|・[ \t\u3000]*)" + PAIR_LABEL + r"[ \t]*[:：][*_]{0,3}[ \t]*(.*)$")
-PAIR_LINE_RE = re.compile(r"^[ \t\u3000>]*" + PAIR_LABEL + r"[ \t]*[:：][*_]{0,3}[ \t]*(.*)$")
-HEADING_LINE_RE = re.compile(r"^[ \t>]*(#{1,6})[ \t]+")
-# 「ペア:」の欄の続きとして読む行（相手・指摘・採否の行）。これ以外の「〇〇:」の行は別の欄として止める。
-PAIR_CONT_RE = re.compile(r"^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+|・[ \t]*)?[*_]{0,2}(?:相手|指摘|採否|(?i:peer|finding|verdict))")
-# 欄名は空白を含んでよい（Record to: など）
-OTHER_LABEL_RE = re.compile(r"^[ \t\u3000>]*(?:(?:[-*+]|\d+[.)])[ \t\u3000]+|・[ \t\u3000]*)?[*_]{0,2}[^\s:：|・][^:：|\n]{0,23}[*_]{0,2}[ \t\u3000]*[:：]")
-# 当てた相手（別のモデル、サブエージェントなど）と、指摘ごとの採否（または指摘なし）の両方が要る。
-PAIR_PEER_RE = re.compile(
-    r"サブエージェント|エージェント|モデル|レビュー役|Codex|Gemini|Claude|GPT|Mistral|Llama|DeepSeek|Grok|Qwen"
-    r"|(?i:\b(?:subagent|sub-agent|agent|model|reviewer)s?\b)"
+# decide の「ペア:」は、決まった形の 1 行だけを読む（複数行の Markdown は切り分けない）。
+#   ペア: 相手=<当てた相手> / 採否=<指摘ごとの採否か「指摘なし」>
+#   ペア: 相手=<代わりに当てた相手> / 採否=<…> / 呼べなかった=<呼べなかった外部モデルと理由>
+#   ペア: 対象外=<事実を確かめる Issue など、当てない理由>
+# 英語では Pair: peer=… / verdict=… / unreached=… と Pair: exempt=…。
+PAIR_LINE_RE = re.compile(
+    r"^[ \t]*(?:[-*・][ \t]*)?(?:ペア|(?i:pair))[ \t]*[:：][ \t]*"
+    r"(?:(?:対象外|(?i:exempt))[ \t]*=[ \t]*(?P<exempt>\S.*?)"
+    r"|(?:相手|(?i:peer))[ \t]*=[ \t]*(?P<peer>[^/\n]*?)[ \t]*/[ \t]*(?:採否|(?i:verdict))[ \t]*=[ \t]*(?P<verdict>.*?)"
+    r"(?:[ \t]*/[ \t]*(?:呼べなかった|(?i:unreached))[ \t]*=[ \t]*(?P<unreached>\S.*?))?)[ \t]*$",
+    re.M,
 )
+# 相手に書いても、当てたことにならない値
+PAIR_NO_PEER_RE = re.compile(r"^(?:なし|無し|自分|自分自身|-|ー|(?i:none|self|n/a))?$")
+# 呼べなかった相手は、相手= ではなく呼べなかった= に書く
+PAIR_UNREACHED_RE = re.compile(r"呼べ(?:なかった|ず|ない)|使えなかった|(?i:unavailable|could not|couldn't)")
 PAIR_VERDICT_RE = re.compile(
     r"採用|不採用|採る|採らない|採った|採らなかった|反映|退け|直した|直さない|指摘(?:は)?(?:なし|無し|ゼロ|0 ?件)"
     r"|(?i:\b(?:accepted|adopted|applied|rejected|declined|dismissed|no findings)\b)"
 )
-# 「〇〇を呼べなかった…」の節は、相手を探す前に除く（呼べなかった相手を、当てた相手と数えない）
-PAIR_UNREACHED_RE = re.compile(r"[^。、,\n]*(?:呼べ|使え|つなが|動か)(?:なかった|ない|ず)[^。、,\n]*|(?i:[^.,\n]*\b(?:unavailable|could not|couldn't)\b[^.,\n]*)")
-# 事実を確かめれば終わる Issue は、ペアに当てなくてよい（decide.md 手順 3）。その旨を「ペア:」に書けば通す。
-PAIR_EXEMPT_RE = re.compile(r"事実を確かめ[^\n]*?(?:当てない|当てていない|対象外)|(?i:fact[- ]finding[^\n]*?(?:not|no) (?:pair|review))")
 BOARD_TODO_ID_RE = re.compile(
     r"(?<![A-Za-z0-9_-])(?:pr|issue|slack|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
 )
@@ -163,66 +159,13 @@ def _has_https_link(links: Any) -> bool:
     return False
 
 
-def _indent(line: str) -> int:
-    return len(line) - len(line.lstrip(" \t\u3000>"))
-
-
-def _pair_sections(detail: str) -> List[str]:
-    """「ペア:」の欄の中身を返す。見出しは次の同じか上の見出しまで、箇条書きはその子の行まで、行の頭の形は空行までを読む。"""
-    lines = detail.replace("\r\n", "\n").split("\n")
-    out: List[str] = []
-    for i, line in enumerate(lines):
-        m = PAIR_HEADING_RE.match(line)
-        if m:
-            level = len(m.group(1))
-            body = [m.group(2) or ""]
-            for nxt in lines[i + 1:]:
-                h = HEADING_LINE_RE.match(nxt)
-                if h and len(h.group(1)) <= level:
-                    break
-                body.append(nxt)
-            out.append("\n".join(body))
-            continue
-        m = PAIR_ITEM_RE.match(line)
-        if m:
-            base = _indent(line)
-            body = [m.group(2)]
-            for nxt in lines[i + 1:]:
-                if not nxt.strip():
-                    continue
-                if _indent(nxt) <= base or HEADING_LINE_RE.match(nxt):
-                    break
-                body.append(nxt)
-            out.append("\n".join(body))
-            continue
-        m = PAIR_LINE_RE.match(line)
-        if m:
-            rest = m.group(1)
-            body = [rest]
-            for nxt in lines[i + 1:]:
-                if not nxt.strip() or HEADING_LINE_RE.match(nxt):
-                    break
-                # 相手・指摘の行と、頭の行より深く字下げした行は続きとして読む。
-                # 「リスク:」など別の欄の行は、字下げしていても止める。
-                if PAIR_CONT_RE.match(nxt):
-                    body.append(nxt)
-                    continue
-                if OTHER_LABEL_RE.match(nxt):
-                    break
-                if _indent(nxt) > _indent(line) or not rest.strip():
-                    body.append(nxt)
-                    continue
-                break
-            out.append("\n".join(body))
-    return out
-
-
 def _pair_reported(detail: str) -> bool:
-    """decide の「ペア:」欄に、当てた相手と指摘ごとの採否（指摘なしを含む）があるか。事実を確かめる Issue で当てていない旨も認める。"""
-    for body in _pair_sections(detail):
-        if PAIR_EXEMPT_RE.search(body):
+    """decide の「ペア:」が決まった形の 1 行で書かれ、相手と採否（または対象外の理由）があるか。"""
+    for m in PAIR_LINE_RE.finditer(detail.replace("\r\n", "\n")):
+        if m.group("exempt"):
             return True
-        if PAIR_PEER_RE.search(PAIR_UNREACHED_RE.sub("", body)) and PAIR_VERDICT_RE.search(body):
+        peer = (m.group("peer") or "").strip()
+        if not PAIR_NO_PEER_RE.match(peer) and not PAIR_UNREACHED_RE.search(peer) and PAIR_VERDICT_RE.search(m.group("verdict") or ""):
             return True
     return False
 
@@ -294,7 +237,7 @@ def run() -> int:
         if decide_todo and isinstance(detail, str) and (RECOMMEND_RE.search(detail) or DECIDE_RECOMMEND_RE.search(detail)):
             if DECIDE_MARKER_RE.search(detail) and not _pair_reported(detail):
                 hard_problems.append(
-                    f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、「ペア:」の欄に、当てた相手（別のモデルやサブエージェント）と指摘ごとの採否（採用・不採用・指摘なし など）が無い。外部モデルを呼べなかったときは、その理由と、代わりに当てた相手と、その指摘ごとの採否を書く。事実を確かめれば終わる Issue なら「ペア: 事実を確かめる Issue なので当てていない」と書く（work の playbooks/decide.md 手順 3・4）"
+                    f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、決まった形の「ペア:」の 1 行が無い。「ペア: 相手=<当てた相手> / 採否=<指摘ごとの採否か「指摘なし」>」と 1 行で書く。外部モデルを呼べなかったときは、代わりに当てた相手を相手= に書き、行の末尾に「 / 呼べなかった=<相手と理由>」を足す。事実を確かめれば終わる Issue なら「ペア: 対象外=事実を確かめる Issue」と書く（work の playbooks/decide.md 手順 3・4）"
                 )
         ask = d.get("ask")
         if (

@@ -239,94 +239,48 @@ printf 'やることボード: https://claude.ai/code/artifact/old-board\n- YOUR
 check "旧形式の前の名前どうしでは、YOUR TURN? の行を先に使う" "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" run "$(call s10 "$T_ASK")")")" deny
 check "ボードが決まっていなければ何もしない" "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/none.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/none.md" run "$(call s8 "$T_ASK")")")" none
 
-# --- decide のおすすめ（「残す先:」のある項目）は、「ペア:」に相手と指摘ごとの採否か、呼べなかった理由と代わりが要る
+# --- decide のおすすめ（「残す先:」のある項目）は、決まった形の「ペア:」の 1 行が要る
+#   ペア: 相手=<相手> / 採否=<採否か指摘なし>［ / 呼べなかった=<相手と理由>］、または ペア: 対象外=<理由>
 DEC_BASE='おすすめ: 案 B にする\n根拠: `docs/ops.md:12` に前提がある\n読んだもの: docs/ops.md\n残す先: 設計の文書の監視の節'
 dec() { printf '{"column":"you","handledAt":"","detail":"%s"}' "$1"; }
-D_DEC_NONE="$(dec "$DEC_BASE")"
-D_DEC_EMPTY="$(dec "$DEC_BASE\nペア:")"
-D_DEC_WHO_ONLY="$(dec "$DEC_BASE\nペア: 別のモデルに当てた")"
-D_DEC_OK="$(dec "$DEC_BASE\nペア: 別のモデル（経緯なし）。指摘 1 前提の取り違え → 採用、指摘 2 → 不採用（範囲外）")"
-D_DEC_LIST="$(dec "$DEC_BASE\n## ペア:\n- 相手: 会話の経緯を渡さないサブエージェント\n- 指摘 1: 費用の見積もりが古い → 採用")"
-D_DEC_NOFIND="$(dec "$DEC_BASE\nペア: サブエージェント。指摘なし")"
-D_DEC_FALLBACK="$(dec "$DEC_BASE\nペア: 外部モデルを呼べなかった（CLI が無い）ため、代わりに会話の経緯を渡さないサブエージェントに当てた。指摘なし")"
-D_DEC_FB_ONLY="$(dec "$DEC_BASE\nペア: 外部モデルを呼べなかった（CLI が無い）")"
-D_DEC_FACT="$(dec "$DEC_BASE\nペア: 事実を確かめる Issue なので当てていない")"
-D_DEC_EN="$(dec 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc\nPair review: fresh subagent. Finding 1 accepted, finding 2 rejected (out of scope)')"
-D_DEC_EN_NG="$(dec 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc')"
-D_DEC_FAR="$(dec "$DEC_BASE\nペア: 別のモデル\n\nリスク: 採用しても戻しやすい")"
-D_BUILD="$(dec 'おすすめ: マージする\n根拠: CI 通過、PR #3\n読んだもの: PR #3')"
+dcheck() { check "decide: $1" "$(decision "$(run "$(call s20 "$(one update "$(dec "$2")")")")")" "$3"; }
+# 形が合えば通す
+dcheck "相手と指摘ごとの採否の 1 行を通す" "$DEC_BASE\nペア: 相手=Codex / 採否=指摘 1 前提の取り違え → 採用、指摘 2 → 不採用（範囲外）" none
+dcheck "指摘なしを通す" "$DEC_BASE\nペア: 相手=会話の経緯を渡さないサブエージェント / 採否=指摘なし" none
+dcheck "呼べなかった= の付いた 1 行を通す" "$DEC_BASE\nペア: 相手=サブエージェント / 採否=指摘なし / 呼べなかった=Codex（CLI が無い）" none
+dcheck "対象外= の 1 行を通す" "$DEC_BASE\nペア: 対象外=事実を確かめる Issue" none
+dcheck "採否の中の「/」は採否の一部として読む" "$DEC_BASE\nペア: 相手=Gemini / 採否=指摘 1 採用 / 指摘 2 不採用" none
+dcheck "全角のコロンと「- 」の頭も読む" "$DEC_BASE\n- ペア：相手=Codex / 採否=採用" none
+dcheck "ほかの行の位置に関係なく 1 行を読む" "ペア: 相手=Codex / 採否=指摘なし\n$DEC_BASE" none
+dcheck "英語の形も読む" "$DEC_BASE\nPair: peer=Codex / verdict=no findings" none
+# 形が違えば止める
+dcheck "ペアの行が無ければ止める" "$DEC_BASE" deny
+dcheck "空の「ペア:」を止める" "$DEC_BASE\nペア:" deny
+dcheck "自由文の「ペア:」を止める" "$DEC_BASE\nペア: Codex に当てた。指摘なし" deny
+dcheck "採否の無い 1 行を止める" "$DEC_BASE\nペア: 相手=Codex" deny
+dcheck "空の採否を止める" "$DEC_BASE\nペア: 相手=Codex / 採否=" deny
+dcheck "採否の語の無い採否を止める" "$DEC_BASE\nペア: 相手=Codex / 採否=あとで確認" deny
+dcheck "空の相手を止める" "$DEC_BASE\nペア: 相手= / 採否=指摘なし" deny
+dcheck "相手=自分を止める" "$DEC_BASE\nペア: 相手=自分 / 採否=指摘なし" deny
+dcheck "相手= に呼べなかった相手を書いたら止める" "$DEC_BASE\nペア: 相手=Codex を呼べなかったため自分で確認 / 採否=指摘なし" deny
+dcheck "空の対象外= を止める" "$DEC_BASE\nペア: 対象外=" deny
+dcheck "順番の違う 1 行を止める" "$DEC_BASE\nペア: 採否=採用 / 相手=Codex" deny
+dcheck "次の行に分けた相手と採否を止める" "$DEC_BASE\nペア:\n相手=Codex / 採否=採用" deny
+dcheck "見出しの形を止める" "$DEC_BASE\n## ペア\n相手=Codex / 採否=採用" deny
+dcheck "別の欄の「採用」を数えない" "$DEC_BASE\nペア: 相手=Codex / 採否=\nリスク: 採用しても戻しやすい" deny
+# decide の見分けと、見ない項目
+dcheck "英語の Record to: で decide と見分ける" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc' deny
+dcheck "「・ 残す先:」でも decide と見分ける" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n・ 残す先: Issue' deny
+dcheck "「・ おすすめ:」でも見る" '・ おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue' deny
+dcheck "行頭の全角空白のおすすめも見る" '　おすすめ: B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue' deny
+dcheck "残す先の無い項目（build・PR）は見ない" 'おすすめ: マージする\n根拠: CI 通過、PR #3\n読んだもの: PR #3' none
 D_DEC_WAIT='{"column":"waiting","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n残す先: Issue"}'
-check "decide: ペアの行が無いおすすめを止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_NONE")")")")" deny
-check "decide: ペアの行が無いおすすめは再送しても止め続ける" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_NONE")")")")" deny
-check "decide: 空のペアの行を止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_EMPTY")")")")" deny
-check "decide: 相手だけで採否の無いペアの行を止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_WHO_ONLY")")")")" deny
-check "decide: 相手と指摘ごとの採否があれば通す" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_OK")")")")" none
-check "decide: 見出しと箇条書きのペアの欄も読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_LIST")")")")" none
-check "decide: 指摘なしなら通す" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_NOFIND")")")")" none
-check "decide: 呼べなかった理由と代わりの相手があれば通す" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_FALLBACK")")")")" none
-check "decide: 呼べなかった理由だけで代わりが無ければ止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_FB_ONLY")")")")" deny
-check "decide: 事実を確かめる Issue で当てていないと書けば通す" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_FACT")")")")" none
-check "decide: 英語の Pair review: も読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_EN")")")")" none
-check "decide: 英語の Record to: で decide と見分ける" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_EN_NG")")")")" deny
-check "decide: 空行のあとの別の欄の「採用」はペアの欄に数えない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_FAR")")")")" deny
-check "decide: 残す先の無い項目（build・PR）は見ない" "$(decision "$(run "$(call s20 "$(one update "$D_BUILD")")")")" none
-D_DEC_ITEM_LEAK="$(dec "$DEC_BASE\n- ペア: Claude\n- リスク: 採用コストが高い")"
-D_DEC_SKIPPED="$(dec "$DEC_BASE\nペア: 今回は見送り")"
-D_DEC_NO_PEER="$(dec "$DEC_BASE\nペア: 指摘なし")"
-D_DEC_SELF="$(dec "$DEC_BASE\nペア: 呼べなかったので代わりに自分で確認した")"
-D_DEC_NO_ALT="$(dec "$DEC_BASE\nペア: Claude を呼べなかった。代わりは未定")"
-D_DEC_H_NOCOLON="$(dec "$DEC_BASE\n## ペア\n- 相手: サブエージェント\n- 指摘なし")"
-D_DEC_H_BLANK="$(dec "$DEC_BASE\n## ペア:\n\n- 相手: サブエージェント\n- 指摘なし")"
-D_DEC_H_PARA="$(dec "$DEC_BASE\n## ペア:\nサブエージェントに当てた。指摘なし")"
-D_DEC_H_NEXT="$(dec "## ペア\n- 相手: サブエージェント\n## リスク\n- 採用しても戻しやすい\n$DEC_BASE")"
-D_DEC_ITEM_CHILD="$(dec "$DEC_BASE\n- ペア: サブエージェント\n  - 指摘 1 → 採用")"
-D_DEC_LINE_LIST="$(dec "$DEC_BASE\nペア:\n- 相手: Codex\n- 指摘 1 → 不採用（範囲外）")"
-check "decide: 箇条書きの次の欄（- リスク: 採用…）は取り込まない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_ITEM_LEAK")")")")" deny
-check "decide: 当てずに「見送り」と書いたものは止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_SKIPPED")")")")" deny
-check "decide: 相手の無い「指摘なし」は止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_NO_PEER")")")")" deny
-check "decide: 代わりが自分の確認だけなら止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_SELF")")")")" deny
-check "decide: 呼べなかったが代わりが未定なら止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_NO_ALT")")")")" deny
-check "decide: コロンの無い見出し（## ペア）も読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_H_NOCOLON")")")")" none
-check "decide: 見出しのあとに空行があっても読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_H_BLANK")")")")" none
-check "decide: 見出しの次の段落も読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_H_PARA")")")")" none
-check "decide: 見出しの欄は次の見出しで終わる" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_H_NEXT")")")")" deny
-check "decide: 箇条書きの子の行は読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_ITEM_CHILD")")")")" none
-check "decide: 中身の無い「ペア:」の次の箇条書きは読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_LINE_LIST")")")")" none
-D_DEC_LINE_OTHER="$(dec "$DEC_BASE\nペア:\n相手: Claude\nリスク: 採用コストが高い")"
-D_DEC_LINE_FINDING="$(dec "$DEC_BASE\nペア: Codex\n- 指摘 1 → 採用")"
-D_DEC_SKIP_REVIEW="$(dec "$DEC_BASE\nペア: Claude を呼べなかったのでレビューを見送った")"
-D_DEC_H_OTHER="$(dec "$DEC_BASE\n## ペア以外の補足\nClaude。指摘なし")"
-check "decide: 空の「ペア:」の欄は別の欄（リスク:）で終わる" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_LINE_OTHER")")")")" deny
-check "decide: 「ペア: 相手」の次の指摘の行は読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_LINE_FINDING")")")")" none
-check "decide: レビューを見送っただけなら止める" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_SKIP_REVIEW")")")")" deny
-check "decide: 名前の違う見出し（## ペア以外の補足）は読まない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_H_OTHER")")")")" deny
-D_DEC_UNREACHED_SELF="$(dec "$DEC_BASE\nペア: Codex を呼べなかったため自分で確認。指摘なし")"
-D_DEC_EN_UNREACHED="$(dec "$DEC_BASE\nPair review: Codex was unavailable, so I checked it myself. No findings")"
-check "decide: 呼べなかった相手の名前は、当てた相手に数えない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_UNREACHED_SELF")")")")" deny
-check "decide: 英語の unavailable の節も、当てた相手に数えない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_EN_UNREACHED")")")")" deny
-D_DEC_INDENT_OTHER="$(dec "$DEC_BASE\n  ペア: Codex\n  リスク: 採用コストが高い")"
-D_DEC_DOT_MARKER="$(dec 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n・ 残す先: Issue')"
-D_DEC_DOT_PAIR="$(dec "$DEC_BASE\n・ ペア: Codex。指摘なし")"
 D_DEC_YOU_WAITFOR='{"column":"you","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
-check "decide: 字下げした「リスク:」の行もペアの欄に数えない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_INDENT_OTHER")")")")" deny
-check "decide: 「・ 残す先:」でも decide と見分ける" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_DOT_MARKER")")")")" deny
-check "decide: 「・ ペア:」の欄も読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_DOT_PAIR")")")")" none
-check "decide: column が you なら waitFor が残っていても見る" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_YOU_WAITFOR")")")")" deny
-D_DEC_DOT_REC="$(dec '・ おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue')"
-D_DEC_RECORD_FILE="$(dec 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\nPair review:\nPeer: Codex\nRecord to: docs/accepted-decisions.md')"
-D_DEC_BOLD="$(dec "$DEC_BASE\n**ペア**: Codex\n- 指摘 1 → 採用")"
 D_DEC_NOCOL='{"handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
-check "decide: 「・ おすすめ:」でも見る" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_DOT_REC")")")")" deny
-check "decide: 空白を含む欄名（Record to:）でペアの欄を終える" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_RECORD_FILE")")")")" deny
-check "decide: 太字の「**ペア**:」の次の指摘の行を読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_BOLD")")")")" none
+check "decide: 同じ項目は再送しても止め続ける" "$(decision "$(run "$(call s20 "$(one update "$(dec "$DEC_BASE")")")")")" deny
+check "decide: column が you なら waitFor が残っていても見る" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_YOU_WAITFOR")")")")" deny
 check "decide: 列を書かない update は、WAITING かもしれないので見ない" "$(decision "$(run "$(call s21 "$(one update "$D_DEC_NOCOL")")")")" none
 check "decide: 列を書かない set は TODO なので見る" "$(decision "$(run "$(call s20 "$(one set "$D_DEC_NOCOL")")")")" deny
-D_DEC_DOT_LABEL="$(dec "$DEC_BASE\nペア:\n相手: Codex\n費用・リスク: 採用時は月1万円")"
-D_DEC_ZEN_REC="$(dec '　おすすめ: B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue')"
-D_DEC_BOLD_COLON="$(dec "$DEC_BASE\n**ペア:**\nCodex。指摘なし")"
-check "decide: 欄名の途中に「・」がある別の欄（費用・リスク:）で終える" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_DOT_LABEL")")")")" deny
-check "decide: 行頭の全角空白のおすすめも見る" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_ZEN_REC")")")")" deny
-check "decide: コロンまで太字の「**ペア:**」の次の行を読む" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_BOLD_COLON")")")")" none
 check "decide: 待ちの項目は見ない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_WAIT")")")")" none
 
 # --- settings.json の配線（SETTINGS を渡したときだけ）
