@@ -114,7 +114,10 @@ pre = h.get("PreToolUse", [])
 if len(pre) != 4:
     errs.append(f"PreToolUse count={len(pre)}")
 for i, entry in enumerate(pre):
-    for hk in entry.get("hooks", []):
+    hks = entry.get("hooks", [])
+    if not hks:
+        errs.append(f"PreToolUse[{i}] empty hooks")
+    for hk in hks:
         if hk.get("onFailure") != "block":
             errs.append(f"PreToolUse[{i}] missing onFailure=block")
 for ev, entries in h.items():
