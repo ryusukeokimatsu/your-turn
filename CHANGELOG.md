@@ -2,6 +2,14 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.1.4] - 2026-12-10
+
+### 追加・修正
+- **`PreToolUse` フック 4 本に `onFailure: "block"` を設定し、障害時もフェイルクローズで保護**（`hooks/hooks.json`・`scripts/plugin.test.sh`・`docs/internals.md`）: `stop-gate`（Bash / MCP）・`board-guard`・`path-guard` がエラー終了した際に素通りせずブロックするようにし、プラグイン検証（`claude plugin validate`）と文書を同期しました。あわせて `worker.md` の純粋ベースマージ順序と `collect.md` の WAITING PR 購読条件を整合しています。
+- **`decide` おすすめのペア報告ガードと `skills/` 変更 PR の計測欄チェックを追加**（`scripts/yt/board_guard.py`・`scripts/check-pr-metrics.py`・`.github/workflows/pr-metrics.yml`・`skills/work/playbooks/decide.md`）: `残す先:` のある decide 項目で定型 `ペア:` 1 行を必須検証するようにし（バッククォート付きラベルも検出）、`skills/` 配下の `.md` を変える PR では計測欄の「該当しない」選択や空の測り方・コードブロック内記述の誤認を防ぐ CI チェックを追加しました。
+- **`stop-gate` のコマンド置換内 heredoc 追跡とラッパオプション解析を補強**（`scripts/yt/stop_gate.py`）: `_parse_heredoc_delim` による行継続・空クォートデリミタ対応、`_find_cmdsub_end` の内部 heredoc 追跡と算術式内 `<<` 除外、未解決コマンド置換の fail-closed 継続、`command` / `time` / `exec` のオプションおよび `--` 処理を修正しました。
+- **版上げ PR マージ時の自動タグ・GitHub Release 作成ワークフローを追加**（`.github/workflows/release.yml`）: `main` への版上げマージ時に検証・`CHANGELOG.md` 抽出を経て注釈付きタグと GitHub Release を自動作成するようにしました。
+
 ## [3.1.3] - 2026-12-10
 
 ### 修正・改善
