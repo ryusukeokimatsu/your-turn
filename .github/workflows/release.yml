@@ -1,0 +1,87 @@
+name: Release
+
+# main の .claude-plugin/plugin.json の version に合わせて、注釈付きタグ vX.Y.Z と GitHub Release を作る。
+# 差分は見ずに、毎回いまの状態から足りないものだけを作る（何度動いても同じ結果になる）。
+#   - タグが無い: 検証と CHANGELOG の節の抜き出しが通ったら、注釈付きタグを作って push し、Release を作る
+#   - タグがこのコミットを指す: Release が無ければ作る（前回の実行がタグの push のあとで落ちたとき）
+#   - タグが別のコミットを指す: 版を上げていないコミットなので、何もせずに終わる
+# タグはルールセット（Protect tags）で更新・削除できないので、push は検証のあとの最後に回す。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Read version and tag state
+        id: state
+        run: |
+          version="$(jq -r '.version // empty' .claude-plugin/plugin.json)"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$'; then
+            echo "plugin.json の version が読めない: '$version'" >&2
+            exit 1
+          fi
+          tag="v$version"
+          # 注釈付きタグは ^{} の行がコミットを指す。軽量タグは ^{} の行が無く、本体の行がコミットを指す
+          refs="$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")"
+          commit="$(printf '%s\n' "$refs" | awk -v r="refs/tags/$tag^{}" '$2 == r { print $1 }')"
+          [ -n "$commit" ] || commit="$(printf '%s\n' "$refs" | awk -v r="refs/tags/$tag" '$2 == r { print $1 }')"
+          if [ -z "$commit" ]; then
+            state=create
+          elif [ "$commit" = "$GITHUB_SHA" ]; then
+            state=exists
+          else
+            state=other
+            echo "$tag は別のコミット（$commit）を指している。版を上げていないコミットなので、何もしない"
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          echo "state=$state" >>"$GITHUB_OUTPUT"
+
+      - name: Verify
+        if: steps.state.outputs.state != 'other'
+        run: |
+          bash scripts/plugin.test.sh
+          bash scripts/check-skills.sh
+          python3 scripts/check-third-party-notices.py
+
+      - name: Extract release notes from CHANGELOG
+        if: steps.state.outputs.state != 'other'
+        env:
+          VERSION: ${{ steps.state.outputs.version }}
+        run: python3 -B scripts/changelog-section.py "$VERSION" CHANGELOG.md >"$RUNNER_TEMP/notes.md"
+
+      - name: Create and push annotated tag
+        if: steps.state.outputs.state == 'create'
+        env:
+          TAG: ${{ steps.state.outputs.tag }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag -a "$TAG" "$GITHUB_SHA" -m "$TAG"
+          git push origin "refs/tags/$TAG"
+
+      - name: Create release
+        if: steps.state.outputs.state != 'other'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.state.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG の Release はもうある"
+            exit 0
+          fi
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"

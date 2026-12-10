@@ -36,15 +36,22 @@ if [ -f "$PJ" ] && [ -f "$MJ" ]; then
   check "marketplace.json と plugin.json の version が一致" "$(jq -r '.plugins[0].version // empty' "$MJ")" "$(jq -r '.version // empty' "$PJ")"
   CL="$ROOT/CHANGELOG.md"
   check "CHANGELOG.md がある" "$([ -f "$CL" ] && echo yes || echo no)" yes
-  has_ver_heading() {
-    awk -v h="## [$2]" '/^(```|~~~)/ { fence = !fence; next } !fence && ($0 == h || index($0, h " ") == 1) { found=1 } END { exit !found }' "$1" 2>/dev/null
-  }
-  check "CHANGELOG.md に plugin.json と同じバージョンの見出しがある" \
-    "$([ -f "$CL" ] && has_ver_heading "$CL" "$(jq -r '.version // empty' "$PJ")" && echo yes || echo no)" yes
-  printf '## [2.3.00build.1] - 2026-12-05\n```markdown\n## [2.3.0+build.1] - 2026-12-05\n```\n' >"$WORK/cl-bad.md"
-  printf '## [2.3.0+build.1] - 2026-12-05\n' >"$WORK/cl-good.md"
-  check "CHANGELOG 見出し検査が SemVer の + メタ文字を誤解釈しない" \
-    "$(has_ver_heading "$WORK/cl-bad.md" "2.3.0+build.1" && echo bad || echo ok)-$(has_ver_heading "$WORK/cl-good.md" "2.3.0+build.1" && echo ok || echo bad)" "ok-ok"
+  # リリースの workflow が Release の本文に使う抜き出しを、PR の時点で同じスクリプトで確かめる
+  SECTION="$ROOT/scripts/changelog-section.py"
+  section() { python3 -B "$SECTION" "$2" "$1" 2>/dev/null; }
+  check "CHANGELOG.md に plugin.json と同じバージョンの節があり、本文が空でない" \
+    "$([ -f "$CL" ] && section "$CL" "$(jq -r '.version // empty' "$PJ")" >/dev/null && echo yes || echo no)" yes
+  printf '## [2.3.00build.1] - 2026-12-05\n- a\n```markdown\n## [2.3.0+build.1] - 2026-12-05\n```\n' >"$WORK/cl-bad.md"
+  printf '## [2.3.0+build.1] - 2026-12-05\n- a\n' >"$WORK/cl-good.md"
+  check "CHANGELOG の節の検査が SemVer の + メタ文字とフェンス内の見出しを誤解釈しない" \
+    "$(section "$WORK/cl-bad.md" "2.3.0+build.1" >/dev/null && echo bad || echo ok)-$(section "$WORK/cl-good.md" "2.3.0+build.1" >/dev/null && echo ok || echo bad)" "ok-ok"
+  printf '# Changelog\n\n## [1.1.0] - 2026-12-10\n\n### 修正\n- x\n```text\n## [9.9.9] not a heading\n```\n\n## [1.0.0] - 2026-12-01\n- old\n' >"$WORK/cl-sec.md"
+  check "CHANGELOG の節の本文を、フェンス内の ## を含めて次の見出しの前まで抜き出す" \
+    "$(section "$WORK/cl-sec.md" 1.1.0)" "$(printf '### 修正\n- x\n```text\n## [9.9.9] not a heading\n```')"
+  check "CHANGELOG の最後の節も抜き出す" "$(section "$WORK/cl-sec.md" 1.0.0)" "- old"
+  printf '## [1.1.0] - 2026-12-10\n\n## [1.0.0] - 2026-12-01\n- old\n' >"$WORK/cl-empty.md"
+  check "CHANGELOG の節の本文が空なら失敗する" "$(section "$WORK/cl-empty.md" 1.1.0 >/dev/null && echo ok || echo fail)" fail
+  check "CHANGELOG に見出しが無ければ失敗する" "$(section "$WORK/cl-sec.md" 1.2.0 >/dev/null && echo ok || echo fail)" fail
 fi
 
 if [ -f "$ICON" ]; then
