@@ -1,0 +1,25 @@
+name: PR Metrics
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-metrics:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Check the metrics section of the PR body for changes to skills/ procedures
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          printf '%s' "$PR_BODY" >"$RUNNER_TEMP/pr-body.md"
+          git diff --name-only "$BASE_SHA...$HEAD_SHA" >"$RUNNER_TEMP/changed-files.txt"
+          python3 scripts/check-pr-metrics.py --body-file "$RUNNER_TEMP/pr-body.md" --changed-files "$RUNNER_TEMP/changed-files.txt"

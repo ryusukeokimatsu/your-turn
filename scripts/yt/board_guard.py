@@ -28,6 +28,24 @@ EVIDENCE_RE = re.compile(
     r"|(?:[0-9]+行目?|\b[Ll](?:ine)?\s*#?\s*[0-9]+\b)"
     r"|`[^`\n]+`"
 )
+# decide（work の playbooks/decide.md 手順 4）の項目は、「残す先:」の行で見分ける。build や PR の項目には書かない行。
+DECIDE_MARKER_RE = re.compile(
+    HEADING_PREFIX + r"(?:残す先|(?i:record(?:ed)? (?:to|in)|write[- ]?back to))[*_]{0,3}[ \t]*[:：]"
+)
+# 「ペア:」の行から、空行か次の見出しまで（字下げした続きの行と箇条書きを含む）を 1 つの欄として読む。
+PAIR_BLOCK_RE = re.compile(
+    HEADING_PREFIX + r"(?:ペア(?:の(?:レビュー|指摘))?|(?i:pair(?: review)?))[*_]{0,3}[ \t]*[:：]"
+    r"(?P<body>[^\n]*(?:\n(?![ \t]*\n)(?![ \t]*#)(?:[ \t]+|[ \t]*(?:[-*+]|\d+[.)])[ \t]+)[^\n]*)*)"
+)
+PAIR_VERDICT_RE = re.compile(
+    r"採用|不採用|採る|採らない|採った|採らなかった|見送|反映|退け|直した|直さない|指摘(?:は)?(?:なし|無し|ゼロ|0 ?件)"
+    r"|(?i:\b(?:accepted|adopted|applied|rejected|declined|dismissed|no findings)\b)"
+)
+PAIR_FALLBACK_RE = re.compile(
+    r"(?:呼べ|使え|つなが|動か)(?:なかった|ない|ず)[^\n]*?(?:代わり|かわり|サブエージェント)"
+    r"|(?i:\b(?:unavailable|could not|couldn't)\b[^\n]*?\b(?:instead|fallback|subagent)\b)"
+    r"|事実を確かめ[^\n]*?(?:当てない|当てていない|対象外)"
+)
 BOARD_TODO_ID_RE = re.compile(
     r"(?<![A-Za-z0-9_-])(?:pr|issue|slack|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
 )
@@ -132,6 +150,15 @@ def _has_https_link(links: Any) -> bool:
     return False
 
 
+def _pair_reported(detail: str) -> bool:
+    """decide の「ペア:」欄に、相手への当て方の結果（採否か、呼べなかった理由と代わり）が書かれているか。"""
+    for m in PAIR_BLOCK_RE.finditer(detail):
+        body = m.group("body")
+        if PAIR_VERDICT_RE.search(body) or PAIR_FALLBACK_RE.search(body):
+            return True
+    return False
+
+
 def run() -> int:
     raw = sys.stdin.read()
     if not raw.strip():
@@ -192,6 +219,10 @@ def run() -> int:
             if not (has_source and has_evidence):
                 hard_problems.append(
                     f"- {doc_id}: detail におすすめがあるのに、原典（読んだもの / Sources / links）と具体的な根拠（ファイル:行・PR/Issue番号・コマンド出力・根拠: …）の両方が揃っていない。links に URL を置くだけでも通らないため、detail に確認した原典と具体的根拠を書く"
+                )
+            if DECIDE_MARKER_RE.search(detail) and not _pair_reported(detail):
+                hard_problems.append(
+                    f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、「ペア:」の行に、当てた相手と指摘ごとの採否（採用・不採用・指摘なし など）か、呼べなかった理由と代わりに当てた相手が無い。work の playbooks/decide.md 手順 4 のとおり、おすすめを作っていないエージェントに当てた結果を detail の「ペア:」に書く"
                 )
         ask = d.get("ask")
         if (
