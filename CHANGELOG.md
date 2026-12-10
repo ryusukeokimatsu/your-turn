@@ -2,6 +2,12 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.1.3] - 2026-12-10
+
+### 修正・改善
+- **`stop-gate` シェルパーサの検出バイパスを修正**（`scripts/yt/stop_gate.py`・`scripts/stop-gate.test.sh`）: `process_heredocs` を生正規表現からクォート・`#` コメント・`$(...)` を追跡するパーサへ置き換え、コメント内・クォート内の偽 heredoc、サブシェル先頭コマンド置換 `$((cmd); ...)`、ANSI-C クォート `$'...'` による検出バイパスを解消しました。
+- **同時作業セッション上限・`board writes` ガード・`check done` の WAITING 読み直し拡充を追加**（`scripts/yt/board.py`・`scripts/yt/board_check.py`・`scripts/yt/packs/github.py`・`skills/board/playbooks/dispatch.md`・`collect.md`・`docs/configuration.md`）: 同時作業セッションの上限（既定 5、`profile.md` で変更可）を明文化し、`yt.py board writes` に古い書き出しの拒否（`--max-age-minutes` 既定 30）と `column`/`ask` 変更時の既存 `detail` 消失防止ガードを追加しました。また `yt.py check done` で PR 文脈の `owner/repo#N`・CI 通過待ち・参照先ボード項目 ID（DONE/アーカイブ済み）・セッション ID 待ちを拾えるように拡張しています。
+
 ## [3.1.2] - 2026-12-10
 
 ### 修正・改善
