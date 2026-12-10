@@ -40,13 +40,18 @@ DECIDE_MARKER_RE = re.compile(
 #   ペア: 相手=<代わりに当てた相手> / 採否=<…> / 呼べなかった=<呼べなかった外部モデルと理由>
 #   ペア: 対象外=<事実を確かめる Issue など、当てない理由>
 # 英語では Pair: peer=… / verdict=… / unreached=… と Pair: exempt=…。
-PAIR_LINE_RE = re.compile(
-    r"^[ \t]*(?:[-*・][ \t]*)?(?:ペア|(?i:pair))[ \t]*[:：][ \t]*"
-    r"(?:(?:対象外|(?i:exempt))[ \t]*=[ \t]*(?P<exempt>\S.*?)"
-    r"|(?:相手|(?i:peer))[ \t]*=[ \t]*(?P<peer>[^/\n]*?)[ \t]*/[ \t]*(?:採否|(?i:verdict))[ \t]*=[ \t]*(?P<verdict>.*?)"
-    r"(?:[ \t]*/[ \t]*(?:呼べなかった|(?i:unreached))[ \t]*=[ \t]*(?P<unreached>\S.*?))?)[ \t]*$",
-    re.M,
-)
+# 欄名は、頭の語に合わせて日本語か英語のどちらかにそろえる。欄は「 / 欄名=」で区切るので、値の中の「/」は値の一部になる。
+PAIR_LINE_RE = re.compile(r"^[ \t]*(?:[-*・][ \t]*)?(?P<label>ペア|(?i:pair))[ \t]*[:：][ \t]*(?P<rest>[^\n]*)$", re.M)
+PAIR_KEYS = {
+    "ja": ("相手", "採否", "呼べなかった", "対象外"),
+    "en": ("peer", "verdict", "unreached", "exempt"),
+}
+PAIR_KEY_RE = {
+    "ja": re.compile(r"(?:^|[ \t]*/[ \t]*)(相手|採否|呼べなかった|対象外)[ \t]*="),
+    "en": re.compile(r"(?:^|[ \t]*/[ \t]*)(peer|verdict|unreached|exempt)[ \t]*=", re.I),
+}
+# 欄の並びは、この 3 つのどれかだけ（重複・順番違い・欠けは形が違う）
+PAIR_SHAPES = ((0, 1), (0, 1, 2), (3,))
 # 相手に書いても、当てたことにならない値
 PAIR_NO_PEER_RE = re.compile(r"^(?:なし|無し|自分|自分自身|-|ー|(?i:none|self|n/a))?$")
 # 呼べなかった相手は、相手= ではなく呼べなかった= に書く
@@ -159,13 +164,36 @@ def _has_https_link(links: Any) -> bool:
     return False
 
 
+def _pair_fields(label: str, rest: str) -> Optional[Dict[int, str]]:
+    """「ペア:」の後ろを欄に分ける。決まった並びで、どの欄も空でなければ {欄の番号: 値} を返す。"""
+    lang = "ja" if label == "ペア" else "en"
+    keys = [k.lower() for k in PAIR_KEYS[lang]]
+    marks = list(PAIR_KEY_RE[lang].finditer(rest))
+    if not marks or marks[0].start() != 0:
+        return None
+    order = tuple(keys.index(m.group(1).lower()) for m in marks)
+    if order not in PAIR_SHAPES:
+        return None
+    fields: Dict[int, str] = {}
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(rest)
+        value = rest[m.end():end].strip()
+        if not value:
+            return None
+        fields[order[i]] = value
+    return fields
+
+
 def _pair_reported(detail: str) -> bool:
     """decide の「ペア:」が決まった形の 1 行で書かれ、相手と採否（または対象外の理由）があるか。"""
     for m in PAIR_LINE_RE.finditer(detail.replace("\r\n", "\n")):
-        if m.group("exempt"):
+        fields = _pair_fields(m.group("label"), m.group("rest"))
+        if fields is None:
+            continue
+        if 3 in fields:
             return True
-        peer = (m.group("peer") or "").strip()
-        if not PAIR_NO_PEER_RE.match(peer) and not PAIR_UNREACHED_RE.search(peer) and PAIR_VERDICT_RE.search(m.group("verdict") or ""):
+        peer = fields[0]
+        if not PAIR_NO_PEER_RE.match(peer) and not PAIR_UNREACHED_RE.search(peer) and PAIR_VERDICT_RE.search(fields[1]):
             return True
     return False
 

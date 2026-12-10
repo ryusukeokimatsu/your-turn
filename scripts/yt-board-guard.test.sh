@@ -268,6 +268,13 @@ dcheck "順番の違う 1 行を止める" "$DEC_BASE\nペア: 採否=採用 / �
 dcheck "次の行に分けた相手と採否を止める" "$DEC_BASE\nペア:\n相手=Codex / 採否=採用" deny
 dcheck "見出しの形を止める" "$DEC_BASE\n## ペア\n相手=Codex / 採否=採用" deny
 dcheck "別の欄の「採用」を数えない" "$DEC_BASE\nペア: 相手=Codex / 採否=\nリスク: 採用しても戻しやすい" deny
+# 形の読み違い（判定 13ffa23 の指摘）
+dcheck "採否= の重複を止める" "$DEC_BASE\nペア: 相手=Codex / 採否= / 採否=採用" deny
+dcheck "空の呼べなかった= を止める" "$DEC_BASE\nペア: 相手=Codex / 採否=指摘なし / 呼べなかった=" deny
+dcheck "空の対象外= のあとに別の欄があっても止める" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc\nPair: exempt= / verdict=no findings' deny
+dcheck "相手の中の「/」は相手の一部として読む" "$DEC_BASE\nペア: 相手=team/reviewer / 採否=指摘なし" none
+dcheck "日英の欄名の混在を止める" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc\nPair: 相手=Codex / verdict=no findings' deny
+dcheck "日本語の頭に英語の欄名を混ぜたら止める" "$DEC_BASE\nペア: 相手=Codex / verdict=no findings" deny
 # decide の見分けと、見ない項目
 dcheck "英語の Record to: で decide と見分ける" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc' deny
 dcheck "「・ 残す先:」でも decide と見分ける" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n・ 残す先: Issue' deny
