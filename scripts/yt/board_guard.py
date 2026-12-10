@@ -30,10 +30,15 @@ EVIDENCE_RE = re.compile(
 )
 # decide（work の playbooks/decide.md 手順 4）の項目は、「残す先:」の行で見分ける。build や PR の項目には書かない行。
 # ボードが箇条書きとして出す「・」も、行の頭の印として読む（board.html）
-DECIDE_PREFIX = r"(?:^|\n)[ \t\u3000>]*(?:(?:#{1,6}|[-*+・]|\d+[.)])[ \t\u3000]*)?[*_]{0,3}"
-DECIDE_RECOMMEND_RE = re.compile(DECIDE_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))[*_]{0,3}[ \t]*[:：]")
+# 空白は、ボード（board.html の REC_LINE_RE）がおすすめの行として読む空白にそろえる（全角空白など）。
+# 大文字・小文字を無視する照合は ASCII に限る（点のない ı を i と読まない。board.html の /i と同じ）。
+DECIDE_WS = r"[ \t\x1f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]"
+DECIDE_PREFIX = r"(?:^|\n)(?:" + DECIDE_WS + r"|>)*(?:(?:#{1,6}|[-*+・]|\d+[.)])" + DECIDE_WS + r"*)?[*_]{0,3}"
+DECIDE_RECOMMEND_RE = re.compile(
+    DECIDE_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))(?:[*_]|" + DECIDE_WS + r")*[:：]", re.ASCII
+)
 DECIDE_MARKER_RE = re.compile(
-    DECIDE_PREFIX + r"(?:残す先|(?i:record(?:ed)? (?:to|in)|write[- ]?back to))[*_]{0,3}[ \t]*[:：]"
+    DECIDE_PREFIX + r"(?:残す先|(?i:record(?:ed)? (?:to|in)|write[- ]?back to))(?:[*_]|" + DECIDE_WS + r")*[:：]", re.ASCII
 )
 # decide の「ペア:」は、決まった形の 1 行だけを読む（複数行の Markdown は切り分けない）。
 #   ペア: 相手=<当てた相手> / 採否=<指摘ごとの採否か「指摘なし」>
@@ -42,12 +47,12 @@ DECIDE_MARKER_RE = re.compile(
 # 英語では Pair: peer=… / verdict=… / unreached=… と Pair: exempt=…。
 # 欄名は、頭の語に合わせて日本語か英語のどちらかにそろえる（混ぜたら止める）。
 # 欄の区切りは、前後に空白のある「 / 」と、そのあとの欄名と「=」。値の中の「/」（reports/verdict=old.json など）は値の一部になる。
-PAIR_LINE_RE = re.compile(r"^[ \t]*(?:[-*・][ \t]*)?(?P<label>ペア|(?i:pair))[ \t]*[:：][ \t]*(?P<rest>[^\n]*)$", re.M)
+PAIR_LINE_RE = re.compile(r"^[ \t]*(?:[-*・][ \t]*)?(?P<label>ペア|(?i:pair))[ \t]*[:：][ \t]*(?P<rest>[^\n]*)$", re.M | re.ASCII)
 PAIR_KEYS = {
     "ja": ("相手", "採否", "呼べなかった", "対象外"),
     "en": ("peer", "verdict", "unreached", "exempt"),
 }
-PAIR_KEY_RE = re.compile(r"(?:^|[ \t]+/[ \t]+)(相手|採否|呼べなかった|対象外|(?i:peer|verdict|unreached|exempt))[ \t]*=")
+PAIR_KEY_RE = re.compile(r"(?:^|[ \t]+/[ \t]+)(相手|採否|呼べなかった|対象外|(?i:peer|verdict|unreached|exempt))[ \t]*=", re.ASCII)
 # 欄の並びは、この 3 つのどれかだけ（重複・順番違い・欠けは形が違う）
 PAIR_SHAPES = ((0, 1), (0, 1, 2), (3,))
 # 相手に書いても、当てたことにならない値
@@ -263,7 +268,11 @@ def run() -> int:
                 )
         # decide のペアの欄は、TODO に出ると分かる書き込み（column に you を書いたか、列を書かずに新しく作る set）なら、
         # waitFor が残っていても見る。列を書かない update は、今の列が WAITING かもしれないので見ない。
-        decide_todo = d.get("column") == "you" or ("column" not in d and entry["op"] == "set")
+        # ボード（board.html の colOf）は、waiting・done 以外の列（null や知らない値を含む）を TODO に出す。
+        if "column" in d:
+            decide_todo = d.get("column") not in ("waiting", "done")
+        else:
+            decide_todo = entry["op"] == "set"
         if decide_todo and isinstance(detail, str) and (RECOMMEND_RE.search(detail) or DECIDE_RECOMMEND_RE.search(detail)):
             if DECIDE_MARKER_RE.search(detail) and not _pair_reported(detail):
                 hard_problems.append(

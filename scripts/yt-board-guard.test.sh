@@ -283,6 +283,11 @@ dcheck "英語の行の途中の日本語の欄名を止める" "$EN_BASE\nPair:
 dcheck "空の exempt= のあとの日本語の欄を止める" "$EN_BASE\nPair: exempt= / 採否=採用" deny
 dcheck "日本語の行の末尾の英語の欄名を止める" "$DEC_BASE\nペア: 相手=Codex / 採否=指摘なし / unreached=Gemini（CLI が無い）" deny
 dcheck "最初の欄の前の余分な「/」を止める" "$DEC_BASE\nペア: / 相手=Codex / 採否=指摘なし" deny
+# 検査の入口（判定 8c605fc の指摘）
+dcheck "点のない ı の「Paır:」をペアの行と読まない" "$EN_BASE\nPaır: peer=Codex / verdict=no findings" deny
+dcheck "コロンの前に全角空白のあるおすすめも見る" 'おすすめ　: B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue' deny
+D_DEC_NULLCOL='{"column":null,"handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
+check "decide: column が null の set は、ボードが TODO に出すので見る" "$(decision "$(run "$(call s20 "$(one set "$D_DEC_NULLCOL")")")")" deny
 # decide の見分けと、見ない項目
 dcheck "英語の Record to: で decide と見分ける" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc' deny
 dcheck "「・ 残す先:」でも decide と見分ける" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n・ 残す先: Issue' deny

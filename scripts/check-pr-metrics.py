@@ -34,6 +34,8 @@ HOW_LINE_RE = re.compile(
     r"|[*_]{2}" + HOW_LABEL + r"[*_]{2}[ \t]*)$",
     re.M,
 )
+# 囲みのコードブロック（``` か ~~~）。記入例の中の [x] や「測り方:」を、本文の選択や記述として数えない
+FENCE_RE = re.compile(r"^[ \t]{0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]{0,3}(?P=fence)[`~]*[ \t]*$|\Z)", re.M | re.S)
 EMPTY_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*$")
 
 
@@ -88,6 +90,7 @@ def check(body: str, paths: List[str]) -> List[str]:
     procedures = touches_procedures(paths)
     if not procedures:
         return []
+    body = FENCE_RE.sub("", body)
     shown = ", ".join(procedures[:5]) + (" ほか" if len(procedures) > 5 else "")
     labels = checked_labels(body)
     measured = any(MEASURED_RE.search(label) for label in labels)

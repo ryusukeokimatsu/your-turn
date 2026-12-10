@@ -57,6 +57,9 @@ check "空の「測り方:」は測り方に数えない" "$(run "$(body 未計�
 check "空の「## 測り方」見出しは測り方に数えない" "$(run "$(body 未計測の提案 $'\n未計測の提案。\n## 測り方\n')" "$SKILL_FILES")" 1
 check "計測欄の外の [x] は数えない" "$(run "$(body 'CONTRIBUTING.md' '')" "$SKILL_FILES")" 1
 CRLF="$(body 実測値 '' | sed 's/$/\r/')"
+FENCED=$'## 計測値\n\n- [ ] 実測値を本文に添えた\n- [ ] 未計測の提案である\n\n記入例:\n\n```markdown\n- [x] 実測値を本文に添えた\n```\n'
+check "計測欄のコードブロックの中の [x] は印に数えない" "$(run "$FENCED" "$SKILL_FILES")" 1
+check "コードブロックの外の同じ [x] は印に数える（上の対照）" "$(run "${FENCED//\`\`\`markdown/}" "$SKILL_FILES")" 0
 check "CRLF の本文も読む" "$(run "$CRLF" "$SKILL_FILES")" 0
 crlf() { python3 -c 'import sys; sys.stdout.write(sys.stdin.read().replace("\n", "\r\n"))'; }
 check "CRLF の空の「測り方:」は止める" "$(run "$(body 未計測の提案 $'\n未計測の提案。\n測り方:' | crlf)" "$SKILL_FILES")" 1
