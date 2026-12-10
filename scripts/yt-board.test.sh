@@ -161,4 +161,29 @@ check "_receipt があっても waiting や pending に混ざらない" "$(pytho
 rc_out2="$(python3 -B "$YT" board receipt --board "$B" --sources "$WORK/sources.json" --now 2026-12-06T02:00:00Z)"
 check "2 回目以降の receipt 更新は op=update で出力する" "$(jq -c '.[0] | {op, n: (.data.sources | length)}' <<<"$rc_out2")" '{"op":"update","n":2}' yes
 
+# Issue #72: 古い書き出しの拒否と column/ask 変更時の detail 消失防止
+B_STALE="$WORK/board-stale"
+mkdir -p "$B_STALE"
+cat >"$B_STALE/issue-1.json" <<'J'
+{"title":"本文あり項目","column":"you","ask":"投稿してよいか","detail":"送る予定の本文全文","handledAt":"2026-12-09T01:00:00Z"}
+J
+echo '{"issue-1": {"column": "waiting", "ask": "返事待ち"}}' >"$WORK/drop-detail.json"
+check "Issue#72: column/ask 変更で既存 detail があるのに detail 省略すると止まる" \
+  "$(python3 -B "$YT" board writes --board "$B_STALE" --changes "$WORK/drop-detail.json" 2>&1; echo "exit=$?")" "exit=1" yes
+
+echo '{"issue-1": {"column": "waiting", "ask": "返事待ち", "detail": ""}}' >"$WORK/clear-detail.json"
+check "Issue#72: detail を明示的に空文字列で指定したときは通る" \
+  "$(python3 -B "$YT" board writes --board "$B_STALE" --changes "$WORK/clear-detail.json" | jq -c '.[0].data.detail')" '""' yes
+
+echo '{"issue-1": {"column": "done", "ask": "完了", "doneBy": "ai"}}' >"$WORK/done-detail.json"
+check "Issue#72: done への移行時は detail 省略でも通る" \
+  "$(python3 -B "$YT" board writes --board "$B_STALE" --changes "$WORK/done-detail.json" | jq -c '.[0].data.column')" '"done"' yes
+
+touch -t 202001010000 "$B_STALE/issue-1.json"
+echo '{"sources":[]}' >"$B_STALE/_receipt.json"
+check "Issue#72: _receipt.json が新しくても変更対象項目が古ければ board writes が止まる" \
+  "$(python3 -B "$YT" board writes --board "$B_STALE" --changes "$WORK/clear-detail.json" 2>&1; echo "exit=$?")" "exit=1" yes
+check "Issue#72: --max-age-minutes 0 なら古い書き出しでも明示許可できる" \
+  "$(python3 -B "$YT" board writes --board "$B_STALE" --changes "$WORK/clear-detail.json" --max-age-minutes 0 | jq -c '.[0].data.column')" '"waiting"' yes
+
 exit "$FAILED"

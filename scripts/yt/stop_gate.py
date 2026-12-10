@@ -4,6 +4,7 @@
 標準入力の Claude Code PreToolUse JSON を読み、不可逆・外部露出操作（merge / force_push / deploy /
 external_post）に該当する場合、ローカルの一回限り承認レコード（approval.py）を照合・消費する。
 承認レコードが無ければ PreToolUse permissionDecision: "ask" の JSON を標準出力に返す（承認レコードの発行と同じ Bash 呼び出しに操作を含めるものは "deny"）。
+ボード由来のスコープ検証済み承認レコード（--from-board）で安全境界を満たす単一操作に一致したときは PreToolUse permissionDecision: "allow" の JSON を返し、自己申告（--chat-approved）や複合コマンド等は従来どおりパススルーする。
 """
 
 import hashlib
@@ -15,11 +16,14 @@ import shutil
 import subprocess
 import sys
 import time
-from typing import Optional
+from typing import Optional, Tuple
 from urllib.parse import unquote, urlparse
 
 from yt.approval import (
     DEFAULT_LEASE_SECONDS,
+    EMAIL_RE,
+    LINEAR_ID_RE,
+    SLUG_ONLY_RE,
     PrMetaFetcher,
     PureBaseMergeVerifier,
     RemoteShaFetcher,
@@ -28,9 +32,11 @@ from yt.approval import (
     commit_reserved,
     encode_git_force_push_key,
     encode_pr_merge_key,
+    normalize_targets,
     release_reserved,
     release_token_ids,
     reserve_record,
+    reserve_record_with_meta,
 )
 from yt.config import approval_dir as resolve_approval_dir, config_paths, plugin_root
 from yt.stop_check import record_commit_from_post
@@ -120,10 +126,6 @@ HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 FULL_HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
 SCP_GITHUB_RE = re.compile(r"^(?:[^/@:\s]+@)?github\.com:([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", re.I)
 URL_GITHUB_PATH_RE = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
-HEREDOC_RE = re.compile(
-    r"([^\n]*?)<<-?[ \t]*(['\"]?)(\w+)\2([^\n]*)\n(.*?)\n[ \t]*\3[ \t]*(?=\n|$)",
-    re.S,
-)
 
 
 
@@ -188,82 +190,507 @@ def origin_slug(repo_dir: str, git_dir: str = "") -> str:
     return parse_github_origin_slug(url)
 
 
-def extract_substitutions(cmd: str):
+def _find_cmdsub_end(s: str, start: int) -> Tuple[int, bool]:
+    """s[start:start+2] == '$(' の対応する閉じ ')' の直後位置と、途中で depth==1 に落ちたかを返す。
+
+    見つからなければ (-1, False) を返す。クォート（' / " / $'...'）と # コメントを追跡する。
+    """
+    n = len(s)
+    depth = 1
+    j = start + 2
+    sub_sq = False
+    sub_dq = False
+    sub_ansi_sq = False
+    dipped_to_one = False
+    while j < n and depth > 0:
+        c2 = s[j]
+        if sub_ansi_sq:
+            if c2 == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if c2 == "'":
+                sub_ansi_sq = False
+            j += 1
+            continue
+        if c2 == "\\" and not sub_sq and j + 1 < n:
+            j += 2
+            continue
+        if not sub_sq and not sub_dq and c2 == "#" and (j == start + 2 or s[j - 1] in (" ", "\t", "\n", ";", "&", "|", "(", ")")):
+            nl = s.find("\n", j)
+            j = n if nl < 0 else nl + 1
+            continue
+        if not sub_sq and not sub_dq and s[j : j + 2] == "$'":
+            sub_ansi_sq = True
+            j += 2
+            continue
+        if not sub_sq and s.startswith("$(", j):
+            nested_end, _ = _find_cmdsub_end(s, j)
+            if nested_end > j:
+                j = nested_end
+                continue
+        if not sub_sq and c2 == "`":
+            nested_bt = _find_backtick_end(s, j)
+            if nested_bt > j:
+                j = nested_bt
+                continue
+        if c2 == "'" and not sub_dq:
+            sub_sq = not sub_sq
+        elif c2 == '"' and not sub_sq:
+            sub_dq = not sub_dq
+        elif not sub_sq and not sub_dq and c2 == "(":
+            depth += 1
+        elif not sub_sq and not sub_dq and c2 == ")":
+            depth -= 1
+            if depth == 1 and j + 1 < n:
+                dipped_to_one = True
+        j += 1
+    return (j, dipped_to_one) if depth == 0 else (-1, False)
+
+
+def _find_backtick_end(s: str, start: int) -> int:
+    """s[start] == '`' の対応する閉じ '`' の直後位置を返す（見つからなければ len(s)）。"""
+    n = len(s)
+    j = start + 1
+    while j < n:
+        if s[j] == "\\" and j + 1 < n:
+            j += 2
+            continue
+        if s[j] == "`":
+            return j + 1
+        j += 1
+    return n
+
+
+def _normalize_ansi_c_quotes(seg: str) -> str:
+    """クォート外の $'...' を通常の単一クォート表現へ正規化し、"..." 内の $(...) / `...` を安全なプレースホルダへ畳む。"""
+    if "$'" not in seg and "$(" not in seg and "`" not in seg:
+        return seg
+    n = len(seg)
+    i = 0
+    q = None
+    out = []
+    while i < n:
+        ch = seg[i]
+        if q == "'":
+            out.append(ch)
+            if ch == "'":
+                q = None
+            i += 1
+            continue
+        if q == '"':
+            if ch == "\\" and i + 1 < n:
+                out.append(seg[i : i + 2])
+                i += 2
+                continue
+            if seg.startswith("$(", i):
+                end_pos, _ = _find_cmdsub_end(seg, i)
+                if end_pos > i:
+                    out.append("$__YT_SUB__")
+                    i = end_pos
+                    continue
+            if ch == "`":
+                end_bt = _find_backtick_end(seg, i)
+                out.append("$__YT_SUB__")
+                i = end_bt
+                continue
+            out.append(ch)
+            if ch == '"':
+                q = None
+            i += 1
+            continue
+        # q is None
+        if ch == "\\" and i + 1 < n:
+            out.append(seg[i : i + 2])
+            i += 2
+            continue
+        if seg.startswith("$(", i):
+            end_pos, _ = _find_cmdsub_end(seg, i)
+            if end_pos > i:
+                out.append("$__YT_SUB__")
+                i = end_pos
+                continue
+        if ch == "`":
+            end_bt = _find_backtick_end(seg, i)
+            out.append("$__YT_SUB__")
+            i = end_bt
+            continue
+        if seg[i : i + 2] == "$'":
+            j = i + 2
+            inner = []
+            closed = False
+            while j < n:
+                c2 = seg[j]
+                if c2 == "\\" and j + 1 < n:
+                    nxt = seg[j + 1]
+                    if nxt == "'":
+                        inner.append("'\"'\"'")
+                    elif nxt == "n":
+                        inner.append("\n")
+                    elif nxt == "t":
+                        inner.append("\t")
+                    else:
+                        inner.append(nxt)
+                    j += 2
+                    continue
+                if c2 == "'":
+                    closed = True
+                    j += 1
+                    break
+                inner.append(c2)
+                j += 1
+            if closed:
+                out.append("'" + "".join(inner) + "'")
+                i = j
+                continue
+        if ch in ("'", '"'):
+            q = ch
+            out.append(ch)
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def extract_substitutions(cmd: str, unquoted_heredoc: bool = False):
     subs = []
     n = len(cmd)
     i = 0
     in_sq = False
     in_dq = False
+    in_ansi_sq = False
     while i < n:
         ch = cmd[i]
-        if ch == "\\" and not in_sq and i + 1 < n:
-            i += 2
-            continue
-        if not in_sq and not in_dq and ch == "#" and (i == 0 or cmd[i - 1] in (" ", "\t", "\n", ";", "&", "|", "(", ")")):
-            nl = cmd.find("\n", i)
-            i = n if nl < 0 else nl + 1
-            continue
-        if ch == "'" and not in_dq:
-            in_sq = not in_sq
-            i += 1
-            continue
-        if ch == '"' and not in_sq:
-            in_dq = not in_dq
-            i += 1
-            continue
-        if not in_sq and cmd.startswith("$(", i) and not cmd.startswith("$((", i):
-            depth = 1
-            j = i + 2
-            sub_sq = False
-            while j < n and depth > 0:
-                c2 = cmd[j]
-                if c2 == "\\" and not sub_sq and j + 1 < n:
-                    j += 2
+        if not unquoted_heredoc:
+            if in_ansi_sq:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
                     continue
-                if c2 == "'":
-                    sub_sq = not sub_sq
-                elif not sub_sq and c2 == "(":
-                    depth += 1
-                elif not sub_sq and c2 == ")":
-                    depth -= 1
-                j += 1
-            if depth == 0:
-                subs.append(cmd[i + 2 : j - 1])
-                i = j
+                if ch == "'":
+                    in_ansi_sq = False
+                i += 1
                 continue
-        if not in_sq and ch == "`":
-            j = i + 1
-            while j < n:
-                if cmd[j] == "\\" and j + 1 < n:
-                    j += 2
+            if ch == "\\" and not in_sq and i + 1 < n:
+                i += 2
+                continue
+            if not in_sq and not in_dq and ch == "#" and (i == 0 or cmd[i - 1] in (" ", "\t", "\n", ";", "&", "|", "(", ")")):
+                nl = cmd.find("\n", i)
+                i = n if nl < 0 else nl + 1
+                continue
+            if not in_sq and not in_dq and cmd[i : i + 2] == "$'":
+                in_ansi_sq = True
+                i += 2
+                continue
+            if ch == "'" and not in_dq:
+                in_sq = not in_sq
+                i += 1
+                continue
+            if ch == '"' and not in_sq:
+                in_dq = not in_dq
+                i += 1
+                continue
+        else:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+        if (unquoted_heredoc or not in_sq) and cmd.startswith("$(", i):
+            is_dbl = cmd.startswith("$((", i)
+            end_pos, dipped_to_one = _find_cmdsub_end(cmd, i)
+            if end_pos > 0:
+                inner = cmd[i + 2 : end_pos - 1]
+                # 純粋な算術展開（ネストや途中閉じのない単純算術式のみ）をスキップし、それ以外は抽出
+                if (
+                    is_dbl
+                    and not dipped_to_one
+                    and re.fullmatch(r"\([0-9A-Za-z_ \t+\-*/%<>=!&|^~?:,]+\)", inner)
+                    and not any(tok in inner for tok in (";", "\n", "`", "$("))
+                ):
+                    i = end_pos
                     continue
-                if cmd[j] == "`":
-                    subs.append(cmd[i + 1 : j])
-                    i = j + 1
-                    break
-                j += 1
-            else:
-                i = n
+                subs.append(inner)
+                i = end_pos
+                continue
+        if (unquoted_heredoc or not in_sq) and ch == "`":
+            end_bt = _find_backtick_end(cmd, i)
+            if end_bt > i + 1 and end_bt <= n and cmd[end_bt - 1] == "`":
+                subs.append(cmd[i + 1 : end_bt - 1])
+            i = end_bt
             continue
         i += 1
     return subs
 
 
+SHELL_OR_EVAL_BINS = {"sh", "bash", "zsh", "dash", "ksh", "eval", "source", "."}
+
+
+def _head_invokes_shell_or_eval(raw_head: str, depth: int = 0) -> bool:
+    if depth > 4:
+        return True
+    for sub in extract_substitutions(raw_head):
+        if _head_invokes_shell_or_eval(sub, depth + 1):
+            return True
+    events = split_shell_events(raw_head)
+    if events and events[-1][2] == "|":
+        return True  # 行末パイプ継続（cat <<'EOF' |\n...\nEOF\nbash）は fail-closed
+    for ev_kind, seg, _op in events:
+        if ev_kind != "CMD":
+            continue
+        norm_seg = _strip_unquoted_redirections(_normalize_ansi_c_quotes(seg))
+        try:
+            raw_toks = shlex.split(norm_seg, posix=True)
+        except ValueError:
+            raw_toks = norm_seg.split()
+        # 先頭の環境変数代入・制御語・builtin/command ラッパを飛ばして source / . / シェルを確認
+        k = 0
+        while k < len(raw_toks):
+            t = raw_toks[k]
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t) or t in (
+                "{", "}", "!", "if", "then", "else", "elif", "do", "time", "builtin", "command", "nohup", "exec",
+            ):
+                k += 1
+                continue
+            if t == "--":
+                k += 1
+                continue
+            break
+        if k < len(raw_toks) and (
+            raw_toks[k] in ("source", ".") or os.path.basename(raw_toks[k]) in SHELL_OR_EVAL_BINS
+        ):
+            return True
+        toks, nested, _env_vars, _env_cwd, _st, _ob, _cb, _scb, _vx = unwrap_tokens(seg)
+        if toks and os.path.basename(toks[0]) in SHELL_OR_EVAL_BINS:
+            return True
+        for n_script in nested:
+            if n_script.strip():
+                return True
+    return False
+
+
 def process_heredocs(cmd: str):
+    """クォート状態（None / ' / " / $'...'）と # コメントを追跡して heredoc を処理する。
+
+    コメント内・クォート内・$(...) 内の偽 <<'tag' は無視し、不完全な heredoc や $ 入りデリミタは
+    fail-closed で本文を残す。
+    """
     extra_scripts = []
+    n = len(cmd)
+    i = 0
+    q = None  # None, "'", '"', "$'"
+    out = []
+    pending = []  # list of (tag, strip_tabs, is_quoted)
+    line_raw = []
 
-    def repl(m):
-        prefix, quote_ch, _tag, rest_line, body = m.groups()
-        head = f"{prefix} {rest_line}"
-        if re.search(r"(?:^|[|;&\s])(?:ba|z|da|k)?sh\b|\beval\b", head):
-            extra_scripts.append(body)
-        elif not quote_ch:
-            for sub in extract_substitutions(body):
-                extra_scripts.append(sub)
-        return f"{prefix} {rest_line}\n"
+    while i < n:
+        ch = cmd[i]
+        if ch == "\n":
+            out.append("\n")
+            i += 1
+            if q is None and pending:
+                head_invokes_shell = _head_invokes_shell_or_eval("".join(line_raw))
+                saved_i = i
+                parsed_bodies = []
+                all_found = True
+                for tag, strip_tabs, is_quoted in pending:
+                    body_lines = []
+                    found = False
+                    while i <= n:
+                        nl = cmd.find("\n", i)
+                        if nl < 0:
+                            line = cmd[i:]
+                            next_i = n
+                        else:
+                            line = cmd[i:nl]
+                            next_i = nl + 1
+                        cmp_line = line.lstrip("\t") if strip_tabs else line
+                        i = next_i
+                        if cmp_line == tag:
+                            found = True
+                            break
+                        body_lines.append(line)
+                        if nl < 0:
+                            break
+                    if not found:
+                        all_found = False
+                        break
+                    parsed_bodies.append(("\n".join(body_lines), is_quoted))
+                if all_found:
+                    for body, is_quoted in parsed_bodies:
+                        if head_invokes_shell:
+                            extra_scripts.append(body)
+                        elif not is_quoted:
+                            for sub in extract_substitutions(body, unquoted_heredoc=True):
+                                extra_scripts.append(sub)
+                else:
+                    # 閉じデリミタが見つからない場合は fail-closed で残りをそのまま解析させる
+                    i = saved_i
+                pending = []
+            if q is None:
+                line_raw = []
+            continue
 
-    cleaned = HEREDOC_RE.sub(repl, cmd)
-    return cleaned, extra_scripts
+        if q == "$'":
+            if ch == "\\" and i + 1 < n:
+                chunk = cmd[i : i + 2]
+                out.append(chunk)
+                line_raw.append(chunk)
+                i += 2
+                continue
+            out.append(ch)
+            line_raw.append(ch)
+            if ch == "'":
+                q = None
+            i += 1
+            continue
+
+        if q == "'":
+            out.append(ch)
+            line_raw.append(ch)
+            if ch == "'":
+                q = None
+            i += 1
+            continue
+
+        if q == '"':
+            if ch == "\\" and i + 1 < n:
+                chunk = cmd[i : i + 2]
+                out.append(chunk)
+                line_raw.append(chunk)
+                i += 2
+                continue
+            if cmd.startswith("$(", i):
+                end_pos, _ = _find_cmdsub_end(cmd, i)
+                if end_pos > 0:
+                    chunk = cmd[i:end_pos]
+                    out.append(chunk)
+                    line_raw.append(chunk)
+                    i = end_pos
+                    continue
+            if ch == "`":
+                end_bt = _find_backtick_end(cmd, i)
+                chunk = cmd[i:end_bt]
+                out.append(chunk)
+                line_raw.append(chunk)
+                i = end_bt
+                continue
+            out.append(ch)
+            line_raw.append(ch)
+            if ch == '"':
+                q = None
+            i += 1
+            continue
+
+        # q is None
+        if ch == "#" and (i == 0 or cmd[i - 1] in (" ", "\t", "\n", ";", "&", "|", "(", ")")):
+            nl = cmd.find("\n", i)
+            if nl < 0:
+                out.append(cmd[i:])
+                i = n
+            else:
+                out.append(cmd[i:nl])
+                i = nl
+            continue
+        if ch == "\\" and i + 1 < n:
+            chunk = cmd[i : i + 2]
+            out.append(chunk)
+            line_raw.append(chunk)
+            i += 2
+            continue
+        if cmd[i : i + 2] == "$'":
+            q = "$'"
+            out.append("$'")
+            line_raw.append("$'")
+            i += 2
+            continue
+        if cmd.startswith("$(", i):
+            end_pos, _ = _find_cmdsub_end(cmd, i)
+            if end_pos > 0:
+                chunk = cmd[i:end_pos]
+                out.append(chunk)
+                line_raw.append(chunk)
+                i = end_pos
+                continue
+        if ch == "`":
+            end_bt = _find_backtick_end(cmd, i)
+            chunk = cmd[i:end_bt]
+            out.append(chunk)
+            line_raw.append(chunk)
+            i = end_bt
+            continue
+        if ch in ("'", '"'):
+            q = ch
+            out.append(ch)
+            line_raw.append(ch)
+            i += 1
+            continue
+        if ch == "<" and i + 1 < n and cmd[i + 1] == "<":
+            if i + 2 < n and cmd[i + 2] == "<":
+                out.append("<<<")
+                line_raw.append("<<<")
+                i += 3
+                continue
+            j = i + 2
+            strip_tabs = False
+            if j < n and cmd[j] == "-":
+                strip_tabs = True
+                j += 1
+            while j < n and cmd[j] in (" ", "\t"):
+                j += 1
+            # Bash のデリミタ語パース（クォート除去と is_quoted 判定。$'...' / $"..." 等 $ 入りは fail-closed）
+            tag_chars = []
+            is_quoted = False
+            k = j
+            bad_delim = False
+            while k < n and cmd[k] not in (" ", "\t", "\n", ";", "&", "|", "<", ">", "(", ")"):
+                c = cmd[k]
+                if c == "$":
+                    bad_delim = True
+                    break
+                if c == "'":
+                    is_quoted = True
+                    end_q = cmd.find("'", k + 1)
+                    if end_q < 0:
+                        bad_delim = True
+                        break
+                    tag_chars.append(cmd[k + 1 : end_q])
+                    k = end_q + 1
+                elif c == '"':
+                    is_quoted = True
+                    k += 1
+                    closed = False
+                    while k < n:
+                        if cmd[k] == "\\" and k + 1 < n and cmd[k + 1] in ('"', "\\", "$", "`", "\n"):
+                            tag_chars.append(cmd[k + 1])
+                            k += 2
+                            continue
+                        if cmd[k] == '"':
+                            closed = True
+                            k += 1
+                            break
+                        tag_chars.append(cmd[k])
+                        k += 1
+                    if not closed:
+                        bad_delim = True
+                        break
+                elif c == "\\" and k + 1 < n:
+                    is_quoted = True
+                    tag_chars.append(cmd[k + 1])
+                    k += 2
+                else:
+                    tag_chars.append(c)
+                    k += 1
+            tag = "".join(tag_chars)
+            if not bad_delim and tag and "\n" not in tag:
+                pending.append((tag, strip_tabs, is_quoted))
+                out.append(" ")
+                line_raw.append(" ")
+                i = k
+                continue
+
+        out.append(ch)
+        line_raw.append(ch)
+        i += 1
+
+    return "".join(out), extra_scripts
 
 
 def _has_unquoted_function_def(cleaned: str) -> bool:
@@ -322,8 +749,19 @@ def split_shell_events(cleaned: str):
             idx += 1
             continue
         if q:
+            if q == '"' and cleaned.startswith("$(", idx):
+                end_pos, _ = _find_cmdsub_end(cleaned, idx)
+                if end_pos > 0:
+                    buf.append(cleaned[idx:end_pos])
+                    idx = end_pos
+                    continue
+            if q == '"' and ch == "`":
+                end_bt = _find_backtick_end(cleaned, idx)
+                buf.append(cleaned[idx:end_bt])
+                idx = end_bt
+                continue
             buf.append(ch)
-            if ch == q:
+            if (q == "$'" and ch == "'") or (q != "$'" and ch == q):
                 q = None
             idx += 1
             continue
@@ -332,6 +770,22 @@ def split_shell_events(cleaned: str):
             if nl < 0:
                 break
             idx = nl
+            continue
+        if cleaned[idx : idx + 2] == "$'":
+            q = "$'"
+            buf.append("$'")
+            idx += 2
+            continue
+        if cleaned.startswith("$(", idx):
+            end_pos, _ = _find_cmdsub_end(cleaned, idx)
+            if end_pos > 0:
+                buf.append(cleaned[idx:end_pos])
+                idx = end_pos
+                continue
+        if ch == "`":
+            end_bt = _find_backtick_end(cleaned, idx)
+            buf.append(cleaned[idx:end_bt])
+            idx = end_bt
             continue
         if ch in ("'", '"'):
             q = ch
@@ -445,7 +899,8 @@ def _strip_unquoted_redirections(seg: str) -> str:
 
 
 def unwrap_tokens(seg: str):
-    cleaned_seg = _strip_unquoted_redirections(seg)
+    norm_seg = _normalize_ansi_c_quotes(seg)
+    cleaned_seg = _strip_unquoted_redirections(norm_seg)
     try:
         toks = shlex.split(cleaned_seg, posix=True)
     except ValueError:
@@ -1943,6 +2398,11 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             endpoint_norm,
                             re.I,
                         )
+                        m_pr_reply = re.match(
+                            r"^(?:api/v3/)?repos/([^/]+)/([^/]+)/pulls/(\d+)/comments/\d+/replies$",
+                            endpoint_norm,
+                            re.I,
+                        )
                         if is_pulls_merge_norm and eff_method not in ("GET", "HEAD", "OPTIONS"):
                             api_shas = []
                             has_malformed_sha_field = False
@@ -2001,6 +2461,17 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                                 tgts = [f"{o}/{r}#{num}"] if num else [f"{o}/{r}"]
                             hits.append(
                                 {"action": "external_post", "label": f"gh api {eff_method} {endpoint_norm}", "targets": tgts, "chainedGrant": has_grant}
+                            )
+                        elif m_pr_reply and eff_method == "POST" and not (was_obfuscated or non_default_api_host):
+                            o, r, pnum = m_pr_reply.groups()
+                            hits.append(
+                                {
+                                    "action": "external_post",
+                                    "label": f"gh api POST {endpoint_norm}",
+                                    "targets": [f"{o}/{r}#{pnum}"],
+                                    "chainedGrant": has_grant,
+                                    "optional": True,
+                                }
                             )
 
                 elif len(rem) >= 2:
@@ -2147,11 +2618,12 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             "-b", "--body", "-F", "--body-file", "-t", "--title",
                             "--match-head-commit", "--target", "--notes", "--notes-file",
                             "--reviewer", "--assignee", "-l", "--label", "--comment",
-                            "-A", "--author-email",
+                            "-A", "--author-email", "--reason", "-p", "--project",
+                            "-m", "--milestone", "-T", "--template", "--recover",
                         }
                         if not (dom == "pr" and verb == "review"):
                             val_opts.update({"-a", "-r"})
-                        if dom == "pr" and verb == "close":
+                        if (dom == "pr" and verb == "close") or (dom == "issue" and verb == "close"):
                             val_opts.add("-c")
                         pos = []
                         saw_other_gh_help = False
@@ -2197,9 +2669,30 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
 
                         if dom == "pr" and verb in ("comment", "review", "close"):
                             p_tgts = targets if pos else [f"gh-pr-current:{eff_slug or real_cwd}"]
-                            hits.append({"action": "external_post", "label": f"gh pr {verb}", "targets": p_tgts, "chainedGrant": has_grant})
+                            hits.append(
+                                {
+                                    "action": "external_post",
+                                    "label": f"gh pr {verb}",
+                                    "targets": p_tgts,
+                                    "chainedGrant": has_grant,
+                                    "allowExtraPos": len(pos) > 1,
+                                }
+                            )
                         elif dom == "issue" and verb in ("create", "comment", "close", "delete"):
-                            hits.append({"action": "external_post", "label": f"gh issue {verb}", "targets": targets, "chainedGrant": has_grant})
+                            i_tgts = list(targets)
+                            if verb == "create":
+                                repo_tgt = eff_slug if eff_slug else f"gh:{real_cwd}"
+                                if repo_tgt not in i_tgts:
+                                    i_tgts.insert(0, repo_tgt)
+                            hits.append(
+                                {
+                                    "action": "external_post",
+                                    "label": f"gh issue {verb}",
+                                    "targets": i_tgts,
+                                    "chainedGrant": has_grant,
+                                    "allowExtraPos": (len(pos) > 0 if verb == "create" else len(pos) > 1),
+                                }
+                            )
                         elif dom == "release" and verb in ("create", "delete"):
                             rel_tgts = [f"gh-release:{eff_slug}"] if eff_slug else [f"gh-release:{real_cwd}"]
                             for p in pos:
@@ -2320,9 +2813,16 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
         if isinstance(tool_input, dict):
             owner = str(tool_input.get("owner") or "").strip()
             repo = str(tool_input.get("repo") or "").strip()
-            pn = tool_input.get("pullNumber") or tool_input.get("pull_number") or tool_input.get("issue_number")
-            if owner and repo and pn:
-                targets.append(f"{owner}/{repo}#{pn}")
+            pn_vals = []
+            for pk in ("pullNumber", "pull_number", "issue_number", "number"):
+                pv = tool_input.get(pk)
+                if pv is not None and str(pv).strip():
+                    s = str(pv).strip()
+                    if s not in pn_vals:
+                        pn_vals.append(s)
+            if owner and repo and pn_vals:
+                for pv in pn_vals:
+                    targets.append(f"{owner}/{repo}#{pv}")
             elif owner and repo:
                 targets.append(f"{owner}/{repo}")
             for k in ("channel", "channel_id", "room_id", "issueId", "issue_id", "url", "to"):
@@ -2352,11 +2852,17 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
         elif re.search(r"github.*update_issue", tl) and isinstance(tool_input, dict) and str(tool_input.get("state") or "").lower() == "closed":
             hits.append({"action": "external_post", "label": f"{tool_name} (close)", "targets": targets, "chainedGrant": False})
         elif re.search(r"linear.*(update_issue|save_issue)", tl) and isinstance(tool_input, dict):
-            issue_ref = str(tool_input.get("id") or tool_input.get("issueId") or tool_input.get("issue_id") or "").strip()
+            issue_refs = []
+            for ik in ("id", "issueId", "issue_id"):
+                iv = tool_input.get(ik)
+                if iv is not None and str(iv).strip():
+                    s = str(iv).strip()
+                    if s not in issue_refs:
+                        issue_refs.append(s)
             st_val = str(tool_input.get("state") or tool_input.get("status") or "").strip().lower()
-            if ("save_issue" in tl and not issue_ref) or st_val in ("done", "canceled", "cancelled", "completed"):
+            if ("save_issue" in tl and not issue_refs) or st_val in ("done", "canceled", "cancelled", "completed"):
                 # 既存の Issue の変更は Issue の ID だけで照合する。ツール名を残すとツール名の承認がどの Issue にも効き、url などのほかの欄を残すとその欄に書いた別の Issue の承認が使われる。
-                issue_targets = [issue_ref] if issue_ref else targets
+                issue_targets = issue_refs if issue_refs else targets
                 hits.append({"action": "external_post", "label": f"{tool_name} (create/Done/Canceled)", "targets": issue_targets, "chainedGrant": False})
         elif re.search(r"calendar.*(create_event|update_event|patch_event)", tl) and isinstance(tool_input, dict) and tool_input.get("attendees"):
             hits.append({"action": "external_post", "label": f"{tool_name} (with attendees)", "targets": targets, "chainedGrant": False})
@@ -2384,6 +2890,395 @@ def _invocation_key(payload: dict, fallback_cwd: str = "") -> str:
     return f"fp:{digest}"
 
 
+EXPLICIT_ALLOW_BARE_PROGS = {
+    "gh",
+    "git",
+    "aws",
+    "gcloud",
+    "kubectl",
+    "helm",
+    "terraform",
+    "serverless",
+    "sls",
+    "vercel",
+    "fly",
+    "flyctl",
+    "wrangler",
+    "cdk",
+    "pulumi",
+    "npm",
+    "cargo",
+}
+
+DESTRUCTIVE_ALLOW_WORDS = ("delete", "destroy", "uninstall", "remove")
+
+
+def _strip_safe_quoted_heredocs(command_str: str) -> Optional[str]:
+    """クォート外の非展開 heredoc（<<'TAG' / <<"TAG" / <<\\TAG）のみをクォート追跡付きで除去する。
+
+    無クォート heredoc、here-string（<<<）、閉じデリミタ欠落があれば None を返す。
+    クォート内の偽 <<'EOF' は heredoc として扱わずそのまま残す。
+    """
+    n = len(command_str)
+    i = 0
+    q = None
+    out = []
+    pending = []  # list of (tag, strip_tabs)
+    while i < n:
+        ch = command_str[i]
+        if ch == "\n":
+            out.append("\n")
+            i += 1
+            if q is None and pending:
+                for tag, strip_tabs in pending:
+                    found = False
+                    while i <= n:
+                        nl = command_str.find("\n", i)
+                        if nl < 0:
+                            line = command_str[i:]
+                            next_i = n
+                        else:
+                            line = command_str[i:nl]
+                            next_i = nl + 1
+                        cmp_line = line.lstrip("\t") if strip_tabs else line
+                        i = next_i
+                        if cmp_line == tag:
+                            found = True
+                            break
+                        if nl < 0:
+                            break
+                    if not found:
+                        return None
+                pending = []
+            continue
+
+        if q == "'":
+            out.append(ch)
+            if ch == "'":
+                q = None
+            i += 1
+            continue
+
+        if q == '"':
+            if ch == "\\" and i + 1 < n:
+                out.append(command_str[i : i + 2])
+                i += 2
+                continue
+            out.append(ch)
+            if ch == '"':
+                q = None
+            i += 1
+            continue
+
+        # q is None
+        if ch == "#" and (i == 0 or command_str[i - 1] in (" ", "\t", "\n", ";", "&", "|", "(", ")")):
+            return None  # クォート外コメントは allow 対象外（# <<'tag' 偽装の根絶）
+        if ch == "\\" and i + 1 < n:
+            out.append(command_str[i : i + 2])
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            q = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "<" and i + 1 < n and command_str[i + 1] == "<":
+            if i + 2 < n and command_str[i + 2] == "<":
+                return None  # here-string (<<<) は対象外
+            j = i + 2
+            strip_tabs = False
+            if j < n and command_str[j] == "-":
+                strip_tabs = True
+                j += 1
+            while j < n and command_str[j] in (" ", "\t"):
+                j += 1
+            if j >= n:
+                return None
+            # クォート付きデリミタのみ許可: 'TAG', "TAG", \TAG
+            if command_str[j] == "'":
+                end_q = command_str.find("'", j + 1)
+                if end_q < 0 or end_q == j + 1:
+                    return None
+                tag = command_str[j + 1 : end_q]
+                if "\n" in tag:
+                    return None
+                j = end_q + 1
+            elif command_str[j] == '"':
+                end_q = command_str.find('"', j + 1)
+                if end_q < 0 or end_q == j + 1:
+                    return None
+                tag = command_str[j + 1 : end_q]
+                if any(c in tag for c in ("\n", "$", "`", "\\")):
+                    return None
+                j = end_q + 1
+            elif command_str[j] == "\\":
+                k = j + 1
+                while k < n and command_str[k] not in (" ", "\t", "\n", ";", "&", "|", "<", ">", "(", ")", "'", '"', "$", "`", "\\"):
+                    k += 1
+                if k == j + 1:
+                    return None
+                tag = command_str[j + 1 : k]
+                j = k
+            else:
+                return None  # 無クォート heredoc は展開が起きるため不可
+            # デリミタ直後が区切り文字であることを確認
+            if j < n and command_str[j] not in (" ", "\t", "\n", ";", "&", "|"):
+                return None
+            pending.append((tag, strip_tabs))
+            out.append(" ")
+            i = j
+            continue
+
+        out.append(ch)
+        i += 1
+
+    if pending:
+        return None
+    return "".join(out)
+
+
+def _has_dollar_or_backtick_outside_single_quotes(cleaned: str) -> bool:
+    """無クォート・ダブルクォート内（シングルクォート外）に $ または ` が 1 文字でも含まれるか。
+
+    クォート状態（None / ' / "）とバックスラッシュを追跡し、"don't ..." や \\' による反転を防ぐ。
+    """
+    q = None
+    n = len(cleaned)
+    i = 0
+    while i < n:
+        ch = cleaned[i]
+        if q == "'":
+            if ch == "'":
+                q = None
+            i += 1
+            continue
+        if q == '"':
+            if ch == "\\" and i + 1 < n:
+                if cleaned[i + 1] in ("$", "`"):
+                    return True
+                i += 2
+                continue
+            if ch == '"':
+                q = None
+                i += 1
+                continue
+            if ch in ("$", "`"):
+                return True
+            i += 1
+            continue
+        # q is None
+        if ch == "\\" and i + 1 < n:
+            if cleaned[i + 1] in ("$", "`"):
+                return True
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            q = ch
+            i += 1
+            continue
+        if ch in ("$", "`"):
+            return True
+        i += 1
+    return False
+
+
+def _is_simple_cd_segment(seg: str) -> bool:
+    if _strip_unquoted_redirections(seg) != seg:
+        return False
+    try:
+        toks = shlex.split(seg, posix=True)
+    except ValueError:
+        return False
+    if len(toks) != 2 or toks[0] != "cd":
+        return False
+    dest = toks[1]
+    if not dest or dest == "-" or dest.startswith("-") or any(c in dest for c in ("$", "`", "*", "?", "[")):
+        return False
+    return True
+
+
+MAIL_ALLOWED_KEYS = {
+    "to",
+    "subject",
+    "body",
+    "text",
+    "html",
+    "content",
+    "message",
+    "threadid",
+    "thread_id",
+    "in_reply_to",
+    "references",
+    "reply_to_message_id",
+}
+SIMPLE_CHANNEL_ID_RE = re.compile(r"^[A-Za-z0-9._#-]+$")
+
+
+def _is_strict_allow_bash(command_str: str, hit: dict, meta: dict) -> bool:
+    """ボード承認済みトークンで通過した単一 Bash コマンドに限り明示 allow を許可してよいか判定する。"""
+    if not command_str or not command_str.strip():
+        return False
+    if hit.get("allowExtraPos"):
+        return False
+    cleaned = _strip_safe_quoted_heredocs(command_str)
+    if cleaned is None:
+        return False
+    # 非 heredoc コマンドでは detect_hits 側の単一コマンド指標とも整合を要求
+    if cleaned == command_str and (hit.get("viaWrapper") or hit.get("nonCdCmds") != 1 or hit.get("trailingCmd")):
+        return False
+    if _has_unquoted_function_def(cleaned):
+        return False
+    if _has_dollar_or_backtick_outside_single_quotes(cleaned):
+        return False
+    if extract_substitutions(cleaned):
+        return False
+
+    events = split_shell_events(cleaned)
+    segs = []
+    for ev_kind, seg, op in events:
+        if ev_kind in ("OPEN_SUB", "CLOSE_SUB"):
+            return False
+        s = seg.strip()
+        if not s:
+            if op not in ("", "\n"):
+                return False
+            continue
+        segs.append((s, op))
+
+    if len(segs) == 1:
+        cmd_seg, cmd_op = segs[0]
+        if cmd_op not in ("", "\n"):
+            return False
+    elif len(segs) == 2:
+        cd_seg, cd_op = segs[0]
+        cmd_seg, cmd_op = segs[1]
+        if cd_op != "&&" or cmd_op not in ("", "\n"):
+            return False
+        if not _is_simple_cd_segment(cd_seg):
+            return False
+    else:
+        return False
+
+    if _strip_unquoted_redirections(cmd_seg) != cmd_seg:
+        return False
+    try:
+        raw_toks = shlex.split(cmd_seg, posix=True)
+    except ValueError:
+        return False
+    if not raw_toks:
+        return False
+
+    prog = raw_toks[0]
+    if prog not in EXPLICIT_ALLOW_BARE_PROGS:
+        return False
+
+    if prog == "git":
+        for tok in raw_toks[1:]:
+            if (tok.startswith("-c") and not tok.startswith("--")) or tok in (
+                "--config-env",
+                "--exec",
+                "--receive-pack",
+            ) or tok.startswith(("--config-env=", "--exec=", "--receive-pack=")):
+                return False
+    elif prog == "terraform":
+        for tok in raw_toks[1:]:
+            if tok in ("-destroy", "--destroy") or tok.startswith(("-destroy=", "--destroy=")):
+                return False
+
+    label_low = str(hit.get("label") or "").lower()
+    if any(re.search(rf"(?:^|[\s:/_-]){w}(?:$|[\s:/_-])", label_low) for w in DESTRUCTIVE_ALLOW_WORDS):
+        return False
+
+    # external_post は全ターゲットがトークンの正規化ターゲットに一致することを要求
+    if hit.get("action") == "external_post":
+        hit_targets = [str(t) for t in (hit.get("targets") or []) if str(t)]
+        token_norms = {str(x) for x in (meta.get("normalizedTargets") or []) if str(x)}
+        if not hit_targets or not token_norms:
+            return False
+        if not all(bool(normalize_targets(t) & token_norms) for t in hit_targets):
+            return False
+
+    return True
+
+
+def _is_strict_allow_mcp(tool_name: str, tool_input: object, hit: dict, meta: dict) -> bool:
+    """ボード承認済みトークンで通過した MCP 呼び出しに限りサービス別の閉じた必須宛先検証で allow を判定する。"""
+    if not (meta.get("isBoardOrigin") and meta.get("boardScoped")):
+        return False
+    if not isinstance(tool_input, dict):
+        return False
+    tl = tool_name.lower()
+    if any(re.search(rf"(?:^|[_-]){w}(?:$|[_-])", tl) for w in DESTRUCTIVE_ALLOW_WORDS):
+        return False
+    token_norms = {str(x).lower() for x in (meta.get("normalizedTargets") or []) if str(x)}
+    if not token_norms:
+        return False
+
+    # 1. Mail (gmail / mail): 純粋単一メールアドレスのみ・許可キー以外禁止
+    if "gmail" in tl or "mail" in tl:
+        for k, v in tool_input.items():
+            kl = str(k).lower()
+            if kl not in MAIL_ALLOWED_KEYS and v is not None and v != "":
+                return False
+        to_val = str(tool_input.get("to") or "").strip()
+        if not to_val or not EMAIL_RE.fullmatch(to_val):
+            return False
+        return to_val.lower() in token_norms
+
+    # 2. Slack / Discord / Chatwork: 必須チャネル/ルーム ID キーの全値が単純識別子で完全一致
+    if any(svc in tl for svc in ("slack", "discord", "chatwork")):
+        ch_vals = []
+        for ck in ("channel", "channel_id", "room_id"):
+            cv = tool_input.get(ck)
+            if cv is not None and str(cv).strip():
+                ch_vals.append(str(cv).strip())
+        if not ch_vals:
+            return False
+        return all(bool(SIMPLE_CHANNEL_ID_RE.fullmatch(v)) and (v.lower() in token_norms) for v in ch_vals)
+
+    # 3. GitHub: owner/repo 必須スラグ + 番号付きは全番号一致 / create_issue は repo 一致
+    if "github" in tl or re.search(r"(?:^|__)merge_pull_request$", tl):
+        owner = str(tool_input.get("owner") or "").strip()
+        repo = str(tool_input.get("repo") or "").strip()
+        slug = f"{owner}/{repo}"
+        if not owner or not repo or not SLUG_ONLY_RE.fullmatch(slug):
+            return False
+        slug_low = slug.lower()
+        if hit.get("action") == "merge":
+            pns = []
+            for pk in ("pullNumber", "pull_number"):
+                pv = tool_input.get(pk)
+                if pv is not None and str(pv).strip():
+                    pns.append(str(pv).strip())
+            if not pns or len(set(pns)) != 1 or not pns[0].isdigit():
+                return False
+            return True
+        if "create_issue" in tl:
+            return slug_low in token_norms
+        pns = []
+        for pk in ("pullNumber", "pull_number", "issue_number", "number"):
+            pv = tool_input.get(pk)
+            if pv is not None and str(pv).strip():
+                pns.append(str(pv).strip())
+        if not pns:
+            return False
+        return all(pv.isdigit() and (f"{slug_low}#{pv}" in token_norms) for pv in pns)
+
+    # 4. Linear: id / issueId / issue_id が 1 件以上あり全値が LINEAR_ID_RE 完全一致
+    if "linear" in tl:
+        l_ids = []
+        for ik in ("id", "issueId", "issue_id"):
+            iv = tool_input.get(ik)
+            if iv is not None and str(iv).strip():
+                l_ids.append(str(iv).strip())
+        if not l_ids:
+            return False
+        return all(bool(LINEAR_ID_RE.fullmatch(v)) and (v.lower() in token_norms) for v in l_ids)
+
+    # その他（Notion / Jira / Teams / Calendar 等）は自動 allow せず passthrough
+    return False
+
+
 def _try_reserve_record(
     action: str,
     targets: list,
@@ -2396,7 +3291,7 @@ def _try_reserve_record(
     deadline: float,
 ):
     try:
-        return reserve_record(
+        return reserve_record_with_meta(
             action,
             targets,
             lease_seconds=DEFAULT_LEASE_SECONDS,
@@ -2451,6 +3346,7 @@ def _run(
     unspecific = False
     had_chained_grant = False
     reserved_token_ids = []
+    reserved_metas = []
     try:
         for h in hits:
             if h.get("chainedGrant"):
@@ -2460,7 +3356,7 @@ def _run(
                 must_deny = True
                 had_chained_grant = True
                 continue
-            tid = _try_reserve_record(
+            res_meta = _try_reserve_record(
                 h["action"],
                 [str(t) for t in (h.get("targets") or [])],
                 invocation_id=inv_id,
@@ -2471,8 +3367,11 @@ def _run(
                 repo_dir=payload_cwd,
                 deadline=deadline,
             )
-            if tid:
-                reserved_token_ids.append(tid)
+            if res_meta:
+                reserved_token_ids.append(str(res_meta["id"]))
+                reserved_metas.append(res_meta)
+                continue
+            if h.get("optional"):
                 continue
             tgts = h.get("targets") or []
             raw_hint = str(tgts[-1] if (len(tgts) >= 2 and str(tgts[0]).startswith("mcp__")) else (tgts[0] if tgts else "<対象>"))
@@ -2518,6 +3417,28 @@ def _run(
         raise
 
     if not blocked:
+        if (
+            len(hits) == 1
+            and len(reserved_metas) == 1
+            and reserved_metas[0].get("isBoardOrigin")
+            and reserved_metas[0].get("boardScoped")
+        ):
+            tname = str(payload.get("tool_name") or "")
+            tinput = payload.get("tool_input")
+            allow_ok = False
+            if tname == "Bash" and isinstance(tinput, dict):
+                allow_ok = _is_strict_allow_bash(str(tinput.get("command") or ""), hits[0], reserved_metas[0])
+            elif tname.startswith("mcp__"):
+                allow_ok = _is_strict_allow_mcp(tname, tinput, hits[0], reserved_metas[0])
+            if allow_ok:
+                allow_out = {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "allow",
+                        "permissionDecisionReason": "ボードで承認済みの操作（一回限り承認レコード確認済み）のため自動許可しました。",
+                    }
+                }
+                print(json.dumps(allow_out, ensure_ascii=False))
         return 0
 
     partial_rollback = False

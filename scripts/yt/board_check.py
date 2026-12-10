@@ -12,10 +12,13 @@
       項目の updatedAt より後に、人（bot でも自分でもない人）のレビュー・行コメント・PR コメントが付いたものを挙げる。
   board-check.py done --board <フォルダ> [--today YYYY-MM-DD]
       待ちの項目のうち、次のものを挙げる。済んだ待ち・だれも動かない待ちを、AI が覚えていなくても動かせるようにするため。
-      - 待つ対象（url と waitFor）に書いた PR がマージされたか、マージされずに閉じたもの。links と detail の PR は見ない
+      - 待つ対象（url と waitFor）に書いた PR（URL、または PR 文脈での owner/repo#N）がマージされたか、マージされずに閉じたもの。links と detail の PR は見ない
       - waitFor に書いた日付（YYYY-MM-DD）がすべて今日より前のもの（会議や振り返り、効きを数える日を待つ項目）
       - waitFor が人のレビューを待つのに、項目に書いた開いている PR にレビューの依頼先（人もチームも）が無いもの。
         bot（CodeRabbit、Copilot など）が自動で始めるレビューを待つ項目は見ない
+      - waitFor が CI を待っており、対象 PR の全チェックが通過したもの
+      - waitFor に書いた別のボード項目 ID が DONE またはアーカイブ済み（ボード不在）のもの
+      - waitFor または session 欄でセッション完了を待っており、MCP での状態確認が必要なもの
 
 <フォルダ> は、Artifact の read_db（collection items）に out_dir を付けて書き出したフォルダである。
 中の .json を 1 件 1 項目として読み、ファイル名を項目の ID とする。
@@ -50,7 +53,13 @@ BOT_REVIEW = re.compile(
 )
 LINEAR_ID = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
 GH_ISSUE_ID = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#\d+(?![A-Za-z0-9])")
+PR_SLUG_REF = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9_.-]+)#(\d+)(?![A-Za-z0-9])")
+PR_CONTEXT_RE = re.compile(r"(?:^|[^A-Za-z])(?:PR|pull|merge|review|approve|CI)(?:$|[^A-Za-z])|マージ|レビュー|承認", re.I)
 RETRO_WAIT = re.compile(r"flow-retro|(?:^|[^A-Za-z])retro(?:[^A-Za-z]|$)|数える|計測日|効果測定", re.I)
+CI_WAIT = re.compile(r"(?:^|[^A-Za-z])CI(?:$|[^A-Za-z])|必須チェック|ステータスチェック|gh\s+pr\s+checks", re.I)
+BOARD_ITEM_ID = re.compile(r"(?<![^\s,、。()（）「」『』\[\]\"'`])((?:pr|issue|chat|note|slack)-[^\s,、。()（）「」『』\[\]\"'`]+)")
+SESSION_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(session_[A-Za-z0-9_-]+)(?![A-Za-z0-9_-])")
+SESSION_WAIT_RE = re.compile(r"セッション|session", re.I)
 
 
 def canonical_source_key(name):
@@ -294,7 +303,13 @@ def waiting_prs(item, waited_only=False):
     texts = [str(item.get(k, "")) for k in keys]
     if not waited_only:
         texts += [l if isinstance(l, str) else str((l or {}).get("url", "")) for l in item.get("links") or []]
-    return sorted({m.groups() for t in texts for m in PR_URL.finditer(t)})
+    found = {m.groups() for t in texts for m in PR_URL.finditer(t)}
+    if waited_only:
+        wait_text = str(item.get("waitFor", ""))
+        if PR_CONTEXT_RE.search(wait_text):
+            for m in PR_SLUG_REF.finditer(wait_text):
+                found.add(m.groups())
+    return sorted(found)
 
 
 def woken(args, github_provider=None):
@@ -341,7 +356,8 @@ def woken(args, github_provider=None):
 def done(args, github_provider=None):
     board = load_board(args.board)
     today = args.today or datetime.date.today().isoformat()
-    found, dated, unassigned, failed, cache = [], [], [], [], {}
+    found, dated, unassigned, ci_passed, item_done, session_check, failed = [], [], [], [], [], [], []
+    cache, ci_cache = {}, {}
     for item_id, (item, _) in sorted(board.items()):
         if (item.get("column") or "you") != "waiting":
             continue
@@ -349,6 +365,22 @@ def done(args, github_provider=None):
         dates = DATE.findall(wait_for)
         if dates and max(dates) < today:
             dated.append(f"- {item_id}: {max(dates)} を過ぎた（{wait_for}）")
+        # ボード項目 ID 待ち（DONE またはアーカイブ済みでボード不在）
+        for ref_id in sorted({m.group(1) for m in BOARD_ITEM_ID.finditer(wait_for)}):
+            if ref_id == item_id:
+                continue
+            ref_entry = board.get(ref_id)
+            if ref_entry is None:
+                item_done.append(f"- {item_id}: 参照先 {ref_id} がアーカイブ済みまたは不在（{wait_for}）")
+            elif (ref_entry[0].get("column") or "you") == "done":
+                item_done.append(f"- {item_id}: 参照先 {ref_id} が DONE（{wait_for}）")
+        # セッション ID 待ち（MCP で状態確認が必要な待ち）
+        sess_ids = sorted({m.group(1) for m in SESSION_ID_RE.finditer(wait_for)})
+        if sess_ids:
+            session_check.append(f"- {item_id}: {', '.join(sess_ids)}（{wait_for}）")
+        elif item.get("session") and SESSION_WAIT_RE.search(wait_for):
+            session_check.append(f"- {item_id}: {item['session']}（{wait_for}）")
+
         if github_provider is None:
             continue
         for owner, repo, num in waiting_prs(item, waited_only=True):
@@ -363,8 +395,14 @@ def done(args, github_provider=None):
                 found.append(f"- {item_id}: {url} merged {pr['merged_at']}")
             elif pr.get("state") == "closed":
                 found.append(f"- {item_id}: {url} closed")
-            elif REVIEW_WAIT.search(wait_for) and (HUMAN_REVIEW.search(wait_for) or not BOT_REVIEW.search(wait_for)) and not pr.get("reviewers"):
-                unassigned.append(f"- {item_id}: {url} にレビューの依頼先が無い（{wait_for}）")
+            else:
+                if REVIEW_WAIT.search(wait_for) and (HUMAN_REVIEW.search(wait_for) or not BOT_REVIEW.search(wait_for)) and not pr.get("reviewers"):
+                    unassigned.append(f"- {item_id}: {url} にレビューの依頼先が無い（{wait_for}）")
+                if CI_WAIT.search(wait_for) and hasattr(github_provider, "pull_checks_passed"):
+                    if key not in ci_cache:
+                        ci_cache[key] = github_provider.pull_checks_passed(owner, repo, num)
+                    if ci_cache[key] is True:
+                        ci_passed.append(f"- {item_id}: {url} の CI が通過（{wait_for}）")
 
     print("## PR が閉じた待ちの項目")
     print("\n".join(found) if found else "なし")
@@ -372,6 +410,12 @@ def done(args, github_provider=None):
     print("\n".join(dated) if dated else "なし")
     print("\n## レビューの依頼先が無い待ちの項目")
     print("\n".join(unassigned) if unassigned else "なし")
+    print("\n## CI が通った待ちの項目")
+    print("\n".join(ci_passed) if ci_passed else "なし")
+    print("\n## 参照先の項目が終わった待ちの項目")
+    print("\n".join(item_done) if item_done else "なし")
+    print("\n## セッション状態の確認が必要な待ちの項目")
+    print("\n".join(session_check) if session_check else "なし")
     print("\n## 取得できなかったもの")
     print("\n".join(f"- {x}" for x in failed) if failed else "なし")
 
