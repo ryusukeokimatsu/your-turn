@@ -480,16 +480,19 @@ check "未解決選択肢が 5% 超のとき --strict は rc=1 を返し警告�
   "${bad_ins_rc}|$(grep -c '計器異常' <<<"$bad_ins_out")|$(grep -c '見送り・やらない (`deferred`): 1 件' <<<"$bad_ins_out")" \
   "1|1|1"
 
-# 誤爆防止: 英語散文の先頭 "A simple..." や "skip していたテストを有効化する" を誤分類しない
+# 誤爆防止＆分類精度: 英語冠詞 A、skip 実務返事、replyNote での「やらない」、issue 項目上の PR マージ承認
 guard_out="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
 from yt.retro_collect import recommended
-from yt.decisions import classify_outcome
+from yt.decisions import classify_outcome, classify_domain
 r1 = recommended("Recommended: A simple script works", ["A: 全面書き換え", "B: そのまま"])
 o1 = classify_outcome({"reply": "skip していたテストを有効化する", "recommended": "", "adopted": False, "replyNote": ""})
 o2 = classify_outcome({"reply": "skip for now", "recommended": "", "adopted": False, "replyNote": ""})
-print(f"{r1}|{o1}|{o2}")
+o3 = classify_outcome({"reply": "", "recommended": "", "adopted": False, "replyNote": "やらない"})
+o4 = classify_outcome({"reply": "", "recommended": "", "adopted": False, "replyNote": "ここはどう思う？"})
+d1 = classify_domain({"id": "issue-APP-10", "title": "バグ修正", "reply": "マージする", "recommended": "マージする"})
+print(f"{r1}|{o1}|{o2}|{o3}|{o4}|{d1}")
 PY
 )"
-check "英語冠詞 A や skip を含む実務返事を誤マッチ・誤分類しない" "$guard_out" "|freeform|deferred"
+check "英語冠詞 A・skip 実務返事・replyNote 見送り・issue 上の PR マージ分類が正確" "$guard_out" "|unresolved_choice|deferred|deferred|freeform|pr_merge"
 
 exit "$FAILED"

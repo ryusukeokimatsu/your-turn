@@ -108,10 +108,10 @@ jq -r 'select(.recommended != "" and .adopted == false) | "\(.repliedAt) | \(.ti
 | 場面 | 実行するコマンド | 出力と読み方（次にすること） |
 |---|---|---|
 | **1. ボード返事の判断履歴を自動保存する** | `yt.py board pending --board <board-dir>` / `writes --board <board-dir> --changes <changes.json>`（または手動で `yt.py retro sync-decisions --board <board-dir>`。`<board-dir>` はボード書き出しディレクトリ） | `~/.local/state/your-turn/decisions-YYYY-MM.jsonl` に「おすすめ・選択・採用有無」が自動追記されます（`Already done` / `済んだ` は除外）。日常運用では手で叩く必要はありません |
-| **2. `/retro` で未集計の採用率と非採用を見る** | `yt.py retro summary`（計測確定後に `--update-cursor`） | 前回までに集計していない判断（または `--since` 以降の判断）の件数・おすすめ採用率・非採用一覧を出します。非採用に偏りがあれば基準見直しの材料にします。なお未集計の判断が閾値に達すると（既定: 20 件かつ 14 日経過）、朝のボード更新報告に案内が 1 行添えられます（ボード TODO は作らず、`profile.md` で調整・無効化できます） |
-| **3. 推奨採用後の手戻り（撤回）を測る** | `yt.py retro reversals --replies <replies.jsonl> --messages <messages.jsonl> --repo <path> --json <reversals.json>` | 判定ウィンドウ（既定 7 日）を過ぎた採用推奨のうち、Git の revert 等で確定した撤回率と、人が確認すべき曖昧候補を出します。曖昧候補を人が確定し、`--cause <ID>=<原因>`（`判断ミス` / `材料ミス` / `状況変化`）と `--json <reversals.json>` を付けて再実行すると原因が JSON に記録されます |
+| **2. `/retro` で未集計の採用率と育成インサイトを見る** | `yt.py retro summary`（計測確定後に `--update-cursor`） / `yt.py retro insights [--since YYYY-MM-DD] [--strict]` | `summary` は未集計の判断件数・採用率・非採用一覧を出します。`insights` は 4 象限アウトカム（無修正採用・条件付き採用・別案選択・見送り）・期間トレンド・`domain × stopReason` の委譲マップ（AI 委譲候補／要仕組み化／人間が握る領域）・計器健全性チェック（未解決選択肢 5% 超で警告、`--strict` で終了コード 1）を出します。なお未集計の判断が閾値に達すると（既定: 20 件かつ 14 日経過）、朝のボード更新報告に案内が 1 行添えられます（ボード TODO は作らず、`profile.md` で調整・無効化できます） |
+| **3. 推奨採用後の手戻り（撤回）を測る** | `yt.py retro reversals [--replies <replies.jsonl>] [--since YYYY-MM-DD] [--messages <messages.jsonl>] --repo <path> --json <reversals.json>` | 判定ウィンドウ（既定 7 日）を過ぎた採用推奨のうち、Git の revert 等で確定した撤回率と、人が確認すべき曖昧候補を出します（`--replies` 省略時は `decisions-*.jsonl` を直接読み込みます）。曖昧候補を人が確定し、`--cause <ID>=<原因>`（`判断ミス` / `材料ミス` / `状況変化`）と `--json <reversals.json>` を付けて再実行すると原因が JSON に記録されます |
 | **4. 未使用の MCP・スキル・許可を棚卸しする** | `yt.py retro audit --since YYYY-MM-DD` | 検出された MCP のうち期間内に呼び出し 0 回の名前・未使用の同梱スキル・未使用候補の `permissions.allow` を読み取り専用で一覧表示します（自動削除はしません） |
-| **5. 仕組み変更の前後の負荷を比べる** | `yt.py retro metrics --day YYYY-MM-DD` | 窓口セッションの読み直しトークン・応答数・文脈増加を日単位で出し、`waitFor` に計測日を書いた直しの導入前後の比較に使います |
+| **5. 仕組み変更の前後の負荷を比べる** | `yt.py retro metrics --day YYYY-MM-DD [--strict-cost]` | 窓口セッションの読み直しトークン・応答数・文脈増加・窓口 `Bash`/`Artifact` 呼び出し回数とコスト予算警告を日単位で出し、`waitFor` に計測日を書いた直しの導入前後の比較に使います |
 
 ## `decisions-YYYY-MM.jsonl` と `retro-state.json` のスキーマ
 
@@ -131,7 +131,12 @@ jq -r 'select(.recommended != "" and .adopted == false) | "\(.repliedAt) | \(.ti
   "state": "abc1234",
   "doneBy": "",
   "source": "board",
-  "recordedAt": "2026-12-09T01:01:00Z"
+  "recordedAt": "2026-12-09T01:01:00Z",
+  "choices": ["マージする", "人のレビューを頼む"],
+  "outcome": "adopted_clean",
+  "domain": "pr_merge",
+  "stopReason": "irreversible",
+  "recommendedStatus": "resolved"
 }
 ```
 
