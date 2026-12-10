@@ -190,10 +190,82 @@ def origin_slug(repo_dir: str, git_dir: str = "") -> str:
     return parse_github_origin_slug(url)
 
 
+def _parse_heredoc_delim(s: str, i: int) -> Tuple[Optional[str], bool, bool, int]:
+    """s[i:i+2] == '<<'（'<<<' 除く）から Bash 準拠のデリミタ語を解析する。
+
+    戻り値: (tag, strip_tabs, is_quoted, next_idx)。不正または $ 入りデリミタは (None, False, False, i)。
+    """
+    n = len(s)
+    j = i + 2
+    strip_tabs = False
+    if j < n and s[j] == "-":
+        strip_tabs = True
+        j += 1
+    while j < n:
+        if s[j] in (" ", "\t"):
+            j += 1
+        elif s[j : j + 2] == "\\\n":
+            j += 2
+        else:
+            break
+    tag_chars = []
+    is_quoted = False
+    k = j
+    bad_delim = False
+    while k < n and s[k] not in (" ", "\t", "\n", ";", "&", "|", "<", ">", "(", ")"):
+        c = s[k]
+        if c == "$":
+            bad_delim = True
+            break
+        if c == "'":
+            is_quoted = True
+            end_q = s.find("'", k + 1)
+            if end_q < 0:
+                bad_delim = True
+                break
+            tag_chars.append(s[k + 1 : end_q])
+            k = end_q + 1
+        elif c == '"':
+            is_quoted = True
+            k += 1
+            closed = False
+            while k < n:
+                if s[k] == "\\" and k + 1 < n and s[k + 1] == "\n":
+                    k += 2
+                    continue
+                if s[k] == "\\" and k + 1 < n and s[k + 1] in ('"', "\\", "$", "`"):
+                    tag_chars.append(s[k + 1])
+                    k += 2
+                    continue
+                if s[k] == '"':
+                    closed = True
+                    k += 1
+                    break
+                tag_chars.append(s[k])
+                k += 1
+            if not closed:
+                bad_delim = True
+                break
+        elif c == "\\" and k + 1 < n:
+            if s[k + 1] == "\n":
+                k += 2
+                continue
+            is_quoted = True
+            tag_chars.append(s[k + 1])
+            k += 2
+        else:
+            tag_chars.append(c)
+            k += 1
+    tag = "".join(tag_chars)
+    if bad_delim or (not tag and not is_quoted) or "\n" in tag:
+        return None, False, False, i
+    return tag, strip_tabs, is_quoted, k
+
+
 def _find_cmdsub_end(s: str, start: int) -> Tuple[int, bool]:
     """s[start:start+2] == '$(' の対応する閉じ ')' の直後位置と、途中で depth==1 に落ちたかを返す。
 
-    見つからなければ (-1, False) を返す。クォート（' / " / $'...'）と # コメントを追跡する。
+    見つからなければ (-1, False) を返す。クォート（' / " / $'...'）・# コメント・内部 heredoc を追跡する。
     """
     n = len(s)
     depth = 1
@@ -202,8 +274,34 @@ def _find_cmdsub_end(s: str, start: int) -> Tuple[int, bool]:
     sub_dq = False
     sub_ansi_sq = False
     dipped_to_one = False
+    is_dbl = s.startswith("$((", start)
+    arith_depths = []  # 算術コマンド (( ... )) に入った時点の (depth + 2) を記録
+    pending_heredocs = []  # list of (tag, strip_tabs)
     while j < n and depth > 0:
         c2 = s[j]
+        if c2 == "\n" and not sub_sq and not sub_dq and not sub_ansi_sq and pending_heredocs:
+            j += 1
+            for tag, strip_tabs in pending_heredocs:
+                found = False
+                while j <= n:
+                    nl = s.find("\n", j)
+                    if nl < 0:
+                        line = s[j:]
+                        next_j = n
+                    else:
+                        line = s[j:nl]
+                        next_j = nl + 1
+                    cmp_line = line.lstrip("\t") if strip_tabs else line
+                    j = next_j
+                    if cmp_line == tag:
+                        found = True
+                        break
+                    if nl < 0:
+                        break
+                if not found:
+                    return -1, False
+            pending_heredocs = []
+            continue
         if sub_ansi_sq:
             if c2 == "\\" and j + 1 < n:
                 j += 2
@@ -217,7 +315,21 @@ def _find_cmdsub_end(s: str, start: int) -> Tuple[int, bool]:
             continue
         if not sub_sq and not sub_dq and c2 == "#" and (j == start + 2 or s[j - 1] in (" ", "\t", "\n", ";", "&", "|", "(", ")")):
             nl = s.find("\n", j)
-            j = n if nl < 0 else nl + 1
+            j = n if nl < 0 else nl
+            continue
+        if not sub_sq and not sub_dq and c2 == "<" and j + 1 < n and s[j + 1] == "<":
+            if j + 2 < n and s[j + 2] == "<":
+                j += 3
+                continue
+            # $(( ... )) や (( ... )) の算術式内の左シフト << は heredoc ではない
+            if (is_dbl and depth >= 2 and not dipped_to_one) or (arith_depths and depth >= arith_depths[-1]):
+                j += 2
+                continue
+            tag, strip_tabs, _is_q, next_k = _parse_heredoc_delim(s, j)
+            if tag is None:
+                return -1, False
+            pending_heredocs.append((tag, strip_tabs))
+            j = next_k
             continue
         if not sub_sq and not sub_dq and s[j : j + 2] == "$'":
             sub_ansi_sq = True
@@ -228,6 +340,7 @@ def _find_cmdsub_end(s: str, start: int) -> Tuple[int, bool]:
             if nested_end > j:
                 j = nested_end
                 continue
+            return -1, False
         if not sub_sq and c2 == "`":
             nested_bt = _find_backtick_end(s, j)
             if nested_bt > j:
@@ -238,12 +351,25 @@ def _find_cmdsub_end(s: str, start: int) -> Tuple[int, bool]:
         elif c2 == '"' and not sub_sq:
             sub_dq = not sub_dq
         elif not sub_sq and not sub_dq and c2 == "(":
+            if (
+                s[j : j + 2] == "(("
+                and not (is_dbl and j == start + 2)
+                and (j == start + 2 or s[j - 1] in (" ", "\t", "\n", ";", "&", "|", "(", "!"))
+            ):
+                arith_depths.append(depth + 2)
+                depth += 2
+                j += 2
+                continue
             depth += 1
         elif not sub_sq and not sub_dq and c2 == ")":
             depth -= 1
+            while arith_depths and depth < arith_depths[-1]:
+                arith_depths.pop()
             if depth == 1 and j + 1 < n:
                 dipped_to_one = True
         j += 1
+    if pending_heredocs:
+        return -1, False
     return (j, dipped_to_one) if depth == 0 else (-1, False)
 
 
@@ -410,6 +536,11 @@ def extract_substitutions(cmd: str, unquoted_heredoc: bool = False):
                 subs.append(inner)
                 i = end_pos
                 continue
+            # 閉じ括弧や内部 heredoc を解決できないときは fail-closed で残りを検査対象に積みつつ、
+            # 外側のクォート位相を壊さず後続の置換も拾えるよう break せず i += 2 で走査を続ける
+            subs.append(cmd[i + 2 :])
+            i += 2
+            continue
         if (unquoted_heredoc or not in_sq) and ch == "`":
             end_bt = _find_backtick_end(cmd, i)
             if end_bt > i + 1 and end_bt <= n and cmd[end_bt - 1] == "`":
@@ -440,18 +571,48 @@ def _head_invokes_shell_or_eval(raw_head: str, depth: int = 0) -> bool:
             raw_toks = shlex.split(norm_seg, posix=True)
         except ValueError:
             raw_toks = norm_seg.split()
-        # 先頭の環境変数代入・制御語・builtin/command ラッパを飛ばして source / . / シェルを確認
+        # 先頭の環境変数代入・制御語・builtin/command/exec ラッパを飛ばして source / . / シェルを確認
         k = 0
+        saw_cmd_or_time = False
+        saw_exec = False
         while k < len(raw_toks):
             t = raw_toks[k]
             if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t) or t in (
-                "{", "}", "!", "if", "then", "else", "elif", "do", "time", "builtin", "command", "nohup", "exec",
+                "{", "}", "!", "if", "then", "else", "elif", "do", "builtin", "nohup",
             ):
+                saw_cmd_or_time = False
+                saw_exec = False
+                k += 1
+                continue
+            if t in ("command", "time"):
+                saw_cmd_or_time = True
+                saw_exec = False
+                k += 1
+                continue
+            if t == "exec":
+                saw_exec = True
+                saw_cmd_or_time = False
                 k += 1
                 continue
             if t == "--":
+                if saw_cmd_or_time or saw_exec:
+                    saw_cmd_or_time = False
+                    saw_exec = False
+                    k += 1
+                    continue
+                k += 1
+                break
+            if saw_cmd_or_time and re.fullmatch(r"-p+", t):
                 k += 1
                 continue
+            if saw_exec:
+                m_exec_a = re.fullmatch(r"-[cl]*a(.*)", t)
+                if m_exec_a:
+                    k += 1 if m_exec_a.group(1) else 2
+                    continue
+                if re.fullmatch(r"-[cl]+", t):
+                    k += 1
+                    continue
             break
         if k < len(raw_toks) and (
             raw_toks[k] in ("source", ".") or os.path.basename(raw_toks[k]) in SHELL_OR_EVAL_BINS
@@ -628,62 +789,12 @@ def process_heredocs(cmd: str):
                 line_raw.append("<<<")
                 i += 3
                 continue
-            j = i + 2
-            strip_tabs = False
-            if j < n and cmd[j] == "-":
-                strip_tabs = True
-                j += 1
-            while j < n and cmd[j] in (" ", "\t"):
-                j += 1
-            # Bash のデリミタ語パース（クォート除去と is_quoted 判定。$'...' / $"..." 等 $ 入りは fail-closed）
-            tag_chars = []
-            is_quoted = False
-            k = j
-            bad_delim = False
-            while k < n and cmd[k] not in (" ", "\t", "\n", ";", "&", "|", "<", ">", "(", ")"):
-                c = cmd[k]
-                if c == "$":
-                    bad_delim = True
-                    break
-                if c == "'":
-                    is_quoted = True
-                    end_q = cmd.find("'", k + 1)
-                    if end_q < 0:
-                        bad_delim = True
-                        break
-                    tag_chars.append(cmd[k + 1 : end_q])
-                    k = end_q + 1
-                elif c == '"':
-                    is_quoted = True
-                    k += 1
-                    closed = False
-                    while k < n:
-                        if cmd[k] == "\\" and k + 1 < n and cmd[k + 1] in ('"', "\\", "$", "`", "\n"):
-                            tag_chars.append(cmd[k + 1])
-                            k += 2
-                            continue
-                        if cmd[k] == '"':
-                            closed = True
-                            k += 1
-                            break
-                        tag_chars.append(cmd[k])
-                        k += 1
-                    if not closed:
-                        bad_delim = True
-                        break
-                elif c == "\\" and k + 1 < n:
-                    is_quoted = True
-                    tag_chars.append(cmd[k + 1])
-                    k += 2
-                else:
-                    tag_chars.append(c)
-                    k += 1
-            tag = "".join(tag_chars)
-            if not bad_delim and tag and "\n" not in tag:
+            tag, strip_tabs, is_quoted, next_k = _parse_heredoc_delim(cmd, i)
+            if tag is not None:
                 pending.append((tag, strip_tabs, is_quoted))
                 out.append(" ")
                 line_raw.append(" ")
-                i = k
+                i = next_k
                 continue
 
         out.append(ch)
