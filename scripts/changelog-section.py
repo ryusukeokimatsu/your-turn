@@ -5,43 +5,44 @@
 
 `## [X.Y.Z]` の見出し（そのあとは行末か空白）の次の行から、次の `## ` 見出しの前までを出す。見出しは CommonMark の
 ATX 見出しに合わせ、3 文字までの字下げと、`##` のあとの空白・タブ・行末を認める（`###` は節の中の見出し）。
-コードフェンスの中の行は見出しとみなさない。フェンスは CommonMark に合わせ、開きの文字（` か ~）と長さ（3 以上）を覚え、
-同じ文字で同じ長さ以上が並び、後ろが空白だけの行で閉じる（字下げは 3 文字まで）。前後の空行は除く。
-見出しが無いとき、本文が空のとき、節の中のフェンスが閉じていないときは、理由を標準エラーに出して 1 で終わる。
+前後の空行は除く。
+CHANGELOG.md にはコードフェンスを書かない決まりにしている。フェンスの中の見出しの例を本物の節と取り違えないよう、
+フェンスを解釈する代わりに、``` か ~~~ を含む行が 1 つでもあれば（字下げ・リスト・引用の中、行の途中も）失敗する。
+フェンスの行があるとき、見出しが無いとき、本文が空のときは、理由を標準エラーに出して 1 で終わる。
 リリースの workflow（.github/workflows/release.yml）が Release の本文に使い、scripts/plugin.test.sh が PR の時点で同じ抜き出しを確かめる。
 """
 import re
 import sys
 
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+FENCE = re.compile(r"```|~~~")
 H2 = re.compile(r"^ {0,3}##(?:[ \t]+(.*?))?[ \t]*$")
+
+
+def lines_of(text):
+    # str.splitlines() は U+2028 や改ページでも行を分けるので、Markdown の行の終わり（\n・\r\n・\r）だけで分ける
+    return re.split(r"\r\n|\r|\n", text)
+
+
+def fence_lines(text):
+    return [i for i, line in enumerate(lines_of(text), 1) if FENCE.search(line)]
 
 
 def section(text, version):
     head = f"[{version}]"
-    fence = None  # 開いているフェンスの (文字, 長さ)
     found = False
     body = []
-    # str.splitlines() は U+2028 や改ページでも行を分けるので、Markdown の行の終わり（\n・\r\n・\r）だけで分ける
-    for line in re.split(r"\r\n|\r|\n", text):
-        m = FENCE.match(line)
-        if fence:
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1] and not m.group(2).strip(" \t"):
-                fence = None
-        elif m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
-            fence = (m.group(1)[0], len(m.group(1)))
-        elif H2.match(line):
+    for line in lines_of(text):
+        m = H2.match(line)
+        if m:
             if found:
                 break
-            title = H2.match(line).group(1) or ""
+            title = m.group(1) or ""
             found = title == head or (title.startswith(head) and title[len(head)].isspace())
             continue
         if found:
             body.append(line)
     if not found:
         return None
-    if fence:
-        raise ValueError("節の中のコードフェンスが閉じていない")
     return "\n".join(body).strip("\n")
 
 
@@ -52,11 +53,12 @@ def main(argv):
     path = argv[2] if len(argv) == 3 else "CHANGELOG.md"
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    try:
-        body = section(text, argv[1])
-    except ValueError as e:
-        print(f"{path} の ## [{argv[1]}]: {e}", file=sys.stderr)
+    fences = fence_lines(text)
+    if fences:
+        where = "・".join(str(n) for n in fences[:5])
+        print(f"{path} の {where} 行目にコードフェンスがある（CHANGELOG にはコードフェンスを書かない）", file=sys.stderr)
         return 1
+    body = section(text, argv[1])
     if body is None:
         print(f"{path} に ## [{argv[1]}] の見出しが無い", file=sys.stderr)
         return 1

@@ -44,37 +44,29 @@ if [ -f "$PJ" ] && [ -f "$MJ" ]; then
   section() { python3 -B "$SECTION" "$2" "$1" 2>/dev/null; }
   check "CHANGELOG.md に plugin.json と同じバージョンの節があり、本文が空でない" \
     "$([ -f "$CL" ] && section "$CL" "$(jq -r '.version // empty' "$PJ")" >/dev/null && echo yes || echo no)" yes
-  printf '## [2.3.00build.1] - 2026-12-05\n- a\n```markdown\n## [2.3.0+build.1] - 2026-12-05\n```\n' >"$WORK/cl-bad.md"
+  printf '## [2.3.00build.1] - 2026-12-05\n- a\n' >"$WORK/cl-bad.md"
   printf '## [2.3.0+build.1] - 2026-12-05\n- a\n' >"$WORK/cl-good.md"
-  check "CHANGELOG の節の検査が SemVer の + メタ文字とフェンス内の見出しを誤解釈しない" \
+  check "CHANGELOG の節の検査が SemVer の + メタ文字を誤解釈しない" \
     "$(section "$WORK/cl-bad.md" "2.3.0+build.1" >/dev/null && echo bad || echo ok)-$(section "$WORK/cl-good.md" "2.3.0+build.1" >/dev/null && echo ok || echo bad)" "ok-ok"
-  printf '# Changelog\n\n## [1.1.0] - 2026-12-10\n\n### 修正\n- x\n```text\n## [9.9.9] not a heading\n```\n\n## [1.0.0] - 2026-12-01\n- old\n' >"$WORK/cl-sec.md"
-  check "CHANGELOG の節の本文を、フェンス内の ## を含めて次の見出しの前まで抜き出す" \
-    "$(section "$WORK/cl-sec.md" 1.1.0)" "$(printf '### 修正\n- x\n```text\n## [9.9.9] not a heading\n```')"
+  printf '# Changelog\n\n## [1.1.0] - 2026-12-10\n\n### 修正\n- x\n    ## [9.9.9] not a heading\n\n## [1.0.0] - 2026-12-01\n- old\n' >"$WORK/cl-sec.md"
+  check "CHANGELOG の節の本文を、### と 4 文字字下げの行を含めて次の見出しの前まで抜き出す" \
+    "$(section "$WORK/cl-sec.md" 1.1.0)" "$(printf '### 修正\n- x\n    ## [9.9.9] not a heading')"
   check "CHANGELOG の最後の節も抜き出す" "$(section "$WORK/cl-sec.md" 1.0.0)" "- old"
   printf '## [1.1.0] - 2026-12-10\n\n## [1.0.0] - 2026-12-01\n- old\n' >"$WORK/cl-empty.md"
   check "CHANGELOG の節の本文が空なら失敗する" "$(section "$WORK/cl-empty.md" 1.1.0 >/dev/null && echo ok || echo fail)" fail
   check "CHANGELOG に見出しが無ければ失敗する" "$(section "$WORK/cl-sec.md" 1.2.0 >/dev/null && echo ok || echo fail)" fail
   printf '## [1.0.0]\t2026-12-10\n- tab\n' >"$WORK/cl-tab.md"
   check "CHANGELOG の見出しのあとがタブでも節とみなす" "$(section "$WORK/cl-tab.md" 1.0.0)" "- tab"
-  printf '## [1.1.0] - 2026-12-10\n- a\n~~~md\n```\n## [0.9.0] x\n~~~\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-nest.md"
-  check "CHANGELOG の ~~~ の中の \`\`\` でフェンスを閉じない" "$(section "$WORK/cl-nest.md" 1.1.0 | tail -1)" "- b"
-  printf '## [1.1.0] - 2026-12-10\n- a\n````\n```\n## [0.9.0] x\n```\n````\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-long.md"
-  check "CHANGELOG の 4 連のフェンスは 4 連以上でだけ閉じる" "$(section "$WORK/cl-long.md" 1.1.0 | tail -1)" "- b"
-  printf '## [1.1.0] - 2026-12-10\n- a\n  ~~~md\n## [1.1.0] example\n  ~~~\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-indent.md"
-  check "CHANGELOG の字下げしたフェンスの中の見出しを拾わない" "$(section "$WORK/cl-indent.md" 1.1.0 | tail -1)" "- b"
-  printf '## [1.1.0] - 2026-12-10\n```a``` inline\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-inline.md"
-  check "CHANGELOG の行頭の \`\`\`a\`\`\` はフェンスとみなさない" "$(section "$WORK/cl-inline.md" 1.1.0 | tail -1)" "- b"
-  printf '## [1.1.0] - 2026-12-10\n- a\n~~~\n    ~~~\n## [1.2.0] x\n~~~\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-4close.md"
-  check "CHANGELOG の 4 文字字下げの ~~~ でフェンスを閉じない" "$(section "$WORK/cl-4close.md" 1.1.0 | tail -1)" "- b"
-  printf '## [1.1.0] - 2026-12-10\n- a\n    ```\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-4open.md"
-  check "CHANGELOG の 4 文字字下げの \`\`\` でフェンスを開かない" "$(section "$WORK/cl-4open.md" 1.1.0 | tail -1)" "- b"
-  printf '## [1.1.0] - 2026-12-10\n- a\n```\n## [1.0.0]\n- old\n' >"$WORK/cl-open.md"
-  check "CHANGELOG の節の中のフェンスが閉じていなければ失敗する" "$(section "$WORK/cl-open.md" 1.1.0 >/dev/null && echo ok || echo fail)" fail
-  printf '## [1.1.0] - 2026-12-10\n- a\n~~~text\n~~~\xc2\xa0\n## [1.0.0] x\n~~~\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-nbsp.md"
-  check "CHANGELOG の閉じフェンスの後ろは半角空白とタブだけを許す" "$(section "$WORK/cl-nbsp.md" 1.1.0 | tail -1)" "- b"
-  printf '## [1.1.0] - 2026-12-10\n- a\n~~~text\n~~~\xe2\x80\xa8\n## [1.0.0] x\n~~~\n- b\n\n## [1.0.0]\n- old\n' >"$WORK/cl-ls.md"
-  check "CHANGELOG の行は改行だけで分ける（U+2028 で分けない）" "$(section "$WORK/cl-ls.md" 1.1.0 | tail -1)" "- b"
+  # CHANGELOG にはコードフェンスを書かない。どの形のフェンスでも、どの版の抜き出しも失敗する
+  for f in '```' '~~~md' '  ```text' '    ~~~' '- ```' '> ~~~' '1. ```sh' '\t~~~' 'see ```x``` here'; do
+    printf "## [1.1.0] - 2026-12-10\\n- a\\n$f\\n## [9.9.9]\\nsample\\n\\n## [1.0.0]\\n- old\\n" >"$WORK/cl-fence.md"
+    check "CHANGELOG にコードフェンス（${f}）があれば失敗する" \
+      "$(section "$WORK/cl-fence.md" 1.1.0 >/dev/null && echo ok || echo fail)-$(section "$WORK/cl-fence.md" 9.9.9 >/dev/null && echo ok || echo fail)" fail-fail
+  done
+  printf '## [1.1.0]\n- コード例\n\n    ~~~md\n  ## [9.9.9]\n  sample\n    ~~~\n- 最後の変更\n' >"$WORK/cl-listfence.md"
+  check "CHANGELOG のリストの中のフェンスでも失敗する" "$(section "$WORK/cl-listfence.md" 9.9.9 >/dev/null && echo ok || echo fail)" fail
+  printf '## [1.1.0] - 2026-12-10\n- a\xe2\x80\xa8## [9.9.9] x\n- b\n' >"$WORK/cl-ls.md"
+  check "CHANGELOG の行は改行だけで分ける（U+2028 のあとを見出しとみなさない）" "$(section "$WORK/cl-ls.md" 1.1.0 | tail -1)" "- b"
   printf '## [1.1.0] - 2026-12-10\n##\t[1.0.0] - 2026-12-01\n- old\n' >"$WORK/cl-tabnext.md"
   check "CHANGELOG の空の節は、タブ区切りの次の見出しの本文で埋めずに失敗する" "$(section "$WORK/cl-tabnext.md" 1.1.0 >/dev/null && echo ok || echo fail)" fail
   printf '## [1.1.0] - 2026-12-10\n   ## [1.0.0] - 2026-12-01\n- old\n' >"$WORK/cl-indnext.md"
