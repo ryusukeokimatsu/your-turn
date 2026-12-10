@@ -206,4 +206,42 @@ check "pending --plan が 4 ルートを分類し session・url・file パスを
   "$(jq -r '[.count, .summary.forward_session, .summary.close_only, .summary.hold, .summary.handle_in_hub, (.items | map("\(.id):\(.route)") | join(",")), (.items[0].session), (.items[0].file | endswith("pr-acme-1.json"))] | join("|")' <<<"$plan_json")" \
   "4|1|1|1|1|pr-acme-1:forward_session,issue-acme-2:close_only,issue-acme-3:hold,issue-acme-4:handle_in_hub|session_w1|true" yes
 
+# --- forwarded / forwardedAt（配送済み 3 状態管理） ---
+echo '{"pr-acme-1": {"forwarded": true}}' >"$WORK/fwd.json"
+fwd_out="$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/fwd.json" --now 2026-12-10T02:00:00Z)"
+fwd_doc="$(jq -c '.[0]' <<<"$fwd_out")"
+check "forwarded: true で repliedAt が forwardedAt に入り handledAt/column/updatedAt を変えない" \
+  "$(jq -r '[.op, .data.forwardedAt, .data.handledAt, (.data | has("column")), (.data | has("updatedAt")), (.data | has("forwarded"))] | join("|")' <<<"$fwd_doc")" \
+  "update|2026-12-10T01:00:00Z||false|false|false" yes
+
+echo '{"pr-acme-1": {"forwardedAt": "2026-12-10T01:00:00Z"}}' >"$WORK/bad-fwdat.json"
+check "changes に forwardedAt を直接書くと止まる" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwdat.json" 2>&1; echo "exit=$?")" "exit=1" yes
+echo '{"pr-acme-1": {"forwarded": "2026-12-10T01:00:00Z"}}' >"$WORK/bad-fwdstr.json"
+check "changes に forwarded を文字列で書くと止まる（true のみ許可）" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwdstr.json" 2>&1; echo "exit=$?")" "exit=1" yes
+echo '{"nonexistent-item": {"forwarded": true}}' >"$WORK/bad-fwdnew.json"
+check "書き出しに無い項目に forwarded: true を渡すと止まる" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwdnew.json" 2>&1; echo "exit=$?")" "exit=1" yes
+
+# forwardedAt >= repliedAt の項目は pending --plan から除外され alreadyForwarded に入り、--include-forwarded で含まれる
+cat >"$PLAN_DIR/pr-acme-1.json" <<'EOF'
+{"title":"PR #1","session":"session_w1","url":"https://github.com/acme/app/pull/1","work":"acme/app#1","reply":"マージする","repliedAt":"2026-12-10T01:00:00Z","forwardedAt":"2026-12-10T01:00:00Z","handledAt":""}
+EOF
+plan_fwd="$(YOUR_TURN_STATE_DIR="$WORK/plan-state" python3 -B "$YT" board pending --board "$PLAN_DIR" --plan)"
+check "pending --plan は配送済み項目を既定で除外し alreadyForwarded に載せる" \
+  "$(jq -r '[.count, .alreadyForwardedCount, .alreadyForwarded[0].id] | join("|")' <<<"$plan_fwd")" \
+  "3|1|pr-acme-1" yes
+plan_inc="$(YOUR_TURN_STATE_DIR="$WORK/plan-state" python3 -B "$YT" board pending --board "$PLAN_DIR" --plan --include-forwarded)"
+check "pending --plan --include-forwarded は配送済み項目を items に含める" \
+  "$(jq -r '[.count, (.items | map(select(.id == "pr-acme-1") | .forwarded) | .[0])] | join("|")' <<<"$plan_inc")" \
+  "4|true" yes
+check "TSV の board pending は配送済みでも未処理として出し続ける（collect.md での回収用）" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/plan-state" python3 -B "$YT" board pending --board "$PLAN_DIR")" "pr-acme-1" yes
+
+# board-guard が未来時刻の forwardedAt を拒否する
+req_fut="$(jq -nc '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: [{op: "update", collection: "items", doc_id: "pr-acme-1", data: {forwardedAt: "2099-01-01T00:00:00Z", handledAt: ""}}]}}')"
+d_fut="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" python3 -B "$YT" hook board-guard <<<"$req_fut" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
+check "board-guard が未来時刻の forwardedAt を deny で止める" "${d_fut:-none}" "deny" yes
+
 exit "$FAILED"

@@ -305,6 +305,10 @@ body.dragging .drop.over{border-color:var(--you)}
   function colOf(d){ return COLS.indexOf(d.column) >= 0 ? d.column : "you"; }
   // 返事を保存したあと、Claude がまだ読んで進めていない項目。
   function waitingForClaude(d){ return d.repliedAt && (!d.handledAt || String(d.handledAt) < String(d.repliedAt)); }
+  // 返事を窓口が作業セッションへ配送し、実行・報告を待っている項目。
+  function isDispatched(d){ return waitingForClaude(d) && d.forwardedAt && String(d.forwardedAt) >= String(d.repliedAt); }
+  // 未完了の配送（forwardedAt > handledAt）が進行中かどうか。上書き返信後も Undo で実行中の配送を消せないようにする。
+  function hasActiveDispatch(d){ return !!(d.forwardedAt && (!d.handledAt || String(d.forwardedAt) > String(d.handledAt))); }
 
   function isNum(v){ return typeof v === "number" && isFinite(v); }
   function orderKey(d){ return isNum(d.rank) ? d.rank : null; }
@@ -564,8 +568,8 @@ body.dragging .drop.over{border-color:var(--you)}
       b.addEventListener("click", function(){ saveReply(b, id, d, w, ta.value.trim()); });
       r.appendChild(b);
     });
-    // Claude がまだ進めていない返事は、取り消して、返事をする前の状態に戻せる。repliedAt を handledAt にそろえると、進める返事が無くなる。
-    if(unhandled){
+    // Claude がまだ進めていない返事は、取り消して、返事をする前の状態に戻せる（未完了の作業セッション配送がある間は実行中なので取り消せない）。
+    if(unhandled && !hasActiveDispatch(d)){
       var undo = text("button", "Undo reply");
       undo.type = "button";
       undo.addEventListener("click", function(){
@@ -587,7 +591,8 @@ body.dragging .drop.over{border-color:var(--you)}
       hb.addEventListener("click", function(){ delete opened[id]; setHold(hb, id, !d.hold); });
       r.appendChild(hb);
     }
-    if(unhandled) r.appendChild(text("small", "Replied " + ago(d.repliedAt) + (d.reply ? ": " + d.reply : "")));
+    if(isDispatched(d)) r.appendChild(text("small", "Dispatched " + ago(d.forwardedAt) + (d.reply ? ": " + d.reply : "")));
+    else if(unhandled) r.appendChild(text("small", "Replied " + ago(d.repliedAt) + (d.reply ? ": " + d.reply : "")));
     else if(d.updatedAt) r.appendChild(text("span", "Updated " + ago(d.updatedAt), "when"));
     box.appendChild(r);
     return box;
@@ -736,6 +741,15 @@ body.dragging .drop.over{border-color:var(--you)}
       if(c === "done" && !isToday(d.updatedAt)) return;
       groups[c].push([id, d]);
     });
+    // 作業セッションへ配送済みの項目（you / waiting 列を問わず）を先に抽出し、WAITING 先頭の DISPATCHED にまとめる。
+    var dispatched = [];
+    ["you", "waiting"].forEach(function(colKey){
+      groups[colKey] = groups[colKey].filter(function(p){
+        if(isDispatched(p[1])){ dispatched.push(p); return false; }
+        return true;
+      });
+    });
+    dispatched.sort(function(a, b){ return String(b[1].repliedAt).localeCompare(String(a[1].repliedAt)); });
     COLS.forEach(function(c){
       // TODO は、Claude の順番に出す（手で動かした位置は、下で入れる）。ほかの列は、新しく更新したものを上に出す。
       groups[c].sort(c === "you" ? byOrder : function(a, b){ return String(b[1].updatedAt || "").localeCompare(String(a[1].updatedAt || "")); });
@@ -743,7 +757,7 @@ body.dragging .drop.over{border-color:var(--you)}
       ul.textContent = "";
       var list = groups[c], answered = [];
       if(c === "you"){
-        // 答えた項目は下にまとめる。残りの項目の並びは、答えても動かない。
+        // 未通知の返事（REPLIED）は TODO の下にまとめる。残りの項目の並びは、答えても動かない。
         answered = list.filter(function(p){ return waitingForClaude(p[1]); });
         answered.sort(function(a, b){ return String(b[1].repliedAt).localeCompare(String(a[1].repliedAt)); });
         list = list.filter(function(p){ return !waitingForClaude(p[1]); });
@@ -763,13 +777,17 @@ body.dragging .drop.over{border-color:var(--you)}
         if(moved) bar.removeAttribute("hidden"); else bar.setAttribute("hidden", "");
         bar.hidden = !moved;
       }
+      if(c === "waiting" && dispatched.length){
+        var dsep = document.createElement("li"); dsep.className = "sep"; dsep.appendChild(text("span", "DISPATCHED", "label")); dsep.appendChild(document.createTextNode(String(dispatched.length))); ul.appendChild(dsep);
+        dispatched.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
+      }
       list.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
-      if(!list.length) ul.appendChild(text("li", c === "you" ? "Nothing for you right now." : "None", "empty"));
+      if(!list.length && !(c === "waiting" && dispatched.length)) ul.appendChild(text("li", c === "you" ? "Nothing for you right now." : "None", "empty"));
       if(answered.length){
         var sep = document.createElement("li"); sep.className = "sep"; sep.appendChild(text("span", "REPLIED", "label")); sep.appendChild(document.createTextNode(String(answered.length))); ul.appendChild(sep);
         answered.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
       }
-      document.getElementById("n-" + c).textContent = String(list.length);
+      document.getElementById("n-" + c).textContent = String(c === "waiting" ? list.length + dispatched.length : list.length);
     });
   }
 
