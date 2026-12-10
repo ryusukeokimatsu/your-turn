@@ -2,6 +2,11 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.1.5] - 2026-12-10
+
+### 追加・修正
+- **`yt retro` の窓口検出・判断履歴自動読込・システムタグ除外と `yt --version` を追加**（`scripts/yt/retro_metrics.py`・`scripts/yt/retro_collect.py`・`scripts/yt/retro_reversals.py`・`scripts/yt/cli.py`）: `yt retro metrics` の窓口セッション判定を日本語フレーズ依存から `Skill(your-turn:board)` / `Artifact(read_db, write_db)` による構造判定へ拡張し（ワーカー誤検出を防止）、`yt retro collect` / `reversals` が `--board` / `--replies` 省略時も `decisions-*.jsonl` を UTC 時系列順で自動読み込みできるようにしました。あわせて `<artifact-view-context>` 等のシステム自動注入タグを除去してから発言判定するようにし、`yt --version` / `-V` を追加しています。
+
 ## [3.1.4] - 2026-12-10
 
 ### 追加・修正
