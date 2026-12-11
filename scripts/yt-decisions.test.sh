@@ -532,4 +532,61 @@ check "policy は委譲禁止(🔴)、routine 10/10 のみ🟢、n<10 routine �
   ] | join("|")' <<<"$calib_json")" \
   "routine|1|other,pr_review|29|29|slack:C999,github:my-org/my-repo"
 
+# 12. 実運用回帰: extract_recommendation 多段照合・freeform 分離・--reconcile 非破壊追記・連打統合・reversals Issue起点マージ・audit TZ/短期間・metrics 確定usage
+REGR_CHECK="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK" "$YT" <<'PY'
+import json, os, subprocess, sys
+from yt.retro_collect import extract_recommendation, coalesce_replies
+from yt.decisions import classify_outcome, sync_board_decisions, load_decisions
+from yt.retro_reversals import classify_category
+from yt.retro_audit import _bash_rule_matched, run_audit
+
+work, yt = sys.argv[1], sys.argv[2]
+
+# (a) extract_recommendation 多段照合 & 5値ステータス
+assert extract_recommendation("おすすめ: draft を外す", ["draft を外す（窓口が外す）", "自分で外した"]) == ("draft を外す（窓口が外す）", "resolved")
+assert extract_recommendation("おすすめ: A 見送り", ["A 見送りのまま", "B 確認を足す"]) == ("A 見送りのまま", "resolved")
+assert extract_recommendation("おすすめ: A は②", ["A①: 案1", "A②: 案2", "B: 案3"]) == ("A②: 案2", "resolved")
+assert extract_recommendation("おすすめ: Approve する", ["Approve を投稿する", "自分で投稿する", "Approve しない"]) == ("Approve を投稿する", "resolved")
+assert extract_recommendation("おすすめ: なし（判断材料不足）", ["起票する", "待つ"]) == ("", "explicit_none")
+assert extract_recommendation("手順の確認をお願いします。", ["完了した", "未完了"]) == ("", "absent")
+assert extract_recommendation("おすすめ: 手元で流して、結果を返す", ["期待どおりに出た", "エラーが出た"]) == ("", "absent")
+assert extract_recommendation("おすすめ: plan を承認する", ["plan の承認を押した"]) == ("plan の承認を押した", "resolved")
+
+# (b) 選択肢未選択の自由入力（ログ貼り付け・相談）は rejected でなく freeform
+assert classify_outcome({"reply": "", "replyNote": "$ terraform output ...", "recommended": "A", "choices": ["A", "B"]}) == "freeform"
+assert classify_outcome({"reply": "", "replyNote": "やらない", "recommended": "A", "choices": ["A", "B"]}) == "deferred"
+assert classify_outcome({"reply": "完了した", "replyNote": "", "recommended": "", "recommendedStatus": "absent", "choices": ["完了した"]}) == "no_recommendation"
+
+# (c) 連打重複統合（同一 id・短時間の再保存を 1 件化）
+coal = coalesce_replies([
+    {"id": "pr-x-1", "repliedAt": "2026-12-11T09:41:03Z", "reply": "A", "state": "s1"},
+    {"id": "pr-x-1", "repliedAt": "2026-12-11T09:41:11Z", "reply": "A", "replyNote": "補足", "state": "s1"},
+])
+assert len(coal) == 1 and coal[0]["replyNote"] == "補足"
+
+# (d) --reconcile の非破壊追記と冪等性
+r_state = os.path.join(work, "reconcile-state")
+r_board = os.path.join(work, "reconcile-board")
+os.makedirs(r_state, exist_ok=True)
+os.makedirs(r_board, exist_ok=True)
+with open(os.path.join(r_state, "decisions-2026-12.jsonl"), "w", encoding="utf-8") as f:
+    f.write(json.dumps({"id": "pr-acme-99", "repliedAt": "2026-12-11T01:00:00Z", "reply": "draft を外す（窓口が外す）", "recommended": "", "adopted": False, "choices": ["draft を外す（窓口が外す）", "自分で外した"]}, ensure_ascii=False) + "\n")
+with open(os.path.join(r_board, "pr-acme-99.json"), "w", encoding="utf-8") as f:
+    json.dump({"title": "PR #99", "replies": [{"repliedAt": "2026-12-11T01:00:00Z", "reply": "draft を外す（窓口が外す）", "detail": "おすすめ: draft を外す", "choices": ["draft を外す（窓口が外す）", "自分で外した"]}]}, f, ensure_ascii=False)
+n1 = sync_board_decisions([r_board], out_dir=r_state, reconcile=True)
+n2 = sync_board_decisions([r_board], out_dir=r_state, reconcile=True)
+loaded = load_decisions(r_state)
+assert n1 == 1 and n2 == 0 and len(loaded) == 1 and loaded[0]["recommended"] == "draft を外す（窓口が外す）" and loaded[0]["schemaVersion"] == 2
+
+# (e) Issue 起点の PR マージ判断が reversals でも merge 扱いになる
+assert classify_category({"id": "issue-APP-1", "reply": "abc1234 でマージする", "domain": "pr_merge"}) == "merge"
+
+# (f) audit の Bash(cmd *) 引数なし・環境変数プレフィックス・短期間 confidence
+assert _bash_rule_matched("npm run test *", ["FOO=1 npm run test"])
+
+print("ALL_OK")
+PY
+)"
+check "実運用回帰（多段照合・freeform分離・--reconcile・連打統合・Issue起点merge・audit Bash）がすべて通る" "$REGR_CHECK" "ALL_OK"
+
 exit "$FAILED"

@@ -32,11 +32,11 @@ from datetime import datetime, timedelta, timezone
 from yt.config import resolve_board_id
 
 REMINDER = re.compile(
-    r"<(system-reminder|artifact-view-context|command-message|command-name|command-args|local-command-stdout)\b[^>]*>.*?</\1>",
+    r"<(system-reminder|artifact-view-context|command-message|command-name|command-args|local-command-stdout|task-notification)\b[^>]*>.*?</\1>",
     re.S,
 )
 # 集める回と返事の回の合図。board の description の起動の言葉に合わせる
-COLLECT = re.compile(r"さあ.{0,8}(やる|やろ)|今日やること|窓口を引き継いで|ボードを更新|今どうなって")
+COLLECT = re.compile(r"さあ.{0,8}(やる|やろ)|今日やること|窓口を引き継いで|ボードを更新|(?:^|\s)今どうなって(?:る|いる)?[？?!！。]*$")
 REPLY = re.compile(r"答えた|返事した|\b(?:replied|answered)\b", re.I)
 BOARD_SKILLS = {"board", "your-turn:board", "flow-board", "your-turn:flow-board"}
 KINDS = ("集める", "返事", "報告", "そのほか")
@@ -48,8 +48,13 @@ def context_of(usage):
 
 def human_text(d):
     """人が打った発言の本文。人の発言でなければ（システム自動注入のみの行を含め）None。"""
+    if d.get("isMeta") or d.get("isSidechain"):
+        return None
     origin = d.get("origin")
-    if not isinstance(origin, dict) or origin.get("kind") != "human" or d.get("isMeta") or d.get("isSidechain"):
+    if isinstance(origin, dict):
+        if origin.get("kind") != "human":
+            return None
+    elif d.get("type") != "user":
         return None
     content = (d.get("message") or {}).get("content")
     if isinstance(content, list):
@@ -114,10 +119,11 @@ def _is_board_tool_use(item, board_id):
 
 def read_session(path, tz, until=None, board_id=""):
     """1 つの記録を読み、応答と、届いたメッセージと、要約の位置を順に返す。side はサブエージェントの応答。"""
-    events = []  # ("resp", id, day, context, cache_read, model, side) / ("in", kind, day) / ("compact",) / ("window",) / ("tool", day, tid, name)
-    seen = {}
+    events = []  # ("resp", id, day, context, cache_read, model, side) / ("in", kind, day) / ("compact", day) / ("window",) / ("tool", day, tid, name)
+    resp_index = {}  # rid -> index in events（ストリーミング後続行で確定 usage へ上書き）
     seen_tools = set()
     has_window_marker = False
+    first_ts = ""
     with open(path, errors="ignore") as f:
         for line in f:
             try:
@@ -130,8 +136,10 @@ def read_session(path, tz, until=None, board_id=""):
                 t = parse_ts(ts)
                 if t is not None and t > until:
                     continue
+            if ts and (not first_ts or ts < first_ts):
+                first_ts = ts
             if d.get("type") == "system" and d.get("subtype") == "compact_boundary":
-                events.append(("compact",))
+                events.append(("compact", local_day(ts, tz)))
                 continue
             kind = incoming_kind(d)
             if kind:
@@ -160,17 +168,24 @@ def read_session(path, tz, until=None, board_id=""):
                 continue
             rid = msg.get("id") or d.get("requestId") or d.get("uuid")
             u = msg["usage"]
+            ctx = context_of(u)
             # API の失敗などで Claude Code が書いた応答は、usage が 0 で、文脈を表さない
-            if rid in seen or context_of(u) == 0:
+            if not rid or ctx == 0:
                 continue
-            seen[rid] = True
-            events.append(("resp", rid, local_day(ts, tz), context_of(u), u.get("cache_read_input_tokens") or 0,
-                           msg.get("model") or "", bool(d.get("isSidechain"))))
+            ev = ("resp", rid, local_day(ts, tz), ctx, u.get("cache_read_input_tokens") or 0,
+                  msg.get("model") or "", bool(d.get("isSidechain")))
+            if rid in resp_index:
+                prev = events[resp_index[rid]]
+                if ctx >= prev[3]:
+                    events[resp_index[rid]] = ev
+            else:
+                resp_index[rid] = len(events)
+                events.append(ev)
     return events
 
 
 def turns_of(events, seen):
-    """届いたメッセージごとの回。各回は {kind, day, responses, read, start, end, growth, compacted, copied}。
+    """届いたメッセージごとの回。各回は {kind, day, responses, read, start, end, growth, compacted, copied, tools}。
     seen は、ほかの窓口の記録で数えた応答の ID の集まりで、この記録の応答を足していく。seen にある応答は、
     文脈の基準には使うが、回の応答数と読み直しには数えない。その応答しか無い回は copied にする（再開した
     セッションの記録が、前の会話を写して持つため）。"""
@@ -180,7 +195,7 @@ def turns_of(events, seen):
             if cur and cur["end"] is not None:
                 prev_end = cur["end"]
             cur = {"kind": e[1], "day": e[2], "responses": 0, "read": 0, "start": None, "end": None,
-                   "base": prev_end, "compacted": False, "copied": False}
+                   "base": prev_end, "compacted": False, "copied": False, "tools": {}}
             turns.append(cur)
         elif e[0] == "compact":
             if cur:
@@ -188,6 +203,8 @@ def turns_of(events, seen):
                 # 要約の前の終わりを、次の回の基準にしない。要約のあとに応答があれば、その応答で end が入り直す。
                 cur["end"] = None
             prev_end = None
+        elif e[0] == "tool" and cur:
+            cur["tools"].setdefault(e[2], e[3])
         elif e[0] == "resp" and not e[6] and cur:
             if e[1] in seen:
                 cur["copied"] = True
@@ -195,12 +212,12 @@ def turns_of(events, seen):
                 seen.add(e[1])
                 cur["responses"] += 1
                 cur["read"] += e[4]
-            if cur["start"] is None:
-                cur["start"] = e[3]
+                if cur["start"] is None:
+                    cur["start"] = e[3]
             cur["end"] = e[3]
     for t in turns:
         base = t["base"] if t["base"] is not None else t["start"]
-        t["growth"] = None if t["compacted"] or t["end"] is None else t["end"] - base
+        t["growth"] = None if t["compacted"] or t["end"] is None or base is None else t["end"] - base
     return [t for t in turns if not (t["copied"] and not t["responses"])]
 
 
@@ -223,8 +240,17 @@ def _fmt_budget_exceeded(val, limit):
     return f"{val:.6f} > 上限 {limit:.2f}"
 
 
+def _median(vals):
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    n = len(s)
+    mid = n // 2
+    return float(s[mid]) if n % 2 else (s[mid - 1] + s[mid]) / 2.0
+
+
 def main(argv=None):
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(prog="yt retro metrics")
     p.add_argument("--day", required=True, help="数える日。YYYY-MM-DD（--tz の時刻で）")
     p.add_argument("--tz", default="+09:00", help="日を区切る時差。既定は +09:00")
     p.add_argument("--projects", default=os.path.expanduser("~/.claude/projects"))
@@ -243,52 +269,64 @@ def main(argv=None):
     sign = 1 if m.group(1) == "+" else -1
     tz = timezone(sign * timedelta(hours=int(m.group(2)), minutes=int(m.group(3))))
 
-    total_read, counted = 0, set()
-    sub_models = collections.Counter()
+    counted = {}  # rid -> (read_tokens, role, model) where role in ("window", "other_main", "subagent")
     windows = []
     until = parse_ts(a.until) if a.until else None
     if a.until and (until is None or not re.search(r"(Z|[+-]\d\d:?\d\d)$", a.until)):
         sys.exit(f"--until は、Z か +09:00 のような時差の付いた時刻で渡す: {a.until}")
     board_id = resolve_board_id()
-    for path in sorted(glob.glob(os.path.join(a.projects, "**", "*.jsonl"), recursive=True)):
+    all_paths = sorted(glob.glob(os.path.join(a.projects, "**", "*.jsonl"), recursive=True))
+    session_data = []
+    for path in all_paths:
         events = read_session(path, tz, until, board_id=board_id)
-        for e in events:
-            if e[0] == "resp" and e[2] == a.day and e[1] not in counted:
-                counted.add(e[1])
-                total_read += e[4]
-                if e[6] or "subagents" in path.split(os.sep):
-                    sub_models["安いモデル" if re.search(r"sonnet|haiku", e[5]) else "それ以外"] += 1
-        if "subagents" in path.split(os.sep):
-            continue
+        is_sub_path = "subagents" in path.split(os.sep)
         sid = os.path.splitext(os.path.basename(path))[0]
-        if sid in a.window or is_window(path, events):
+        win_flag = (not is_sub_path) and (sid in a.window or is_window(path, events))
+        first_day = next((e[2] for e in events if e[0] in ("in", "resp") and e[2]), "9999-99-99")
+        mtime = 0.0
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            pass
+        session_data.append((first_day, mtime, sid, path, is_sub_path, win_flag, events))
+
+    session_data.sort(key=lambda x: (x[0], x[1], x[2]))
+
+    for _, _, sid, path, is_sub_path, win_flag, events in session_data:
+        for e in events:
+            if e[0] == "resp" and e[2] == a.day:
+                is_sub = e[6] or is_sub_path
+                role = "subagent" if is_sub else ("window" if win_flag else "other_main")
+                prev = counted.get(e[1])
+                if prev is None:
+                    counted[e[1]] = (e[4], role, e[5])
+                elif prev[1] == "other_main" and role == "window":
+                    counted[e[1]] = (max(prev[0], e[4]), "window", e[5] or prev[2])
+        if win_flag:
             resp = [e for e in events if e[0] == "resp" and not e[6] and e[2] == a.day]
             if resp:
                 windows.append((sid, events, resp))
 
-    # 同じ応答が複数の窓口の記録に入っていても、1 回に数える。
-    win_by_id = {}
-    for _, _, resp in windows:
-        for e in resp:
-            win_by_id.setdefault(e[1], e[4])
-    win_read = sum(win_by_id.values())
-    win_resp_count = len(win_by_id)
-    subs = sum(sub_models.values())
-    other_main_count = max(0, len(counted) - win_resp_count - subs)
+    total_read = sum(v[0] for v in counted.values())
+    win_read = sum(v[0] for v in counted.values() if v[1] == "window")
+    win_resp_count = sum(1 for v in counted.values() if v[1] == "window")
+    subs = sum(1 for v in counted.values() if v[1] == "subagent")
+    cheap_subs = sum(1 for v in counted.values() if v[1] == "subagent" and re.search(r"sonnet|haiku", v[2], re.I))
+    other_main_count = sum(1 for v in counted.values() if v[1] == "other_main")
     print(f"# 物差し（{a.day}、UTC{a.tz}）\n")
     print(
         f"- 1 日の読み直しの合計: {man(total_read)}トークン（応答 {len(counted)} 回。本体: 窓口 {win_resp_count} 回・他セッション {other_main_count} 回 / サブエージェント {subs} 回）"
     )
     share = f"{win_read * 100 // total_read}%" if total_read else "-"
     print(f"- うち窓口: {man(win_read)}トークン（{share}）")
-    cheap = f"{sub_models['安いモデル'] * 100 // subs}%" if subs else "-"
+    cheap = f"{cheap_subs * 100 // subs}%" if subs else "-"
     print(f"- サブエージェントの応答: {subs} 回（うち sonnet・haiku {cheap}）")
 
     print("\n## 窓口\n\n| セッション | 応答 | 1 応答あたりの文脈 | 初回応答の文脈 | 最大の文脈 | 要約回数 |\n|---|---|---|---|---|---|")
     all_turns, seen = [], set()
     for sid, events, resp in windows:
         ctx = [e[3] for e in resp]
-        compacts = sum(1 for e in events if e[0] == "compact")
+        compacts = sum(1 for e in events if e[0] == "compact" and (len(e) < 2 or e[1] == a.day))
         print(f"| {sid[:8]} | {len(resp)} | {man(sum(ctx) // len(ctx))} | {man(ctx[0])} | {man(max(ctx))} | {compacts} |")
         all_turns += [t for t in turns_of(events, seen) if t["day"] == a.day]
     if not windows:
@@ -298,8 +336,14 @@ def main(argv=None):
     per_in = man(sum(t["read"] for t in all_turns) // len(all_turns)) if all_turns else "-"
     print(f"\n- 窓口に届いたメッセージ 1 件あたりの読み直し: {per_in}トークン（{len(all_turns)} 件。当日開始の回のみ集計するため、日をまたぐ回やメッセージ外の応答を含む上の窓口合計とは差が出ることがある）")
     replies = [t for t in all_turns if t["kind"] == "返事"]
-    per_reply = f"{sum(t['responses'] for t in replies) / len(replies):.1f}" if replies else "-"
-    print(f"- 「答えた」1 回あたりの応答数: {per_reply}（{len(replies)} 回。その回の応答だけを数え、続いて届いた報告の回は含めない）")
+    if replies:
+        r_vals = [t["responses"] for t in replies]
+        per_reply = f"{sum(r_vals) / len(r_vals):.1f}"
+        med_reply = f"{_median(r_vals):.1f}"
+        max_reply = max(r_vals)
+        print(f"- 「答えた」1 回あたりの応答数: {per_reply}（{len(replies)} 回、中央値 {med_reply} / 最大 {max_reply}。その回の応答だけを数え、続いて届いた報告の回は含めない）")
+    else:
+        print("- 「答えた」1 回あたりの応答数: -（0 回。その回の応答だけを数え、続いて届いた報告の回は含めない）")
 
     print("\n## 窓口の文脈の増え方（1 回あたり）\n\n| 回の種類 | 回数 | 平均の増え方 | 最大の増え方 | 平均の応答数 | 平均の読み直し |\n|---|---|---|---|---|---|")
     for kind in KINDS:
@@ -311,10 +355,9 @@ def main(argv=None):
         top = man(max(grown)) if grown else "-"
         print(f"| {kind} | {len(ts)} | {avg} | {top} | {sum(t['responses'] for t in ts) / len(ts):.1f} | {man(sum(t['read'] for t in ts) // len(ts))} |")
     win_tools_seen = {}
-    for _, evs, _ in windows:
-        for e in evs:
-            if e[0] == "tool" and e[1] == a.day:
-                win_tools_seen.setdefault(e[2], e[3])
+    for t in all_turns:
+        for tid, tname in t["tools"].items():
+            win_tools_seen.setdefault(tid, tname)
     win_bash = sum(1 for t in win_tools_seen.values() if t == "Bash")
     win_art = sum(1 for t in win_tools_seen.values() if t == "Artifact")
     if all_turns:

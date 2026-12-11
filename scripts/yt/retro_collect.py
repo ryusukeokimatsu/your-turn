@@ -177,11 +177,13 @@ def merge_reply(replies, r):
     if cur is None:
         replies[key] = dict(r)
         return
-    if not cur.get("recommended") and r.get("recommended"):
-        for k in ("detail", "choices", "state", "recommended", "adopted"):
+    cur_v = int(cur.get("schemaVersion") or 1)
+    r_v = int(r.get("schemaVersion") or 1)
+    if (not cur.get("recommended") and r.get("recommended")) or (r_v > cur_v):
+        for k in ("detail", "choices", "state", "recommended", "recommendedStatus", "adopted", "schemaVersion"):
             if r.get(k) or k == "adopted":
                 cur[k] = r[k]
-    for k in ("title", "url", "work", "state", "doneBy", "detail", "choices", "reply", "replyNote"):
+    for k in ("title", "url", "work", "state", "doneBy", "detail", "choices", "reply", "replyNote", "recommendedStatus", "schemaVersion"):
         if not cur.get(k) and r.get(k):
             cur[k] = r[k]
 
@@ -221,12 +223,16 @@ def doc_replies(doc_id, data):
             and (_clean_str(data.get("column")) or "you") == "you"
             and (not handled_at or _iso_gt(ra, handled_at))
         )
-        rec = recommended(detail, choices) if (in_history or unmoved_single) else ""
+        if in_history or unmoved_single:
+            rec, rec_status = extract_recommendation(detail, choices)
+        else:
+            rec, rec_status = "", ("missing_detail" if not detail else "absent")
         out.append({"id": doc_id, "repliedAt": ra, "reply": reply_s,
                     "replyNote": note_s, "title": _clean_str(data.get("title")),
                     "url": _clean_str(data.get("url")), "work": _clean_str(data.get("work")),
                     "state": state, "doneBy": done_by,
                     "detail": detail, "choices": choices, "recommended": rec,
+                    "recommendedStatus": rec_status,
                     "adopted": bool(rec) and reply_s == rec})
     return out
 
@@ -257,25 +263,95 @@ def _iso_gt(a: str, b: str) -> bool:
 
 _CIRCLED_MAP = str.maketrans("①②③④⑤⑥⑦⑧⑨", "123456789")
 _CHOICE_KEY_RE = re.compile(
-    r"^\s*(?:案\s*|Option\s+|Choice\s+)?([A-Za-z]|[0-9]|[①-⑨])(?:\s*[:：.)）】、\s]|$)",
+    r"^\s*(?:案\s*|Option\s+|Choice\s+)?([A-Za-z][0-9①-⑨]?|[0-9]|[①-⑨])(?:\s*[:：.)）】、（(\s]|$)",
     re.I,
 )
 _REC_KEY_RE = re.compile(
     r"^\s*(?:[「『（(])?(?:"
-    r"(?:案\s*|Option\s+|Choice\s+)([A-Za-z]|[0-9]|[①-⑨])(?:\s*[:：.)）】、\s「（(]|に|を|$)"
-    r"|([A-Za-z]|[0-9]|[①-⑨])(?:\s*[:：.)）】、]|に|を|案|$)"
+    r"(?:案\s*|Option\s+|Choice\s+)([A-Za-z][0-9①-⑨]?|[0-9]|[①-⑨])(?:\s*[:：.)）】、\s「（(]|に|を|$)"
+    r"|([A-Za-z][0-9①-⑨]?|[0-9]|[①-⑨])(?:\s*[:：.)）】、（(]|に|を|案|$)"
     r")",
     re.I,
 )
+_REC_KEY_SPACE_RE = re.compile(
+    r"^\s*(?:[「『（(])?(?:案\s*|[Oo]ption\s+|[Cc]hoice\s+)?([A-Z][0-9①-⑨]?|[0-9]|[①-⑨])\s+(?![a-z])"
+)
+_REC_KEY_WA_RE = re.compile(r"^\s*([A-Z])\s*は\s*([0-9①-⑨])")
+_EXPLICIT_NONE_RE = re.compile(
+    r"^\s*[*_`「『（(]*\s*(?:なし|無し|特になし|おすすめなし|推奨なし|none|n/a|no recommendation)(?:[\s（(。、.,:：\-—*`」』）)]|$)",
+    re.I,
+)
+_NEGATIVE_REC_RE = re.compile(
+    r"^\s*[*_`「『（(]*(?:なし|無し|見送|やらない|保留|スキップ|none|skip|defer|won'?t)",
+    re.I,
+)
+_POLARITY_NEG_RE = re.compile(r"しない|しなくてよい|しなくていい|不要|なし|無し|ずに|せず|やらない|見送|返さない|書かない|出さない|待たず|\b(?:not|don'?t|without|skip|no)\b", re.I)
+_REPORT_PROMPT_RE = re.compile(r"結果を返す|出力を.*貼|流して.*結果|確かめて.*結果")
+_REPORT_OK_RE = re.compile(r"期待どおり|見立てどおり|問題なし|正常|成功|OK")
+_REPORT_ERR_RE = re.compile(r"エラー|違った|失敗|出なかった|NG")
+_PARENS_RE = re.compile(r"[（(][^（）()]*[）)]")
+_REASON_SPLIT_RE = re.compile(r"(?:[。\n]\s*(?:根拠|理由|背景|注意|補足|Reason|Because|Note)\s*[:：]|(?:\s+(?:根拠|理由)\s*[:：]))", re.I)
+_VERB_TAIL_RE = re.compile(r"(?:を押した|を押す|しておく|します|した|する|して|済んだ|済み|完了)[。．.!！\s]*$")
 
 
 def _norm_choice_key(raw: str) -> str:
     return raw.translate(_CIRCLED_MAP).upper()
 
 
-def recommended(detail, choices):
-    """detail の「おすすめ」（推奨・Recommended・Recommendation）の行が挙げる答え。行の中でいちばん前に出る答えを、同じ位置なら長いほうを取る。"""
-    lines = detail.splitlines()
+def _strip_parens(text: str) -> str:
+    prev = None
+    cur = text
+    while cur != prev:
+        prev = cur
+        cur = _PARENS_RE.sub("", cur)
+    return re.sub(r"\s+", " ", cur).strip()
+
+
+def _norm_claim(text: str) -> str:
+    s = _strip_parens(text)
+    s = s.replace("`", "").replace("*", "").replace("「", "").replace("」", "")
+    s = re.sub(r"\s+", " ", s).strip()
+    s = _VERB_TAIL_RE.sub("", s).strip()
+    return s.lower()
+
+
+def _bigrams(text: str) -> "set[str]":
+    compact = re.sub(r"[\s、。.,:：/・\-—_()（）「」『』`'\"]+", "", text.lower())
+    if len(compact) < 2:
+        return {compact} if compact else set()
+    return {compact[i : i + 2] for i in range(len(compact) - 1)}
+
+
+def _bigram_sim(a: str, b: str) -> float:
+    ba, bb = _bigrams(a), _bigrams(b)
+    if not ba or not bb:
+        return 0.0
+    inter = len(ba & bb)
+    if inter == 0:
+        return 0.0
+    union = len(ba | bb)
+    # 短い側に対する包含率と Jaccard の調和で、修飾語が足された選択肢も安定照合する
+    jaccard = inter / union
+    contain = inter / min(len(ba), len(bb))
+    return 0.5 * jaccard + 0.5 * contain
+
+
+def extract_recommendation(detail, choices):
+    """detail と choices から (recommended_choice, status) を返す。
+    status:
+      - resolved: choices の 1 つに一意解決
+      - explicit_none: 「おすすめ: なし」等の明示的な推奨なし
+      - absent: detail はあるがおすすめ見出し自体がない（報告・事実確認等）
+      - missing_detail: detail が空で判定不能
+      - unmatched: おすすめ見出しはあるがどの選択肢にも一意解決できない（真の計器異常）
+    """
+    detail_s = detail if isinstance(detail, str) else ""
+    valid_choices = [c for c in (choices or []) if isinstance(c, str) and c]
+    if not detail_s.strip():
+        return "", "missing_detail"
+    lines = detail_s.splitlines()
+    found_heading = False
+    explicit_none_seen = False
     for idx, line in enumerate(lines):
         m = re.match(
             r"^\s*(?:>\s*)*(?:(?:#{1,6}|[-*+]|\d+[.)])\s+)?[*_]{0,3}(?:おすすめ|推奨|Recommended|Recommendation)[*_]{0,3}\s*(?::|：)(.*)$",
@@ -293,6 +369,7 @@ def recommended(detail, choices):
             )
             if not mh:
                 continue
+        found_heading = True
         if not rest.strip():
             for nxt in lines[idx + 1 :]:
                 s = nxt.strip()
@@ -302,23 +379,149 @@ def recommended(detail, choices):
                     break
                 rest = nxt
                 break
-        hits = [(rest.find(c), -len(c), c) for c in choices if c and c in rest]
+        rest_s = rest.strip()
+        if not rest_s:
+            continue
+        # Stage 0: 明示的な「おすすめ: なし」
+        if _EXPLICIT_NONE_RE.match(rest_s):
+            explicit_none_seen = True
+            continue
+        if not valid_choices:
+            continue
+        # Stage 1: 完全部分一致（既存互換）
+        hits = [(rest.find(c), -len(c), c) for c in valid_choices if c in rest]
         if hits:
-            return min(hits)[2]
-        # 表記揺れフォールバック: 「おすすめ: 案 A」と選択肢「A：...」「① ...」の先頭キーを正規化照合
-        rk = _REC_KEY_RE.match(rest.strip())
+            return min(hits)[2], "resolved"
+        # 根拠・理由の後ろを除いた推奨主張文
+        claim = _REASON_SPLIT_RE.split(rest_s, maxsplit=1)[0].strip()
+        claim_first = claim.split("。", 1)[0].strip() or claim
+        claim_core = _strip_parens(claim_first)
+        # 事実報告の 2 択（期待どおり/見立てどおり vs エラー/違った）に対する実行依頼は推奨比較ではなく報告扱い
+        if (
+            len(valid_choices) == 2
+            and _REPORT_PROMPT_RE.search(claim)
+            and any(_REPORT_OK_RE.search(c) for c in valid_choices)
+            and any(_REPORT_ERR_RE.search(c) for c in valid_choices)
+        ):
+            return "", "absent"
+        # Stage 2: 括弧除去コア一致（唯一 1 件に決まるときのみ）
+        if len(claim_core) >= 2:
+            exact_core = [c for c in valid_choices if _strip_parens(c) == claim_core]
+            if len(exact_core) == 1:
+                return exact_core[0], "resolved"
+        if len(claim_core) >= 3:
+            core_matches = []
+            for c in valid_choices:
+                cc = _strip_parens(c)
+                if len(cc) >= 3 and (cc in claim_core or claim_core in cc):
+                    core_matches.append(c)
+            if len(core_matches) == 1:
+                return core_matches[0], "resolved"
+        # Stage 3: 先頭キー照合（「A は②」や、choices が 2 件以上キー付きなら「A 見送り」も許可）
+        keyed_choices = []
+        for c in valid_choices:
+            ck = _CHOICE_KEY_RE.match(c)
+            if ck:
+                keyed_choices.append((_norm_choice_key(ck.group(1)), c))
+        wa_m = _REC_KEY_WA_RE.match(rest_s)
+        if wa_m and keyed_choices:
+            want_wa = _norm_choice_key(wa_m.group(1) + wa_m.group(2))
+            wa_matches = [c for k, c in keyed_choices if k == want_wa]
+            if len(wa_matches) == 1:
+                return wa_matches[0], "resolved"
+        rk = _REC_KEY_RE.match(rest_s)
+        if not rk and len(keyed_choices) >= 2:
+            rk = _REC_KEY_SPACE_RE.match(rest_s)
         if rk:
-            want_key = _norm_choice_key(rk.group(1) or rk.group(2))
-            key_matches = []
-            for c in choices:
-                if not c:
-                    continue
-                ck = _CHOICE_KEY_RE.match(c)
-                if ck and _norm_choice_key(ck.group(1)) == want_key:
-                    key_matches.append(c)
+            want_key = _norm_choice_key(rk.group(1) or (rk.group(2) if rk.lastindex and rk.lastindex >= 2 else ""))
+            key_matches = [c for k, c in keyed_choices if k == want_key]
             if len(key_matches) == 1:
-                return key_matches[0]
-    return ""
+                return key_matches[0], "resolved"
+        # Stage 4: 末尾活用正規化 + bi-gram 類似度（極性整合 + 安全マージン付きで唯一採用）
+        norm_claim = _norm_claim(claim_first)
+        # 括弧内テキストも候補比較に含める（例: 「1（末尾に 1 行足して書く）」）
+        paren_inners = [pm.group(0)[1:-1].strip() for pm in _PARENS_RE.finditer(claim_first) if len(pm.group(0)) >= 5]
+        claim_neg = bool(_POLARITY_NEG_RE.search(claim_first))
+        if len(norm_claim) >= 3 or paren_inners:
+            def _choice_score(c: str) -> float:
+                nc = _norm_claim(c)
+                sims = [
+                    _bigram_sim(norm_claim, nc) if len(norm_claim) >= 3 else 0.0,
+                    _bigram_sim(claim_first.lower(), c.lower()),
+                ]
+                for pin in paren_inners:
+                    sims.append(_bigram_sim(_norm_claim(pin), nc))
+                sc = max(sims)
+                c_neg = bool(_POLARITY_NEG_RE.search(c))
+                if claim_neg != c_neg:
+                    sc = max(0.0, sc - 0.30)
+                return sc
+
+            scored = sorted(((_choice_score(c), c) for c in valid_choices), key=lambda x: -x[0])
+            top_score, top_choice = scored[0]
+            second_score = scored[1][0] if len(scored) >= 2 else 0.0
+            if (len(scored) == 1 and top_score >= 0.35) or (top_score >= 0.42 and (top_score - second_score) >= 0.15):
+                return top_choice, "resolved"
+        # Stage 5: 単一選択肢かつ肯定的な推奨主張（完了確認・承認ボタン等）
+        if len(valid_choices) == 1 and not _NEGATIVE_REC_RE.match(claim):
+            return valid_choices[0], "resolved"
+    if not found_heading:
+        return "", "absent"
+    if explicit_none_seen:
+        return "", "explicit_none"
+    return "", "unmatched"
+
+
+def recommended(detail, choices):
+    """detail の「おすすめ」（推奨・Recommended・Recommendation）の行が挙げる答え。行の中でいちばん前に出る答えを、同じ位置なら長いほうを取る。"""
+    rec, _ = extract_recommendation(detail, choices)
+    return rec
+
+
+def coalesce_replies(rows, window_sec=900, reclick_sec=180):
+    """同一 id の短時間重複返事（連打・再保存・直後の押し直し）を最新 1 件へ統合する。"""
+    if not rows:
+        return []
+    indexed = list(enumerate(rows))
+
+    def _sort_key(item):
+        idx, r = item
+        dt = _parse_iso_utc(str(r.get("repliedAt") or ""))
+        return (str(r.get("id") or ""), dt.timestamp() if dt is not None else float(idx), idx)
+
+    indexed.sort(key=_sort_key)
+    kept = []
+    for _, r in indexed:
+        if not kept:
+            kept.append(r)
+            continue
+        prev = kept[-1]
+        if str(prev.get("id") or "") != str(r.get("id") or ""):
+            kept.append(r)
+            continue
+        prev_state = str(prev.get("state") or "").strip()
+        cur_state = str(r.get("state") or "").strip()
+        same_state = (not prev_state) or (not cur_state) or (prev_state == cur_state)
+        dt_prev = _parse_iso_utc(str(prev.get("repliedAt") or ""))
+        dt_cur = _parse_iso_utc(str(r.get("repliedAt") or ""))
+        if not same_state or dt_prev is None or dt_cur is None:
+            kept.append(r)
+            continue
+        delta = (dt_cur - dt_prev).total_seconds()
+        same_reply = str(prev.get("reply") or "").strip() == str(r.get("reply") or "").strip()
+        if (same_reply and 0 <= delta <= window_sec) or (0 <= delta <= reclick_sec):
+            # 最新側を優先しつつ、欠けているメタデータは前レコードから補完する
+            merged = dict(r)
+            for k in ("title", "url", "work", "state", "detail", "choices", "recommended", "recommendedStatus"):
+                if not merged.get(k) and prev.get(k):
+                    merged[k] = prev[k]
+            if merged.get("recommended"):
+                merged["adopted"] = str(merged.get("reply") or "") == str(merged.get("recommended") or "")
+            kept[-1] = merged
+        else:
+            kept.append(r)
+    kept.sort(key=lambda r: (str(r.get("repliedAt") or ""), str(r.get("id") or "")))
+    return kept
 
 
 def exported_replies(folder):
@@ -437,6 +640,8 @@ def decisions_replies(sdir):
                         "detail": _clean_str(d.get("detail")),
                         "choices": [c for c in (d.get("choices") or []) if isinstance(c, str)],
                         "recommended": rec,
+                        "recommendedStatus": _clean_str(d.get("recommendedStatus")),
+                        "schemaVersion": int(d.get("schemaVersion") or 1),
                         "adopted": adopted,
                     })
         except OSError:

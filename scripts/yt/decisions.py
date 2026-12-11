@@ -11,8 +11,14 @@ import tempfile
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from yt.config import config_paths, state_dir
-from yt.retro_collect import exported_replies, recommended as _extract_recommended
+from yt.retro_collect import (
+    coalesce_replies,
+    exported_replies,
+    extract_recommendation,
+    recommended as _extract_recommended,
+)
 
+CURRENT_SCHEMA_VERSION = 2
 EXCLUDED_REPLIES = {"already done", "済んだ"}
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
@@ -69,14 +75,23 @@ def classify_outcome(row: Dict[str, Any]) -> str:
     reply = str(row.get("reply") or "").strip()
     note = str(row.get("replyNote") or "").strip()
     rec = str(row.get("recommended") or "").strip()
-    adopted = bool(row.get("adopted"))
+    adopted = bool(row.get("adopted")) or (bool(rec) and reply == rec)
     choices = row.get("choices") if isinstance(row.get("choices"), list) else []
-    if (reply and DEFERRED_RE.match(reply)) or (not reply and note and DEFERRED_RE.match(note)):
+    rec_status = str(row.get("recommendedStatus") or "").strip()
+    # 選択肢を選ばずに自由入力欄（replyNote）だけを返した場合は、見送り語なら deferred、それ以外は freeform（相談・結果貼り付け・補足）
+    if not reply:
+        if note and DEFERRED_RE.match(note):
+            return "deferred"
+        return "freeform"
+    # AI 自身が見送りを推奨しユーザーがそのまま同意した場合は「採用」として扱う
+    if rec and adopted:
+        return "adopted_modified" if note else "adopted_clean"
+    if DEFERRED_RE.match(reply):
         return "deferred"
     if rec:
-        if adopted:
-            return "adopted_modified" if note else "adopted_clean"
         return "rejected"
+    if rec_status in ("explicit_none", "absent", "no_recommendation"):
+        return "no_recommendation"
     if reply or choices:
         return "unresolved_choice"
     return "freeform"
@@ -86,9 +101,12 @@ def classify_recommended_status(row: Dict[str, Any]) -> str:
     rec = str(row.get("recommended") or "").strip()
     if rec:
         return "resolved"
+    existing = str(row.get("recommendedStatus") or "").strip()
+    if existing in ("explicit_none", "absent", "unmatched", "missing_detail", "no_recommendation"):
+        return existing
     outcome = classify_outcome(row)
     if outcome == "unresolved_choice":
-        return "unresolved"
+        return "unmatched"
     return "no_recommendation"
 
 
@@ -248,8 +266,52 @@ def _ts_max(a: str, b: str) -> str:
     return a if a >= b else b
 
 
-def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -> int:
-    """Append unseen board decisions (excluding Already done / 済んだ) into decisions-YYYY-MM.jsonl."""
+def _load_existing_map(sdir: str) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    by_key: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for path in _decisions_glob(sdir):
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    key = (str(obj.get("id") or ""), str(obj.get("repliedAt") or ""))
+                    if key[0] and key[1]:
+                        by_key[key] = _merge_decision_record(by_key.get(key), obj)
+        except OSError:
+            continue
+    return by_key
+
+
+def _merge_decision_record(prev: Optional[Dict[str, Any]], cur: Dict[str, Any]) -> Dict[str, Any]:
+    """同一 (id, repliedAt) の追記レコードを後勝ちかつ欠損補完で統合する。"""
+    if prev is None:
+        return dict(cur)
+    prev_v = int(prev.get("schemaVersion") or 1)
+    cur_v = int(cur.get("schemaVersion") or 1)
+    if cur_v < prev_v and prev.get("recommendedStatus") in ("resolved", "explicit_none", "absent"):
+        base, other = dict(prev), cur
+    else:
+        base, other = dict(cur), prev
+    for k in ("title", "url", "work", "state", "doneBy", "choices", "detail", "reply", "replyNote"):
+        if not base.get(k) and other.get(k):
+            base[k] = other[k]
+    if not base.get("recommended") and other.get("recommended"):
+        base["recommended"] = other["recommended"]
+        base["adopted"] = str(base.get("reply") or "") == str(base["recommended"])
+        base["recommendedStatus"] = "resolved"
+    return base
+
+
+def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, reconcile: bool = False) -> int:
+    """Append unseen board decisions (excluding Already done / 済んだ) into decisions-YYYY-MM.jsonl.
+    reconcile=True のときは既存の未解決・旧スキーマレコードに対して再解決結果を append-only で追記する。
+    """
     sdir = _resolve_state_dir(out_dir)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
     collected: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -263,7 +325,8 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -
             key = (str(r.get("id") or "").strip(), str(r.get("repliedAt") or "").strip())
             if not key[0] or not key[1]:
                 continue
-            if key not in collected:
+            prev_c = collected.get(key)
+            if prev_c is None or (not prev_c.get("detail") and r.get("detail")) or (not prev_c.get("recommended") and r.get("recommended")):
                 collected[key] = r
 
     now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -277,16 +340,21 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -
                 _save_snapshots_unlocked(sdir, snaps)
             if not collected:
                 return 0
-            seen = _existing_keys(sdir)
+            existing_map = _load_existing_map(sdir) if reconcile else {}
+            seen = set(existing_map.keys()) if reconcile else _existing_keys(sdir)
             by_month: Dict[str, List[Dict[str, Any]]] = {}
             for key, r in sorted(collected.items(), key=lambda kv: (kv[1]["repliedAt"], kv[0][0])):
-                if key in seen:
+                is_existing = key in seen
+                if is_existing and not reconcile:
                     continue
-                seen.add(key)
-                rec_val = str(r.get("recommended") or "")
+                detail_val = str(r.get("detail") or "")
                 choices_val = [c for c in (r.get("choices") or []) if isinstance(c, str) and c]
                 reply_val = str(r.get("reply") or "")
-                adopted_val = bool(r.get("adopted"))
+                rec_val = str(r.get("recommended") or "")
+                rec_status = str(r.get("recommendedStatus") or "").strip()
+                if detail_val and (not rec_val or not rec_status):
+                    rec_val, rec_status = extract_recommendation(detail_val, choices_val)
+                adopted_val = bool(rec_val) and reply_val == rec_val
                 snap = snaps.get(key[0]) if (not rec_val or not choices_val) else None
                 if isinstance(snap, dict):
                     snap_state = str(snap.get("state") or "")
@@ -296,8 +364,10 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -
                             choices_val = [c for c in snap["choices"] if isinstance(c, str) and c]
                         if not rec_val and snap.get("recommended"):
                             rec_val = str(snap["recommended"])
+                            rec_status = "resolved"
                             adopted_val = bool(rec_val) and reply_val == rec_val
                 rec: Dict[str, Any] = {
+                    "schemaVersion": CURRENT_SCHEMA_VERSION,
                     "id": key[0],
                     "repliedAt": key[1],
                     "reply": reply_val,
@@ -309,15 +379,27 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -
                     "work": str(r.get("work") or ""),
                     "state": str(r.get("state") or ""),
                     "doneBy": str(r.get("doneBy") or ""),
-                    "source": "board",
+                    "source": "board_reconcile" if is_existing else "board",
                     "recordedAt": now_iso,
                 }
                 if choices_val:
                     rec["choices"] = choices_val
+                if detail_val:
+                    rec["detail"] = detail_val[:4000]
+                if rec_status:
+                    rec["recommendedStatus"] = rec_status
                 rec["outcome"] = classify_outcome(rec)
                 rec["domain"] = classify_domain(rec)
                 rec["stopReason"] = classify_stop_reason(rec)
                 rec["recommendedStatus"] = classify_recommended_status(rec)
+                if is_existing:
+                    prev_rec = existing_map.get(key) or {}
+                    prev_ver = int(prev_rec.get("schemaVersion") or 1)
+                    prev_out = classify_outcome(prev_rec)
+                    # すでに v2 で同じ結果なら追記しない（冪等性）
+                    if prev_ver >= CURRENT_SCHEMA_VERSION and prev_out == rec["outcome"] and prev_rec.get("recommended") == rec["recommended"]:
+                        continue
+                seen.add(key)
                 by_month.setdefault(_month_key(key[1]), []).append(rec)
 
             for ym, rows in sorted(by_month.items()):
@@ -334,31 +416,15 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -
     return appended
 
 
-def load_decisions(out_dir: Optional[str] = None) -> List[Dict[str, Any]]:
+def load_decisions(out_dir: Optional[str] = None, coalesce: bool = True) -> List[Dict[str, Any]]:
     sdir = _resolve_state_dir(out_dir)
     if not os.path.isdir(sdir):
         return []
-    rows: List[Dict[str, Any]] = []
-    seen: Set[Tuple[str, str]] = set()
-    for path in _decisions_glob(sdir):
-        try:
-            with open(path, encoding="utf-8") as f:
-                for line in f:
-                    if not line.strip():
-                        continue
-                    try:
-                        obj = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(obj, dict):
-                        continue
-                    key = (str(obj.get("id") or ""), str(obj.get("repliedAt") or ""))
-                    if key[0] and key[1] and key not in seen:
-                        seen.add(key)
-                        rows.append(obj)
-        except OSError:
-            continue
+    by_key = _load_existing_map(sdir)
+    rows = list(by_key.values())
     rows.sort(key=lambda x: (str(x.get("repliedAt") or ""), str(x.get("id") or "")))
+    if coalesce:
+        rows = coalesce_replies(rows)
     return rows
 
 
@@ -659,9 +725,10 @@ def main_sync(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="yt retro sync-decisions")
     p.add_argument("--board", action="append", required=True, help="読み取るボード書き出しディレクトリ")
     p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
+    p.add_argument("--reconcile", action="store_true", help="既存の未解決・旧スキーマレコードに対して再解決結果を追記する（非破壊）")
     args = p.parse_args(argv)
-    n = sync_board_decisions(list(args.board or []), out_dir=args.state_dir or None)
-    print(json.dumps({"synced": n}, ensure_ascii=False))
+    n = sync_board_decisions(list(args.board or []), out_dir=args.state_dir or None, reconcile=bool(args.reconcile))
+    print(json.dumps({"synced": n, "reconcile": bool(args.reconcile)}, ensure_ascii=False))
     return 0
 
 
@@ -694,15 +761,16 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
 
     deferred_rows = [r for r in rows if classify_outcome(r) == "deferred"]
     unresolved_rows = [r for r in rows if classify_outcome(r) == "unresolved_choice"]
+    no_rec_rows = [r for r in rows if classify_outcome(r) == "no_recommendation"]
     freeform_rows = [r for r in rows if classify_outcome(r) == "freeform"]
     with_rec = [r for r in rows if classify_outcome(r) in ("adopted_clean", "adopted_modified", "rejected")]
-    adopted = [r for r in with_rec if r.get("adopted")]
-    rejected = [r for r in with_rec if not r.get("adopted")]
+    adopted = [r for r in with_rec if r.get("adopted") or (r.get("recommended") and r.get("reply") == r.get("recommended"))]
+    rejected = [r for r in with_rec if r not in adopted]
     rate = (len(adopted) / len(with_rec) * 100.0) if with_rec else 0.0
-    struct_denom = len(rows) - len(freeform_rows)
+    struct_denom = len(rows) - len(freeform_rows) - len(no_rec_rows)
     unres_rate = (len(unresolved_rows) / struct_denom) if struct_denom > 0 else 0.0
     health_ok = unres_rate <= 0.05
-    legacy_unres = sum(1 for r in unresolved_rows if not str(r.get("recommendedStatus") or "").strip())
+    legacy_unres = sum(1 for r in unresolved_rows if int(r.get("schemaVersion") or 1) < CURRENT_SCHEMA_VERSION)
 
     if args.update_cursor:
         merged_keys = set(existing_keys)
@@ -728,6 +796,7 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
                     "rejected": len(rejected),
                     "deferred": len(deferred_rows),
                     "unresolvedChoice": len(unresolved_rows),
+                    "noRecommendation": len(no_rec_rows),
                     "freeform": len(freeform_rows),
                     "healthOk": health_ok,
                     "adoptionRate": round(rate, 1) if with_rec else None,
@@ -757,7 +826,7 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
         )
     lines.extend(
         [
-            f"- 判断件数: {len(rows)} 件（おすすめ付き評価対象: {len(with_rec)} 件 / 未解決選択肢: {len(unresolved_rows)} 件 / 見送り: {len(deferred_rows)} 件 / 自由相談: {len(freeform_rows)} 件）",
+            f"- 判断件数: {len(rows)} 件（おすすめ付き評価対象: {len(with_rec)} 件 / 未解決選択肢: {len(unresolved_rows)} 件 / 推奨なし・報告: {len(no_rec_rows)} 件 / 見送り: {len(deferred_rows)} 件 / 自由相談: {len(freeform_rows)} 件）",
             f"- おすすめ付き: {len(with_rec)} 件",
         ]
     )
@@ -865,6 +934,7 @@ def build_insights(
         "rejected": 0,
         "deferred": 0,
         "unresolved_choice": 0,
+        "no_recommendation": 0,
         "freeform": 0,
     }
     matrix: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -882,7 +952,7 @@ def build_insights(
         dom = classify_domain(r)
         sr = classify_stop_reason(r)
         counts[out] = counts.get(out, 0) + 1
-        if out == "unresolved_choice" and not str(r.get("recommendedStatus") or "").strip():
+        if out == "unresolved_choice" and int(r.get("schemaVersion") or 1) < CURRENT_SCHEMA_VERSION:
             legacy_unresolved += 1
 
         skey = _extract_source_key(r)
@@ -909,6 +979,7 @@ def build_insights(
                 "rejected": 0,
                 "deferred": 0,
                 "unresolved_choice": 0,
+                "no_recommendation": 0,
                 "freeform": 0,
                 "examples": [],
             },
@@ -951,7 +1022,7 @@ def build_insights(
             )
 
     total = len(rows)
-    structured_denom = total - counts["freeform"]
+    structured_denom = total - counts["freeform"] - counts["no_recommendation"]
     unresolved = counts["unresolved_choice"]
     unresolved_rate = (unresolved / structured_denom) if structured_denom > 0 else 0.0
     health_ok = unresolved_rate <= 0.05
@@ -1007,15 +1078,17 @@ def build_insights(
 
     def _pct_map(cdict: Dict[str, int]) -> Dict[str, Any]:
         tot = sum(cdict.values())
-        denom = tot - cdict["freeform"]
+        struct_n = tot - cdict["freeform"] - cdict.get("no_recommendation", 0)
+        eval_n = cdict["adopted_clean"] + cdict["adopted_modified"] + cdict["rejected"] + cdict["deferred"]
         return {
             "total": tot,
-            "structured": denom,
+            "structured": struct_n,
+            "evaluated": eval_n,
             "counts": dict(cdict),
-            "cleanPct": round(cdict["adopted_clean"] * 100.0 / denom, 1) if denom > 0 else None,
-            "modifiedPct": round(cdict["adopted_modified"] * 100.0 / denom, 1) if denom > 0 else None,
-            "rejectedPct": round(cdict["rejected"] * 100.0 / denom, 1) if denom > 0 else None,
-            "deferredPct": round(cdict["deferred"] * 100.0 / denom, 1) if denom > 0 else None,
+            "cleanPct": round(cdict["adopted_clean"] * 100.0 / eval_n, 1) if eval_n > 0 else None,
+            "modifiedPct": round(cdict["adopted_modified"] * 100.0 / eval_n, 1) if eval_n > 0 else None,
+            "rejectedPct": round(cdict["rejected"] * 100.0 / eval_n, 1) if eval_n > 0 else None,
+            "deferredPct": round(cdict["deferred"] * 100.0 / eval_n, 1) if eval_n > 0 else None,
         }
 
     return {
@@ -1090,7 +1163,7 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         h = res["health"]
         ov = res["overall"]
         tr = res["trend"]
-        lines = [f"# 判断育成インサイト（対象: {res['total']} 件 / 構造化分母: {res['structured']} 件）", ""]
+        lines = [f"# 判断育成インサイト（対象: {res['total']} 件 / 構造化分母: {res['structured']} 件 / 評価分母: {ov['evaluated']} 件）", ""]
         if not h["ok"]:
             legacy_note = (
                 f"（うち旧スキーマ＝出題スナップショット導入前の追記履歴が {h['legacySchemaUnresolved']} 件）"
@@ -1108,12 +1181,14 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             f"- 軌道修正・非採用・補足メモ付き: {h['steeringWithNoteOrReject']} 件（条件付き採用 {c['adopted_modified']} + 別案 {c['rejected']} + その他補足メモ付き {h['steeringOtherNote']}）"
         )
         lines.append("")
-        lines.append("## 1. 4 象限アウトカム（判断の質）")
+        lines.append(f"## 1. 4 象限アウトカム（判断の質 / 分母: 評価対象＋見送り {ov['evaluated']} 件）")
         lines.append(f"- 無修正採用 (`adopted_clean`): {c['adopted_clean']} 件" + (f"（{ov['cleanPct']}%）" if ov["cleanPct"] is not None else ""))
         lines.append(f"- 条件付き採用 (`adopted_modified`): {c['adopted_modified']} 件" + (f"（{ov['modifiedPct']}%）" if ov["modifiedPct"] is not None else ""))
         lines.append(f"- 別案選択 (`rejected`): {c['rejected']} 件" + (f"（{ov['rejectedPct']}%）" if ov["rejectedPct"] is not None else ""))
         lines.append(f"- 見送り・やらない (`deferred`): {c['deferred']} 件" + (f"（{ov['deferredPct']}%）" if ov["deferredPct"] is not None else ""))
-        lines.append(f"- 未解決選択肢 (`unresolved_choice`): {c['unresolved_choice']} 件 / 自由相談 (`freeform`): {c['freeform']} 件")
+        lines.append(
+            f"- 未解決選択肢 (`unresolved_choice`): {c['unresolved_choice']} 件 / 推奨なし・報告 (`no_recommendation`): {c.get('no_recommendation', 0)} 件 / 自由相談 (`freeform`): {c['freeform']} 件"
+        )
         rec_p, prv_p = tr["recent"], tr["previous"]
         if rec_p["structured"] > 0 and prv_p["structured"] > 0:
             dc = round((rec_p["cleanPct"] or 0.0) - (prv_p["cleanPct"] or 0.0), 1)
