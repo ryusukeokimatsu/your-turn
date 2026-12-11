@@ -2,6 +2,11 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.7] - 2026-12-11
+
+### 修正
+- **中継返事への `handled` 同時指定を止め、配送中表示を保全**（`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`skills/board/assets/board.html`・`skills/board/playbooks/answer.md`）: 作業セッションへ中継（`forward_session`）した返事に `forwarded: true` と `handled` を同時に付けると未回答 TODO に戻って見える不具合（Issue #125）を修正しました。`yt.py board writes` と `board-guard`（同一 batch 分割を含む）で同時指定および処理済み項目への `forwarded: true` を機械的に止め、処理完了・DONE 移行時のみ `forwardedAt` をクリアします。また `board.html` の `isDispatched` を `done` 以外の `forwardedAt >= repliedAt` へ拡張し、誤って `handledAt` が付いた場合でも未回答 TODO に戻らないようにしました。
+
 ## [3.3.6] - 2026-12-11
 
 ### 追加・改善
