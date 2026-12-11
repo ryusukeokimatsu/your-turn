@@ -270,6 +270,18 @@ def writes(args):
         if "forwardedAt" in change:
             sys.exit(f"{item_id}: forwardedAt は直接書かず forwarded を使う")
         old = board.get(item_id)
+        if old is not None:
+            old_replied = str(old.get("repliedAt") or "")
+            old_handled = str(old.get("handledAt") or "")
+            has_unhandled = bool(old_replied) and (not old_handled or old_handled < old_replied)
+            changed_q_or_col = any(k in change and change[k] != old.get(k) for k in ("column", "ask", "choices"))
+            handled_val = change.get("handled")
+            has_valid_handled = (handled_val is True) or (isinstance(handled_val, str) and bool(handled_val.strip()))
+            if has_unhandled and changed_q_or_col and not has_valid_handled:
+                sys.exit(
+                    f"{item_id}: 未処理の返事（repliedAt: {old_replied}）が残っている項目の column/ask/choices は handled 無しで変えられません。"
+                    f'この返事を踏まえた更新・聞き直しなら "handled": "{old_replied}"（または "handled": true）を指定してください'
+                )
         moved = old is not None and any(k in change and change[k] != old.get(k) for k in ("column", "ask"))
         # 列か ask が変わるときに既存 detail を意図せず空で潰す事故を防ぐ（done 移行と明示 detail: "" は許可）
         if (

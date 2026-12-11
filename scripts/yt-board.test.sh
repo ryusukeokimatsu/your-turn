@@ -83,7 +83,7 @@ echo '{"pr-d-4": {"ask": "CI を待つ"}}' >"$WORK/nocolumn.json"
 out="$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/nocolumn.json")"
 check "列を変えない書き込みには column を入れない（書き出しのあとにユーザーが変えた列を戻さないため）" "$out" '"column"' no
 check "列を変えない待ちの項目では、waitFor を空にしない" "$out" '"waitFor"' no
-echo '{"pr-a-1": {"ask": "まだ決めない"}}' >"$WORK/nocolumn-todo.json"
+echo '{"pr-a-1": {"ask": "まだ決めない", "handled": "2026-12-02T02:00:00Z"}}' >"$WORK/nocolumn-todo.json"
 out_todo="$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/nocolumn-todo.json")"
 check "列を変えない TODO の項目でも、waitFor を書き込みに入れない" "$out_todo" '"waitFor"' no
 # 生成した書き込みを board-guard に通す（TODO と WAITING の両方）
@@ -134,7 +134,7 @@ check "新しい項目では rank があっても updatedAt を入れる" "$(jq 
 req="$(jq -nc --argjson w "$out_rank" '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: $w}}')"
 d="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" bash "$GUARD" write <<<"$req" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
 check "rank を書く書き込みを board-guard が通す" "${d:-none}" none yes
-echo '{"pr-a-1": {"column": "waiting", "ask": "リリース待ち", "waitFor": "https://github.com/o/a/pull/1"}}' >"$WORK/rank-move.json"
+echo '{"pr-a-1": {"column": "waiting", "ask": "リリース待ち", "waitFor": "https://github.com/o/a/pull/1", "handled": "2026-12-02T02:00:00Z"}}' >"$WORK/rank-move.json"
 check "列か ask が変わるときは、書かなかった rank と rankReason を空にする" "$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/rank-move.json" | jq -c '.[0].data | {rank, rankReason}')" '{"rank":null,"rankReason":""}' yes
 echo '{"pr-a-1": {"rank": 1}}' >"$WORK/rank-noreason.json"
 check "rank を書くのに rankReason が無ければ止まる" "$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/rank-noreason.json" 2>&1; echo "exit=$?")" 'exit=1' yes
@@ -243,5 +243,24 @@ check "TSV の board pending は配送済みでも未処理として出し続け
 req_fut="$(jq -nc '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: [{op: "update", collection: "items", doc_id: "pr-acme-1", data: {forwardedAt: "2099-01-01T00:00:00Z", handledAt: ""}}]}}')"
 d_fut="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" python3 -B "$YT" hook board-guard <<<"$req_fut" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
 check "board-guard が未来時刻の forwardedAt を deny で止める" "${d_fut:-none}" "deny" yes
+
+# --- Issue #117: 未処理/配送済み返事がある項目の column/ask/choices 変更は handled 必須 ---
+echo '{"pr-acme-1": {"column": "you", "ask": "版が変わったので聞き直し", "choices": ["新 head で進める", "待つ"]}}' >"$WORK/reask-no-handled.json"
+check "Issue#117: 配送済み未処理返事あり項目の ask/choices 変更を handled 無しで行うと止まる" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/reask-no-handled.json" 2>&1; echo "exit=$?")" "exit=1" yes
+
+echo '{"issue-acme-4": {"ask": "質問を書き換え"}}' >"$WORK/unfwd-no-handled.json"
+check "Issue#117: 未配送の未処理返事あり項目の ask 変更も handled 無しなら止まる" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/unfwd-no-handled.json" 2>&1; echo "exit=$?")" "exit=1" yes
+
+echo '{"pr-acme-1": {"column": "you", "ask": "版が変わったので聞き直し", "choices": ["新 head で進める", "待つ"], "handled": "2026-12-10T01:00:00Z"}}' >"$WORK/reask-with-handled.json"
+check "Issue#117: 配送済み項目の聞き直しに handled を付ければ handledAt が埋まり通る" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/reask-with-handled.json" | jq -r '.[0].data | "\(.column)|\(.handledAt)"')" \
+  "you|2026-12-10T01:00:00Z" yes
+
+echo '{"pr-acme-1": {"detail": "補足追記のみ"}}' >"$WORK/fwd-detail-only.json"
+check "Issue#117: 配送済み項目でも column/ask/choices を変えない detail 追記は handled 無しで通る" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/fwd-detail-only.json" | jq -r '.[0].data.detail')" \
+  "補足追記のみ" yes
 
 exit "$FAILED"
