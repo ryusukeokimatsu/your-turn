@@ -2,6 +2,15 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.9] - 2026-12-12
+
+### 追加・改善
+- **窓口の PR 一括照会・事前検証・載せ漏れ 1 パス化を追加**（`scripts/yt/packs/github.py`・`scripts/yt/cli.py`・`scripts/yt/board_guard.py`・`scripts/yt/board.py`・`scripts/yt/board_check.py`・`skills/board/SKILL.md`・`skills/board/playbooks/collect.md`・`skills/board/playbooks/dispatch.md`）:
+  - `yt.py github inspect-pr <PR>...` を追加し、PR の版（`headRefOid`）・CI 集計・未チェック `- [ ]`・隔離環境での `patchId` を 1 回の実行で取得できるようにしました。
+  - `yt.py board writes` に `board-guard` の事前検証（`validate_write_docs` 共通化）を組み込み、hard 違反は Artifact 書き込み前に停止し、soft 違反は `stderr` へ事前警告するようにしました。
+  - `yt.py check missing` に `--changes`（`board.CLEAR` 規則を再現したメモリ合成）と `--receipt` を追加し、`collect.md` の載せ漏れ突合を `write_db` 前の 1 パスに統合しました。
+- **個人用ボード前提を冒頭へ明記**（`README.md`・`README.en.md`）: 冒頭説明で個人用の 1 枚のボード（personal browser board）であることを明記しました。
+
 ## [3.3.8] - 2026-12-11
 
 ### 修正・改善
