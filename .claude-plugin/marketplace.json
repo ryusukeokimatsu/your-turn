@@ -9,7 +9,7 @@
       "name": "your-turn",
       "source": "./",
       "description": "AI agents drive multiple workstreams in parallel while humans make only the key decisions on a single YOUR TURN!!! board.",
-      "version": "3.3.3",
+      "version": "3.3.4",
       "author": {
         "name": "ryusukeokimatsu"
       },
