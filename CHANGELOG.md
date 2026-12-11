@@ -2,6 +2,16 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.8] - 2026-12-11
+
+### 修正・改善
+- **`yt retro` 全体の集計・分類・監査精度を改善**（`scripts/yt/retro_collect.py`・`scripts/yt/decisions.py`・`scripts/yt/retro_reversals.py`・`scripts/yt/retro_metrics.py`・`scripts/yt/retro_audit.py`・`docs/output-usage.md`）:
+  - **推奨案の抽出とスキーマ整合**: `extract_recommendation` に 5 状態（`resolved` / `explicit_none` / `absent` / `missing_detail` / `unmatched`）を導入し、括弧付き選択肢・記号付き見出し・極性対・単一選択肢などを正確に照合できるようにしました。`decisions-*.jsonl` に `schemaVersion: 2` と `detail` を保存し、非破壊の追記照合 `sync-decisions --reconcile` を追加しました。
+  - **分類と指標の一貫性**: 選択肢を選ばない自由記述（`reply == ""` かつ `replyNote` のみ）を `rejected` から `freeform` へ分離し、推奨なしの項目を `no_recommendation` として採択率分母・未解決率ゲートから除外しました。短時間の重複・押し直し返事を `coalesce_replies` で統合し、`summary`・`insights`・`reversals` 間の件数・分母を一致させました。
+  - **切り戻し検証（`reversals`）**: Issue 起票由来の PR マージが `issue-` 接頭辞で非コード扱いへ漏れる不具合を修正し、ローカル未確認リポジトリを `0%` 切り戻しへ混ぜず `unverifiedRepos` に明示するようにしました。
+  - **トークン計測（`metrics`）**: ストリーミング途中チャンクの `usage` 過小評価・`compact` の対象日フィルタ漏れ・ツール呼び出しのターン紐付け漏れ・セッション分類の重複を修正し、返事ターンの中央値・最大値出力を追加しました。
+  - **棚卸し監査（`audit`）**: `--tz`（既定 `+09:00`）を追加して JST 深夜帯の取りこぼしを修正し、観測日数が 14 日未満の場合に `low_sample_window` 警告を付与しました。またコネクタ自動注入 MCP と設定 MCP の分離、`Bash(cmd *)` の引数なしコマンドや環境変数前置の照合漏れを修正しました。
+
 ## [3.3.7] - 2026-12-11
 
 ### 修正
