@@ -41,6 +41,7 @@ import re
 import sys
 
 from yt.decisions import load_retro_state
+from yt.pr_checklist import extract_item_pr_refs, extract_unchecked_items, unchecked_digest
 
 PR_URL = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/pull/(\d+)")
 DATE = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
@@ -356,10 +357,39 @@ def woken(args, github_provider=None):
 def done(args, github_provider=None):
     board = load_board(args.board)
     today = args.today or datetime.date.today().isoformat()
-    found, dated, unassigned, ci_passed, item_done, session_check, failed = [], [], [], [], [], [], []
+    found, dated, unassigned, ci_passed, item_done, session_check, done_unchecked, failed = [], [], [], [], [], [], [], []
     cache, ci_cache = {}, {}
     for item_id, (item, _) in sorted(board.items()):
-        if (item.get("column") or "you") != "waiting":
+        col = item.get("column") or "you"
+        if col == "done":
+            if github_provider is None or item.get("doneBy") == "user":
+                continue
+            pr_refs = extract_item_pr_refs(item)
+            if not pr_refs:
+                continue
+            all_unchecked = []
+            pr_hits = []
+            for owner, repo, num in pr_refs:
+                key = (owner, repo, num)
+                if key not in cache:
+                    cache[key] = github_provider.pull_status(owner, repo, num)
+                pr = cache[key]
+                url = f"https://github.com/{owner}/{repo}/pull/{num}"
+                if pr is None:
+                    failed.append(f"{item_id} の {url}")
+                    continue
+                u_items = extract_unchecked_items(str(pr.get("body") or ""))
+                if u_items:
+                    all_unchecked.extend(u_items)
+                    pr_hits.append((url, u_items))
+            if all_unchecked:
+                cur_digest = unchecked_digest(all_unchecked)
+                if item.get("doneReason") and item.get("doneUncheckedDigest") == cur_digest:
+                    continue
+                for url, u_items in pr_hits:
+                    done_unchecked.append(f"- {item_id}: {url} に未チェック項目が {len(u_items)} 件残っている（例: {u_items[0]}）")
+            continue
+        if col != "waiting":
             continue
         wait_for = str(item.get("waitFor", ""))
         dates = DATE.findall(wait_for)
@@ -416,6 +446,8 @@ def done(args, github_provider=None):
     print("\n".join(item_done) if item_done else "なし")
     print("\n## セッション状態の確認が必要な待ちの項目")
     print("\n".join(session_check) if session_check else "なし")
+    print("\n## PR 本文に未チェックの確認項目が残る DONE 項目")
+    print("\n".join(done_unchecked) if done_unchecked else "なし")
     print("\n## 取得できなかったもの")
     print("\n".join(f"- {x}" for x in failed) if failed else "なし")
 
