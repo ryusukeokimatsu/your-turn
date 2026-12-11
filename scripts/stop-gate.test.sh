@@ -1596,4 +1596,65 @@ sed -e 's/linear-team:APP/foo-linear-team:APP/' -e 's/02:00:00Z/02:03:00Z/' "$lt
 lt_prefix_rc="$(python3 -B "$YT" approval grant --action external_post --target "linear-team:APP" --from-board "$lt_prefix" >/dev/null 2>&1; echo "$?")"
 check "Linear create: ハイフン連結された foo-linear-team:APP からは linear-team:APP の発行を拒否する" "$lt_prefix_rc" "1"
 
+# gh pr comment: 自 PR かつ安全な bot コマンド単体（@coderabbitai review / run pre-merge checks 等）のみ素通り
+# 他者 PR・approve/resolve・人メンション・改行・--body-file・--edit-last・review・GH_TOKEN・複合 merge はすべて止める
+BOT_GH_BIN="$WORK/bot-gh-bin"
+mkdir -p "$BOT_GH_BIN"
+cat >"$BOT_GH_BIN/gh" <<'EOF'
+#!/bin/bash
+if [ "$1" = "api" ] && [ "$2" = "user" ]; then
+  echo "alice"
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  if [ "$3" = "369" ]; then
+    echo "alice"
+    exit 0
+  elif [ "$3" = "370" ]; then
+    echo "bob"
+    exit 0
+  fi
+  exit 1
+fi
+exit 1
+EOF
+chmod +x "$BOT_GH_BIN/gh"
+
+check "gh pr comment: 自 PR(369) の @coderabbitai run pre-merge checks 単体は承認レコードなしでも passthrough" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'cd /tmp && gh pr comment 369 -R acme/app --body "@coderabbitai run pre-merge checks"')" "passthrough"
+check "gh pr comment: 自 PR(369) の -b @coderabbitai review 単体は passthrough" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 369 -R acme/app -b "@coderabbitai review"')" "passthrough"
+check "gh pr comment: 他者 PR(370) は @coderabbitai review でも素通りせず ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 370 -R acme/app --body "@coderabbitai review"')" "ask"
+check "gh pr comment: gh 照会失敗(371) は fail-closed で ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 371 -R acme/app --body "@coderabbitai review"')" "ask"
+check "gh pr comment: 自 PR でも @coderabbitai approve は状態変更コマンドのため ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 369 -R acme/app --body "@coderabbitai approve"')" "ask"
+check "gh pr comment: 自 PR でも @coderabbitai resolve は状態変更コマンドのため ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 369 -R acme/app --body "@coderabbitai resolve"')" "ask"
+check "gh pr comment: GH_TOKEN 環境変数上書き時は fail-closed で ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'GH_TOKEN=fake gh pr comment 369 -R acme/app --body "@coderabbitai review"')" "ask"
+check "gh pr comment: PATH インライン上書き時は fail-closed で ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'PATH=/tmp gh pr comment 369 -R acme/app --body "@coderabbitai review"')" "ask"
+check "gh pr comment: 複数 -R 指定は fail-closed で ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 369 -R acme/app -R victim/repo --body "@coderabbitai review"')" "ask"
+check "gh pr comment: PR URL と -R の併用は fail-closed で ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment https://github.com/acme/app/pull/369 -R victim/repo --body "@coderabbitai review"')" "ask"
+check "gh pr comment: 人メンション混入は素通りせず ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 369 -R acme/app --body "@coderabbitai review @alice"')" "ask"
+check "gh pr comment: 改行を含む複数行は素通りせず ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw $'gh pr comment 369 -R acme/app --body "@coderabbitai review\nLGTM"')" "ask"
+check "gh pr comment: --edit-last 併用は素通りせず ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 369 -R acme/app --edit-last --body "@coderabbitai review"')" "ask"
+check "gh pr comment: --body-file 併用は素通りせず ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 369 -R acme/app --body "@coderabbitai review" -F /tmp/body.txt')" "ask"
+check "gh pr comment: 複数 --body 指定は素通りせず ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 369 -R acme/app --body "@coderabbitai review" --body "hello"')" "ask"
+check "gh pr review: 本文が @coderabbitai でも review は対象外で ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr review 369 -R acme/app --comment --body "@coderabbitai review"')" "ask"
+check "gh pr comment: 変数展開入りは素通りせず ask" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 369 -R acme/app --body "@coderabbitai $CMD"')" "ask"
+check "gh pr comment: bot コマンドと gh pr merge の複合は merge で止まる" \
+  "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 369 -R acme/app --body "@coderabbitai review" && gh pr merge 369 -R acme/app --squash')" "deny"
+
 exit "$FAILED"

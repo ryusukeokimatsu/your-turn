@@ -2779,6 +2779,8 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             targets.append(eff_slug if eff_slug else f"gh:{real_cwd}")
 
                         if dom == "pr" and verb in ("comment", "review", "close"):
+                            if verb == "comment" and _is_bot_only_pr_comment(rest, eff_slug, real_cwd, env_vars, gh_host_tainted):
+                                continue
                             p_tgts = targets if pos else [f"gh-pr-current:{eff_slug or real_cwd}"]
                             hits.append(
                                 {
@@ -3038,6 +3040,153 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
             hits.append({"action": "external_post", "label": f"{tool_name} (with attendees)", "targets": targets, "chainedGrant": False})
 
     return hits
+
+
+_BOT_PR_COMMENT_RE = re.compile(
+    r"^@coderabbitai[ \t]+(?:review|full[ \t]+review|summary|run[ \t]+pre-merge[ \t]+checks|help)$",
+    re.I,
+)
+_GH_PR_URL_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([0-9]+)(?:/.*)?$", re.I)
+
+
+def _norm_gh_repo_spec(spec: str) -> str:
+    s = (spec or "").strip()
+    if not s:
+        return ""
+    if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", s):
+        return s
+    m_gh = re.fullmatch(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", s, re.I)
+    if m_gh:
+        return m_gh.group(1)
+    return ""
+
+
+def _is_own_github_pr(eff_slug: str, pos_vals: list, repo_vals: list, real_cwd: str, env_vars: dict) -> bool:
+    """対象の GitHub PR の作成者が、現在の gh 認証ユーザー本人であることを検証する（失敗・タイムアウト・他者 PR・インライン環境変数上書きはすべて False）。"""
+    if env_vars:
+        return False
+    slug = eff_slug
+    pr_num = ""
+    if len(pos_vals) == 1:
+        p = pos_vals[0]
+        m = _GH_PR_URL_RE.fullmatch(p)
+        if m:
+            if repo_vals:
+                return False
+            slug, pr_num = m.group(1), m.group(2)
+        elif p.isascii() and p.isdigit() and slug:
+            if len(repo_vals) == 1 and _norm_gh_repo_spec(repo_vals[0]).lower() != slug.lower():
+                return False
+            pr_num = p
+        else:
+            return False
+    else:
+        return False
+    if not slug or not pr_num:
+        return False
+
+    def _next_timeout() -> Optional[float]:
+        if _ACTIVE_DEADLINE is None:
+            return 4.0
+        rem = _ACTIVE_DEADLINE - time.monotonic()
+        if rem < 0.5:
+            return None
+        return min(4.0, rem)
+
+    try:
+        t1 = _next_timeout()
+        if t1 is None:
+            return False
+        me_p = subprocess.run(
+            ["gh", "api", "user", "--jq", ".login"],
+            cwd=real_cwd,
+            capture_output=True,
+            text=True,
+            timeout=t1,
+            check=False,
+        )
+        if me_p.returncode != 0:
+            return False
+        me = (me_p.stdout or "").strip()
+        if not me or "\n" in me:
+            return False
+        t2 = _next_timeout()
+        if t2 is None:
+            return False
+        pr_p = subprocess.run(
+            ["gh", "pr", "view", pr_num, "-R", slug, "--json", "author", "--jq", ".author.login"],
+            cwd=real_cwd,
+            capture_output=True,
+            text=True,
+            timeout=t2,
+            check=False,
+        )
+        if pr_p.returncode != 0:
+            return False
+        author = (pr_p.stdout or "").strip()
+        if not author or "\n" in author:
+            return False
+        return me.lower() == author.lower()
+    except Exception:
+        return False
+
+
+def _is_bot_only_pr_comment(rest: list, eff_slug: str, real_cwd: str, env_vars: dict, gh_host_tainted: bool) -> bool:
+    """`gh pr comment` が自 PR 宛てかつ安全な bot コマンド単体（例: `@coderabbitai run pre-merge checks`）の 1 行リテラルのみなら True。
+    他者 PR・approve/resolve 等の状態変更コマンド・-F/--body-file・--edit-last・複数 --body/-R・追加メンション・改行・変数展開・インライン環境変数・不明オプションを含む場合はすべて False（fail-closed）。
+    """
+    if gh_host_tainted or env_vars:
+        return False
+    body_vals = []
+    repo_vals = []
+    pos_vals = []
+    end_opts = False
+    j = 0
+    while j < len(rest):
+        t = rest[j]
+        if end_opts:
+            pos_vals.append(t)
+            j += 1
+            continue
+        if t == "--":
+            end_opts = True
+            j += 1
+            continue
+        if t in ("-R", "--repo"):
+            if j + 1 >= len(rest) or not rest[j + 1].strip():
+                return False
+            repo_vals.append(rest[j + 1])
+            j += 2
+            continue
+        if t.startswith("--repo="):
+            rv = t.split("=", 1)[1]
+            if not rv.strip():
+                return False
+            repo_vals.append(rv)
+            j += 1
+            continue
+        if t in ("-b", "--body"):
+            if j + 1 >= len(rest):
+                return False
+            body_vals.append(rest[j + 1])
+            j += 2
+            continue
+        if t.startswith("--body="):
+            body_vals.append(t.split("=", 1)[1])
+            j += 1
+            continue
+        if t.startswith("-"):
+            return False
+        pos_vals.append(t)
+        j += 1
+    if len(body_vals) != 1 or len(pos_vals) != 1 or len(repo_vals) > 1:
+        return False
+    body = body_vals[0]
+    if "\n" in body or "\r" in body:
+        return False
+    if not _BOT_PR_COMMENT_RE.fullmatch(body.strip()):
+        return False
+    return _is_own_github_pr(eff_slug, pos_vals, repo_vals, real_cwd, env_vars)
 
 
 def _invocation_key(payload: dict, fallback_cwd: str = "") -> str:
