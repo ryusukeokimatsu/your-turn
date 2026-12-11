@@ -244,6 +244,7 @@ def run() -> int:
 
     limit = int(time.time()) + SKEW_SECONDS
     hard_problems: List[str] = []
+    batch_ts: Dict[str, Dict[str, str]] = {}
     for entry in docs:
         doc_id = entry["doc_id"]
         if doc_id == "_receipt":
@@ -255,6 +256,18 @@ def run() -> int:
                 hard_problems.append(
                     f"- {doc_id}: {k} が今より先の時刻（{d[k]}）。先の時刻を入れるとユーザーの返事が処理済みに化けるため通しません。date -u で読んだ今の時刻か、進めた返事の repliedAt を入れる"
                 )
+        state = batch_ts.setdefault(doc_id, {"forwardedAt": "", "handledAt": ""})
+        if "forwardedAt" in d:
+            state["forwardedAt"] = str(d.get("forwardedAt") or "").strip() if isinstance(d.get("forwardedAt"), str) else ""
+        if "handledAt" in d:
+            state["handledAt"] = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
+        fwd_s = state["forwardedAt"]
+        hnd_s = state["handledAt"]
+        if fwd_s and hnd_s and hnd_s >= fwd_s:
+            hard_problems.append(
+                f"- {doc_id}: forwardedAt（{fwd_s}）と handledAt（{hnd_s}）を同時に同じ時刻以上で書いている。"
+                "作業セッションへ中継した返事は handled を付けず forwarded: true のみ指定する（同時に書くとボード上で未回答 TODO に戻って見える）"
+            )
         col = d.get("column") if d.get("column") is not None else "you"
         detail = d.get("detail")
         wait_for_str = str(d.get("waitFor") or "").strip() if d.get("waitFor") is not None else ""

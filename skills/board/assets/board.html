@@ -306,7 +306,8 @@ body.dragging .drop.over{border-color:var(--you)}
   // 返事を保存したあと、Claude がまだ読んで進めていない項目。
   function waitingForClaude(d){ return d.repliedAt && (!d.handledAt || String(d.handledAt) < String(d.repliedAt)); }
   // 返事を窓口が作業セッションへ配送し、実行・報告を待っている項目。
-  function isDispatched(d){ return waitingForClaude(d) && d.forwardedAt && String(d.forwardedAt) >= String(d.repliedAt); }
+  // forwardedAt >= repliedAt の間は、誤って handledAt が付いていても done に移るまで未回答 TODO に戻さず Dispatched として出す。
+  function isDispatched(d){ return colOf(d) !== "done" && !!(d.forwardedAt && d.repliedAt && String(d.forwardedAt) >= String(d.repliedAt)); }
   // 未完了の配送（forwardedAt > handledAt）が進行中かどうか。上書き返信後も Undo で実行中の配送を消せないようにする。
   function hasActiveDispatch(d){ return !!(d.forwardedAt && (!d.handledAt || String(d.forwardedAt) > String(d.handledAt))); }
 
@@ -355,7 +356,7 @@ body.dragging .drop.over{border-color:var(--you)}
   }
   // 順番の理由の 1 行。手で動かした項目は、そうと分かるようにする。
   function whyLine(d){
-    if(waitingForClaude(d)) return null;
+    if(waitingForClaude(d) || isDispatched(d)) return null;
     var mine = manual(d), reason = typeof d.rankReason === "string" ? d.rankReason.replace(/\s+/g, " ").trim() : "";
     if(!mine && !reason) return null;
     var e = document.createElement("div");
@@ -370,13 +371,13 @@ body.dragging .drop.over{border-color:var(--you)}
   function row(id, d){
     var isYou = colOf(d) === "you";
     var li = document.createElement("li");
-    li.className = "item" + (isYou && d.hold && !waitingForClaude(d) ? " hold" : "");
+    li.className = "item" + (isYou && d.hold && !waitingForClaude(d) && !isDispatched(d) ? " hold" : "");
     var det = document.createElement("details");
     if(opened[id]) det.open = true;
     det.addEventListener("toggle", function(){ if(det.open) opened[id] = true; else delete opened[id]; });
     var sum = document.createElement("summary");
     // ドラッグできるのは見出しの行だけにする。行全体をドラッグできるようにすると、開いた説明の文を選んでコピーできなくなる。
-    if(isYou && !waitingForClaude(d)){
+    if(isYou && !waitingForClaude(d) && !isDispatched(d)){
       sum.draggable = true;
       sum.addEventListener("dragstart", function(e){ dragId = id; dropAt = null; li.classList.add("dragging"); document.body.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); });
       sum.addEventListener("dragend", function(){ dragId = null; dropAt = null; li.classList.remove("dragging"); document.body.classList.remove("dragging"); Array.prototype.forEach.call(document.querySelectorAll(".drop.over"), function(x){ x.classList.remove("over"); }); clearDropMark(); });
@@ -480,9 +481,11 @@ body.dragging .drop.over{border-color:var(--you)}
     var box = document.createElement("div");
     box.className = "reply";
     var draft = drafts[id] || {};
-    // 前の返事を欄に入れておくのは、Claude がまだ進めていないあいだだけ。進めたあとの項目は、空の欄から答える。
+    // 前の返事を欄に入れておくのは、Claude がまだ進めていないか配送中のあいだだけ。進めたあとの項目は、空の欄から答える。
     var unhandled = waitingForClaude(d);
-    var picked = draft.reply !== undefined ? draft.reply : (unhandled ? (d.reply || "") : "");
+    var dispatched = isDispatched(d);
+    var showReply = unhandled || dispatched;
+    var picked = draft.reply !== undefined ? draft.reply : (showReply ? (d.reply || "") : "");
     var rec = recommendedChoice(d.detail, d.choices);
     var ta = document.createElement("textarea");
     var chipBox = null;
@@ -547,7 +550,7 @@ body.dragging .drop.over{border-color:var(--you)}
     ta.id = "note-" + id;
     ta.setAttribute("aria-label", "Reply or note");
     ta.placeholder = DEFAULT_NOTE_PLACEHOLDER;
-    ta.value = draft.note !== undefined ? draft.note : (unhandled ? (d.replyNote || "") : "");
+    ta.value = draft.note !== undefined ? draft.note : (showReply ? (d.replyNote || "") : "");
     ta.addEventListener("input", function(){ (drafts[id] = drafts[id] || {}).note = ta.value; syncChips(); });
     syncOverride();
     box.appendChild(ta);
@@ -585,7 +588,7 @@ body.dragging .drop.over{border-color:var(--you)}
       r.appendChild(undo);
     }
     // 返事を保存済みの項目は、保留にしても「返事を保存済み」に残って動かないので、保留のボタンを出さない。保留にしたいときは、返事を取り消してからにする。
-    if(colOf(d) === "you" && !unhandled){
+    if(colOf(d) === "you" && !unhandled && !isDispatched(d)){
       var hb = text("button", d.hold ? "Back to TODO" : "Put on hold");
       hb.type = "button";
       hb.addEventListener("click", function(){ delete opened[id]; setHold(hb, id, !d.hold); });

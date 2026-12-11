@@ -254,9 +254,71 @@ check "Issue#117: 未配送の未処理返事あり項目の ask 変更も handl
   "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/unfwd-no-handled.json" 2>&1; echo "exit=$?")" "exit=1" yes
 
 echo '{"pr-acme-1": {"column": "you", "ask": "版が変わったので聞き直し", "choices": ["新 head で進める", "待つ"], "handled": "2026-12-10T01:00:00Z"}}' >"$WORK/reask-with-handled.json"
-check "Issue#117: 配送済み項目の聞き直しに handled を付ければ handledAt が埋まり通る" \
-  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/reask-with-handled.json" | jq -r '.[0].data | "\(.column)|\(.handledAt)"')" \
-  "you|2026-12-10T01:00:00Z" yes
+check "Issue#117: 配送済み項目の聞き直しに handled を付ければ handledAt が埋まり forwardedAt がクリアされて通る" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/reask-with-handled.json" | jq -r '.[0].data | "\(.column)|\(.handledAt)|\(.forwardedAt)"')" \
+  "you|2026-12-10T01:00:00Z|" yes
+
+# --- Issue #125: forwarded と handled の同時指定禁止・処理時の forwardedAt クリア・board.html フェイルセーフ ---
+echo '{"pr-acme-1": {"forwarded": true, "handled": true}}' >"$WORK/bad-fwd-handled-bool.json"
+check "Issue#125: forwarded: true と handled: true の同時指定を止める" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwd-handled-bool.json" 2>&1; echo "exit=$?")" "exit=1" yes
+
+echo '{"pr-acme-1": {"forwarded": true, "handled": "2026-12-10T01:00:00Z"}}' >"$WORK/bad-fwd-handled-str.json"
+check "Issue#125: forwarded: true と handled 文字列の同時指定も止める" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwd-handled-str.json" 2>&1; echo "exit=$?")" "exit=1" yes
+
+cat >"$PLAN_DIR/pr-acme-handled.json" <<'EOF'
+{"title":"PR #9","session":"session_w9","url":"https://github.com/acme/app/pull/9","work":"acme/app#9","reply":"マージする","repliedAt":"2026-12-10T01:00:00Z","handledAt":"2026-12-10T01:00:00Z"}
+EOF
+echo '{"pr-acme-handled": {"forwarded": true}}' >"$WORK/bad-fwd-already-handled.json"
+check "Issue#125: すでに処理済み（handledAt >= repliedAt）の項目への forwarded: true を止める" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwd-already-handled.json" 2>&1; echo "exit=$?")" "exit=1" yes
+rm -f "$PLAN_DIR/pr-acme-handled.json"
+
+echo '{"pr-acme-1": {"handled": true}}' >"$WORK/handled-only-clear-fwd.json"
+check "Issue#125: column/ask を変えない handled: true でも既存の forwardedAt を空にクリアする" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/handled-only-clear-fwd.json" | jq -r '.[0].data | "\(.handledAt)|\(.forwardedAt)"')" \
+  "2026-12-10T01:00:00Z|" yes
+
+echo '{"pr-acme-1": {"column": "you", "ask": "古い返事だけ部分処理", "handled": "2026-12-10T00:30:00Z"}}' >"$WORK/partial-handled-keep-fwd.json"
+check "Issue#125: 部分処理（handledAt < forwardedAt）では column/ask 変更時でも進行中の forwardedAt を消さない" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/partial-handled-keep-fwd.json" | jq -r '.[0].data | "\(.handledAt)|\(has("forwardedAt"))"')" \
+  "2026-12-10T00:30:00Z|false" yes
+
+req_fwd_hnd="$(jq -nc '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: [{op: "update", collection: "items", doc_id: "pr-acme-1", data: {forwardedAt: "2026-12-10T01:00:00Z", handledAt: "2026-12-10T01:00:00Z"}}]}}')"
+d_fwd_hnd="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" python3 -B "$YT" hook board-guard <<<"$req_fwd_hnd" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
+check "Issue#125: board-guard が forwardedAt と handledAt >= forwardedAt の同時書き込みを deny で止める" "${d_fwd_hnd:-none}" "deny" yes
+
+req_fwd_hnd_split="$(jq -nc '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: [{op: "update", collection: "items", doc_id: "pr-acme-1", data: {forwardedAt: "2026-12-10T01:00:00Z"}}, {op: "update", collection: "items", doc_id: "pr-acme-1", data: {handledAt: "2026-12-10T01:00:00Z"}}]}}')"
+d_fwd_hnd_split="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" python3 -B "$YT" hook board-guard <<<"$req_fwd_hnd_split" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
+check "Issue#125: board-guard が同一 batch 内で分割された forwardedAt と handledAt >= forwardedAt も deny で止める" "${d_fwd_hnd_split:-none}" "deny" yes
+
+req_fwd_ok="$(jq -nc '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: [{op: "update", collection: "items", doc_id: "pr-acme-1", data: {forwardedAt: "2026-12-10T01:00:00Z", handledAt: ""}}]}}')"
+d_fwd_ok="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" python3 -B "$YT" hook board-guard <<<"$req_fwd_ok" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
+check "Issue#125: board-guard が正常な forwardedAt（handledAt 空）を通す" "${d_fwd_ok:-none}" "none" yes
+
+if command -v node >/dev/null 2>&1; then
+  html_check="$(node -e '
+const fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const m = html.match(/function colOf[\s\S]*?function hasActiveDispatch[^\n]+/);
+if (!m) { console.error("extract failed"); process.exit(1); }
+const COLS = ["you", "waiting", "done"];
+const fn = new Function("COLS", m[0] + "; return {colOf, waitingForClaude, isDispatched, hasActiveDispatch};")(COLS);
+const T1 = "2026-12-10T01:00:00Z", T2 = "2026-12-10T02:00:00Z";
+const res = [
+  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:""}),
+  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:T1}),
+  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:"", handledAt:T1}),
+  fn.isDispatched({column:"done", repliedAt:T1, forwardedAt:T1, handledAt:T1}),
+  fn.isDispatched({column:"you", repliedAt:T2, forwardedAt:T1, handledAt:""}),
+  fn.waitingForClaude({column:"you", repliedAt:T2, forwardedAt:T1, handledAt:""}),
+];
+console.log(res.join("|"));
+' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
+  check "Issue#125: board.html の isDispatched が壊れた handledAt==forwardedAt でも Dispatched 扱いしクリア後/DONE/再返事で適切に切り替わる" \
+    "$html_check" "true|true|false|false|false|true" yes
+fi
 
 echo '{"pr-acme-1": {"detail": "補足追記のみ"}}' >"$WORK/fwd-detail-only.json"
 check "Issue#117: 配送済み項目でも column/ask/choices を変えない detail 追記は handled 無しで通る" \
