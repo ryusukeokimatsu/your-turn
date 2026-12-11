@@ -2,6 +2,11 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.6] - 2026-12-11
+
+### 追加・改善
+- **PR 本文に未チェックの確認項目が残る DONE 遷移を機械的に止めるガードを追加**（`scripts/yt/pr_checklist.py`・`scripts/yt/board.py`・`scripts/yt/board_check.py`・`scripts/yt/packs/github.py`・`skills/board/SKILL.md`・`skills/work/playbooks/build.md`）: `yt.py board writes` で `column: "done"` へ移す際、紐づく PR 本文に `- [ ]`（コードフェンス・HTML コメント・引用・打ち消し線のみは除外）が残っているか取得失敗した場合は `doneReason` が無ければ fail-closed で停止し、`column: "waiting"` と `waitFor` への残置を案内します。あわせて `donePrUrls` と `doneUncheckedDigest` を保存し、`yt.py check done` でも未チェック項目が残る DONE 項目を検出できるようにしました（Issue #122）。
+
 ## [3.3.5] - 2026-12-11
 
 ### 改善
