@@ -2,6 +2,11 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.3] - 2026-12-11
+
+### 追加・改善
+- **自 PR 宛ての安全な bot コマンド単体 `gh pr comment` を `stop-gate` 対象外に**（`scripts/yt/stop_gate.py`）: 認証ユーザー本人の PR に対する `@coderabbitai` の読み取り・チェック系コマンド（`review` / `full review` / `summary` / `run pre-merge checks` / `help`）の 1 行リテラル単体投稿のみ、`stop-gate` の確認を不要にしました（他者 PR・照会失敗・`approve`/`resolve` 等の状態変更コマンド・人メンション混入・インライン環境変数上書き・`-F`/`--edit-last`/複数 `-R` 等はすべて fail-closed で確認へ回します）。
+
 ## [3.3.2] - 2026-12-11
 
 ### 修正
