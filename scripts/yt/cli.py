@@ -36,7 +36,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("watch-pr", help="PR の動きと CI を監視", add_help=False)
     sub.add_parser("github", help="GitHub PR 状態・patch-id 一括照会 (inspect-pr)", add_help=False)
 
-    retro = sub.add_parser("retro", help="振り返り計測 (collect/reversals/metrics/sync-decisions/summary/insights/audit/nudge)")
+    retro = sub.add_parser("retro", help="振り返り計測 (collect/reversals/metrics/sync-decisions/summary/insights/audit/nudge/watch)")
     retro_sub = retro.add_subparsers(dest="retro_cmd", required=True)
     retro_sub.add_parser("collect", help="振り返り材料の収集", add_help=False)
     retro_sub.add_parser("reversals", help="採用率・撤回率・散文棚卸し", add_help=False)
@@ -46,6 +46,7 @@ def _build_parser() -> argparse.ArgumentParser:
     retro_sub.add_parser("insights", help="4 象限アウトカム・委譲マップ・仕組み化候補・計器健全性", add_help=False)
     retro_sub.add_parser("audit", help="未使用 MCP・スキル・権限ルール棚卸し", add_help=False)
     retro_sub.add_parser("nudge", help="未集計判断履歴に基づく振り返り案内判定", add_help=False)
+    retro_sub.add_parser("watch", help="文書ルール導入後の再発監視 (add/list/close)", add_help=False)
 
     setup = sub.add_parser("setup", help="設定点検と既定値移行 (check/migrate)")
     setup_sub = setup.add_subparsers(dest="setup_cmd", required=True)
@@ -162,6 +163,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             from yt import decisions
 
             return decisions.main_nudge(rem)
+        if rc == "watch":
+            from yt import decisions
+
+            return decisions.main_watch(rem)
     if group == "setup":
         args, rem = p.parse_known_args(raw)
         sc = args.setup_cmd

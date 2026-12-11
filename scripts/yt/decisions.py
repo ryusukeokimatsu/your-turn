@@ -1143,12 +1143,17 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         print(f"--now の形式が不正です: {args.now}", file=sys.stderr)
         return 2
 
-    rows = load_decisions(args.state_dir or None)
+    all_rows = load_decisions(args.state_dir or None)
+    rows = all_rows
     if args.since:
         since_iso = f"{args.since}T00:00:00Z"
-        rows = [r for r in rows if _ts_ge(str(r.get("repliedAt") or ""), since_iso)]
+        rows = [r for r in all_rows if _ts_ge(str(r.get("repliedAt") or ""), since_iso)]
 
     res = build_insights(rows, days=args.days, now_dt=now_dt)
+    sdir = _resolve_state_dir(args.state_dir or None)
+    state = load_retro_state(out_dir=sdir)
+    raw_watches = state.get("watches") if isinstance(state.get("watches"), list) else []
+    res["watches"] = evaluate_watches(all_rows, raw_watches)
 
     if args.json_out:
         dumped = json.dumps(res, ensure_ascii=False, indent=2) + "\n"
@@ -1252,8 +1257,312 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
                 )
         else:
             lines.append(f"- （表示条件［見送り 3 件以上、または見送り率 50% 以上かつ 2 件以上］を満たす発生源はありません。全見送り {c['deferred']} 件）")
+        ws = res.get("watches") or []
+        if ws:
+            lines.append("")
+            lines.append(f"## 4. 文書ルール再発監視（active: {len(ws)} 件 / ボード判断対象）")
+            for w in ws:
+                since_disp = str(w.get("since") or "")[:10]
+                rec_n = int(w.get("recurrenceCount") or 0)
+                base_n = int(w.get("baselineCount") or 0)
+                exp_n = int(w.get("exposureCount") or 0)
+                ff_hits = w.get("freeformHits") or []
+                ff_note = f" / 参考: 自由記述一致 {len(ff_hits)} 件" if ff_hits else ""
+                if rec_n > 0:
+                    lines.append(
+                        f"- 🔴 `{w['id']}`（{w['label']} / {since_disp} 以降）: **再発 {rec_n} 件**（導入前ベースライン: {base_n} 件 / 監視期間の通過判断: {exp_n} 件{ff_note}）→ **2 回目到達：散文追記ではなくフィルタ・CI・検査へ押し下げ対象**"
+                    )
+                    for hit in (w.get("hits") or [])[:3]:
+                        note_s = f" / `{hit['replyNote'][:60]}`" if hit.get("replyNote") else ""
+                        lines.append(
+                            f"  - {hit['id']} ({str(hit.get('repliedAt') or '')[:10]}, `{hit['outcome']}`): 推奨 `{str(hit.get('recommended') or '')[:40]}` → 返事 `{str(hit.get('reply') or '')[:40]}`{note_s}"
+                        )
+                else:
+                    lines.append(
+                        f"- ✅ `{w['id']}`（{w['label']} / {since_disp} 以降）: 再発 0 件（導入前ベースライン: {base_n} 件 / 監視期間の通過判断: {exp_n} 件{ff_note}）"
+                    )
         print("\n".join(lines))
 
     if args.strict and not res["health"]["ok"]:
         return 1
     return 0
+
+
+WATCH_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+WATCH_PUSHBACK_OUTCOMES = ("rejected", "adopted_modified", "deferred")
+WATCH_EXPOSURE_OUTCOMES = ("adopted_clean", "adopted_modified", "rejected", "deferred")
+
+
+def _watch_match_text(row: Dict[str, Any]) -> str:
+    # detail には注意書き自体が入って自己ヒットする恐れがあるため、title/recommended/reply/replyNote/url の 5 欄に限定する
+    return "\n".join(str(row.get(k) or "") for k in ("title", "recommended", "reply", "replyNote", "url"))
+
+
+def _parse_watch_domains(domain_raw: str) -> Set[str]:
+    return {d.strip() for d in str(domain_raw or "").split(",") if d.strip()}
+
+
+def _normalize_watch_since(raw: str) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        try:
+            datetime.date.fromisoformat(s)
+        except ValueError:
+            return ""
+        return f"{s}T00:00:00Z"
+    dt = _parse_iso_utc(s)
+    if dt is None:
+        return ""
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _watch_row_summary(row: Dict[str, Any], outcome: str) -> Dict[str, Any]:
+    return {
+        "id": str(row.get("id") or ""),
+        "repliedAt": str(row.get("repliedAt") or ""),
+        "outcome": outcome,
+        "recommended": str(row.get("recommended") or ""),
+        "reply": str(row.get("reply") or ""),
+        "replyNote": str(row.get("replyNote") or ""),
+    }
+
+
+def evaluate_watches(all_rows: List[Dict[str, Any]], watches: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """active な再発監視ルールを全履歴に対して評価し、導入前ベースライン・再発件数・通過母数を返す。"""
+    results: List[Dict[str, Any]] = []
+    for w in watches:
+        if not isinstance(w, dict) or str(w.get("status") or "active") != "active":
+            continue
+        wid = str(w.get("id") or "").strip()
+        pattern_s = str(w.get("match") or "")
+        since_s = str(w.get("since") or "").strip()
+        if not wid or not pattern_s or not since_s:
+            continue
+        try:
+            rx = re.compile(pattern_s)
+        except re.error:
+            continue
+        domains = _parse_watch_domains(str(w.get("domain") or ""))
+        baseline = 0
+        exposure = 0
+        hits: List[Dict[str, Any]] = []
+        freeform_hits: List[Dict[str, Any]] = []
+        for r in all_rows:
+            ts = str(r.get("repliedAt") or "")
+            if not ts:
+                continue
+            if domains and classify_domain(r) not in domains:
+                continue
+            out = classify_outcome(r)
+            in_watch = _ts_ge(ts, since_s)
+            if in_watch and out in WATCH_EXPOSURE_OUTCOMES:
+                exposure += 1
+            if out in WATCH_PUSHBACK_OUTCOMES:
+                if rx.search(_watch_match_text(r)):
+                    if in_watch:
+                        hits.append(_watch_row_summary(r, out))
+                    else:
+                        baseline += 1
+            elif out == "freeform" and str(r.get("replyNote") or "").strip():
+                if in_watch and rx.search(_watch_match_text(r)):
+                    freeform_hits.append(_watch_row_summary(r, out))
+        results.append(
+            {
+                "id": wid,
+                "label": str(w.get("label") or wid),
+                "since": since_s,
+                "match": pattern_s,
+                "domain": str(w.get("domain") or ""),
+                "seedId": str(w.get("seedId") or ""),
+                "baselineCount": baseline,
+                "recurrenceCount": len(hits),
+                "exposureCount": exposure,
+                "hits": hits,
+                "freeformHits": freeform_hits,
+            }
+        )
+    return results
+
+
+def main_watch(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="yt retro watch")
+    sub = p.add_subparsers(dest="watch_cmd", required=True)
+
+    p_add = sub.add_parser("add", help="文書ルール導入後の再発監視（watch）を登録する")
+    p_add.add_argument("--id", required=True, help="監視 ID（英数字と ._- のみ）")
+    p_add.add_argument("--label", required=True, help="監視対象ルールの短い説明")
+    p_add.add_argument("--match", required=True, help="title/recommended/reply/replyNote/url に当てる正規表現")
+    p_add.add_argument("--since", default="", help="ルール導入日時（YYYY-MM-DD または ISO8601。省略時は現在 UTC）")
+    p_add.add_argument("--domain", default="", help="対象 domain の絞り込み（カンマ区切り可）")
+    p_add.add_argument("--seed-id", default="", help="1 回目の押し戻し項目 ID（登録時セルフテストで一致を強制検証）")
+    p_add.add_argument("--allow-zero-baseline", action="store_true", help="導入前ベースライン 0 件での登録を明示許可する")
+    p_add.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
+
+    p_list = sub.add_parser("list", help="登録済みの監視ルール一覧を表示する")
+    p_list.add_argument("--all", action="store_true", help="closed 済みも含めて表示する")
+    p_list.add_argument("--json", action="store_true", help="JSON 形式で出力する")
+    p_list.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
+
+    p_close = sub.add_parser("close", help="機械化完了または撤去した監視ルールを閉じる")
+    p_close.add_argument("id", help="閉じる監視 ID")
+    p_close.add_argument("--reason", default="", help="終了理由（機械化先 PR・フック名・撤去理由など）")
+    p_close.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
+
+    args = p.parse_args(argv)
+    sdir = _resolve_state_dir(args.state_dir or None)
+
+    if args.watch_cmd == "list":
+        state = load_retro_state(out_dir=sdir)
+        watches = state.get("watches") if isinstance(state.get("watches"), list) else []
+        shown = [w for w in watches if isinstance(w, dict) and (args.all or str(w.get("status") or "active") == "active")]
+        if args.json:
+            print(json.dumps(shown, ensure_ascii=False, indent=2))
+            return 0
+        if not shown:
+            print("登録済みの監視ルールはありません")
+            return 0
+        for w in shown:
+            st = str(w.get("status") or "active")
+            dom = f" domain={w['domain']}" if w.get("domain") else ""
+            rsn = f" reason={w['closedReason']}" if w.get("closedReason") else ""
+            print(f"- [{st}] {w.get('id')}: {w.get('label')} (since={w.get('since')}{dom} match=/{w.get('match')}/{rsn})")
+        return 0
+
+    if args.watch_cmd == "add":
+        wid = str(args.id).strip()
+        if not WATCH_ID_RE.fullmatch(wid):
+            print(f"--id は英数字先頭・英数字と ._- のみ 64 文字以内で指定してください: {wid}", file=sys.stderr)
+            return 2
+        if not str(args.label or "").strip():
+            print("--label は空にできません", file=sys.stderr)
+            return 2
+        if not str(args.match or "").strip():
+            print("--match は空または空白のみにできません", file=sys.stderr)
+            return 2
+        try:
+            rx = re.compile(args.match)
+        except re.error as e:
+            print(f"--match の正規表現が不正です: {e}", file=sys.stderr)
+            return 2
+        since_iso = _normalize_watch_since(args.since)
+        if not since_iso:
+            print(f"--since の形式が不正です: {args.since}", file=sys.stderr)
+            return 2
+        domains = _parse_watch_domains(args.domain)
+        all_rows = load_decisions(out_dir=sdir)
+
+        if args.seed_id:
+            seed_rows = [r for r in all_rows if str(r.get("id") or "") == args.seed_id]
+            if not seed_rows:
+                print(f"--seed-id の項目が判断履歴に見つかりません: {args.seed_id}", file=sys.stderr)
+                return 2
+            pushback_seeds = [
+                r
+                for r in seed_rows
+                if (not domains or classify_domain(r) in domains)
+                and classify_outcome(r) in WATCH_PUSHBACK_OUTCOMES
+                and bool(rx.search(_watch_match_text(r)))
+            ]
+            if not pushback_seeds:
+                print(
+                    f"登録時セルフテスト失敗: --seed-id {args.seed_id} に押し戻し（rejected/adopted_modified/deferred）かつ 5 欄（title/recommended/reply/replyNote/url）一致のレコードがありません",
+                    file=sys.stderr,
+                )
+                return 2
+            before_since = [
+                r for r in pushback_seeds if str(r.get("repliedAt") or "") and not _ts_ge(str(r.get("repliedAt") or ""), since_iso)
+            ]
+            if not before_since:
+                latest_seed_ts = max(str(r.get("repliedAt") or "") for r in pushback_seeds)
+                print(
+                    f"登録時セルフテスト失敗: --seed-id {args.seed_id} の時刻（{latest_seed_ts}）が --since（{since_iso}）以降のため、1 回目自身が再発として誤計上されます。--since を省略するか {latest_seed_ts} より後の ISO8601 時刻を指定してください",
+                    file=sys.stderr,
+                )
+                return 2
+        elif not args.allow_zero_baseline:
+            base_hits = sum(
+                1
+                for r in all_rows
+                if str(r.get("repliedAt") or "")
+                and not _ts_ge(str(r.get("repliedAt") or ""), since_iso)
+                and (not domains or classify_domain(r) in domains)
+                and classify_outcome(r) in WATCH_PUSHBACK_OUTCOMES
+                and bool(rx.search(_watch_match_text(r)))
+            )
+            if base_hits == 0:
+                print(
+                    f"登録時セルフテスト失敗: {since_iso} より前の押し戻し履歴に --match が 0 件一致しました（嘘の『再発 0 件』を防ぐため拒否します）。正規表現を見直すか、新規予防ルールなら --allow-zero-baseline を明示してください",
+                    file=sys.stderr,
+                )
+                return 2
+
+        entry = {
+            "id": wid,
+            "label": str(args.label).strip(),
+            "since": since_iso,
+            "match": args.match,
+            "domain": ",".join(sorted(domains)),
+            "seedId": str(args.seed_id or "").strip(),
+            "status": "active",
+            "closedAt": "",
+            "closedReason": "",
+        }
+        os.makedirs(sdir, mode=0o700, exist_ok=True)
+        lock_path = os.path.join(sdir, ".decisions.lock")
+        with open(lock_path, "a+", encoding="utf-8") as lock_f:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+            try:
+                try:
+                    cur = _load_retro_state_strict(sdir)
+                except RuntimeError as e:
+                    print(str(e), file=sys.stderr)
+                    return 1
+                watches = list(cur.get("watches") or []) if isinstance(cur.get("watches"), list) else []
+                if any(isinstance(w, dict) and str(w.get("id") or "") == wid for w in watches):
+                    print(f"同じ id の監視ルールが既に存在します（別 ID を指定してください）: {wid}", file=sys.stderr)
+                    return 2
+                watches.append(entry)
+                cur["watches"] = watches
+                _write_retro_state_unlocked(sdir, cur)
+            finally:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+        print(json.dumps(entry, ensure_ascii=False))
+        return 0
+
+    if args.watch_cmd == "close":
+        wid = str(args.id).strip()
+        now_s = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        os.makedirs(sdir, mode=0o700, exist_ok=True)
+        lock_path = os.path.join(sdir, ".decisions.lock")
+        with open(lock_path, "a+", encoding="utf-8") as lock_f:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+            try:
+                try:
+                    cur = _load_retro_state_strict(sdir)
+                except RuntimeError as e:
+                    print(str(e), file=sys.stderr)
+                    return 1
+                watches = list(cur.get("watches") or []) if isinstance(cur.get("watches"), list) else []
+                found_w = None
+                for w in watches:
+                    if isinstance(w, dict) and str(w.get("id") or "") == wid:
+                        if str(w.get("status") or "active") == "closed":
+                            print(f"監視ルールは既に closed です: {wid}", file=sys.stderr)
+                            return 2
+                        w["status"] = "closed"
+                        w["closedAt"] = now_s
+                        w["closedReason"] = str(args.reason or "").strip()
+                        found_w = w
+                        break
+                if found_w is None:
+                    print(f"監視ルールが見つかりません: {wid}", file=sys.stderr)
+                    return 2
+                cur["watches"] = watches
+                _write_retro_state_unlocked(sdir, cur)
+            finally:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+        print(json.dumps(found_w, ensure_ascii=False))
+        return 0
+    return 2

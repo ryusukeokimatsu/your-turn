@@ -23,8 +23,8 @@
   - pr-acme-auth-07 (2026-12-07T11:05:00Z): おすすめ `マージする` → 選択 `人のレビューを頼む`
 ```
 
-- **分かること**: 全体の採用率は 78.6% でも、非採用の 3 件すべてが「AI がマージ推し → 自分は人レビューに変更」に偏っている。該当 PR を見ると DB マイグレーションや IAM まわりなど本番影響が大きい変更に集中していた、といった傾向が見えます。
-- **打ち手**: `profile.md` や対象リポジトリのルールに「課金・IAM・マイグレーション変更の PR はマージをおすすめしない」と 1 行足す。以降は最初から人レビュー推しで上がるようになり、迷いと差し戻しが減ります。
+- **分かること**: 全体の採用率は 78.6% でも、非採用の 3 件すべてが「AI がマージ推し → 自分は人レビューに変更」に偏っている。該当 PR を見ると DB マイグレーションのロック確認や IAM 変更など、今の CI が緑でも人間が毎回同じ観点を目視して差し戻している急所が見えます。
+- **打ち手**: おすすめ文言を変えるだけで終わらせず、機械判定できる確認（例: DB マイグレーションのロック危険を落とす CI 検査や dry-run）を対象リポジトリ側へ足し、push 時の CI で AI 自身が安全な形へ直してからボードに上げる流れを作ります。あわせて `yt.py retro watch add` で同種の差し戻しを監視し、導入後に聞き返しと手戻りが実際に減ったかを `retro insights` で確かめます。
 
 ---
 
@@ -112,7 +112,7 @@
 
 1. **対象リポジトリの事実を拾う**: `yt.py retro reversals --repo /path/to/acme-payments` で対象リポの revert 事実（7 日未満の早期確定も含む）を特定し、必要に応じて下の `jq` で URL ごとの非採用・軌道修正を抽出する。
 2. **強い仕組みから順に昇格する**: まず CI チェックや `.github/CODEOWNERS` に落とし、機械化できない判断境界だけを `CLAUDE.md` / `AGENTS.md` に書く。
-3. **個人設定から引く**: 対象リポジトリへの昇格が終わったら、不要になった仮置きルールを自分の `profile.md` から消す（ボード出題時の推奨制御に必要なものだけ残す）。
+3. **導入後の効果を確かめて個人設定から引く**: 昇格時に `yt.py retro watch add` で再発監視を入れておき、数日後の `retro insights` で再発 0 件（十分な通過母数あり）を確認できたら `watch close` し、不要になった仮置きルールを自分の `profile.md` から消す。
 
 > [!NOTE]
 > 生の `decisions-*.jsonl` や会話ログには他案件が混ざるためコミットせず、PR 本文には対象リポジトリの具体的な PR / revert 事実と抽出結果だけを貼ります。
@@ -154,7 +154,7 @@ jq -r 'select(.outcome == "rejected") | "\(.repliedAt) | \(.id) | \(.url // "") 
 | 場面 | コマンド | 出力と次にすること |
 |---|---|---|
 | **1. 判断履歴を自動保存する** | `yt.py board pending` / `writes`（手動は `retro sync-decisions`） | `~/.local/state/your-turn/decisions-YYYY-MM.jsonl` に自動追記。普段は手で叩く必要なし |
-| **2. 採用率と育成インサイトを見る** | `yt.py retro summary [--update-cursor]` / `yt.py retro insights [--since YYYY-MM-DD] [--strict]` | 未集計の採用率・非採用一覧、4 象限・委譲マップ（🟢委譲候補 / 🔴人間維持 / ⚪蓄積中 / 🟡要仕組み化）・不要提案の発生源を出す（未集計が既定 20 件かつ 14 日経過で朝報告に 1 行案内） |
+| **2. 採用率と育成インサイト・再発監視を見る** | `yt.py retro summary [--update-cursor]` / `yt.py retro insights [--since YYYY-MM-DD] [--strict]` / `yt.py retro watch add\|list\|close` | 未集計の採用率・非採用一覧、4 象限・委譲マップ（🟢委譲候補 / 🔴人間維持 / ⚪蓄積中 / 🟡要仕組み化）・不要提案の発生源・文書ルール導入後の再発監視を出す（未集計が既定 20 件かつ 14 日経過で朝報告に 1 行案内） |
 | **3. 採用後の手戻り（撤回）を測る** | `yt.py retro reversals --repo <path> [--messages <jsonl>] --json <out.json>` | コード変更の確定撤回率・早期確定と、人が確認すべき曖昧候補を出す。`--cause <ID>=<原因>` で原因分類を記録 |
 | **4. 未使用 MCP・スキル・許可を棚卸し** | `yt.py retro audit --since YYYY-MM-DD` | 期間内 0 回の MCP・未使用スキル・古い `permissions.allow` 候補を読み取り専用で一覧 |
 | **5. 仕組み変更の前後の負荷を比べる** | `yt.py retro metrics --day YYYY-MM-DD [--strict-cost]` | 窓口の読み直しトークン・応答数・ツール呼び出し回数とコスト警告を日単位で出力 |
@@ -196,7 +196,8 @@ jq -r 'select(.outcome == "rejected") | "\(.repliedAt) | \(.id) | \(.url // "") 
   "last_retro_at": "2026-12-09T01:00:00Z",
   "last_run_at": "2026-12-09T02:00:00Z",
   "last_nudged_at": "2026-12-09T02:00:00Z",
-  "summarized_keys": ["pr-acme-payments-42\u00002026-12-09T01:00:00Z"]
+  "summarized_keys": ["pr-acme-payments-42\u00002026-12-09T01:00:00Z"],
+  "watches": [{"id": "db-mig", "label": "DBロック差し戻し", "since": "2026-12-10T00:00:00Z", "match": "マイグレーション", "domain": "pr_merge", "seedId": "pr-acme-payments-42", "status": "active", "closedAt": "", "closedReason": ""}]
 }
 ```
 

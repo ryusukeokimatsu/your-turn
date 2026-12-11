@@ -589,4 +589,64 @@ PY
 )"
 check "実運用回帰（多段照合・freeform分離・--reconcile・連打統合・Issue起点merge・audit Bash）がすべて通る" "$REGR_CHECK" "ALL_OK"
 
+# --- yt retro watch（文書ルール導入後の再発監視） ---
+WSTATE="$WORK/watch-state"
+mkdir -p "$WSTATE"
+cat >"$WSTATE/decisions-2026-12.jsonl" <<'EOF'
+{"id":"pr-acme-1","title":"DB マイグレーション","repliedAt":"2026-12-10T01:00:00Z","recommended":"マージする","reply":"人のレビューを待つ","replyNote":"","adopted":false,"choices":["マージする","人のレビューを待つ"],"domain":"pr_merge"}
+{"id":"pr-acme-2","title":"通常バグ修正","repliedAt":"2026-12-12T02:00:00Z","recommended":"マージする","reply":"マージする","replyNote":"","adopted":true,"choices":["マージする","待つ"],"domain":"pr_merge"}
+{"id":"pr-acme-3","title":"DB マイグレーション v2","repliedAt":"2026-12-12T03:00:00Z","recommended":"マージする","reply":"やらない","replyNote":"","adopted":false,"choices":["マージする","やらない"],"domain":"pr_merge"}
+{"id":"pr-acme-4","title":"detail自己言及テスト","repliedAt":"2026-12-12T04:00:00Z","recommended":"マージする","reply":"やらない","replyNote":"","detail":"※DB マイグレーションの注意書き","adopted":false,"choices":["マージする","やらない"],"domain":"pr_merge"}
+{"id":"chat-acme-5","title":"DB マイグレーション相談","repliedAt":"2026-12-12T05:00:00Z","recommended":"","reply":"","replyNote":"またロック確認抜けてる","adopted":false,"choices":[],"domain":"pr_merge"}
+EOF
+
+# 登録時セルフテスト: 導入前 0 件一致は拒否
+w_zero="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id dead-rx --label "死んだ正規表現" --match "存在しない語" --since 2026-12-12 2>&1; echo "exit=$?")"
+check "watch add: 導入前ベースライン 0 件はセルフテストで拒否する" "$(grep -c 'exit=2' <<<"$w_zero")" "1"
+
+# --seed-id 指定で一致検証成功・登録
+w_ok="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id db-mig --label "DBマイグレーション差し戻し" --match "DB マイグレーション" --since 2026-12-12 --domain pr_merge --seed-id pr-acme-1)"
+check "watch add: --seed-id セルフテスト通過で登録できる" "$(jq -r '.id' <<<"$w_ok")" "db-mig"
+
+# summary --update-cursor 後も watches が消えない
+python3 -B "$YT" retro summary --state-dir "$WSTATE" --update-cursor >/dev/null
+check "watch list: summary --update-cursor 後も watches が保持される" \
+  "$(python3 -B "$YT" retro watch list --state-dir "$WSTATE" --json | jq -r '.[0].id')" "db-mig"
+
+# insights: --since 2026-12-12 でも baselineCount=1, recurrenceCount=1（pr-acme-3 のみ、detailのみの pr-acme-4 は除外）, exposureCount=3, freeformHits=1
+w_ins="$(python3 -B "$YT" retro insights --state-dir "$WSTATE" --since 2026-12-12 --json -)"
+check "watch insights: baseline/recurrence/exposure/freeform と detail 除外が正確" \
+  "$(jq -r '.watches[0] | "\(.baselineCount)|\(.recurrenceCount)|\(.exposureCount)|\(.freeformHits | length)|\(.hits[0].id)"' <<<"$w_ins")" \
+  "1|1|3|1|pr-acme-3"
+
+w_md="$(python3 -B "$YT" retro insights --state-dir "$WSTATE" --since 2026-12-12)"
+check "watch insights Markdown: 再発時に 🔴 2 回目到達が出る" "$(grep -c '🔴 `db-mig`' <<<"$w_md")" "1"
+
+# close 後は active 一覧・insights から外れ、--all で closed 確認可能
+python3 -B "$YT" retro watch close db-mig --state-dir "$WSTATE" --reason "Squawk CI 導入" >/dev/null
+check "watch close: active 一覧から外れる" \
+  "$(python3 -B "$YT" retro watch list --state-dir "$WSTATE" --json | jq 'length')" "0"
+check "watch close: --all で closedReason が残る" \
+  "$(python3 -B "$YT" retro watch list --state-dir "$WSTATE" --all --json | jq -r '.[0] | "\(.status)|\(.closedReason)"')" \
+  "closed|Squawk CI 導入"
+
+# R1修正の回帰テスト: 空match/label・非押し戻しseed・当日seed(repliedAt>=since)・二重close・破損retro-state
+w_empty="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id e1 --label "x" --match "   " --since 2026-12-12 2>&1; echo "exit=$?")"
+check "watch add: 空白のみの --match は exit 2 で拒否する" "$(grep -c 'exit=2' <<<"$w_empty")" "1"
+
+w_clean_seed="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id s1 --label "通常修正" --match "通常バグ修正" --since 2026-12-13 --seed-id pr-acme-2 2>&1; echo "exit=$?")"
+check "watch add: adopted_clean の --seed-id はセルフテストで拒否する" "$(grep -c 'exit=2' <<<"$w_clean_seed")" "1"
+
+w_sameday_seed="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id s2 --label "当日seed" --match "DB マイグレーション" --since 2026-12-12 --seed-id pr-acme-3 2>&1; echo "exit=$?")"
+check "watch add: seed.repliedAt >= since は再発誤計上防止のため拒否する" "$(grep -c 'exit=2' <<<"$w_sameday_seed")" "1"
+
+w_reclose="$(python3 -B "$YT" retro watch close db-mig --state-dir "$WSTATE" --reason "上書き" 2>&1; echo "exit=$?")"
+check "watch close: 既に closed の ID は上書きせず exit 2 で拒否する" "$(grep -c 'exit=2' <<<"$w_reclose")" "1"
+
+BROKEN_WSTATE="$WORK/watch-broken"
+mkdir -p "$BROKEN_WSTATE"
+echo "{broken" >"$BROKEN_WSTATE/retro-state.json"
+w_broken="$(python3 -B "$YT" retro watch close db-mig --state-dir "$BROKEN_WSTATE" 2>&1; echo "exit=$?")"
+check "watch close: 破損 retro-state.json ではトレースバックせず exit 1 で止める" "$(grep -c 'exit=1' <<<"$w_broken")" "1"
+
 exit "$FAILED"
