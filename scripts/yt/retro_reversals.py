@@ -109,17 +109,22 @@ def parse_iso_dt(s: str) -> Optional[datetime.datetime]:
 
 def classify_category(r: Dict[str, object]) -> str:
     rid = str(r.get("id") or "")
-    text = f"{r.get('title', '')} {r.get('detail', '')} {r.get('reply', '')}"
+    dom = str(r.get("domain") or "").strip().lower()
+    reply_or_rec = f"{r.get('reply', '')} {r.get('recommended', '')}"
+    text = f"{r.get('title', '')} {r.get('detail', '')} {reply_or_rec}"
     if rid.startswith("slack-") or rid.startswith("chatwork-"):
         return "post"
+    # Issue 起点の PR マージ判断もコード検証対象（merge）として漏らさない
+    if dom == "pr_merge" or re.search(r"マージ|\bmerge\b", reply_or_rec, re.I):
+        return "merge"
+    if dom == "pr_review":
+        return "review"
     if rid.startswith("issue-"):
         return "issue"
     if rid.startswith("note-"):
         return "note"
-    if rid.startswith("pr-") or re.search(r"マージ|\bmerge\b", str(r.get("reply") or ""), re.I):
-        if re.search(r"レビュー|review|コメント|approve", text, re.I) and not re.search(
-            r"マージ|\bmerge\b", str(r.get("reply") or ""), re.I
-        ):
+    if rid.startswith("pr-"):
+        if re.search(r"レビュー|review|コメント|approve", text, re.I):
             return "review"
         return "merge"
     if re.search(r"投稿|返信|送信|Slack|Chatwork", text, re.I):
@@ -334,6 +339,9 @@ def run_reversals(args: argparse.Namespace) -> int:
         from yt.retro_collect import _since_match
 
         replies = [r for r in replies if _since_match(str(r.get("repliedAt") or ""), args.since)]
+    from yt.retro_collect import coalesce_replies
+
+    replies = coalesce_replies(replies)
     messages = load_jsonl(os.path.expanduser(args.messages)) if args.messages else []
     prs_extra: List[Dict[str, object]] = []
     has_prs_file = bool(args.prs_json and os.path.isfile(os.path.expanduser(args.prs_json)))
@@ -345,6 +353,14 @@ def run_reversals(args: argparse.Namespace) -> int:
 
     valid_repos = [r for r in (args.repo or []) if os.path.isdir(os.path.expanduser(r))]
     has_reversal_source = bool(valid_repos or has_prs_file)
+    repo_slugs = {origin_slug_of(r) for r in valid_repos}
+    has_unidentified_local_repo = "" in repo_slugs
+    covered_slugs: Set[str] = {s for s in repo_slugs if s}
+    for pr in prs_extra:
+        pm = PR_URL_RE.search(str(pr.get("url") or ""))
+        if pm:
+            covered_slugs.add(f"{pm.group(1)}/{pm.group(2)}".lower())
+    unverified_repos: Set[str] = set()
 
     earliest = min(
         (d.isoformat() for d in (parse_iso_date(str(r.get("repliedAt") or "")) for r in replies) if d is not None),
@@ -362,6 +378,7 @@ def run_reversals(args: argparse.Namespace) -> int:
     adopted_modified = 0
     deferred_with_rec = 0
     unresolved_choice = 0
+    no_recommendation_count = 0
     legacy_unresolved = 0
     freeform_count = 0
     confirmed_list: List[Dict[str, str]] = []
@@ -425,20 +442,26 @@ def run_reversals(args: argparse.Namespace) -> int:
         pstep = extract_proof_step(str(r.get("detail") or ""))
         has_rec = bool(str(r.get("recommended") or "").strip())
         is_def = is_deferred_reply(r)
-        # 排他分類: deferred（見送り）を最優先とし、推奨あり評価対象（withRecommendation）と重複計上しない
-        eval_with_rec = has_rec and (not is_def)
-        adopted = eval_with_rec and bool(r.get("adopted"))
         rep_s = str(r.get("reply") or "").strip()
         note_s = str(r.get("replyNote") or "").strip()
         choices_v = r.get("choices") if isinstance(r.get("choices"), list) else []
+        # 排他分類: 選択肢未選択（reply 空）の自由入力は見送り語なら deferred、それ以外は freeform（相談・ログ貼り付け）
+        is_freeform = (not rep_s) and (not is_def)
+        eval_with_rec = has_rec and (not is_def) and (not is_freeform)
+        adopted = eval_with_rec and (bool(r.get("adopted")) or (rep_s == str(r.get("recommended") or "").strip()))
 
+        rec_status = str(r.get("recommendedStatus") or "").strip()
         if is_def:
             if has_rec:
                 deferred_with_rec += 1
+        elif is_freeform:
+            freeform_count += 1
         elif not has_rec:
-            if rep_s or choices_v:
+            if rec_status in ("explicit_none", "absent", "no_recommendation"):
+                no_recommendation_count += 1
+            elif rep_s or choices_v:
                 unresolved_choice += 1
-                if not str(r.get("recommendedStatus") or "").strip():
+                if int(r.get("schemaVersion") or 1) < 2:
                     legacy_unresolved += 1
             else:
                 freeform_count += 1
@@ -471,7 +494,15 @@ def run_reversals(args: argparse.Namespace) -> int:
 
         is_immature = (today - r_date).days < window_days
         toks, pr_ref = target_tokens(r)
-        is_code_obs = has_reversal_source and (cat in CODE_CATEGORIES) and (pr_ref is not None or bool(toks))
+        slug_covered = True
+        if pr_ref is not None and pr_ref[0]:
+            if has_reversal_source:
+                slug_covered = (pr_ref[0] in covered_slugs) or (has_unidentified_local_repo and single_repo)
+                if not slug_covered and (cat in CODE_CATEGORIES):
+                    unverified_repos.add(pr_ref[0])
+            elif cat in CODE_CATEGORIES:
+                unverified_repos.add(pr_ref[0])
+        is_code_obs = has_reversal_source and slug_covered and (cat in CODE_CATEGORIES) and (pr_ref is not None or bool(toks))
 
         if is_immature:
             immature_adopted += 1
@@ -614,7 +645,7 @@ def run_reversals(args: argparse.Namespace) -> int:
             if isinstance(dg, dict) and isinstance(dg.get("periods"), list):
                 past_periods = dg["periods"]
 
-    structured_denom = overall["totalReplies"] - freeform_count
+    structured_denom = overall["totalReplies"] - freeform_count - no_recommendation_count
     unresolved_rate = (unresolved_choice / structured_denom) if structured_denom > 0 else 0.0
     health_ok = unresolved_rate <= 0.05
 
@@ -622,6 +653,8 @@ def run_reversals(args: argparse.Namespace) -> int:
         "today": today.isoformat(),
         "windowDays": window_days,
         "reversalVerified": has_reversal_source,
+        "unverifiedRepos": sorted(unverified_repos),
+        "noRecommendation": no_recommendation_count,
         "immatureAdoptedExcluded": immature_adopted,
         "earlyObservable": early_observable,
         "health": {
@@ -664,7 +697,7 @@ def run_reversals(args: argparse.Namespace) -> int:
         )
     def_rec_note = f"、うち推奨付き {deferred_with_rec} 件" if deferred_with_rec else ""
     print(
-        f"- 総返事数: {ov['totalReplies']} 件（推奨あり評価対象: {ov['withRecommendation']} 件 / 未解決選択肢: {unresolved_choice} 件 / 見送り・不要提案: {ov['deferred']} 件 [{dr}{def_rec_note}] / 自由相談: {freeform_count} 件）"  # type: ignore[index]
+        f"- 総返事数: {ov['totalReplies']} 件（推奨あり評価対象: {ov['withRecommendation']} 件 / 未解決選択肢: {unresolved_choice} 件 / 推奨なし・報告: {no_recommendation_count} 件 / 見送り・不要提案: {ov['deferred']} 件 [{dr}{def_rec_note}] / 自由相談: {freeform_count} 件）"  # type: ignore[index]
     )
     print(
         f"- 推奨採用（無修正 {adopted_clean} + 条件付き {adopted_modified}）: {ov['adopted']} 件 / 推奨あり {ov['withRecommendation']} 件（採用率: {ar}。※見送り {ov['deferred']} 件・未解決 {unresolved_choice} 件は別集計）"  # type: ignore[index]
@@ -679,6 +712,8 @@ def run_reversals(args: argparse.Namespace) -> int:
         )
     else:
         print("- 確定した撤回（revert）: unknown（--repo / --prs-json 未指定のため未検証）")
+    if unverified_repos:
+        print(f"- 未検証リポジトリ（--repo 未指定）: {', '.join(sorted(unverified_repos))}")
     print(f"- 人が確定する曖昧候補（修正コミット／後続発言）: {len(candidate_list)} 件")
     print(f"- 見送り・取り下げ変化候補（履歴上の要確認・非コード含む）: {len(reopened_list)} 件\n")
 

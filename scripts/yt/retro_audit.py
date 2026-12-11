@@ -211,29 +211,39 @@ def _split_bash_segments(cmd: str) -> List[str]:
     return segs
 
 
+def _strip_env_prefix(seg: str) -> str:
+    parts = seg.split()
+    while parts and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", parts[0]):
+        parts.pop(0)
+    return " ".join(parts)
+
+
 def _bash_rule_matched(pattern: str, observed_commands: List[str]) -> bool:
     pat = pattern.strip()
     if not pat:
         return bool(observed_commands)
-    if pat.endswith(":*"):
+    if pat.endswith(":*") or pat.endswith(" *"):
         prefix = pat[:-2].strip()
         if not prefix:
             return bool(observed_commands)
         for cmd in observed_commands:
-            for s in _split_bash_segments(cmd):
-                if s == prefix or s.startswith(prefix + " ") or s.startswith(prefix + "\t"):
-                    return True
+            for raw_s in _split_bash_segments(cmd):
+                for s in (raw_s, _strip_env_prefix(raw_s)):
+                    if s == prefix or s.startswith(prefix + " ") or s.startswith(prefix + "\t"):
+                        return True
         return False
     if "*" in pat or "?" in pat:
         for cmd in observed_commands:
-            for s in _split_bash_segments(cmd):
-                if fnmatch.fnmatchcase(s, pat):
-                    return True
+            for raw_s in _split_bash_segments(cmd):
+                for s in (raw_s, _strip_env_prefix(raw_s)):
+                    if fnmatch.fnmatchcase(s, pat):
+                        return True
         return False
     for cmd in observed_commands:
-        for s in _split_bash_segments(cmd):
-            if s == pat:
-                return True
+        for raw_s in _split_bash_segments(cmd):
+            for s in (raw_s, _strip_env_prefix(raw_s)):
+                if s == pat:
+                    return True
     return False
 
 
@@ -243,6 +253,26 @@ def _mcp_rule_matched(rule: str, observed_tools: Set[str]) -> bool:
     return rule in observed_tools
 
 
+def _parse_tz(raw: str) -> datetime.timezone:
+    m = re.fullmatch(r"([+-])(\d{2}):(\d{2})", (raw or "+00:00").strip())
+    if not m:
+        sys.exit(f"--tz は +09:00 の形で指定してください: {raw}")
+    sign = 1 if m.group(1) == "+" else -1
+    return datetime.timezone(sign * datetime.timedelta(hours=int(m.group(2)), minutes=int(m.group(3))))
+
+
+def _ts_to_local_day(ts: str, tz: datetime.timezone) -> str:
+    if not ISO_DATE_RE.match(ts):
+        return ""
+    try:
+        dt = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return ts[:10]
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(tz).strftime("%Y-%m-%d")
+
+
 def run_audit(
     since: str = "",
     projects_dir: str = "",
@@ -250,7 +280,9 @@ def run_audit(
     claude_json: str = "",
     mcp_json: str = "",
     settings_path: str = "",
+    tz_str: str = "+09:00",
 ) -> Dict[str, Any]:
+    tz = _parse_tz(tz_str)
     proj = os.path.expanduser(projects_dir or "~/.claude/projects")
     sdir = os.path.expanduser(skills_dir or DEFAULT_SKILLS)
     cjson = os.path.expanduser(claude_json or "~/.claude.json")
@@ -294,11 +326,11 @@ def run_audit(
                         continue
                     raw_ts = d.get("timestamp")
                     ts = raw_ts.strip() if isinstance(raw_ts, str) else ""
-                    ts_valid = bool(ISO_DATE_RE.match(ts))
-                    in_window = (not since) or (ts_valid and ts[:10] >= since)
+                    d_str = _ts_to_local_day(ts, tz) if ts else ""
+                    ts_valid = bool(d_str)
+                    in_window = (not since) or (ts_valid and d_str >= since)
                     if in_window and ts_valid:
                         file_in_window = True
-                        d_str = ts[:10]
                         if not min_date or d_str < min_date:
                             min_date = d_str
                         if not max_date or d_str > max_date:
@@ -403,12 +435,18 @@ def run_audit(
         except ValueError:
             observed_days = None
 
+    connector_injected_mcps = sorted(set(all_mcps) - configured_mcps)
+    confidence = "low_sample_window" if (observed_days is not None and observed_days < 14) else "normal"
+
     return {
         "since": since or "all",
+        "tz": tz_str,
         "observedFrom": min_date or None,
         "observedTo": max_date or None,
         "observedDays": observed_days,
+        "confidence": confidence,
         "configuredMcps": sorted(configured_mcps),
+        "connectorInjectedMcps": connector_injected_mcps,
         "discoveredMcps": all_mcps,
         "historicalOnlyMcps": historical_only_mcps,
         "mcpCalls": {m: int(mcp_calls[m]) for m in all_mcps},
@@ -423,7 +461,8 @@ def run_audit(
 
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="yt retro audit")
-    p.add_argument("--since", default="", help="この日（YYYY-MM-DD UTC）以降のセッションを走査する")
+    p.add_argument("--since", default="", help="この日（YYYY-MM-DD、--tz の時刻で）以降のセッションを走査する")
+    p.add_argument("--tz", default="+09:00", help="日を区切る時差。既定は +09:00")
     p.add_argument("--projects", default="", help="セッション記録フォルダ（既定 ~/.claude/projects）")
     p.add_argument("--skills", default="", help="スキルフォルダ")
     p.add_argument("--claude-json", default="", help="~/.claude.json の上書き")
@@ -441,13 +480,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         claude_json=args.claude_json,
         mcp_json=args.mcp_json,
         settings_path=args.settings,
+        tz_str=args.tz,
     )
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
     lines = [
-        f"# 振り返り棚卸し監査（{res['since']}）",
+        f"# 振り返り棚卸し監査（{res['since']}、UTC{res['tz']}）",
     ]
     if res.get("observedFrom") and res.get("observedTo"):
         span = f"{res['observedFrom']} 〜 {res['observedTo']}（{res['observedDays']} 日間）"
@@ -455,13 +495,17 @@ def main(argv: Optional[List[str]] = None) -> int:
             lines.append(f"- 集計期間: {span}（全期間走査。※直近使っていないツールを棚卸しするには `--since YYYY-MM-DD` を指定してください）")
         else:
             lines.append(f"- 集計期間: {span}")
+        if res.get("confidence") == "low_sample_window":
+            lines.append(
+                f"- ⚠️ **集計期間が短い（{res['observedDays']} 日間）**: 週次スキルや低頻度 allow ルールが未使用候補に混じるため、棚卸し判断には 14〜30 日以上を推奨します。"
+            )
     elif res["since"] == "all":
         lines.append("- 集計期間: 対象ログなし（※直近の棚卸しには `--since YYYY-MM-DD` を指定してください）")
     lines.extend(
         [
             "",
             "## 0 呼び出しの MCP サーバー",
-            f"- 期間内・設定から検出された MCP: {len(res['discoveredMcps'])} 件（うち設定ファイル定義: {len(res['configuredMcps'])} 件）",
+            f"- 期間内・設定から検出された MCP: {len(res['discoveredMcps'])} 件（設定ファイル定義: {len(res['configuredMcps'])} 件 / コネクタ・プラグイン注入: {len(res['connectorInjectedMcps'])} 件）",
         ]
     )
     if res["unusedMcps"]:
