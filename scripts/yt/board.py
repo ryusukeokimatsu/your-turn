@@ -331,6 +331,12 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             sys.exit(f"{item_id}: handledAt は直接書かず handled を使う")
         if "forwardedAt" in change:
             sys.exit(f"{item_id}: forwardedAt は直接書かず forwarded を使う")
+        if "forwarded" in change and "handled" in change:
+            sys.exit(
+                f"{item_id}: forwarded と handled は同時に指定できません。"
+                "作業セッションへ中継した返事は handled を付けず forwarded: true のみ指定し、"
+                "作業セッションの完了・差し戻し報告を受けたあとの更新で handled を付けてください"
+            )
         old = board.get(item_id)
         if old is not None:
             old_replied = str(old.get("repliedAt") or "")
@@ -393,9 +399,18 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             forwarded = change.get("forwarded")
             if forwarded is not True:
                 sys.exit(f"{item_id}: forwarded は true のみ指定できる（書き出しの repliedAt を forwardedAt へ転写する）")
-            if item_id not in board or not old.get("repliedAt"):
+            old_replied_s = str(old.get("repliedAt") or "")
+            old_handled_s = str(old.get("handledAt") or "")
+            if item_id not in board or not old_replied_s:
                 sys.exit(f"{item_id}: forwarded が true だが、書き出しに repliedAt が無い")
-            data["forwardedAt"] = old["repliedAt"]
+            if old_handled_s and old_handled_s >= old_replied_s:
+                sys.exit(f"{item_id}: forwarded が true だが、書き出しに未処理の返事（repliedAt > handledAt）が無い")
+            data["forwardedAt"] = old_replied_s
+        elif old:
+            old_fwd_s = str(old.get("forwardedAt") or "")
+            has_handled_adv = handled is True or (isinstance(handled, str) and bool(handled.strip()))
+            if old_fwd_s and ((has_handled_adv and str(data["handledAt"]) >= old_fwd_s) or change.get("column") == "done"):
+                data["forwardedAt"] = ""
         # DONE のまま ask だけ更新するときは doneReason / doneUncheckedDigest / donePrUrls を CLEAR で消さない
         staying_done = old.get("column") == "done" and change.get("column", "done") == "done"
         if staying_done and moved:
