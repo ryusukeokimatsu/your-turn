@@ -205,29 +205,12 @@ def _pair_reported(detail: str) -> bool:
     return False
 
 
-def run() -> int:
-    raw = sys.stdin.read()
-    if not raw.strip():
-        return 0
-    payload = json.loads(raw)
-    if not isinstance(payload, dict):
-        return 0
-    session = str(payload.get("session_id") or "")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", session):
-        return 0
-    tool = payload.get("tool_input")
-    if not isinstance(tool, dict) or tool.get("action") != "write_db":
-        return 0
-
-    board_id = resolve_board_id()
-    if not board_id or board_id not in str(tool.get("url") or ""):
-        return 0
-
-    docs = _load_docs(tool)
-    if not docs:
-        return 0
-
-    reply_lines = []
+def validate_write_docs(
+    docs: List[Dict[str, Any]],
+    now_epoch: Optional[float] = None,
+) -> tuple:
+    """書き込みドキュメント一覧を検証し (reply_lines, hard_problems, soft_problems) を返す。"""
+    reply_lines: List[str] = []
     for entry in docs:
         doc_id = entry["doc_id"]
         d = entry["data"]
@@ -236,13 +219,9 @@ def run() -> int:
                 f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies か、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する。書き込みから外す（今ある項目は update で書く。board の scripts/yt.py board writes）"
             )
     if reply_lines:
-        _deny(
-            "YOUR TURN!!! への書き込みを止めました（board の「項目の書き方」）。\n"
-            + "\n".join(reply_lines)
-        )
-        return 0
+        return reply_lines, [], []
 
-    limit = int(time.time()) + SKEW_SECONDS
+    limit = int(time.time() if now_epoch is None else now_epoch) + SKEW_SECONDS
     hard_problems: List[str] = []
     batch_ts: Dict[str, Dict[str, str]] = {}
     for entry in docs:
@@ -306,12 +285,7 @@ def run() -> int:
                 )
 
     if hard_problems:
-        _deny(
-            "YOUR TURN!!! への書き込みを止めました（停止ルール・返事保全に関わる違反のため、再試行してもそのままでは通りません）。\n"
-            + "\n".join(hard_problems)
-            + "\n内容を直してから書き込み直してください。"
-        )
-        return 0
+        return [], hard_problems, []
 
     problems: List[str] = []
     for entry in docs:
@@ -339,6 +313,46 @@ def run() -> int:
                     problems.append(
                         f"- {doc_id}: waitFor がユーザー自身を待っているのに TODO 項目の ID が無い（{wf}）。ユーザーの判断や操作で動く項目は TODO に置くか、対応する TODO の項目 ID（pr-... / issue-... / note-... / chat-... 等）を waitFor に書く（board の「項目の書き方」）"
                     )
+    return [], [], problems
+
+
+def run() -> int:
+    raw = sys.stdin.read()
+    if not raw.strip():
+        return 0
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        return 0
+    session = str(payload.get("session_id") or "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", session):
+        return 0
+    tool = payload.get("tool_input")
+    if not isinstance(tool, dict) or tool.get("action") != "write_db":
+        return 0
+
+    board_id = resolve_board_id()
+    if not board_id or board_id not in str(tool.get("url") or ""):
+        return 0
+
+    docs = _load_docs(tool)
+    if not docs:
+        return 0
+
+    reply_lines, hard_problems, problems = validate_write_docs(docs)
+    if reply_lines:
+        _deny(
+            "YOUR TURN!!! への書き込みを止めました（board の「項目の書き方」）。\n"
+            + "\n".join(reply_lines)
+        )
+        return 0
+
+    if hard_problems:
+        _deny(
+            "YOUR TURN!!! への書き込みを止めました（停止ルール・返事保全に関わる違反のため、再試行してもそのままでは通りません）。\n"
+            + "\n".join(hard_problems)
+            + "\n内容を直してから書き込み直してください。"
+        )
+        return 0
 
     if not problems:
         return 0

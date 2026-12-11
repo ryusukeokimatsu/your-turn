@@ -426,4 +426,116 @@ check "Issue#122: DONE のまま ask だけ変えても doneReason/doneUnchecked
   "$(jq -r '.[0].data | [has("doneReason"), has("doneUncheckedDigest"), has("donePrUrls")] | join("|")' <<<"$out_10_ask")" \
   "false|false|false" yes
 
+# --- P1: board writes の board-guard 事前検査・check missing --changes・github inspect-pr ---
+echo '{"pr-99": {"title": "テスト", "column": "you", "ask": "どうする？", "detail": "おすすめ: A"}}' >"$WORK/preguard-fail.json"
+pg_fail="$(python3 -B "$YT" board writes --board "$PR_E2E" --changes "$WORK/preguard-fail.json" 2>&1; echo "exit=$?")"
+check "P1: board writes が原典・根拠なしのおすすめを Artifact 前に事前停止する" "$pg_fail" "exit=1" yes
+
+echo '{"pr-99": {"title": "テスト", "column": "you", "ask": "どうする？", "detail": "おすすめ: A\n読んだもの: app.py\n根拠: app.py:10 で確認"}}' >"$WORK/preguard-ok.json"
+check "P1: 原典・根拠ありのおすすめは board writes を通過する" \
+  "$(python3 -B "$YT" board writes --board "$PR_E2E" --changes "$WORK/preguard-ok.json" | jq -r '.[0].doc_id')" \
+  "pr-99" yes
+
+printf '%s\n' "APP-42 既存チェック用" >"$WORK/missing-issues.txt"
+miss_before="$(python3 -B "$YT" check missing --board "$PR_E2E" --issues "$WORK/missing-issues.txt" 2>&1)"
+check "P1: check missing は変更前ボードでは未掲載 Issue を検出する" "$miss_before" "APP-42" yes
+echo '{"issue-APP-42": {"title": "APP-42", "column": "you", "ask": "進める？"}}' >"$WORK/missing-changes.json"
+miss_after="$(python3 -B "$YT" check missing --board "$PR_E2E" --changes "$WORK/missing-changes.json" --issues "$WORK/missing-issues.txt" 2>&1)"
+check "P1: check missing --changes は変更 JSON をメモリ上で重ねて掲載済みとみなす" "$miss_after" "APP-42" no
+
+INSPECT_GH_BIN="$WORK/inspect-gh-bin"
+mkdir -p "$INSPECT_GH_BIN"
+cat >"$INSPECT_GH_BIN/gh" <<'EOF'
+#!/bin/bash
+if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$3" = "77" ]; then
+  cat <<'JSON'
+{"number":77,"url":"https://github.com/acme/app/pull/77","title":"Fix parser","state":"OPEN","isDraft":false,"headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseRefName":"main","mergeStateStatus":"CLEAN","reviewDecision":"APPROVED","mergedAt":null,"body":"- [x] unit test\n- [ ] deploy check","statusCheckRollup":[{"name":"ci-unit","conclusion":"SUCCESS"},{"name":"ci-lint","conclusion":"FAILURE"},{"name":"ci-e2e","status":"IN_PROGRESS"}]}
+JSON
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "diff" ] && [ "$3" = "77" ]; then
+  cat <<'DIFF'
+diff --git a/a.txt b/a.txt
+index e69de29..d00491f 100644
+--- a/a.txt
++++ b/a.txt
+@@ -0,0 +1 @@
++1
+DIFF
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$INSPECT_GH_BIN/gh"
+
+insp_out="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "https://github.com/acme/app/pull/77")"
+check "P1: github inspect-pr が版・CI 集計・未チェック項目・patchId を 1 発で返す" \
+  "$(jq -r '.[0] | "\(.headRefOid)|\(.checks.passed)|\(.checks.failed)|\(.checks.pending)|\(.uncheckedChecklist | length)|\((.patchId | length) == 40)"' <<<"$insp_out")" \
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|1|1|1|1|true" yes
+
+insp_nodiff="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr --no-diff "acme/app#77")"
+check "P1: github inspect-pr --no-diff は patchId を省略して slug 形式も受理する" \
+  "$(jq -r '.[0] | "\(.number)|\(has("patchId"))"' <<<"$insp_nodiff")" \
+  "77|false" yes
+
+insp_bad="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "not-a-pr" 2>&1; echo "exit=$?")"
+check "P1: github inspect-pr は不正参照で終了コード 1 を返す" "$insp_bad" "exit=1" yes
+
+# 必須1: ask 変更で links を引き継ぎ忘れたとき、check missing --changes が CLEAR を再現して脱落 Issue を検出する
+CLEAR_BOARD="$WORK/clear-missing-board"
+mkdir -p "$CLEAR_BOARD"
+cat >"$CLEAR_BOARD/issue-APP-1.json" <<'EOF'
+{"title":"APP-1","column":"you","ask":"元の質問","detail":"元の本文","links":[{"label":"APP-99","url":"https://example.com/issue/APP-99"}],"handledAt":""}
+EOF
+printf '%s\n' "APP-99 関連イシュー" >"$WORK/clear-issues.txt"
+echo '{"issue-APP-1": {"ask": "新しい質問", "detail": "新しい本文"}}' >"$WORK/clear-drop-links.json"
+clear_miss="$(python3 -B "$YT" check missing --board "$CLEAR_BOARD" --changes "$WORK/clear-drop-links.json" --issues "$WORK/clear-issues.txt" 2>&1)"
+check "P1: check missing --changes は ask 変更による links CLEAR 脱落を載せ漏れとして検出する" "$clear_miss" "APP-99" yes
+
+# 必須2: 空 diff 時の patchId="" + patchIdError と無名失敗チェックの (unnamed) フォールバック
+cat >"$INSPECT_GH_BIN/gh" <<'EOF'
+#!/bin/bash
+if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$3" = "78" ]; then
+  cat <<'JSON'
+{"number":78,"url":"https://github.com/acme/app/pull/78","title":"Mode only","state":"OPEN","isDraft":false,"headRefOid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","baseRefName":"main","mergeStateStatus":"CLEAN","reviewDecision":"","mergedAt":null,"body":"","statusCheckRollup":[{"conclusion":"FAILURE"}]}
+JSON
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "diff" ] && [ "$3" = "78" ]; then
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$INSPECT_GH_BIN/gh"
+insp_empty="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "acme/app#78")"
+check "P1: 空 diff 時は patchId 空・patchIdError 設定・無名失敗チェックに (unnamed) が入る" \
+  "$(jq -r '.[0] | "\(.patchId)|\(.patchIdError)|\(.checks.failedNames[0])"' <<<"$insp_empty")" \
+  "|empty patch-id|(unnamed)" yes
+
+# 推奨1: soft_problems（waitFor 対象欠落）は stderr に事前警告しつつ stdout に ops JSON を返す
+echo '{"pr-100": {"title": "待ち", "column": "waiting", "waitFor": "確認中"}}' >"$WORK/soft-warn.json"
+soft_err="$(python3 -B "$YT" board writes --board "$PR_E2E" --changes "$WORK/soft-warn.json" 2>&1 >/dev/null)"
+check "P1: board writes が soft_problems を stderr に事前警告する" "$soft_err" "board-guard 事前警告" yes
+
+# R2必須1: column/waitFor 省略の ask 更新で既存 waitFor（Issue ID 等）を保持する
+WAIT_BOARD="$WORK/wait-keep-board"
+mkdir -p "$WAIT_BOARD"
+cat >"$WAIT_BOARD/issue-APP-2.json" <<'EOF'
+{"title":"APP-2","column":"waiting","ask":"旧質問","detail":"旧本文","waitFor":"APP-88 の完了待ち","handledAt":""}
+EOF
+printf '%s\n' "APP-88 待ち先イシュー" >"$WORK/wait-issues.txt"
+echo '{"issue-APP-2": {"ask": "新質問", "detail": "新本文"}}' >"$WORK/wait-ask-only.json"
+wait_miss="$(python3 -B "$YT" check missing --board "$WAIT_BOARD" --changes "$WORK/wait-ask-only.json" --issues "$WORK/wait-issues.txt" 2>&1)"
+check "P1 R2: column/waitFor 省略の ask 更新では既存 waitFor が保持され未掲載誤検知しない" "$wait_miss" "APP-88" no
+
+# R2必須2: --receipt がボード上の古い _receipt.json より優先して今回レシートを評価する
+cat >"$WAIT_BOARD/_receipt.json" <<'EOF'
+{"sources":[{"name":"GitHub","status":"unverified","reason":"前回タイムアウト"}]}
+EOF
+printf '%s\n' '[{"name":"GitHub","status":"ok","found":1,"placed":1}]' >"$WORK/fresh-receipt.json"
+rcpt_stale="$(python3 -B "$YT" check missing --board "$WAIT_BOARD" --expected-sources "GitHub" 2>&1)"
+check "P1 R2: --receipt 無しではボード上の古い unverified _receipt が検出される" "$rcpt_stale" "未確認の発生源: GitHub" yes
+rcpt_fresh="$(python3 -B "$YT" check missing --board "$WAIT_BOARD" --receipt "$WORK/fresh-receipt.json" --expected-sources "GitHub" 2>&1)"
+check "P1 R2: --receipt 指定時は今回の ok レシートが優先され未確認誤検知しない" "$rcpt_fresh" "未確認の発生源: GitHub" no
+
 exit "$FAILED"

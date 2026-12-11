@@ -6,7 +6,7 @@
 
 <p align="center"><strong>Open your board in the morning to find the decisions waiting on you — each with sources and options ready to pick.</strong><br><a href="README.md">日本語</a></p>
 
-YOUR TURN!!! is a Claude Code plugin that gathers pending human decisions from parallel worker sessions and connected tools such as GitHub, Linear, and Slack onto one browser board. It performs "decision aggregation". You pick an option on the board, save your reply, and tell the chat "Replied" to run approved actions or dispatch worker sessions.
+YOUR TURN!!! is a Claude Code plugin that gathers your pending decisions from parallel worker sessions and connected tools such as GitHub, Linear, and Slack onto one personal browser board. It performs "decision aggregation". You pick an option on the board, save your reply, and tell the chat "Replied" to run approved actions or dispatch worker sessions.
 
 Adoptions, deferrals, and later reversals of recommendations are tallied, and the collection rules, stop conditions, and skills keep being revised, so the judgment of what to delegate and where to stop grows. Production measurements are summarized in the [2026-12-03 write-up](https://zenn.dev/ryskokmt/articles/db91969413acf9).
 
