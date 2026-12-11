@@ -34,6 +34,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("check", help="ボードと発生源の突き合わせ (missing/woken/done)", add_help=False)
     sub.add_parser("approval", help="一回限り承認トークン管理 (grant/consume/reserve/commit/release)", add_help=False)
     sub.add_parser("watch-pr", help="PR の動きと CI を監視", add_help=False)
+    sub.add_parser("github", help="GitHub PR 状態・patch-id 一括照会 (inspect-pr)", add_help=False)
 
     retro = sub.add_parser("retro", help="振り返り計測 (collect/reversals/metrics/sync-decisions/summary/insights/audit/nudge)")
     retro_sub = retro.add_subparsers(dest="retro_cmd", required=True)
@@ -118,6 +119,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
     if group == "watch-pr":
         return _watch_pr_main(rest)
+    if group == "github":
+        if not pack_enabled("github", default=True):
+            print("GitHub パックが無効です（config.json の packs.github を確認してください）", file=sys.stderr)
+            return 1
+        from yt.packs import github as github_pack
+
+        return github_pack.main_github(rest)
     if group == "retro":
         args, rem = p.parse_known_args(raw)
         rc = args.retro_cmd

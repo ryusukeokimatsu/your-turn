@@ -430,6 +430,22 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             data["updatedAt"] = now
         op = "update" if item_id in board else "set"
         out.append({"op": op, "collection": "items", "doc_id": item_id, "data": data})
+    if out:
+        from yt.board_guard import _parse_iso_epoch, validate_write_docs
+
+        now_ep = _parse_iso_epoch(now) if args.now else None
+        reply_lines, hard_problems, soft_problems = validate_write_docs(out, now_epoch=now_ep)
+        if reply_lines or hard_problems:
+            sys.exit(
+                "board-guard 事前検査で書き込みを止めました（Artifact 書き込み前に内容を修正してください）:\n"
+                + "\n".join(reply_lines + hard_problems)
+            )
+        if soft_problems:
+            print(
+                "board-guard 事前警告（このまま write_db すると初回 deny されます）:\n"
+                + "\n".join(soft_problems),
+                file=sys.stderr,
+            )
     json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
     print()
 

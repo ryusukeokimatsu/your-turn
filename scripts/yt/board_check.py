@@ -176,8 +176,65 @@ def note_on_board(board, path, text):
     return any(issue_on_board(board, x) for x in extract_issue_ids(text))
 
 
+def _overlay_changes(board, changes_path):
+    """書き込み予定の変更 JSON（{"<id>": {...}}）を board.writes と同じ CLEAR 規則でメモリ上の board へ重ねて返す。"""
+    if not changes_path:
+        return board
+    try:
+        with open(changes_path, encoding="utf-8") as f:
+            changes = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"変更のファイルを読めない: {e}")
+    if not isinstance(changes, dict) or not all(isinstance(v, dict) for v in changes.values()):
+        sys.exit('変更のファイルは {"<項目の ID>": {欄: 値}} の形で書く')
+    from yt.board import CLEAR, FORBIDDEN
+
+    merged = dict(board)
+    for item_id, patch in changes.items():
+        if str(item_id).startswith("_"):
+            continue
+        cleaned = {k: v for k, v in patch.items() if k not in FORBIDDEN}
+        old = merged[item_id][0] if item_id in merged else None
+        if old is not None:
+            cur = dict(old)
+            moved = any(k in patch and patch[k] != old.get(k) for k in ("column", "ask"))
+            if moved:
+                staying_done = old.get("column") == "done" and patch.get("column", "done") == "done"
+                keep_wait_for = "column" not in patch and "waitFor" not in patch
+                for ck, cv in CLEAR.items():
+                    if staying_done and ck in ("doneReason", "doneUncheckedDigest", "donePrUrls"):
+                        continue
+                    if keep_wait_for and ck == "waitFor":
+                        continue
+                    cur[ck] = cv
+            cur.update(cleaned)
+        else:
+            cur = dict(cleaned)
+        merged[item_id] = (cur, json.dumps(cur, ensure_ascii=False))
+    return merged
+
+
+def _load_receipt_override(receipt_path):
+    """--receipt で渡された今回のレシート JSON（sources 配列 / _receipt 辞書 / board receipt 出力配列）を読む。"""
+    try:
+        with open(receipt_path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"レシートのファイルを読めない: {e}")
+    if isinstance(raw, list):
+        if raw and isinstance(raw[0], dict) and isinstance(raw[0].get("data"), dict) and isinstance(raw[0]["data"].get("sources"), list):
+            return raw[0]["data"]
+        return {"sources": raw}
+    if isinstance(raw, dict):
+        if isinstance(raw.get("data"), dict) and isinstance(raw["data"].get("sources"), list):
+            return raw["data"]
+        if isinstance(raw.get("sources"), list):
+            return raw
+    sys.exit("レシート JSON の形式が不正です（sources 配列または board receipt 出力を指定してください）")
+
+
 def missing(args, github_provider=None):
-    board = load_board(args.board)
+    board = _overlay_changes(load_board(args.board), getattr(args, "changes", ""))
     found, failed = [], []
 
     if github_provider is not None:
@@ -211,8 +268,9 @@ def missing(args, github_provider=None):
         if not note_on_board(board, path, text):
             found.append(f"- メモ: {path}:{n} {text}")
 
-    # W2: 収集レシート（_receipt.json）の未確認発生源・古い確認時刻・期待発生源の欠落を missing として浮上させる
-    receipt_doc = load_receipt(args.board)
+    # W2: 収集レシート（_receipt.json または --receipt）の未確認発生源・古い確認時刻・期待発生源の欠落を missing として浮上させる
+    receipt_override = getattr(args, "receipt", "")
+    receipt_doc = _load_receipt_override(receipt_override) if receipt_override else load_receipt(args.board)
     seen_sources = {}
     now_dt = parse_time(args.now) if getattr(args, "now", "") else datetime.datetime.now(datetime.timezone.utc)
     max_age_h = float(getattr(args, "max_receipt_age_hours", 0) or 0)
@@ -457,6 +515,8 @@ def main(argv=None, github_provider=None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("missing")
     m.add_argument("--board", required=True)
+    m.add_argument("--changes", default="")
+    m.add_argument("--receipt", default="")
     m.add_argument("--issues")
     m.add_argument("--linear")
     m.add_argument("--notes", action="append")

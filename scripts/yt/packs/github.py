@@ -586,3 +586,144 @@ def watch_pr(repo: str, pr: str, window: int = 1200, interval: int = 60) -> int:
             print(f"動きなし（{window} 秒）")
             return 0
         time.sleep(interval)
+
+
+_PR_URL_RE = re.compile(r"^https://github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)(?:/.*)?$")
+_PR_SLUG_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9_.-]+)#(\d+)$")
+_CHECK_PASS_STATES = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+_CHECK_FAIL_STATES = {"FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "CANCELLED", "STARTUP_FAILURE", "STALE"}
+
+
+def parse_pr_ref(ref: str) -> Optional[Tuple[str, str, str]]:
+    """PR URL または owner/repo#番号 を (owner, repo, number) へ分解する。"""
+    s = str(ref or "").strip()
+    m = _PR_URL_RE.match(s) or _PR_SLUG_RE.match(s)
+    return (m.group(1), m.group(2), m.group(3)) if m else None
+
+
+def _summarize_rollup(rollup: Any) -> Dict[str, Any]:
+    passed = failed = pending = 0
+    failed_names: List[str] = []
+    pending_names: List[str] = []
+    rows = rollup if isinstance(rollup, list) else []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        name = (
+            str(r.get("name") or "").strip()
+            or str(r.get("context") or "").strip()
+            or str(r.get("workflowName") or "").strip()
+            or "(unnamed)"
+        )
+        concl = str(r.get("conclusion") or "").upper()
+        st = str(r.get("status") or r.get("state") or "").upper()
+        val = concl or st
+        if val in _CHECK_PASS_STATES:
+            passed += 1
+        elif val in _CHECK_FAIL_STATES:
+            failed += 1
+            failed_names.append(name)
+        else:
+            pending += 1
+            pending_names.append(name)
+    return {
+        "total": passed + failed + pending,
+        "passed": passed,
+        "failed": failed,
+        "pending": pending,
+        "failedNames": sorted(set(failed_names)),
+        "pendingNames": sorted(set(pending_names)),
+    }
+
+
+def _compute_pr_patch_id(owner: str, repo: str, num: str, timeout: float = 60.0) -> Tuple[str, str]:
+    """gh pr diff | git patch-id --stable の結果を (patch_id, error) で返す。"""
+    diff = gh(["pr", "diff", str(num), "-R", f"{owner}/{repo}"], timeout=timeout)
+    if diff is None:
+        return "", "gh pr diff failed"
+    try:
+        r = subprocess.run(
+            GIT_PURE_PREFIX + ["patch-id", "--stable"],
+            input=diff,
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            env=_pure_git_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return "", f"git patch-id failed: {e}"
+    if r.returncode != 0:
+        return "", f"git patch-id exited {r.returncode}"
+    first = (r.stdout or "").strip().splitlines()
+    if not first:
+        return "", "empty patch-id"
+    pid = first[0].split()[0].strip().lower()
+    if not FULL_HEX_OID_RE.fullmatch(pid):
+        return "", "invalid patch-id"
+    return pid, ""
+
+
+def inspect_pr(ref: str, include_diff: bool = True) -> Dict[str, Any]:
+    """PR の版・CI・レビュー・未チェック項目・patch-id を 1 回の照会でまとめて返す。"""
+    parsed = parse_pr_ref(ref)
+    if parsed is None:
+        return {"ref": ref, "error": f"PR 参照の形式が不正です: {ref}"}
+    owner, repo, num = parsed
+    url = f"https://github.com/{owner}/{repo}/pull/{num}"
+    fields = "number,url,title,state,isDraft,headRefOid,baseRefName,mergeStateStatus,reviewDecision,mergedAt,body,statusCheckRollup"
+    raw = gh(["pr", "view", num, "-R", f"{owner}/{repo}", "--json", fields], timeout=30.0)
+    if not raw:
+        return {"ref": ref, "owner": owner, "repo": repo, "number": int(num), "url": url, "error": "gh pr view failed"}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {"ref": ref, "owner": owner, "repo": repo, "number": int(num), "url": url, "error": "invalid json from gh pr view"}
+    if not isinstance(data, dict):
+        return {"ref": ref, "owner": owner, "repo": repo, "number": int(num), "url": url, "error": "unexpected response"}
+
+    from yt.pr_checklist import extract_unchecked_items
+
+    unchecked = extract_unchecked_items(str(data.get("body") or ""))
+    patch_id = ""
+    patch_err = ""
+    if include_diff:
+        patch_id, patch_err = _compute_pr_patch_id(owner, repo, num)
+
+    res: Dict[str, Any] = {
+        "ref": ref,
+        "owner": owner,
+        "repo": repo,
+        "number": int(data.get("number") or num),
+        "url": str(data.get("url") or url),
+        "title": str(data.get("title") or ""),
+        "state": str(data.get("state") or ""),
+        "isDraft": bool(data.get("isDraft")),
+        "headRefOid": str(data.get("headRefOid") or ""),
+        "baseRefName": str(data.get("baseRefName") or ""),
+        "mergeStateStatus": str(data.get("mergeStateStatus") or ""),
+        "reviewDecision": str(data.get("reviewDecision") or ""),
+        "mergedAt": data.get("mergedAt"),
+        "checks": _summarize_rollup(data.get("statusCheckRollup")),
+        "uncheckedChecklist": unchecked,
+    }
+    if include_diff:
+        res["patchId"] = patch_id
+        if patch_err:
+            res["patchIdError"] = patch_err
+    return res
+
+
+def main_github(argv: Optional[List[str]] = None) -> int:
+    import argparse
+
+    p = argparse.ArgumentParser(prog="yt github")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    ip = sub.add_parser("inspect-pr", help="PR の版・CI・レビュー・未チェック項目・patch-id を一括取得")
+    ip.add_argument("prs", nargs="+", help="PR URL または owner/repo#番号（複数可）")
+    ip.add_argument("--no-diff", action="store_true", help="gh pr diff / patch-id 計算を省略する")
+    args = p.parse_args(argv)
+    if args.cmd == "inspect-pr":
+        rows = [inspect_pr(ref, include_diff=not args.no_diff) for ref in args.prs]
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 1 if any(r.get("error") for r in rows) else 0
+    return 2
