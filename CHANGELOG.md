@@ -2,6 +2,11 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.4] - 2026-12-11
+
+### 修正
+- **未処理返事がある項目の `column`/`ask`/`choices` 変更で `handled` 指定を必須化**（`scripts/yt/board.py`・`skills/board/playbooks/answer.md`・`skills/board/worker.md`）: 作業セッションへ配送済みの項目を版不一致やエラーで聞き直す際に `handled` を入れ忘れて TODO 項目が WAITING に出続ける不具合（Issue #117）を、`yt.py board writes` 側の fail-closed ガード（確認すべき `repliedAt` を案内）と手順書の明記で防ぐようにしました。
+
 ## [3.3.3] - 2026-12-11
 
 ### 追加・改善
