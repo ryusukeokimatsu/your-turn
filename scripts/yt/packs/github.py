@@ -414,7 +414,7 @@ class GitHubBoardProvider:
         return events
 
     def pull_status(self, owner: str, repo: str, num: str) -> Optional[Dict[str, Any]]:
-        jq = "{state, merged_at, reviewers: ((.requested_reviewers // []) + (.requested_teams // []) | length)} | tojson"
+        jq = '{state, merged_at, body: (.body // ""), reviewers: ((.requested_reviewers // []) + (.requested_teams // []) | length)} | tojson'
         out = gh(["api", f"repos/{owner}/{repo}/pulls/{num}", "--jq", jq])
         if not out:
             return None

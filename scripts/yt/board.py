@@ -41,6 +41,7 @@ import math
 import os
 import sys
 import time
+from typing import Optional
 
 _SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if _SCRIPTS_DIR not in sys.path:
@@ -48,9 +49,17 @@ if _SCRIPTS_DIR not in sys.path:
 
 from yt.config import config_paths
 from yt.decisions import sync_board_decisions
+from yt.pr_checklist import (
+    PrBodyFetcher,
+    extract_item_pr_refs,
+    extract_unchecked_items,
+    fetch_pr_body,
+    github_pack_enabled,
+    unchecked_digest,
+)
 
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "doneBy": "",
-         "rank": None, "rankReason": ""}
+         "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [], "rank": None, "rankReason": ""}
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
 FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "userAfter", "userMovedAt"}
 # 並べる順だけの欄。これだけを書く変更では updatedAt を変えない（updatedAt は中身を書いた日時で、待っている長さの目安に使う）。
@@ -251,7 +260,60 @@ def _check_board_freshness(folder: str, changes: dict, max_age_minutes: float) -
         )
 
 
-def writes(args):
+def _check_pr_unchecked_before_done(
+    item_id: str,
+    merged_item: dict,
+    change: dict,
+    pr_body_fetcher: PrBodyFetcher = None,
+) -> tuple:
+    """column=done への遷移時、紐づく PR 本文の未チェック項目（- [ ]）を検査する。
+    (digest_or_None, pr_urls_list) を返す。
+    未チェックあり or PR 本文取得失敗で doneReason が無ければ fail-closed で sys.exit する。
+    取得失敗が 1 件でもあるときは doneUncheckedDigest を記録せず、次回 check done での再確認対象に残す。
+    """
+    if change.get("doneBy") == "user" or merged_item.get("doneBy") == "user":
+        return None, []
+    pr_refs = extract_item_pr_refs(merged_item)
+    if not pr_refs or not github_pack_enabled():
+        return None, []
+    pr_urls = [f"https://github.com/{o}/{r}/pull/{n}" for o, r, n in pr_refs]
+    raw_reason = change.get("doneReason")
+    has_reason = isinstance(raw_reason, str) and bool(raw_reason.strip())
+    if "doneReason" in change and not has_reason:
+        sys.exit(f"{item_id}: doneReason は空でない理由の文字列で書いてください")
+    fetcher = pr_body_fetcher or fetch_pr_body
+    all_unchecked = []
+    unchecked_details = []
+    failed_urls = []
+    for owner, repo, num in pr_refs:
+        url = f"https://github.com/{owner}/{repo}/pull/{num}"
+        body = fetcher(owner, repo, num)
+        if body is None:
+            failed_urls.append(url)
+            continue
+        items = extract_unchecked_items(body)
+        if items:
+            all_unchecked.extend(items)
+            sample = " / ".join(items[:3]) + (f" ほか {len(items) - 3} 件" if len(items) > 3 else "")
+            unchecked_details.append(f"  - {url} ({len(items)} 件): {sample}")
+    if failed_urls and not has_reason:
+        sys.exit(
+            f"{item_id}: DONE に移す前に PR 本文の未チェック項目を確認できませんでした（取得失敗: {', '.join(failed_urls)}）。"
+            '再試行するか WAITING に残してください。意図的に未確認のまま完了する場合は "doneReason": "<理由>" を指定してください'
+        )
+    if unchecked_details and not has_reason:
+        sys.exit(
+            f"{item_id}: 紐づく PR 本文に未チェックの確認項目（- [ ]）が残っているため DONE にできません:\n"
+            + "\n".join(unchecked_details)
+            + '\n前提待ちの確認なら column: "waiting" と waitFor（残った確認内容と前提）にして残してください。'
+            'テンプレートの選択外項目など意図的に残して完了する場合は "doneReason": "<理由>" を指定してください'
+        )
+    if has_reason and all_unchecked and not failed_urls:
+        return unchecked_digest(all_unchecked), pr_urls
+    return None, pr_urls
+
+
+def writes(args, pr_body_fetcher: PrBodyFetcher = None):
     _best_effort_sync_decisions(args.board)
     board = load_board(args.board)
     try:
@@ -334,6 +396,21 @@ def writes(args):
             if item_id not in board or not old.get("repliedAt"):
                 sys.exit(f"{item_id}: forwarded が true だが、書き出しに repliedAt が無い")
             data["forwardedAt"] = old["repliedAt"]
+        # DONE のまま ask だけ更新するときは doneReason / doneUncheckedDigest / donePrUrls を CLEAR で消さない
+        staying_done = old.get("column") == "done" and change.get("column", "done") == "done"
+        if staying_done and moved:
+            for dk in ("doneReason", "doneUncheckedDigest", "donePrUrls"):
+                if dk not in cleaned:
+                    data.pop(dk, None)
+        if change.get("column") == "done" and old.get("column") != "done":
+            # CLEAR が links を空にする前の old + cleaned から紐づく PR を抽出する
+            merged_for_done = dict(old)
+            merged_for_done.update(cleaned)
+            digest, pr_urls = _check_pr_unchecked_before_done(item_id, merged_for_done, change, pr_body_fetcher=pr_body_fetcher)
+            if digest:
+                data["doneUncheckedDigest"] = digest
+            if pr_urls:
+                data["donePrUrls"] = pr_urls
         if not keep_updated_at:
             data["updatedAt"] = now
         op = "update" if item_id in board else "set"

@@ -263,4 +263,105 @@ check "Issue#117: 配送済み項目でも column/ask/choices を変えない de
   "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/fwd-detail-only.json" | jq -r '.[0].data.detail')" \
   "補足追記のみ" yes
 
+# --- Issue #122: PR 本文に未チェックの確認項目（- [ ]）が残る項目の DONE 遷移を機械的に止める ---
+PR_GH_BIN="$WORK/pr-gh-bin"
+mkdir -p "$PR_GH_BIN"
+cat >"$PR_GH_BIN/gh" <<'EOF'
+#!/bin/bash
+if [ "$1" = "api" ]; then
+  case "$2" in
+    repos/acme/app/pulls/10)
+      printf '%s\n' "- [x] テスト通過" "- [ ] 別 PR マージ後に dev で確認"
+      exit 0
+      ;;
+    repos/acme/app/pulls/11)
+      printf '%s\n' '```markdown' '- [ ] コードブロック内の例' '```' '<!-- - [ ] コメント内の例 -->' '> - [ ] 引用内の例' '- [ ] ~~打ち消し済みの項目~~' '- [x] 確認完了'
+      exit 0
+      ;;
+    repos/acme/app/pulls/12)
+      exit 1
+      ;;
+    repos/acme/app/pulls/13)
+      printf '%s\n' '{"state":"closed","merged_at":"2026-12-11T00:00:00Z","body":"- [ ] 別 PR マージ後に dev で確認","reviewers":0}'
+      exit 0
+      ;;
+  esac
+fi
+exit 1
+EOF
+chmod +x "$PR_GH_BIN/gh"
+
+PR_DIR="$WORK/pr-check-board"
+mkdir -p "$PR_DIR"
+cat >"$PR_DIR/issue-10.json" <<'EOF'
+{"title":"Issue 10","column":"waiting","ask":"マージ済み","links":[{"label":"PR #10","url":"https://github.com/acme/app/pull/10"}],"handledAt":""}
+EOF
+cat >"$PR_DIR/pr-11.json" <<'EOF'
+{"title":"PR 11","column":"waiting","ask":"マージ済み","url":"https://github.com/acme/app/pull/11","handledAt":""}
+EOF
+cat >"$PR_DIR/pr-12.json" <<'EOF'
+{"title":"PR 12","column":"waiting","ask":"マージ済み","url":"https://github.com/acme/app/pull/12","handledAt":""}
+EOF
+
+echo '{"issue-10": {"column": "done", "ask": "完了", "doneBy": "ai"}}' >"$WORK/done-10-fail.json"
+out_10_fail="$(PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" board writes --board "$PR_DIR" --changes "$WORK/done-10-fail.json" 2>&1; echo "exit=$?")"
+check "Issue#122: links の PR 本文に - [ ] が残る DONE 遷移を doneReason 無しで止める" "$out_10_fail" "exit=1" yes
+check "Issue#122: エラーに未チェック項目と WAITING 誘導が出る" "$out_10_fail" "別 PR マージ後に dev で確認" yes
+
+echo '{"issue-10": {"column": "done", "ask": "完了", "doneBy": "ai", "doneReason": "別 Issue で追跡する"}}' >"$WORK/done-10-reason.json"
+out_10_ok="$(PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" board writes --board "$PR_DIR" --changes "$WORK/done-10-reason.json")"
+check "Issue#122: doneReason を明示すれば doneReason と doneUncheckedDigest 付きで通る" \
+  "$(jq -r '.[0].data | "\(.column)|\(.doneReason)|\((.doneUncheckedDigest | length) > 0)"' <<<"$out_10_ok")" \
+  "done|別 Issue で追跡する|true" yes
+
+echo '{"issue-10": {"column": "done", "ask": "やらない", "doneBy": "user"}}' >"$WORK/done-10-user.json"
+check "Issue#122: doneBy=user の完了は PR チェック対象外で通る" \
+  "$(PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" board writes --board "$PR_DIR" --changes "$WORK/done-10-user.json" | jq -r '.[0].data.column')" \
+  "done" yes
+
+echo '{"pr-11": {"column": "done", "ask": "完了", "doneBy": "ai"}}' >"$WORK/done-11-ok.json"
+check "Issue#122: フェンス/HTMLコメント/引用/打ち消し線のみの - [ ] は誤検知せず通る" \
+  "$(PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" board writes --board "$PR_DIR" --changes "$WORK/done-11-ok.json" | jq -r '.[0].data.column')" \
+  "done" yes
+
+echo '{"pr-12": {"column": "done", "ask": "完了", "doneBy": "ai"}}' >"$WORK/done-12-fail.json"
+check "Issue#122: PR 本文の取得失敗時は doneReason 無しなら fail-closed で止める" \
+  "$(PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" board writes --board "$PR_DIR" --changes "$WORK/done-12-fail.json" 2>&1; echo "exit=$?")" \
+  "exit=1" yes
+
+# check done による取りこぼし保険テスト
+cat >"$PR_DIR/pr-13-done.json" <<'EOF'
+{"title":"PR 13","column":"done","ask":"完了","doneBy":"ai","url":"https://github.com/acme/app/pull/13","handledAt":""}
+EOF
+chk_done_out="$(PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" check done --board "$PR_DIR")"
+check "Issue#122: check done が DONE 項目の PR 本文に残る - [ ] を検出する" "$chk_done_out" "pr-13-done: https://github.com/acme/app/pull/13 に未チェック項目が 1 件残っている" yes
+
+# E2E: links 経由 PR を doneReason 付きで DONE にしたあと、check done は同一チェックリストならスキップし、新規 - [ ] 追記で再検出する
+PR_E2E="$WORK/pr-e2e-board"
+mkdir -p "$PR_E2E"
+jq '.[0].data' <<<"$out_10_ok" >"$PR_E2E/issue-10.json"
+cat >"$PR_GH_BIN/gh" <<'EOF'
+#!/bin/bash
+if [ "$1" = "api" ] && [ "$2" = "repos/acme/app/pulls/10" ]; then
+  if [ "${PR10_APPEND:-0}" = "1" ]; then
+    printf '%s\n' '{"state":"closed","merged_at":"2026-12-11T00:00:00Z","body":"- [x] テスト通過\n- [ ] 別 PR マージ後に dev で確認\n- [ ] あとから増えた確認項目","reviewers":0}'
+  else
+    printf '%s\n' '{"state":"closed","merged_at":"2026-12-11T00:00:00Z","body":"- [x] テスト通過\n- [ ] 別 PR マージ後に dev で確認","reviewers":0}'
+  fi
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$PR_GH_BIN/gh"
+e2e_same="$(PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" check done --board "$PR_E2E")"
+check "Issue#122 E2E: links 由来でも doneReason+digest 一致なら check done は再警告しない" "$e2e_same" "issue-10" no
+e2e_added="$(PR10_APPEND=1 PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" check done --board "$PR_E2E")"
+check "Issue#122 E2E: links が CLEAR されても donePrUrls により新規 - [ ] 追記を check done が再検出する" "$e2e_added" "issue-10: https://github.com/acme/app/pull/10 に未チェック項目が 2 件残っている" yes
+
+echo '{"issue-10": {"ask": "完了（補足追記）"}}' >"$WORK/done-10-ask.json"
+out_10_ask="$(python3 -B "$YT" board writes --board "$PR_E2E" --changes "$WORK/done-10-ask.json")"
+check "Issue#122: DONE のまま ask だけ変えても doneReason/doneUncheckedDigest/donePrUrls を CLEAR で消さない" \
+  "$(jq -r '.[0].data | [has("doneReason"), has("doneUncheckedDigest"), has("donePrUrls")] | join("|")' <<<"$out_10_ask")" \
+  "false|false|false" yes
+
 exit "$FAILED"
