@@ -91,6 +91,8 @@ def _has_unquoted_shell_meta(cmd: str) -> bool:
     while i < n:
         ch = cmd[i]
         if escaped:
+            if ch in ("\n", "\r"):
+                return True
             escaped = False
             i += 1
             continue
@@ -307,8 +309,17 @@ def _detect_bash_hits(cmd: str, cwd: str, adir: str) -> List[Dict[str, object]]:
             # 実行バイナリが確定した単一コマンド: 危険対象・シェルラッパ以外はフォールバックに落とさず通す（grep/git commit 等の誤爆防止）
             if prog not in _DANGER_PROGS and prog not in _SHELL_WRAPPERS:
                 return []
-            if prog == "git" and len(toks) >= 2 and toks[1] != "push" and not toks[1].startswith("-"):
-                return []
+            if prog == "git":
+                gi = 1
+                while gi < len(toks) and toks[gi].startswith("-"):
+                    opt = toks[gi]
+                    gi += 2 if opt in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix") else 1
+                if gi < len(toks) and toks[gi] in {
+                    "commit", "status", "diff", "log", "show", "add", "branch", "checkout", "switch",
+                    "stash", "fetch", "pull", "rebase", "merge", "tag", "rev-parse", "remote",
+                    "reset", "clean", "rm", "mv", "worktree", "cherry-pick", "revert", "grep", "blame",
+                }:
+                    return []
             if prog == "gh" and len(toks) >= 3 and toks[1] == "pr" and toks[2] == "create" and "--draft" in toks[3:]:
                 return []
             if prog == "gh" and len(toks) >= 3 and toks[1] in ("pr", "issue") and toks[2] in ("view", "list", "status", "diff", "checks", "edit"):
@@ -322,8 +333,8 @@ def _detect_bash_hits(cmd: str, cwd: str, adir: str) -> List[Dict[str, object]]:
                 fp_hit["chainedGrant"] = chained
                 return [fp_hit]
 
-    # 標準形外または複合コマンド: 非シェル heredoc 本文をマスクした上で粗いパターン検出し ask / deny へ倒す
-    scan = _mask_quoted_heredocs(cmd)
+    # 標準形外または複合コマンド: 非シェル heredoc 本文をマスクし POSIX 行継続（\\\n）を結合した上で粗いパターン検出し ask / deny へ倒す
+    scan = re.sub(r"\\\r?\n", "", _mask_quoted_heredocs(cmd))
     hits: List[Dict[str, object]] = []
     if _GH_PR_MERGE_RE.search(scan) or _GH_API_MERGE_RE.search(scan):
         has_sha = bool(re.search(r"(?:--match-head-commit(?:=|\s+)|sha=)[0-9a-fA-F]{40,64}\b", scan))

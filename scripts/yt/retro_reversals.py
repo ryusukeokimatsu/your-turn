@@ -431,11 +431,22 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
     mature_cohort_replies: List[Dict[str, object]] = []
     cohort_start_date: Optional[datetime.date] = None
     cohort_end_date: Optional[datetime.date] = None
-    if not args.replies and args.since and all_state_replies:
+    if args.since and (not args.replies or getattr(args, "auto_repo", False) or bool(args.repo) or bool(args.prs_json)):
+        if not all_state_replies:
+            from yt.config import state_dir as _default_state_dir
+            from yt.retro_collect import _reply_sort_key, decisions_replies, merge_reply
+
+            sdir_mc = os.path.expanduser(args.state_dir) if args.state_dir else _default_state_dir()
+            merged_mc: Dict[Tuple[str, str], Dict[str, object]] = {}
+            for r in decisions_replies(sdir_mc):
+                merge_reply(merged_mc, r)
+            all_state_replies = [
+                r for r in coalesce_replies(sorted(merged_mc.values(), key=_reply_sort_key)) if not is_excluded_reply(r)
+            ]
         since_d = parse_iso_date(args.since)
         mature_cutoff = today - datetime.timedelta(days=window_days)
         c_start = mature_cutoff - datetime.timedelta(days=window_days - 1)
-        if since_d is not None and since_d > c_start:
+        if since_d is not None and since_d > c_start and all_state_replies:
             cands = []
             has_pre_since = False
             for r in all_state_replies:
@@ -633,7 +644,7 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
         win_end_dt = r_dt + datetime.timedelta(days=window_days, hours=23, minutes=59, seconds=59)
         min_commit_dt = r_dt - datetime.timedelta(minutes=5)
         toks, pr_ref = target_tokens(r)
-        slug_covered = True
+        slug_covered = bool(single_repo)
         if pr_ref is not None and pr_ref[0]:
             if has_reversal_source:
                 slug_covered = (pr_ref[0] in covered_slugs) or (has_unidentified_local_repo and single_repo)
@@ -730,7 +741,7 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
             toks, pr_ref = target_tokens(r)
             win_end_dt = r_dt + datetime.timedelta(days=window_days, hours=23, minutes=59, seconds=59)
             min_commit_dt = r_dt - datetime.timedelta(minutes=5)
-            slug_cov = True
+            slug_cov = bool(single_repo)
             if pr_ref is not None and pr_ref[0]:
                 if has_reversal_source:
                     slug_cov = (pr_ref[0] in covered_slugs) or (has_unidentified_local_repo and single_repo)
