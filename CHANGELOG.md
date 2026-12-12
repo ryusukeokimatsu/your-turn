@@ -2,6 +2,14 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.10] - 2026-12-12
+
+### 追加・改善
+- **文書ルール導入後の再発監視 `yt retro watch` を追加**（`scripts/yt/decisions.py`・`scripts/yt/cli.py`・`skills/retro/SKILL.md`・`docs/output-usage.md`・`docs/internals.md`）:
+  - `yt.py retro watch add | list | close` を追加し、既存の `retro-state.json`（`watches` キー）で文書ルールや対策導入後の再発を監視できるようにしました。登録時に `--seed-id`（押し戻し outcome・5 欄一致・`repliedAt < since`）または導入前ベースライン >= 1 件のセルフテストを強制し、嘘の「再発 0 件」を防ぎます。
+  - `yt.py retro insights` に `## 4. 文書ルール再発監視` を追加し、`detail` を除いた 5 欄（`title`・`recommended`・`reply`・`replyNote`・`url`）に対して導入前ベースライン件数・再発件数（🔴 2 回目到達）・監視期間の通過母数（exposure）・自由記述参考一致を自動表示するようにしました。
+  - `docs/output-usage.md` の例 1・例 5 を、差し戻し履歴から CI・検査へ押し下げて `watch` で効果確認する一周へ更新しました。
+
 ## [3.3.9] - 2026-12-12
 
 ### 追加・改善
