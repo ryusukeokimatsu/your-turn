@@ -6,7 +6,9 @@ name: Release
 #     CHANGELOG の節の抜き出しが通ったあとに注釈付きタグを作って push し、Release を作る。版が上がって
 #     いなければ、版を上げた push の run が落ちたか取り消されているので、別のコミットにタグを付けずに失敗する。
 #     workflow_dispatch と、push の前が分からない run ではタグを作らずに失敗する（履歴だけでは版上げを決められない）
-#   - タグがこのコミットを指す: Release が無ければ作る（前回の run がタグの push のあとで落ちたとき。workflow_dispatch でもよい）
+#   - タグがこのコミットを指す: Release が無ければ作る（前回の run がタグの push のあとで落ちたとき。workflow_dispatch でもよい）。
+#     タグ push が競合したときも、リモートのタグがこのコミットを指していれば続行する。
+#     リモートにこの版より大きい vX.Y.Z タグがすでにあるときは --latest=false で Release を作る（過去版の再実行で Latest を巻き戻さない）
 #   - タグが別のコミットを指す: 版を上げていないコミットなので何もせずに正常終了する。Release が無ければ警告を出す
 # タグはルールセット（Protect tags）で更新・削除できないので、push は検証のあとの最後に回す。
 
@@ -101,20 +103,59 @@ jobs:
 
       - name: Create and push annotated tag
         if: steps.state.outputs.state == 'create'
+        shell: bash
         env:
           TAG: ${{ steps.state.outputs.tag }}
         run: |
+          set -o pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git tag -a "$TAG" "$GITHUB_SHA" -m "$TAG"
-          git push origin "refs/tags/$TAG"
+          if ! push_out="$(LC_ALL=C git push --porcelain origin "refs/tags/$TAG" 2>&1)"; then
+            if ! printf '%s\n' "$push_out" | awk -F'\t' -v ref="refs/tags/$TAG:refs/tags/$TAG" '
+              $1 == "!" && $2 == ref && $3 == "[rejected] (already exists)" { found = 1 }
+              END { exit(found ? 0 : 1) }
+            '; then
+              printf '%s\n' "$push_out" >&2
+              exit 1
+            fi
+            refs="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")" || {
+              printf '%s\n' "$push_out" >&2
+              exit 1
+            }
+            commit="$(printf '%s\n' "$refs" | awk -v r="refs/tags/$TAG^{}" '$2 == r { print $1 }')"
+            [ -n "$commit" ] || commit="$(printf '%s\n' "$refs" | awk -v r="refs/tags/$TAG" '$2 == r { print $1 }')"
+            if [ "$commit" = "$GITHUB_SHA" ]; then
+              echo "$TAG はすでにこのコミット（$GITHUB_SHA）を指してリモートにあるため続行する"
+            else
+              printf '%s\n' "$push_out" >&2
+              exit 1
+            fi
+          fi
 
       - name: Create release
         if: steps.state.outputs.state != 'other'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.state.outputs.tag }}
         run: |
+          set -o pipefail
           out="$(gh release view "$TAG" --json tagName 2>&1)" && { echo "$TAG の Release はもうある"; exit 0; }
           case "$out" in *"release not found"*) ;; *) echo "$out" >&2; exit 1 ;; esac
-          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          all_tags="$(git ls-remote --tags origin 'refs/tags/v*')"
+          semver_tags="$(
+            printf '%s\n' "$all_tags" \
+              | awk '{ sub(/^refs\/tags\//, "", $2); if ($2 ~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/) print $2 }'
+          )"
+          if ! printf '%s\n' "$semver_tags" | awk -v tag="$TAG" '$0 == tag { found = 1 } END { exit !found }'; then
+            echo "::error::リモートに $TAG が見つからない" >&2
+            exit 1
+          fi
+          latest_tag="$(printf '%s\n' "$semver_tags" | sort -V | tail -n 1)"
+          if [ "$latest_tag" != "$TAG" ]; then
+            echo "$TAG より新しいタグ（$latest_tag）がすでにあるため --latest=false で Release を作る"
+            gh release create "$TAG" --verify-tag --title "$TAG" --latest=false --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
