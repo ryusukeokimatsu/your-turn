@@ -901,4 +901,16 @@ nr_out="$(python3 -B "$YT" retro insights --state-dir "$NOISE_REPO_STATE" --sinc
 check "Step1: 見送り由来セルで摩擦0の clean-repo に CI PR を誤誘導せず収集フィルタ較正を出す" \
   "$(grep -c 'clean-repo' <<<"$nr_out")|$(grep -c '→ 収集フィルタ・通知条件の較正を検討（見送り由来）' <<<"$nr_out")" "0|1"
 
+# v3.3.18 回帰: watch でドメイン通過はあるが対象一致が 0 件（matchedExposureCount==0）のときは ✅ ではなく ⏳ を出す
+W0_STATE="$WORK/watch-zero-match-state"
+mkdir -p "$W0_STATE"
+cat >"$W0_STATE/decisions-2026-12.jsonl" <<'EOF'
+{"id":"pr-acme-app-1","url":"https://github.com/acme/app/pull/1","repliedAt":"2026-12-10T01:00:00Z","recommended":"マージする","reply":"やり直す","replyNote":"Alpha の確認漏れ","choices":["マージする","やり直す"],"title":"Alpha PR","schemaVersion":2}
+{"id":"pr-acme-app-2","url":"https://github.com/acme/app/pull/2","repliedAt":"2026-12-12T01:00:00Z","recommended":"マージする","reply":"マージする","replyNote":"","choices":["マージする","やり直す"],"title":"Beta PR","schemaVersion":2}
+EOF
+python3 -B "$YT" retro watch add --state-dir "$W0_STATE" --id w-alpha --label "Alpha確認" --match "Alpha" --domain pr_merge --since 2026-12-11 >/dev/null
+w0_out="$(python3 -B "$YT" retro insights --state-dir "$W0_STATE" --since 2026-12-01 --now 2026-12-12T12:00:00Z)"
+check "v3.3.18: watch でドメイン通過 1 件・対象一致 0 件は ✅ にせず ⏳ 未観測にする" \
+  "$(grep -c '⏳ `w-alpha`' <<<"$w0_out")|$(grep -c '✅ `w-alpha`' <<<"$w0_out")" "1|0"
+
 exit "$FAILED"

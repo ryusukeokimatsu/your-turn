@@ -202,4 +202,14 @@ check "Step1: 100件上限打ち切り時は最古コミットより前の成熟
   "$(jq -r '[.matureCohort.observableMatured, (.matureCohort.reversalRate // "null"), (.unverifiedRepos|join(","))] | join("|")' "$WORK/mc-trunc.json")" \
   "0|null|acme/app"
 
+# v3.3.18 回帰: --auto-repo 時に PR URL がないコード採用案件（Linear URL のみ）は検証可能分母（earlyObservable）に混入させない
+cat >"$WORK/no-prurl-state.jsonl" <<'EOF'
+{"id":"pr-acme-app-105","repliedAt":"2026-12-10T09:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://github.com/acme/app/pull/105","work":"","title":"PR #105","choices":["マージする","やめる"],"detail":"おすすめ: マージする","schemaVersion":2}
+{"id":"issue-TASK-99","repliedAt":"2026-12-10T10:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://example.com/issue/TASK-99","work":"","title":"PRマージ TASK-99","choices":["マージする","やめる"],"detail":"おすすめ: マージする","schemaVersion":2}
+EOF
+PATH="$MOCK_BIN:$PATH" python3 -B "$YT" retro reversals --replies "$WORK/no-prurl-state.jsonl" --state-dir "$WORK/mc-state" --since 2026-12-06 --auto-repo --today 2026-12-12 --json "$WORK/no-prurl.json" >/dev/null
+check "v3.3.18: --auto-repo 時に PR URL 不在のコード採用案件は earlyObservable 分母に入れず、--replies+--auto-repo+--since で matureCohort も補完する" \
+  "$(jq -r '[.earlyObservable, .matureCohort.maturedAdopted] | join("|")' "$WORK/no-prurl.json")" \
+  "1|1"
+
 exit "$FAILED"

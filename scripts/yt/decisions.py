@@ -1397,9 +1397,9 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
                     lines.append(
                         f"- 🟡 `{w['id']}`（{w['label']} / {since_disp} 以降）: 再発 0 件だが補足一致あり（導入前ベースライン: {base_n} 件 / {exp_label}{ref_note}）"
                     )
-                elif exp_n == 0:
+                elif exp_n == 0 or m_exp_n == 0:
                     lines.append(
-                        f"- ⏳ `{w['id']}`（{w['label']} / {since_disp} 以降）: 未観測（通過判断 0 件 / 導入前ベースライン: {base_n} 件）"
+                        f"- ⏳ `{w['id']}`（{w['label']} / {since_disp} 以降）: 未観測（対象一致 0 件 / ドメイン通過 {exp_n} 件 / 導入前ベースライン: {base_n} 件）"
                     )
                 else:
                     lines.append(

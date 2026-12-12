@@ -295,4 +295,10 @@ python3 -B "$YT" approval grant --action force_push --target "acme/app@feat/x" -
 check "origin 以外のリモートへの force-with-lease は自動 allow せず ask する" \
   "$(run_bash_gate "git push --force-with-lease upstream feat/x")" "ask"
 
+# 10. v3.3.18 回帰: バックスラッシュ改行継続による素通り防止 & git -C <dir> commit の誤遮断防止
+check "バックスラッシュ改行（gh\\\n pr merge / gh \\\n pr merge）は素通りせず ask する" \
+  "$(run_bash_gate $'gh\\\n pr merge 42 -R acme/app --squash')-$(run_bash_gate $'gh \\\n  pr merge 42 -R acme/app --squash')" "ask-ask"
+check "先頭オプション付き git -C <dir> commit -m '... gh pr merge ...' は誤爆せず passthrough する" \
+  "$(run_bash_gate 'git -C /tmp/repo commit -m "docs: mention gh pr merge"')" "passthrough"
+
 exit "$FAILED"
