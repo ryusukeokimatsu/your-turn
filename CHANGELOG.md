@@ -2,6 +2,20 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.16] - 2026-12-12
+
+### 設計刷新・改善
+- **上流スキーマの整備とボード更新・承認境界の強化**（`scripts/yt/board.py`・`scripts/yt/approval.py`・`skills/board/assets/board.html`・`scripts/yt/decisions.py`・`scripts/yt/retro_collect.py`）:
+  - 質問版（`askVersion` 自動算出）・返事一意 ID（`replyId`）・上流 `stopReason`・上流 `recommendedChoice`・最小 `choiceBindings`（`{選択肢: {action, target}}`）を導入し、2 タブ同時返事や `Back to TODO` 競合・別質問おすすめ誤注入・非承認選択肢や条件付き `replyNote` からの自動発行を構造的に防止しました。
+  - ボードの `Undo` / 再回答 / 項目削除に連動して未消費の承認トークンを自動失効する仕組み（`board pending` 経由および `stop-gate` 予約時のリアルタイム検証）を追加しました。
+- **外部ツール依存パーサの撤去と極小ゲートへの簡素化**（`scripts/yt/stop_gate.py`・`scripts/yt/packs/github.py`・`scripts/yt/retro_audit.py`・`CONTRIBUTING.md`・`docs/internals.md`）:
+  - `stop_gate.py` から外部 CLI・外部 MCP の個別オプション／スキーマ解析・3 重 Bash/heredoc パーサ・単独 Bash 状態保護ブラックリスト・Git 内部仕様を撤去（4,506 行 → 650 行）し、自動許可をメタ文字ゼロの単一標準コマンド 2 パターン（`gh pr merge ... --match-head-commit <SHA>`、`git push --force-with-lease origin <branch>`）のみに限定しました。
+  - `verify_pure_base_merge` を撤去して PR マージを `approved_sha == current_sha` の厳密一致へ統一し、`retro_collect.py` の文字 bi-gram 類似度推測と `retro_audit.py` の重複シェルパーサを削減しました。
+  - 外部ツール固有の安全境界は対象リポジトリ側の CI・Rulesets・Environments・lint で育てる原則を `CONTRIBUTING.md`・`docs/internals.md`・`skills/retro/SKILL.md`・`yt.py retro insights` に反映しました。
+- **レビュー済み差分照合と個別計測記録の強化**（`scripts/yt/packs/github.py`・`scripts/yt/board_check.py`・`skills/work/playbooks/build.md`）:
+  - `yt.py github inspect-pr` に生 diff の SHA-256（`diffSha256`）を追加し、空白・インデント変更も検出できるようにしました（`patchId` 互換維持）。
+  - `yt.py check missing` で `watchId`・`measuredItems`・`measuredAt` による個別計測判定を導入し、`yt.py retro summary --measured-item <ID>` で完了記録を残せるようにしました。
+
 ## [3.3.15] - 2026-12-12
 
 ### 修正・改善
