@@ -878,4 +878,15 @@ PY
 )"
 check "Issue#144: stopReason下限・7種enum・4/2/1分母・3計器一致・watch⏳・docs JSON契約がすべて成立する" "$p2_res" "errs=none"
 
+# 優先度3: insights の要仕組み化候補に対象リポの CI/Rulesets/lint 強化 PR ガイダンスが出ること
+REPO_HINT_STATE="$WORK/repo-hint-state"
+mkdir -p "$REPO_HINT_STATE"
+cat >"$REPO_HINT_STATE/decisions-2026-12.jsonl" <<'EOF'
+{"id":"pr-acme-app-1","url":"https://github.com/acme/app/pull/1","repliedAt":"2026-12-10T01:00:00Z","recommended":"マージする","reply":"やり直す","replyNote":"マイグレーションのロック確認が足りない","choices":["マージする","やり直す"],"schemaVersion":2}
+{"id":"pr-acme-app-2","url":"https://github.com/acme/app/pull/2","repliedAt":"2026-12-10T02:00:00Z","recommended":"マージする","reply":"やり直す","replyNote":"DDL ロック確認が足りない","choices":["マージする","やり直す"],"schemaVersion":2}
+EOF
+rh_out="$(python3 -B "$YT" retro insights --state-dir "$REPO_HINT_STATE" --since 2026-12-01 --now 2026-12-12T00:00:00Z)"
+check "優先度3: retro insights の要仕組み化候補に対象リポ（acme/app）の CI/Rulesets/lint 強化 PR ガイダンスが出る" \
+  "$(grep -q '対象リポ `acme/app` の CI/Rulesets/lint 強化 PR を検討' <<<"$rh_out" && echo ok || echo ng)" "ok"
+
 exit "$FAILED"

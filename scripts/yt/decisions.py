@@ -522,6 +522,7 @@ def _merge_retro_state_fields(
     summarized_keys: Optional[List[str]] = None,
     last_run_at: Optional[str] = None,
     last_nudged_at: Optional[str] = None,
+    measured_items: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     updated = dict(cur)
     existing_cursor = str(updated.get("last_retro_at") or "").strip()
@@ -537,6 +538,17 @@ def _merge_retro_state_fields(
         merged_keys = {str(k) for k in (updated.get("summarized_keys") or []) if isinstance(k, str) and k}
         merged_keys.update(str(k) for k in summarized_keys if str(k))
         updated["summarized_keys"] = sorted(merged_keys)
+    if measured_items:
+        merged_mi = {
+            str(k).strip(): str(v).strip()
+            for k, v in (updated.get("measuredItems") or {}).items()
+            if str(k).strip() and str(v).strip()
+        } if isinstance(updated.get("measuredItems"), dict) else {}
+        for mk, mv in measured_items.items():
+            ks, vs = str(mk).strip(), str(mv).strip()
+            if ks and vs:
+                merged_mi[ks] = _ts_max(merged_mi.get(ks, ""), vs)
+        updated["measuredItems"] = merged_mi
     return updated
 
 
@@ -561,6 +573,7 @@ def save_retro_state(
     out_dir: Optional[str] = None,
     last_run_at: Optional[str] = None,
     last_nudged_at: Optional[str] = None,
+    measured_items: Optional[Dict[str, str]] = None,
 ) -> None:
     sdir = _resolve_state_dir(out_dir)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
@@ -575,6 +588,7 @@ def save_retro_state(
                 summarized_keys=summarized_keys,
                 last_run_at=last_run_at,
                 last_nudged_at=last_nudged_at,
+                measured_items=measured_items,
             )
             _write_retro_state_unlocked(sdir, updated)
         finally:
@@ -786,6 +800,7 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--since", default="", help="集計開始日時（YYYY-MM-DD または ISO8601。省略時は retro-state.json）")
     p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
     p.add_argument("--update-cursor", action="store_true", help="集計済み履歴を retro-state.json に記録する")
+    p.add_argument("--measured-item", action="append", default=[], help="個別計測完了を記録するボード項目 ID（複数指定可）")
     p.add_argument("--json", action="store_true", help="JSON 形式で出力する")
     args = p.parse_args(argv)
 
@@ -821,18 +836,23 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
     health_ok = unres_rate <= 0.05
     legacy_unres = sum(1 for r in unresolved_rows if int(r.get("schemaVersion") or 1) < CURRENT_SCHEMA_VERSION)
 
-    if args.update_cursor:
-        merged_keys = set(existing_keys)
-        if cursor and not has_summarized_keys:
-            for r in all_rows:
-                if not _ts_gt(str(r.get("repliedAt") or ""), cursor):
-                    merged_keys.add(_decision_key(r))
-        merged_keys.update(_decision_key(r) for r in rows)
-        new_cursor = cursor
-        for r in rows:
-            new_cursor = _ts_max(new_cursor, str(r.get("repliedAt") or ""))
+    measured_ids = [str(x).strip() for x in (getattr(args, "measured_item", None) or []) if str(x).strip()]
+    if args.update_cursor or measured_ids:
         run_now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        save_retro_state(new_cursor, summarized_keys=sorted(merged_keys), out_dir=sdir, last_run_at=run_now)
+        mi_map = {mid: run_now for mid in measured_ids} if measured_ids else None
+        if args.update_cursor:
+            merged_keys = set(existing_keys)
+            if cursor and not has_summarized_keys:
+                for r in all_rows:
+                    if not _ts_gt(str(r.get("repliedAt") or ""), cursor):
+                        merged_keys.add(_decision_key(r))
+            merged_keys.update(_decision_key(r) for r in rows)
+            new_cursor = cursor
+            for r in rows:
+                new_cursor = _ts_max(new_cursor, str(r.get("repliedAt") or ""))
+            save_retro_state(new_cursor, summarized_keys=sorted(merged_keys), out_dir=sdir, last_run_at=run_now, measured_items=mi_map)
+        else:
+            save_retro_state("", out_dir=sdir, measured_items=mi_map)
 
     if args.json:
         print(
@@ -1033,11 +1053,14 @@ def build_insights(
                 "no_recommendation": 0,
                 "freeform": 0,
                 "explicit_routine": 0,
+                "repos": set(),
                 "examples": [],
             },
         )
         cell["total"] += 1
         cell[out] += 1
+        if skey.startswith("github:"):
+            cell["repos"].add(skey[7:])
         if out in ("adopted_clean", "adopted_modified", "rejected", "deferred") and sr == "routine" and r.get("stopReasonExplicit") is True:
             cell["explicit_routine"] += 1
 
@@ -1104,6 +1127,7 @@ def build_insights(
             "frictionCount": friction,
             "deferredCount": c["deferred"],
             "humanOwnedOverlap": is_human_owned,
+            "repos": sorted(c["repos"]),
             "examples": c["examples"],
         }
         if is_human_owned:
@@ -1295,10 +1319,13 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             lines.append("- （該当なし）")
         lines.append("### 🟡 要仕組み化・較正（別軸のアクション候補：修正・非採用 2 件以上、または見送り 3 件以上）")
         if dm["automateCandidates"]:
+            lines.append("※第 1 優先は対象リポジトリ側の CI・Rulesets・Environments・lint・CODEOWNERS への PR 提案（使うリポジトリを育てる）です。")
             for e in dm["automateCandidates"]:
                 overlap = " [🔴判断は人間維持・前段のフィルタ/材料集めを仕組み化]" if e.get("humanOwnedOverlap") else ""
+                repos = e.get("repos") or []
+                repo_hint = f" → 対象リポ `{', '.join(repos[:3])}` の CI/Rulesets/lint 強化 PR を検討" if repos else ""
                 lines.append(
-                    f"- `{e['domain']} × {e['stopReason']}`: 修正/非採用 {e['frictionCount']} 件・見送り {e['deferredCount']} 件（{_format_cell_counts(e)}）{overlap}"
+                    f"- `{e['domain']} × {e['stopReason']}`: 修正/非採用 {e['frictionCount']} 件・見送り {e['deferredCount']} 件（{_format_cell_counts(e)}）{overlap}{repo_hint}"
                 )
                 for ex in e["examples"][:2]:
                     detail = ex["replyNote"] or ex["reply"]

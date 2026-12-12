@@ -469,14 +469,14 @@ EOF
 chmod +x "$INSPECT_GH_BIN/gh"
 
 insp_out="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "https://github.com/acme/app/pull/77")"
-check "P1: github inspect-pr が版・CI 集計・未チェック項目・patchId を 1 発で返す" \
-  "$(jq -r '.[0] | "\(.headRefOid)|\(.checks.passed)|\(.checks.failed)|\(.checks.pending)|\(.uncheckedChecklist | length)|\((.patchId | length) == 40)"' <<<"$insp_out")" \
-  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|1|1|1|1|true" yes
+check "P1: github inspect-pr が版・CI 集計・未チェック項目・diffSha256・patchId を 1 発で返す" \
+  "$(jq -r '.[0] | "\(.headRefOid)|\(.checks.passed)|\(.checks.failed)|\(.checks.pending)|\(.uncheckedChecklist | length)|\((.patchId | length) == 40)|\((.diffSha256 | length) == 64)"' <<<"$insp_out")" \
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|1|1|1|1|true|true" yes
 
 insp_nodiff="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr --no-diff "acme/app#77")"
-check "P1: github inspect-pr --no-diff は patchId を省略して slug 形式も受理する" \
-  "$(jq -r '.[0] | "\(.number)|\(has("patchId"))"' <<<"$insp_nodiff")" \
-  "77|false" yes
+check "P1: github inspect-pr --no-diff は diffSha256/patchId を省略して slug 形式も受理する" \
+  "$(jq -r '.[0] | "\(.number)|\(has("patchId"))|\(has("diffSha256"))"' <<<"$insp_nodiff")" \
+  "77|false|false" yes
 
 insp_bad="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "not-a-pr" 2>&1; echo "exit=$?")"
 check "P1: github inspect-pr は不正参照で終了コード 1 を返す" "$insp_bad" "exit=1" yes

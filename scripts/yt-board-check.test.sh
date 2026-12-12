@@ -307,4 +307,24 @@ out74_reg="$(python3 -B "$YT" check done --board "$WORK/board74" --today 2026-12
 check "Issue#74 回帰: 非ASCII入り項目IDを途中切断して不在誤判定しない" "$out74_reg" "wait-ja-ref" no
 check "Issue#74 回帰: 非PR文脈の owner/repo#N で pulls API 取得失敗を出さない" "$out74_reg" "pull/999" no
 
+# Issue #145: check missing の個別計測記録対応（watchId / measuredItems がある項目は全体 last_run_at だけで消えない）
+mkdir -p "$WORK/board145/items"
+cat >"$WORK/board145/items/wait-watch-1.json" <<'EOF'
+{"column":"waiting","ask":"ルール効果測定","waitFor":"2026-12-01 に効果測定を実施","watchId":"w-rule-1"}
+EOF
+cat >"$WORK/board145/items/wait-watch-2.json" <<'EOF'
+{"column":"waiting","ask":"ルール効果測定2","waitFor":"2026-12-01 に効果測定を実施","watchId":"w-rule-2"}
+EOF
+cat >"$WORK/board145/items/wait-watch-closed.json" <<'EOF'
+{"column":"waiting","ask":"ルール効果測定3","waitFor":"2026-12-01 に効果測定を実施","watchId":"w-rule-closed"}
+EOF
+printf '{"last_run_at":"2026-12-10T00:00:00Z","watches":[{"id":"w-rule-1","label":"test"},{"id":"w-rule-closed","label":"closed","status":"closed","closedAt":"2026-12-05T00:00:00Z"}],"measuredItems":{"wait-watch-2":"2026-12-05"}}\n' >"$YOUR_TURN_STATE_DIR/retro-state.json"
+out145="$(python3 -B "$YT" check missing --board "$WORK/board145" --issues "$WORK/empty-issues.txt" --today 2026-12-10)"
+check "Issue#145: watchId 付き未計測項目は全体 last_run_at だけでは消えず個別計測未了として残る" "$out145" "計測日到来（個別計測未了）: wait-watch-1 (2026-12-01 / watch:w-rule-1" yes
+check "Issue#145: measuredItems に計測日以降の記録がある項目は解消される" "$out145" "wait-watch-2" no
+check "Issue#145: watch close 済み（closedAt あり）の watchId 項目は自動で解消される" "$out145" "wait-watch-closed" no
+python3 -B "$YT" retro summary --state-dir "$YOUR_TURN_STATE_DIR" --measured-item "wait-watch-1" >/dev/null
+out145_after="$(python3 -B "$YT" check missing --board "$WORK/board145" --issues "$WORK/empty-issues.txt" --today 2099-12-31)"
+check "Issue#145: yt retro summary --measured-item で記録後は個別計測未了が解消される" "$out145_after" "wait-watch-1" no
+
 exit "$FAILED"
