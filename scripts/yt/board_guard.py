@@ -305,6 +305,47 @@ def validate_write_docs(
                 hard_problems.append(
                     f"- {doc_id}: detail におすすめがあるのに、原典（読んだもの / Sources / links）と具体的な根拠（ファイル:行・PR/Issue番号・コマンド出力・根拠: …）の両方が揃っていない。links に URL を置くだけでも通らないため、detail に確認した原典と具体的根拠を書く"
                 )
+        old_item = existing_items.get(doc_id) if (existing_items is not None and entry["op"] == "update") else None
+        choices_known = ("choices" in d) or isinstance(old_item, dict) or (entry["op"] == "set")
+        eff_choices_raw = d["choices"] if "choices" in d else (old_item.get("choices") if isinstance(old_item, dict) else None)
+        valid_ch = [str(c) for c in (eff_choices_raw or []) if isinstance(c, str) and c] if isinstance(eff_choices_raw, list) else []
+        detail_updated_without_rec = ("detail" in d) and ("recommendedChoice" not in d)
+        eff_rec_choice = (
+            d["recommendedChoice"]
+            if "recommendedChoice" in d
+            else ("" if detail_updated_without_rec else (old_item.get("recommendedChoice") if isinstance(old_item, dict) else None))
+        )
+        if "recommendedChoice" in d and d["recommendedChoice"] is not None:
+            if not isinstance(d["recommendedChoice"], str):
+                hard_problems.append(f"- {doc_id}: recommendedChoice は文字列または null で書いてください")
+        if isinstance(eff_rec_choice, str) and eff_rec_choice and choices_known and ("recommendedChoice" in d or "choices" in d):
+            if not valid_ch or eff_rec_choice not in valid_ch:
+                hard_problems.append(
+                    f"- {doc_id}: recommendedChoice（{eff_rec_choice!r}）が choices に含まれていません。choices のいずれかの文字列をそのまま指定してください"
+                )
+        rec_col = d["column"] if "column" in d else (old_item.get("column") if isinstance(old_item, dict) else ("you" if entry["op"] == "set" else None))
+        rec_detail = d["detail"] if "detail" in d else (old_item.get("detail") if isinstance(old_item, dict) else None)
+        rec_wait = d["waitFor"] if "waitFor" in d else (old_item.get("waitFor") if isinstance(old_item, dict) else "")
+        rec_wait_s = str(rec_wait or "").strip() if rec_wait is not None else ""
+        if (
+            rec_col == "you"
+            and len(rec_wait_s) == 0
+            and valid_ch
+            and isinstance(rec_detail, str)
+            and RECOMMEND_RE.search(rec_detail)
+            and (entry["op"] == "set" or any(k in d for k in ("detail", "choices", "recommendedChoice", "column")))
+        ):
+            from yt.retro_collect import extract_recommendation
+
+            _, rec_status = extract_recommendation(
+                rec_detail,
+                valid_ch,
+                recommended_choice=eff_rec_choice if isinstance(eff_rec_choice, str) else "",
+            )
+            if rec_status == "unmatched":
+                hard_problems.append(
+                    f"- {doc_id}: detail におすすめがあるのに choices のどれとも一意に一致せず、recommendedChoice も未指定です。recommendedChoice に choices のいずれかの文字列をそのまま指定してください"
+                )
         if "pair" in d and d["pair"] is not None and not is_valid_pair_obj(d["pair"]):
             hard_problems.append(
                 f"- {doc_id}: pair 欄の形式が不正です。{{\"peer\": \"<当てた相手>\", \"verdict\": \"<採否・指摘なし>\"}}（必要時 \"unreached\" を追加）または {{\"exempt\": \"<対象外理由>\"}}（消すときは null）で書いてください"
@@ -314,7 +355,6 @@ def validate_write_docs(
         # existing_items が渡された事前検査では、detail / pair / column / ask のいずれかを触る update について
         # 既存値と今回更新を重ねた実効値で判定する（detail のみ部分更新で既存 pair を誤ブロックせず、pair: null 単独消去も止める）。
         # ボード（board.html の colOf）は、waiting・done 以外の列（null や知らない値を含む）を TODO に出す。
-        old_item = existing_items.get(doc_id) if (existing_items is not None and entry["op"] == "update") else None
         if isinstance(old_item, dict):
             touches_decide = any(k in d for k in ("detail", "pair", "column", "ask"))
             eff_col = d["column"] if "column" in d else old_item.get("column")

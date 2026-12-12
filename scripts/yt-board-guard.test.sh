@@ -337,6 +337,16 @@ bg_empty_rc="$(BOARD_GUARD_BOARD_ID="board-test" BOARD_GUARD_STATE_DIR="$WORK/bg
 bg_null_rc="$(BOARD_GUARD_BOARD_ID="board-test" BOARD_GUARD_STATE_DIR="$WORK/bg-bad" python3 -B "$YT" hook board-guard <<<"null" >/dev/null 2>&1; echo "$?")"
 check "Issue#143: 不正 JSON・空入力・null 入力時は fail-closed（exit 1）になる" "${bg_bad_rc}|${bg_empty_rc}|${bg_null_rc}" "1|1|1"
 
+# --- Step 1: recommendedChoice 解決ガード ---
+D_REC_UNMATCHED='{"column":"you","handledAt":"","choices":["案A","案B"],"detail":"おすすめ: 曖昧な表現\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
+check "Step1: choices あり・おすすめ未解決で recommendedChoice 未指定なら hard deny" "$(decision "$(run "$(call s24 "$(one set "$D_REC_UNMATCHED")")")")" deny
+D_REC_WITH_CHOICE='{"column":"you","handledAt":"","choices":["案A","案B"],"recommendedChoice":"案A","detail":"おすすめ: 曖昧な表現\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
+check "Step1: recommendedChoice が choices と一致していれば通す" "$(decision "$(run "$(call s24 "$(one set "$D_REC_WITH_CHOICE")")")")" none
+D_REC_BAD_CHOICE='{"column":"you","handledAt":"","choices":["案A","案B"],"recommendedChoice":"存在しない","detail":"おすすめ: 案A\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
+check "Step1: recommendedChoice が choices に含まれなければ hard deny" "$(decision "$(run "$(call s24 "$(one set "$D_REC_BAD_CHOICE")")")")" deny
+D_REC_EXPLICIT_NONE='{"column":"you","handledAt":"","choices":["案A","案B"],"detail":"おすすめ: なし\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
+check "Step1: おすすめ: なし は recommendedChoice 未指定でも通す" "$(decision "$(run "$(call s24 "$(one set "$D_REC_EXPLICIT_NONE")")")")" none
+
 # --- settings.json の配線（SETTINGS を渡したときだけ）
 if [ -n "${SETTINGS:-}" ]; then
   m="$(jq -r '.hooks.PreToolUse[] | select(any(.hooks[]; .command | contains("board-guard"))) | .matcher' "$SETTINGS")"

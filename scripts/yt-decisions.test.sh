@@ -888,4 +888,17 @@ rh_out="$(python3 -B "$YT" retro insights --state-dir "$REPO_HINT_STATE" --since
 check "優先度3: retro insights の要仕組み化候補に対象リポ（acme/app）の CI/Rulesets/lint 強化 PR ガイダンスが出る" \
   "$(grep -q '対象リポ `acme/app` の CI/Rulesets/lint 強化 PR を検討' <<<"$rh_out" && echo ok || echo ng)" "ok"
 
+# Step 1: 見送り由来のセルに無関係な clean GitHub リポが同居していても CI PR を誤誘導せず、収集フィルタ較正を出す
+NOISE_REPO_STATE="$WORK/noise-repo-state"
+mkdir -p "$NOISE_REPO_STATE"
+cat >"$NOISE_REPO_STATE/decisions-2026-12.jsonl" <<'EOF'
+{"id":"other-clean-1","url":"https://github.com/acme/clean-repo/pull/1","repliedAt":"2026-12-10T01:00:00Z","recommended":"OK","reply":"OK","replyNote":"","choices":["OK","NG"],"stopReason":"routine","schemaVersion":2}
+{"id":"other-slack-1","repliedAt":"2026-12-10T02:00:00Z","recommended":"対応する","reply":"やらない","replyNote":"","choices":["対応する","やらない"],"stopReason":"routine","schemaVersion":2}
+{"id":"other-slack-2","repliedAt":"2026-12-10T03:00:00Z","recommended":"対応する","reply":"やらない","replyNote":"","choices":["対応する","やらない"],"stopReason":"routine","schemaVersion":2}
+{"id":"other-slack-3","repliedAt":"2026-12-10T04:00:00Z","recommended":"対応する","reply":"やらない","replyNote":"","choices":["対応する","やらない"],"stopReason":"routine","schemaVersion":2}
+EOF
+nr_out="$(python3 -B "$YT" retro insights --state-dir "$NOISE_REPO_STATE" --since 2026-12-01 --now 2026-12-12T00:00:00Z)"
+check "Step1: 見送り由来セルで摩擦0の clean-repo に CI PR を誤誘導せず収集フィルタ較正を出す" \
+  "$(grep -c 'clean-repo' <<<"$nr_out")|$(grep -c '→ 収集フィルタ・通知条件の較正を検討（見送り由来）' <<<"$nr_out")" "0|1"
+
 exit "$FAILED"

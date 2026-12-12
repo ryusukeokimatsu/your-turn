@@ -138,8 +138,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
         if rc == "reversals":
             from yt import retro_reversals
+            from yt.packs.github import collect_gh_commits
 
-            return retro_reversals.main(rem)
+            return retro_reversals.main(rem, gh_commit_fetcher=collect_gh_commits)
         if rc == "metrics":
             from yt import retro_metrics
 

@@ -73,7 +73,7 @@ check "長い答えに含まれる短い答えより、おすすめの行に合�
 check "おすすめと違う答えには印を付けない" "$r2" '"adopted": false' yes
 check "履歴の無い以前の項目では、おすすめを空にする" "$(grep pr-x-2 "$WORK/out2/replies.jsonl")" '"recommended": ""' yes
 check "英語の Recommended: もおすすめとして拾う" "$r3" '"adopted": true' yes
-check "おすすめをそのまま採った件数を出す" "$out" 'おすすめをそのまま採った返事: 2 件' yes
+check "おすすめ採用件数（無修正・条件付き内訳）を出す" "$out" 'おすすめ採用の返事: 2 件（無修正 2 件 / 条件付き 0 件' yes
 check "返事履歴の state を残す" "$r1" '"state": "s1"' yes
 
 # 単発返信（replies 配列なし）・doneBy・--replies-only・--since 省略の検証
@@ -229,5 +229,20 @@ print(len(coalesce_replies(rows)))
 PY
 )"
 check "Issue#145: askVersion が異なる短時間 2 返事は統合せず 2 件のまま残す" "$av_coal" "2" yes
+
+# --- Step 1: 未展開シェル変数（$f.md / *.md）と相対脱出（../../../README.md）をスキル読込集計から除外 ---
+sf_filter="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
+from yt.retro_collect import extract_skill_files
+own = {"board", "work"}
+res = (
+    extract_skill_files("cat skills/board/playbooks/$f.md", own)
+    + extract_skill_files("cat skills/board/playbooks/*.md", own)
+    + extract_skill_files("cat skills/board/playbooks/../../../README.md", own)
+    + extract_skill_files("cat skills/board/playbooks/answer.md", own)
+)
+print(",".join(res))
+PY
+)"
+check "Step1: 未展開変数・glob・相対脱出パスをスキルファイル読込表から除外する" "$sf_filter" "board/playbooks/answer.md" yes
 
 exit "$FAILED"
