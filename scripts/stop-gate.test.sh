@@ -1147,7 +1147,7 @@ mint_pr_comment_board_token() {
   local seq="$1"
   local f="$WORK/pr-acme-app-42-s87-$seq.json"
   cat >"$f" <<EOF
-{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","ask":"PR #42 へコメントを投稿してよいか","choices":["投稿する","やらない"],"reply":"投稿する","repliedAt":"2026-12-10T01:00:${seq}Z"}
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","ask":"PR #42 へコメントを投稿してよいか","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"acme/app#42"}},"reply":"投稿する","repliedAt":"2026-12-10T01:00:${seq}Z"}
 EOF
   python3 -B "$YT" approval grant --action external_post --target "acme/app#42" --from-board "$f" >/dev/null
 }
@@ -1220,7 +1220,7 @@ check "Issue#87: boardScoped=False の chat- 項目は passthrough" \
 
 # 8. MCP（--from-board 具体宛先一致は allow、Gmail cc あり・--chat-approved は passthrough）
 cat >"$WORK/slack-C123-s87.json" <<'EOF'
-{"id":"slack-C123-1","url":"https://example.com/archives/C123/p1","ask":"Slack 送信してよいか","choices":["送る","やらない"],"reply":"送る","repliedAt":"2026-12-10T01:00:13Z"}
+{"id":"slack-C123-1","url":"https://example.com/archives/C123/p1","ask":"Slack 送信してよいか","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"C123"}},"reply":"送る","repliedAt":"2026-12-10T01:00:13Z"}
 EOF
 python3 -B "$YT" approval grant --action external_post --target "C123" --from-board "$WORK/slack-C123-s87.json" >/dev/null
 check "Issue#87: --from-board の MCP 具体宛先一致（Slack C123）は明示 allow" \
@@ -1558,6 +1558,7 @@ cat >"$lt_board" <<'EOF'
   "url": "https://github.com/acme/app/pull/370",
   "work": "APP-406",
   "choices": ["別 Issue として起票する", "やらない"],
+  "choiceBindings": {"別 Issue として起票する": {"action": "external_post", "target": "linear-team:APP"}},
   "reply": "別 Issue として起票する",
   "repliedAt": "2026-12-11T02:00:00Z",
   "handledAt": ""
@@ -1750,5 +1751,66 @@ check "Issue#143: bash -c 内の出力リダイレクトによる retro-state.js
   "$(YOUR_TURN_STATE_DIR="$WORK/st-tamper" run_bash_gate_raw "bash -c \"echo '{}' > $WORK/st-tamper/retro-state.json\"")" "deny"
 check "Issue#143: python3 Path.write_text による retro-state.json 破壊は deny する" \
   "$(YOUR_TURN_STATE_DIR="$WORK/st-tamper" run_bash_gate_raw "python3 -c \"from pathlib import Path; Path('$WORK/st-tamper/retro-state.json').write_text('{}')\"")" "deny"
+
+# --- Issue #145 PR 2: choiceBindings 1 操作束縛・replyNote 保護・Undo replyId 失効 ---
+rm -f "$WORK/approvals/"*.json
+cat >"$WORK/p3-nonapprove.json" <<'EOF'
+{"id":"pr-acme-app-80","url":"https://github.com/acme/app/pull/80","choices":["マージする","修正を頼む"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#80"}},"reply":"修正を頼む","repliedAt":"2026-12-12T01:00:01Z"}
+EOF
+p3_nonapp_rc="$(python3 -B "$YT" approval grant --action merge --target "acme/app#80" --from-board "$WORK/p3-nonapprove.json" >/dev/null 2>&1; echo "$?")"
+check "Issue#145: choiceBindings 未登録の非承認選択肢（修正を頼む）からは発行を拒否する" "$p3_nonapp_rc" "1"
+
+cat >"$WORK/p3-with-note.json" <<'EOF'
+{"id":"pr-acme-app-81","url":"https://github.com/acme/app/pull/81","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"acme/app#81"}},"reply":"投稿する","replyNote":"ただし1行目だけ直して","repliedAt":"2026-12-12T01:00:02Z"}
+EOF
+p3_note_rc="$(python3 -B "$YT" approval grant --action external_post --target "acme/app#81" --from-board "$WORK/p3-with-note.json" >/dev/null 2>&1; echo "$?")"
+check "Issue#145: replyNote 付きの条件回答は choiceBindings からの自動発行を拒否する" "$p3_note_rc" "1"
+
+cat >"$WORK/p3-bundle-tgt.json" <<'EOF'
+{"id":"pr-acme-app-85","url":"https://github.com/acme/app/pull/85","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"https://github.com/acme/app/pull/85"}},"reply":"投稿する","repliedAt":"2026-12-12T01:00:10Z"}
+EOF
+p3_bundle_rc="$(python3 -B "$YT" approval grant --action external_post --target "acme/app#85,acme/app#999" --from-board "$WORK/p3-bundle-tgt.json" >/dev/null 2>&1; echo "$?")"
+check "Issue#145: choiceBindings にない未承認ターゲットを抱き合わせ grant すると拒否する" "$p3_bundle_rc" "1"
+p3_url_slug_rc="$(python3 -B "$YT" approval grant --action external_post --target "acme/app#85" --from-board "$WORK/p3-bundle-tgt.json" >/dev/null 2>&1; echo "$?")"
+check "Issue#145: choiceBindings.target が PR URL でも単一 owner/repo#番号 での grant が通る" "$p3_url_slug_rc" "0"
+
+cat >"$WORK/p3-empty-cb.json" <<'EOF'
+{"id":"pr-acme-app-89","url":"https://github.com/acme/app/pull/89","choices":["投稿する","やらない"],"choiceBindings":{},"reply":"投稿する","repliedAt":"2026-12-12T01:00:15Z"}
+EOF
+p3_empty_cb_rc="$(python3 -B "$YT" approval grant --action external_post --target "acme/app#89" --from-board "$WORK/p3-empty-cb.json" >/dev/null 2>&1; echo "$?")"
+check "Issue#145: 空の choiceBindings {} からは発行を拒否する" "$p3_empty_cb_rc" "1"
+
+# choiceBindings なしの旧 external_post 項目は grant できるが boardScoped=False（allow にならず passthrough）
+cat >"$WORK/p3-legacy-post.json" <<'EOF'
+{"id":"pr-acme-app-82","url":"https://github.com/acme/app/pull/82","choices":["投稿する","やらない"],"reply":"投稿する","repliedAt":"2026-12-12T01:00:03Z"}
+EOF
+python3 -B "$YT" approval grant --action external_post --target "acme/app#82" --from-board "$WORK/p3-legacy-post.json" >/dev/null
+check "Issue#145: choiceBindings なしの旧 external_post 項目は allow にせず passthrough へ倒す" \
+  "$(run_bash_gate_raw "gh pr comment 82 -R acme/app -b hello")" "passthrough"
+
+# Undo 失効: board pending 経由と、board pending を挟まない直接実行（リアルタイム検証）の両方で自動失効
+rm -f "$WORK/approvals/"*.json
+mkdir -p "$WORK/undo-board"
+cat >"$WORK/undo-board/pr-acme-app-84.json" <<'EOF'
+{"id":"pr-acme-app-84","url":"https://github.com/acme/app/pull/84","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"acme/app#84"}},"reply":"投稿する","replyId":"r_undo_1","repliedAt":"2026-12-12T01:00:06Z"}
+EOF
+python3 -B "$YT" approval grant --action external_post --target "acme/app#84" --from-board "$WORK/undo-board/pr-acme-app-84.json" >/dev/null
+cat >"$WORK/undo-board/pr-acme-app-84.json" <<'EOF'
+{"id":"pr-acme-app-84","url":"https://github.com/acme/app/pull/84","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"acme/app#84"}},"reply":"","replyId":"","repliedAt":""}
+EOF
+python3 -B "$YT" board pending --board "$WORK/undo-board" >/dev/null
+check "Issue#145: Undo（replyId 消失）後の board pending 実行で発行済み未消費トークンが自動失効し ask で止まる" \
+  "$(run_bash_gate_raw "gh pr comment 84 -R acme/app -b hello")" "ask"
+
+rm -f "$WORK/approvals/"*.json
+cat >"$WORK/undo-board/pr-acme-app-87.json" <<'EOF'
+{"id":"pr-acme-app-87","url":"https://github.com/acme/app/pull/87","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"acme/app#87"}},"reply":"投稿する","replyId":"r_direct_1","repliedAt":"2026-12-12T01:00:13Z"}
+EOF
+python3 -B "$YT" approval grant --action external_post --target "acme/app#87" --from-board "$WORK/undo-board/pr-acme-app-87.json" >/dev/null
+cat >"$WORK/undo-board/pr-acme-app-87.json" <<'EOF'
+{"id":"pr-acme-app-87","url":"https://github.com/acme/app/pull/87","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"acme/app#87"}},"reply":"","replyId":"","repliedAt":""}
+EOF
+check "Issue#145: Undo 後に board pending を挟まず直接実行しても stop-gate 実行時に失効し ask で止まる" \
+  "$(run_bash_gate_raw "gh pr comment 87 -R acme/app -b hello")" "ask"
 
 exit "$FAILED"
