@@ -21,7 +21,10 @@ import subprocess
 import sys
 from typing import Dict, List, Optional, Set, Tuple
 
+from yt.config import config_paths
+from yt.decisions import classify_outcome
 from yt.markdown_util import iter_non_fenced_lines
+from yt.retro_collect import coalesce_replies, is_excluded_reply
 
 PR_URL_RE = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/pull/(\d+)(?!\d)")
 LINEAR_ID_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
@@ -152,12 +155,17 @@ def target_tokens(r: Dict[str, object]) -> Tuple[Set[str], Optional[Tuple[str, s
             pr_ref = (slug, num)
             tokens.add(f"{owner}/{repo}#{num}")
     if work:
-        tokens.add(work)
+        pm_work = PR_URL_RE.search(work)
+        if pm_work:
+            tokens.add(pm_work.group(0))
+            tokens.add(f"{pm_work.group(1)}/{pm_work.group(2)}#{pm_work.group(3)}")
+        elif len(work) >= 4 and not re.search(r"\s", work) and re.search(r"[0-9/#:-]", work):
+            tokens.add(work)
     for m in LINEAR_ID_RE.findall(f"{url} {work} {r.get('title', '')}"):
         tokens.add(m)
     for m in GH_ISSUE_RE.findall(f"{url} {work} {r.get('title', '')}"):
         tokens.add(m)
-    return {t for t in tokens if len(t) >= 2}, pr_ref
+    return {t for t in tokens if len(t) >= 4}, pr_ref
 
 
 def origin_slug_of(repo_dir: str) -> str:
@@ -175,15 +183,18 @@ def origin_slug_of(repo_dir: str) -> str:
     return f"{m.group(1)}/{m.group(2)}".lower() if m else ""
 
 
-def collect_git_commits(repos: List[str], since_date: str) -> List[Dict[str, str]]:
+def collect_git_commits(repos: List[str], since_date: str) -> Tuple[List[Dict[str, str]], List[str], List[str]]:
+    """(commits, ok_repos, failed_repos) を返す。git log 失敗・非ディレクトリは failed_repos に分離する。"""
     commits: List[Dict[str, str]] = []
+    ok_repos: List[str] = []
+    failed_repos: List[str] = []
     d0 = parse_iso_date(since_date)
     since_iso = ((d0 - datetime.timedelta(days=1)).isoformat() + "T00:00:00Z") if d0 else f"{since_date}T00:00:00Z"
     for repo in repos:
         rp = os.path.expanduser(repo)
         if not os.path.isdir(rp):
+            failed_repos.append(repo)
             continue
-        slug = origin_slug_of(rp)
         cmd = [
             "git",
             "-C",
@@ -192,9 +203,16 @@ def collect_git_commits(repos: List[str], since_date: str) -> List[Dict[str, str
             f"--since={since_iso}",
             "--format=%H%x09%aI%x09%s%x09%b%x1e",
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode != 0:
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True)
+        except OSError:
+            failed_repos.append(repo)
             continue
+        if res.returncode != 0:
+            failed_repos.append(repo)
+            continue
+        ok_repos.append(rp)
+        slug = origin_slug_of(rp)
         for rec in res.stdout.split("\x1e"):
             rec = rec.strip()
             if not rec:
@@ -214,7 +232,7 @@ def collect_git_commits(repos: List[str], since_date: str) -> List[Dict[str, str
                     "text": f"{subj}\n{body}",
                 }
             )
-    return commits
+    return commits, ok_repos, failed_repos
 
 
 def load_jsonl(path: str) -> List[Dict[str, object]]:
@@ -236,17 +254,6 @@ def load_jsonl(path: str) -> List[Dict[str, object]]:
 
 
 CODE_CATEGORIES = {"merge", "review"}
-DEFERRED_RE = re.compile(
-    r"^(?:やらない|保留|スキップ|見送|後で|あとで|今はやらない|今は残す|今回は見送"
-    r"|(?:skip|defer|later|won'?t do|not now|cancel)(?:\s+(?:for now|this|it))?\s*(?:[.,!?:;（(]|$))",
-    re.I,
-)
-
-
-def is_deferred_reply(r: Dict[str, object]) -> bool:
-    reply = str(r.get("reply") or "").strip()
-    note = str(r.get("replyNote") or "").strip()
-    return bool((reply and DEFERRED_RE.match(reply)) or (not reply and note and DEFERRED_RE.match(note)))
 
 
 def new_bucket() -> Dict[str, int]:
@@ -285,10 +292,12 @@ def finalize_bucket(b: Dict[str, int], verified: bool, is_non_code: bool = False
 
 
 def token_in_text(tok: str, text: str) -> bool:
+    if tok.startswith("http"):
+        return re.search(re.escape(tok) + r"(?![0-9A-Za-z])", text) is not None
     if re.search(r"\d+$", tok):
-        if tok.startswith("http"):
-            return re.search(re.escape(tok) + r"(?![0-9A-Za-z])", text) is not None
         return re.search(r"(?<![A-Za-z0-9_])" + re.escape(tok) + r"(?!\d)", text, re.I) is not None
+    if re.search(r"[A-Za-z0-9]", tok):
+        return re.search(r"(?<![A-Za-z0-9_])" + re.escape(tok) + r"(?![A-Za-z0-9_])", text, re.I) is not None
     return tok in text
 
 
@@ -310,7 +319,8 @@ def run_reversals(args: argparse.Namespace) -> int:
         print("--today は YYYY-MM-DD で指定してください", file=sys.stderr)
         return 2
 
-    prof_win = parse_window_from_profile(os.path.expanduser(args.profile)) if args.profile else None
+    profile_path = os.path.expanduser(args.profile) if args.profile else config_paths()[2]
+    prof_win = parse_window_from_profile(profile_path) if profile_path else None
     window_days = args.window_days if args.window_days is not None else (prof_win or 7)
     if window_days <= 0:
         print("--window-days は 1 以上で指定してください", file=sys.stderr)
@@ -335,9 +345,7 @@ def run_reversals(args: argparse.Namespace) -> int:
         from yt.retro_collect import _since_match
 
         replies = [r for r in replies if _since_match(str(r.get("repliedAt") or ""), args.since)]
-    from yt.retro_collect import coalesce_replies
-
-    replies = coalesce_replies(replies)
+    replies = [r for r in coalesce_replies(replies) if not is_excluded_reply(r)]
     messages = load_jsonl(os.path.expanduser(args.messages)) if args.messages else []
     prs_extra: List[Dict[str, object]] = []
     has_prs_file = bool(args.prs_json and os.path.isfile(os.path.expanduser(args.prs_json)))
@@ -347,7 +355,13 @@ def run_reversals(args: argparse.Namespace) -> int:
             if isinstance(loaded_prs, list):
                 prs_extra = loaded_prs
 
-    valid_repos = [r for r in (args.repo or []) if os.path.isdir(os.path.expanduser(r))]
+    earliest = min(
+        (d.isoformat() for d in (parse_iso_date(str(r.get("repliedAt") or "")) for r in replies) if d is not None),
+        default=today.isoformat(),
+    )
+    commits, valid_repos, failed_repos = (
+        collect_git_commits(args.repo or [], earliest) if (args.repo or []) else ([], [], [])
+    )
     has_reversal_source = bool(valid_repos or has_prs_file)
     repo_slugs = {origin_slug_of(r) for r in valid_repos}
     has_unidentified_local_repo = "" in repo_slugs
@@ -357,12 +371,6 @@ def run_reversals(args: argparse.Namespace) -> int:
         if pm:
             covered_slugs.add(f"{pm.group(1)}/{pm.group(2)}".lower())
     unverified_repos: Set[str] = set()
-
-    earliest = min(
-        (d.isoformat() for d in (parse_iso_date(str(r.get("repliedAt") or "")) for r in replies) if d is not None),
-        default=today.isoformat(),
-    )
-    commits = collect_git_commits(valid_repos, earliest) if valid_repos else []
     single_repo = len(valid_repos) == 1
 
     overall = new_bucket()
@@ -393,9 +401,9 @@ def run_reversals(args: argparse.Namespace) -> int:
         url = str(r.get("url") or "").strip()
         rep = str(r.get("reply") or "").strip()
         cat = classify_category(r)
-        is_def = is_deferred_reply(r)
-        has_rec = bool(str(r.get("recommended") or "").strip())
-        adopted_now = has_rec and bool(r.get("adopted"))
+        out = classify_outcome(r)
+        is_def = out == "deferred"
+        adopted_now = out in ("adopted_clean", "adopted_modified")
         if rid and rid in prev_by_id:
             p_dt, p_rep, p_def = prev_by_id[rid]
             if (not p_def) and is_def:
@@ -437,35 +445,26 @@ def run_reversals(args: argparse.Namespace) -> int:
         cat = classify_category(r)
         pstep = extract_proof_step(str(r.get("detail") or ""))
         has_rec = bool(str(r.get("recommended") or "").strip())
-        is_def = is_deferred_reply(r)
-        rep_s = str(r.get("reply") or "").strip()
-        note_s = str(r.get("replyNote") or "").strip()
-        choices_v = r.get("choices") if isinstance(r.get("choices"), list) else []
-        # 排他分類: 選択肢未選択（reply 空）の自由入力は見送り語なら deferred、それ以外は freeform（相談・ログ貼り付け）
-        is_freeform = (not rep_s) and (not is_def)
-        eval_with_rec = has_rec and (not is_def) and (not is_freeform)
-        adopted = eval_with_rec and (bool(r.get("adopted")) or (rep_s == str(r.get("recommended") or "").strip()))
+        out = classify_outcome(r)
+        is_def = out == "deferred"
+        eval_with_rec = out in ("adopted_clean", "adopted_modified", "rejected")
+        adopted = out in ("adopted_clean", "adopted_modified")
 
-        rec_status = str(r.get("recommendedStatus") or "").strip()
-        if is_def:
+        if out == "deferred":
             if has_rec:
                 deferred_with_rec += 1
-        elif is_freeform:
+        elif out == "freeform":
             freeform_count += 1
-        elif not has_rec:
-            if rec_status in ("explicit_none", "absent", "no_recommendation"):
-                no_recommendation_count += 1
-            elif rep_s or choices_v:
-                unresolved_choice += 1
-                if int(r.get("schemaVersion") or 1) < 2:
-                    legacy_unresolved += 1
-            else:
-                freeform_count += 1
-        elif adopted:
-            if note_s:
-                adopted_modified += 1
-            else:
-                adopted_clean += 1
+        elif out == "no_recommendation":
+            no_recommendation_count += 1
+        elif out == "unresolved_choice":
+            unresolved_choice += 1
+            if int(r.get("schemaVersion") or 1) < 2:
+                legacy_unresolved += 1
+        elif out == "adopted_modified":
+            adopted_modified += 1
+        elif out == "adopted_clean":
+            adopted_clean += 1
 
         for b in (overall, by_cat[cat]):
             b["totalReplies"] += 1
@@ -566,10 +565,17 @@ def run_reversals(args: argparse.Namespace) -> int:
                 if not any(token_in_text(t, pr_text) for t in toks):
                     continue
                 if re.search(r"\brevert\b|差し戻し|ロールバック", str(pr.get("title") or ""), re.I):
-                    if cat in CODE_CATEGORIES:
+                    pr_state = str(pr.get("state") or "").strip().upper()
+                    pr_merged = pr.get("merged")
+                    pr_merged_at = str(pr.get("mergedAt") or pr.get("merged_at") or "").strip()
+                    is_unmerged_pr = (pr_merged is False) or (
+                        pr_state in ("OPEN", "CLOSED") and not pr_merged_at and pr_merged is not True
+                    )
+                    if cat in CODE_CATEGORIES and not is_unmerged_pr:
                         confirmed_ev = f"revert PR {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}"
                         break
-                    cand_evs.append(f"関連 revert PR {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}")
+                    label = "未マージ revert PR" if is_unmerged_pr else "関連 revert PR"
+                    cand_evs.append(f"{label} {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}")
                     continue
                 if re.search(r"\b(?:fix|hotfix)\b|修正|手戻り", str(pr.get("title") or ""), re.I):
                     cand_evs.append(f"後続修正 PR {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}")
@@ -584,7 +590,7 @@ def run_reversals(args: argparse.Namespace) -> int:
                     snippet = m_text.replace("\n", " ")[:80]
                     cand_evs.append(f"対象への後続発言 ({m_dt.date().isoformat()}): {snippet}")
 
-        if confirmed_ev:
+        if confirmed_ev and is_code_obs:
             if is_immature:
                 overall["earlyReversed"] += 1
                 by_cat[cat]["earlyReversed"] += 1
@@ -611,12 +617,13 @@ def run_reversals(args: argparse.Namespace) -> int:
                         "evidence": confirmed_ev,
                     }
                 )
-        elif cand_evs:
+        elif confirmed_ev or cand_evs:
+            all_cands = ([confirmed_ev] if confirmed_ev else []) + cand_evs
             entry_cand: Dict[str, str] = {
                 "id": str(r.get("id") or ""),
                 "repliedAt": str(r.get("repliedAt") or ""),
                 "category": cat,
-                "evidence": ("【早期検出】" if is_immature else "") + " / ".join(cand_evs[:2]),
+                "evidence": ("【早期検出】" if is_immature else "") + " / ".join(all_cands[:2]),
             }
             candidate_list.append(entry_cand)
 
@@ -650,6 +657,7 @@ def run_reversals(args: argparse.Namespace) -> int:
         "windowDays": window_days,
         "reversalVerified": has_reversal_source,
         "unverifiedRepos": sorted(unverified_repos),
+        "failedRepos": failed_repos,
         "noRecommendation": no_recommendation_count,
         "immatureAdoptedExcluded": immature_adopted,
         "earlyObservable": early_observable,
@@ -710,6 +718,8 @@ def run_reversals(args: argparse.Namespace) -> int:
         print("- 確定した撤回（revert）: unknown（--repo / --prs-json 未指定のため未検証）")
     if unverified_repos:
         print(f"- 未検証リポジトリ（--repo 未指定）: {', '.join(sorted(unverified_repos))}")
+    if failed_repos:
+        print(f"- ⚠️ 履歴取得に失敗したリポジトリ（検証対象外）: {', '.join(failed_repos)}")
     print(f"- 人が確定する曖昧候補（修正コミット／後続発言）: {len(candidate_list)} 件")
     print(f"- 見送り・取り下げ変化候補（履歴上の要確認・非コード含む）: {len(reopened_list)} 件\n")
 

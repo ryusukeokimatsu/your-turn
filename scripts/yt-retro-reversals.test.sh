@@ -126,4 +126,38 @@ check "非コード n/a・分母厳格化(observableMatured=1)・deferred並記�
   "$(jq -r '[.overall.observableMatured, .overall.reversed, .overall.earlyReversed, .overall.deferred, .byCategory.post.nonCodeCategory, (.earlyConfirmedReversals|length), (.reopenedOrChangedCandidates|length)] | join("|")' "$WORK/ext.json")|$(grep -c 'n/a（非コード）' <<<"$ext_md")" \
   "1|1|1|1|true|1|1|1"
 
+# 7. Issue#144: --repo 取得失敗で 0.0% を出さない・未マージ revert PR は確定扱いにしない・2 文字 work の部分一致誤撤回防止・--profile 既定読込
+mkdir -p "$WORK/not-a-git-repo" "$WORK/def-cfg"
+printf '# profile\n- 撤回判定ウィンドウ: 14日\n' >"$WORK/def-cfg/profile.md"
+cat >"$WORK/prs-open.json" <<'EOF'
+[
+  {"url":"https://github.com/acme/app/pull/200","title":"Revert PR #10","body":"https://github.com/acme/app/pull/10","createdAt":"2026-11-22T00:00:00Z","state":"OPEN"}
+]
+EOF
+cat >"$WORK/replies-work2.jsonl" <<'EOF'
+{"id":"pr-acme-app-10","repliedAt":"2026-11-20T09:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://github.com/acme/app/pull/10","work":"ui","title":"PR #10","detail":"おすすめ: マージする"}
+EOF
+bad_repo_md="$(YOUR_TURN_CONFIG_DIR="$WORK/def-cfg" python3 -B "$YT" retro reversals --replies "$WORK/replies-work2.jsonl" --repo "$WORK/not-a-git-repo" --today 2026-12-10 --json "$WORK/bad_repo.json")"
+check "Issue#144: 非 git --repo は reversalVerified=false・reversalRate=null・failedRepos 記録・既定 profile.md の 14 日を読む" \
+  "$(jq -r '[.reversalVerified, (.reversalRate // "null"), (.failedRepos|length), .windowDays] | join("|")' "$WORK/bad_repo.json")|$(grep -c '履歴取得に失敗' <<<"$bad_repo_md")" \
+  "false|null|1|14|1"
+
+python3 -B "$YT" retro reversals --replies "$WORK/replies-work2.jsonl" --prs-json "$WORK/prs-open.json" --today 2026-12-10 --json "$WORK/open_pr.json" >/dev/null
+check "Issue#144: 未マージ(OPEN) revert PR は確定撤回にせず曖昧候補へ落とす" \
+  "$(jq -r '[(.confirmedReversals|length), (.ambiguousCandidates|length)] | join("|")' "$WORK/open_pr.json")" \
+  "0|1"
+
+# 2 文字 work="ui" が無関係なコミット "Revert build" に部分一致して誤撤回しない
+mkdir -p "$WORK/repo-ui"
+git -C "$WORK/repo-ui" init -q
+git -C "$WORK/repo-ui" config user.email "t@example.com"
+git -C "$WORK/repo-ui" config user.name "t"
+git -C "$WORK/repo-ui" remote add origin "https://github.com/acme/app.git"
+printf 'x\n' >"$WORK/repo-ui/x.txt"
+git -C "$WORK/repo-ui" add x.txt
+GIT_AUTHOR_DATE="2026-11-22T09:00:00Z" GIT_COMMITTER_DATE="2026-11-22T09:00:00Z" git -C "$WORK/repo-ui" commit -q --no-gpg-sign -m "Revert build script"
+python3 -B "$YT" retro reversals --replies "$WORK/replies-work2.jsonl" --repo "$WORK/repo-ui" --today 2026-12-10 --json "$WORK/ui_work.json" >/dev/null
+check "Issue#144: 2 文字 work='ui' が 'build' の部分一致で誤撤回にならない" \
+  "$(jq -r '.confirmedReversals | length' "$WORK/ui_work.json")" "0"
+
 exit "$FAILED"

@@ -197,4 +197,25 @@ rc_broken_json="$(python3 -B "$YT" retro collect --replies-only --board "$WORK/b
 check "Issue#143: --replies-only は壊れた JSON で exit 1 し既存 replies.jsonl を壊さない" \
   "${rc_broken_json}|$(cat "$WORK/out-preserve/replies.jsonl")" '1|{"id":"keep-me","repliedAt":"2026-12-01T00:00:00Z"}' yes
 
+# --- Issue #144: 通常 collect で EXCLUDED_REPLIES 除外と coalesce_replies を統一適用 ---
+mkdir -p "$WORK/excl-board" "$WORK/excl-out"
+cat >"$WORK/excl-board/item-excl.json" <<'J'
+{"title":"Done","column":"done","replies":[
+  {"reply":"進める","replyNote":"","repliedAt":"2026-12-05T00:59:00Z"},
+  {"reply":"済んだ","replyNote":"","repliedAt":"2026-12-05T01:00:00Z"}
+]}
+J
+cat >"$WORK/excl-board/item-coal.json" <<'J'
+{"title":"Coal","column":"you","detail":"おすすめ: A","choices":["A","B"],
+ "replies":[
+   {"reply":"A","replyNote":"","repliedAt":"2026-12-05T02:00:00Z"},
+   {"reply":"A","replyNote":"補足追加","repliedAt":"2026-12-05T02:02:00Z"}
+ ]}
+J
+python3 -B "$YT" retro collect --board "$WORK/excl-board" --out "$WORK/excl-out" --projects "$WORK/nonexistent-projects" --skills "$WORK/skills" --state-dir "$WORK/no-state" >/dev/null
+excl_lines="$(wc -l < "$WORK/excl-out/replies.jsonl" | tr -d ' ')"
+excl_txt="$(cat "$WORK/excl-out/replies.jsonl")"
+check "Issue#144: 通常 collect --board で「済んだ」を除外し短時間連打を 1 件に畳み込む" \
+  "${excl_lines}|$(grep -c 'item-excl' <<<"$excl_txt")|$(grep -c '補足追加' <<<"$excl_txt")" "1|0|1" yes
+
 exit "$FAILED"

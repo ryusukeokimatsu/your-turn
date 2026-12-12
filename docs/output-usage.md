@@ -14,7 +14,7 @@
 
 ```markdown
 # 判断履歴サマリ（前回以降（未集計・前回末尾 2026-12-01T09:00:00Z））
-- 判断件数: 18 件（おすすめ付き評価対象: 14 件 / 未解決選択肢: 0 件 / 見送り: 2 件 / 自由相談: 2 件）
+- 判断件数: 18 件（おすすめ付き評価対象: 14 件 / 未解決選択肢: 0 件 / 推奨なし・報告: 0 件 / 見送り: 2 件 / 自由相談: 2 件）
 - おすすめ付き: 14 件
 - おすすめ採用: 11/14 件（78.6%）
 - 非採用の内訳:
@@ -35,7 +35,7 @@
 ```markdown
 # 採用率・撤回率の集計（基準日: 2026-12-09、判定ウィンドウ: 7 日）
 
-- 総返事数: 24 件（推奨あり評価対象: 20 件 / 未解決選択肢: 0 件 / 見送り・不要提案: 2 件 [8.3%] / 自由相談: 2 件）
+- 総返事数: 24 件（推奨あり評価対象: 20 件 / 未解決選択肢: 0 件 / 推奨なし・報告: 0 件 / 見送り・不要提案: 2 件 [8.3%] / 自由相談: 2 件）
 - 推奨採用（無修正 15 + 条件付き 1）: 16 件 / 推奨あり 20 件（採用率: 80.0%。※見送り 2 件・未解決 0 件は別集計）
 - 判定ウィンドウ経過済みの採用: 12 件（うちコード検証可能: 10 件） / 期間未満: 4 件（うちコード早期検証対象: 3 件）
 - 確定した撤回（revert）: 成熟 1/10 件（確定撤回率: 10.0%） + 早期確定（7日未満・検証対象 3 件中）: 0 件
@@ -134,16 +134,17 @@
 履歴は標準 JSONL なので、ターミナルから `jq` で自由に集計できます。
 
 ```bash
-# 指定した月のおすすめ採用数・採用率（%）と未解決件数を出す
-jq -s '{
+# 指定した月のおすすめ採用数・採用率（%）と未解決・推奨なし件数を出す（reconcile 追記分は同一 id+repliedAt の最新行へ畳み込む）
+jq -s 'group_by([.id, .repliedAt]) | map(last) | {
   evaluated: (map(select(.outcome == "adopted_clean" or .outcome == "adopted_modified" or .outcome == "rejected")) | length),
   adopted: (map(select(.outcome == "adopted_clean" or .outcome == "adopted_modified")) | length),
-  unresolved: (map(select(.outcome == "unresolved_choice")) | length)
+  unresolved: (map(select(.outcome == "unresolved_choice")) | length),
+  noRecommendation: (map(select(.outcome == "no_recommendation")) | length)
 } | . + {adoptionRatePct: (if .evaluated > 0 then ((.adopted * 1000 / .evaluated | round) / 10) else null end)}' \
   ~/.local/state/your-turn/decisions-2026-12.jsonl
 
-# おすすめと違う答えを選んだ案件（見送り除く）＋URL・補足メモを一覧する
-jq -r 'select(.outcome == "rejected") | "\(.repliedAt) | \(.id) | \(.url // "") | \(.title) | 推奨:\(.recommended) -> 選択:\(.reply) \(.replyNote // "")"' \
+# おすすめと違う答えを選んだ案件（見送り除く）＋URL・補足メモを一覧する（最新行へ畳み込み済み）
+jq -s -r 'group_by([.id, .repliedAt]) | map(last) | .[] | select(.outcome == "rejected") | "\(.repliedAt) | \(.id) | \(.url // "") | \(.title) | 推奨:\(.recommended) -> 選択:\(.reply) \(.replyNote // "")"' \
   ~/.local/state/your-turn/decisions-*.jsonl
 ```
 
@@ -170,6 +171,7 @@ jq -r 'select(.outcome == "rejected") | "\(.repliedAt) | \(.id) | \(.url // "") 
 
 ```json
 {
+  "schemaVersion": 2,
   "id": "pr-acme-payments-42",
   "repliedAt": "2026-12-09T01:00:00Z",
   "reply": "マージする",
@@ -215,6 +217,7 @@ jq -r 'select(.outcome == "rejected") | "\(.repliedAt) | \(.id) | \(.url // "") 
   "rejected": 1,
   "deferred": 0,
   "unresolvedChoice": 0,
+  "noRecommendation": 0,
   "freeform": 1,
   "healthOk": true,
   "adoptionRate": 75.0,
@@ -234,20 +237,20 @@ jq -r 'select(.outcome == "rejected") | "\(.repliedAt) | \(.id) | \(.url // "") 
 <details>
 <summary><code>yt.py retro insights</code> の出力形式と分類基準</summary>
 
-構造化分母（総件数 − 自由相談）に対して 4 象限・委譲マップ・ノイズ発生源を出力します。未解決選択肢が 5% を超える場合は冒頭に `⚠️ 計器異常` を表示します（`--strict` で終了コード 1）。委譲マップの責任軸は排他 3 分類（🟢 `routine` 限定かつ評価 10 件以上かつ無修正採用 90% 超 / 🔴 停止下限＝`routine` 以外すべてまたは摩擦 30% 以上 / ⚪ データ蓄積中）、別軸で 🟡 要仕組み化・較正候補（代表例を最大 2 件抜粋）を出します。
+総件数から自由相談（`freeform`）と推奨なし報告（`no_recommendation`）を除いた**構造化分母**で計器健全性（未解決選択肢 5% 超で `⚠️ 計器異常`、`--strict` で終了コード 1）を判定し、4 象限アウトカム（`adopted_clean` / `adopted_modified` / `rejected` / `deferred`）の割合は**評価分母**（4 象限の合計）で算出します。委譲マップの責任軸は排他 3 分類（🟢 `routine` 限定かつ評価 10 件以上かつ無修正採用 90% 超 / 🔴 停止下限＝`routine` 以外すべてまたは摩擦 30% 以上 / ⚪ データ蓄積中）、別軸で 🟡 要仕組み化・較正候補（代表例を最大 2 件抜粋）と再発監視（`⏳` 未観測 / `🟡` 初回発生・補足一致 / `🔴` 2 回目到達 / `✅` 通過あり・再発 0 件）を出します。
 
 ```markdown
-# 判断育成インサイト（対象: 20 件 / 構造化分母: 18 件）
+# 判断育成インサイト（対象: 20 件 / 構造化分母: 18 件 / 評価分母: 18 件）
 
 - 計器健全性: OK（未解決選択肢 0 件 / 0.0%）
 - 軌道修正・非採用・補足メモ付き: 4 件（条件付き採用 1 + 別案 2 + その他補足メモ付き 1）
 
-## 1. 4 象限アウトカム（判断の質）
+## 1. 4 象限アウトカム（判断の質 / 分母: 評価対象＋見送り 18 件）
 - 無修正採用 (`adopted_clean`): 11 件（61.1%）
 - 条件付き採用 (`adopted_modified`): 1 件（5.6%）
 - 別案選択 (`rejected`): 2 件（11.1%）
 - 見送り・やらない (`deferred`): 4 件（22.2%）
-- 未解決選択肢 (`unresolved_choice`): 0 件 / 自由相談 (`freeform`): 2 件
+- 未解決選択肢 (`unresolved_choice`): 0 件 / 推奨なし・報告 (`no_recommendation`): 0 件 / 自由相談 (`freeform`): 2 件
 - 期間トレンド（直近 7 日 vs 前 7 日）: 比較対象の前期間データなし
 
 ## 2. 委譲マップ（domain × stopReason / 責任軸は排他 3 分類・漏れなし）
@@ -264,6 +267,9 @@ jq -r 'select(.outcome == "rejected") | "\(.repliedAt) | \(.id) | \(.url // "") 
 ## 3. 不要提案・見送り（ノイズ）の発生源分析
 ※表示条件: 見送り 3 件以上、または見送り率 50% 以上かつ 2 件以上の発生源
 - `slack:C123`: 見送り 4/4 件（見送り率 100.0%）
+
+## 4. 文書ルール再発監視（active: 1 件 / ボード判断対象）
+- ✅ `db-mig`（DBロック差し戻し / 2026-12-10 以降）: 再発 0 件（導入前ベースライン: 1 件 / 監視期間の通過判断: 3 件（対象一致 1 件））
 ```
 
 </details>

@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from yt.config import config_paths, state_dir
 from yt.retro_collect import (
+    EXCLUDED_REPLIES,
     coalesce_replies,
     exported_replies,
     extract_recommendation,
@@ -21,7 +22,6 @@ from yt.retro_collect import (
 from yt.markdown_util import iter_non_fenced_lines
 
 CURRENT_SCHEMA_VERSION = 2
-EXCLUDED_REPLIES = {"already done", "済んだ"}
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 DEFERRED_RE = re.compile(
     r"^(?:やらない|保留|スキップ|見送|後で|あとで|今はやらない|今は残す|今回は見送"
@@ -57,18 +57,42 @@ def classify_domain(row: Dict[str, Any]) -> str:
     return "other"
 
 
+_PROOF_STAGE_LINE_RE = re.compile(
+    r"^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?(?:証明の階段|Proof[ \t]*(?:level|step))(?:\*\*)?[ \t]*[:：][ \t]*(?:[1-5]\b|unproven\b|未証明)",
+    re.I,
+)
+_ENV_WORD_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9_])(?:prod|production|staging|stg)(?![A-Za-z0-9_])|本番|商用)",
+    re.I,
+)
+_MUTATE_ACTION_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9_])(?:deploy|apply|push|release|migrate|migration|destroy|delete|drop|truncate|rollback|merge)(?![A-Za-z0-9_])"
+    r"|デプロイ|反映|適用|削除|マイグレーション|ロールバック|マージ)",
+    re.I,
+)
+
+
 def classify_stop_reason(row: Dict[str, Any]) -> str:
     existing = str(row.get("stopReason") or "").strip()
-    if existing:
+    # "routine" は後続の安全下限ガードで上位分類へ昇格できるよう短絡しない
+    if existing in ("irreversible", "external", "policy"):
         return existing
     did = str(row.get("id") or "").lower()
-    text = f"{row.get('title') or ''} {row.get('reply') or ''} {row.get('recommended') or ''}"
+    action_text = f"{row.get('reply') or ''} {row.get('recommended') or ''}"
+    text = f"{row.get('title') or ''} {action_text}"
     if IRREVERSIBLE_RE.search(text):
+        return "irreversible"
+    if _ENV_WORD_RE.search(action_text) and _MUTATE_ACTION_RE.search(action_text):
         return "irreversible"
     if did.startswith("slack-") or EXTERNAL_RE.search(text):
         return "external"
     if did.startswith(("chat-", "proposal-", "note-", "measure-")) or POLICY_RE.search(text):
         return "policy"
+    detail = str(row.get("detail") or "")
+    if detail:
+        for _, ln in iter_non_fenced_lines(detail.splitlines()):
+            if _PROOF_STAGE_LINE_RE.match(ln):
+                return "irreversible"
     return "routine"
 
 
@@ -902,6 +926,8 @@ def _format_cell_counts(e: Dict[str, Any]) -> str:
     parts = [f"評価 {e['evaluated']} 件"]
     if e.get("unresolvedCount"):
         parts.append(f"未解決 {e['unresolvedCount']} 件")
+    if e.get("noRecommendationCount"):
+        parts.append(f"推奨なし {e['noRecommendationCount']} 件")
     if e.get("freeformCount"):
         parts.append(f"自由相談 {e['freeformCount']} 件")
     if len(parts) > 1:
@@ -1033,6 +1059,7 @@ def build_insights(
             "total": c["total"],
             "evaluated": eval_n,
             "unresolvedCount": c["unresolved_choice"],
+            "noRecommendationCount": c["no_recommendation"],
             "freeformCount": c["freeform"],
             "cleanRate": round(clean_rate, 4) if clean_rate is not None else None,
             "frictionCount": friction,
@@ -1262,6 +1289,7 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
                 rec_n = int(w.get("recurrenceCount") or 0)
                 base_n = int(w.get("baselineCount") or 0)
                 exp_n = int(w.get("exposureCount") or 0)
+                m_exp_n = int(w.get("matchedExposureCount") or 0)
                 mod_hits = w.get("modifiedHits") or []
                 ff_hits = w.get("freeformHits") or []
                 ref_parts = []
@@ -1270,23 +1298,32 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
                 if ff_hits:
                     ref_parts.append(f"自由記述一致 {len(ff_hits)} 件")
                 ref_note = f" / 参考: {'・'.join(ref_parts)}" if ref_parts else ""
+                exp_label = f"監視期間の通過判断: {exp_n} 件（対象一致 {m_exp_n} 件）"
                 if rec_n > 0:
                     if base_n > 0 or rec_n >= 2:
                         lines.append(
-                            f"- 🔴 `{w['id']}`（{w['label']} / {since_disp} 以降）: **再発 {rec_n} 件**（導入前ベースライン: {base_n} 件 / 監視期間の通過判断: {exp_n} 件{ref_note}）→ **2 回目到達：散文追記ではなくフィルタ・CI・検査へ押し下げ対象**"
+                            f"- 🔴 `{w['id']}`（{w['label']} / {since_disp} 以降）: **再発 {rec_n} 件**（導入前ベースライン: {base_n} 件 / {exp_label}{ref_note}）→ **2 回目到達：散文追記ではなくフィルタ・CI・検査へ押し下げ対象**"
                         )
                     else:
                         lines.append(
-                            f"- 🟡 `{w['id']}`（{w['label']} / {since_disp} 以降）: **発生 {rec_n} 件**（導入前ベースライン: 0 件 / 監視期間の通過判断: {exp_n} 件{ref_note}）→ **初回発生（累計 1 件）：次回再発でフィルタ・CI・検査へ押し下げ対象**"
+                            f"- 🟡 `{w['id']}`（{w['label']} / {since_disp} 以降）: **発生 {rec_n} 件**（導入前ベースライン: 0 件 / {exp_label}{ref_note}）→ **初回発生（累計 1 件）：次回再発でフィルタ・CI・検査へ押し下げ対象**"
                         )
                     for hit in (w.get("hits") or [])[:3]:
                         note_s = f" / `{hit['replyNote'][:60]}`" if hit.get("replyNote") else ""
                         lines.append(
                             f"  - {hit['id']} ({str(hit.get('repliedAt') or '')[:10]}, `{hit['outcome']}`): 推奨 `{str(hit.get('recommended') or '')[:40]}` → 返事 `{str(hit.get('reply') or '')[:40]}`{note_s}"
                         )
+                elif mod_hits or ff_hits:
+                    lines.append(
+                        f"- 🟡 `{w['id']}`（{w['label']} / {since_disp} 以降）: 再発 0 件だが補足一致あり（導入前ベースライン: {base_n} 件 / {exp_label}{ref_note}）"
+                    )
+                elif exp_n == 0:
+                    lines.append(
+                        f"- ⏳ `{w['id']}`（{w['label']} / {since_disp} 以降）: 未観測（通過判断 0 件 / 導入前ベースライン: {base_n} 件）"
+                    )
                 else:
                     lines.append(
-                        f"- ✅ `{w['id']}`（{w['label']} / {since_disp} 以降）: 再発 0 件（導入前ベースライン: {base_n} 件 / 監視期間の通過判断: {exp_n} 件{ref_note}）"
+                        f"- ✅ `{w['id']}`（{w['label']} / {since_disp} 以降）: 再発 0 件（導入前ベースライン: {base_n} 件 / {exp_label}）"
                     )
         print("\n".join(lines))
 
@@ -1365,6 +1402,7 @@ def evaluate_watches(
         domains = _parse_watch_domains(str(w.get("domain") or ""))
         baseline = 0
         exposure = 0
+        matched_exposure = 0
         hits: List[Dict[str, Any]] = []
         modified_hits: List[Dict[str, Any]] = []
         freeform_hits: List[Dict[str, Any]] = []
@@ -1378,19 +1416,22 @@ def evaluate_watches(
                 continue
             out = classify_outcome(r)
             in_watch = _ts_ge(ts, since_s)
+            matched = bool(rx.search(_watch_match_text(r)))
             if in_watch and out in WATCH_EXPOSURE_OUTCOMES:
                 exposure += 1
+                if matched:
+                    matched_exposure += 1
             if out in WATCH_PUSHBACK_OUTCOMES:
-                if rx.search(_watch_match_text(r)):
+                if matched:
                     if in_watch:
                         hits.append(_watch_row_summary(r, out))
                     else:
                         baseline += 1
             elif out == "adopted_modified":
-                if in_watch and rx.search(_watch_match_text(r)):
+                if in_watch and matched:
                     modified_hits.append(_watch_row_summary(r, out))
             elif out == "freeform" and str(r.get("replyNote") or "").strip():
-                if in_watch and rx.search(_watch_match_text(r)):
+                if in_watch and matched:
                     freeform_hits.append(_watch_row_summary(r, out))
         results.append(
             {
@@ -1403,6 +1444,7 @@ def evaluate_watches(
                 "baselineCount": baseline,
                 "recurrenceCount": len(hits),
                 "exposureCount": exposure,
+                "matchedExposureCount": matched_exposure,
                 "hits": hits,
                 "modifiedHits": modified_hits,
                 "freeformHits": freeform_hits,

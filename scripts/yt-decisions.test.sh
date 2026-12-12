@@ -707,4 +707,152 @@ check "insights --now: 指定時刻より未来のレコードを overall と wa
   "$(jq -r '"\(.total)|\(.watches[] | select(.id == "prev-zero") | .recurrenceCount)"' <<<"$wb_now")" \
   "3|0"
 
+# --- Issue #144: classify_stop_reason・noRecommendationCount・watch ⏳/matchedExposureCount・docs/output-usage.md 契約テスト ---
+p2_res="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$ROOT" "$WORK" <<'PY'
+import json, os, re, subprocess, sys
+root, work = sys.argv[1], sys.argv[2]
+from yt import decisions as d
+
+errs = []
+
+# 1. classify_stop_reason: 保存済み routine を短絡せず下限ガードを適用
+if d.classify_stop_reason({"id": "x1", "stopReason": "routine", "reply": "prod apply", "recommended": "prod apply"}) != "irreversible":
+    errs.append("stop-reason-prod-apply")
+if d.classify_stop_reason({"id": "x1b", "stopReason": "routine", "reply": "staging環境に反映", "recommended": "staging環境に反映"}) != "irreversible":
+    errs.append("stop-reason-ja-adjacent")
+if d.classify_stop_reason({"id": "x2", "stopReason": "routine", "reply": "reproduce apply", "recommended": "reproduce apply"}) != "routine":
+    errs.append("stop-reason-word-boundary")
+if d.classify_stop_reason({"id": "x3", "stopReason": "routine", "reply": "進める", "recommended": "進める", "detail": "証明の階段: 2\n根拠あり"}) != "irreversible":
+    errs.append("stop-reason-proof-stage")
+bt3_s = chr(96) * 3
+if d.classify_stop_reason({"id": "x4", "stopReason": "routine", "reply": "進める", "recommended": "進める", "detail": f"{bt3_s}\n証明の階段: 2\n{bt3_s}\n証明の階段: なし"}) != "routine":
+    errs.append("stop-reason-proof-stage-fence-or-none")
+
+# 2. outcome 7 種 enum 全網羅
+enum_cases = {
+    "adopted_clean": {"reply": "A", "recommended": "A", "adopted": True},
+    "adopted_modified": {"reply": "A", "recommended": "A", "adopted": True, "replyNote": "条件付き"},
+    "rejected": {"reply": "B", "recommended": "A", "adopted": False},
+    "deferred": {"reply": "やらない", "recommended": "A", "adopted": False},
+    "unresolved_choice": {"reply": "A", "recommended": "", "choices": ["A", "B"]},
+    "no_recommendation": {"reply": "A", "recommended": "", "recommendedStatus": "explicit_none"},
+    "freeform": {"reply": "", "replyNote": "相談メモ"},
+}
+for want, row in enum_cases.items():
+    got = d.classify_outcome(row)
+    if got != want:
+        errs.append(f"enum-{want}-got-{got}")
+
+# 見送り推奨への同意は adopted_clean
+if d.classify_outcome({"reply": "やらない", "recommended": "やらない", "adopted": True}) != "adopted_clean":
+    errs.append("defer-rec-adopted")
+
+# 3. 分母 4/2/1 + セル 4 値合計 == total 不変条件 + summary/insights/reversals 3 計器一致
+cdir = os.path.join(work, "contract-state")
+os.makedirs(cdir, exist_ok=True)
+rows_421 = [
+    {"schemaVersion": 2, "id": "pr-c-1", "repliedAt": "2026-12-01T01:00:00Z", "reply": "マージする", "replyNote": "", "recommended": "マージする", "adopted": True, "title": "PR 1", "url": "https://github.com/acme/app/pull/1", "choices": ["マージする", "待つ"], "domain": "pr_merge", "stopReason": "irreversible", "recommendedStatus": "resolved"},
+    {"schemaVersion": 2, "id": "pr-c-2", "repliedAt": "2026-12-01T02:00:00Z", "reply": "確認した", "replyNote": "", "recommended": "", "adopted": False, "title": "PR 2", "url": "https://github.com/acme/app/pull/2", "choices": ["確認した", "待つ"], "domain": "pr_merge", "stopReason": "irreversible", "recommendedStatus": "unmatched"},
+    {"schemaVersion": 2, "id": "pr-c-3", "repliedAt": "2026-12-01T03:00:00Z", "reply": "承知", "replyNote": "", "recommended": "", "adopted": False, "title": "PR 3", "url": "https://github.com/acme/app/pull/3", "choices": ["承知"], "domain": "pr_merge", "stopReason": "irreversible", "recommendedStatus": "explicit_none"},
+    {"schemaVersion": 2, "id": "pr-c-4", "repliedAt": "2026-12-01T04:00:00Z", "reply": "", "replyNote": "メモだけ", "recommended": "", "adopted": False, "title": "PR 4", "url": "https://github.com/acme/app/pull/4", "domain": "pr_merge", "stopReason": "irreversible", "recommendedStatus": "no_recommendation"},
+]
+with open(os.path.join(cdir, "decisions-2026-12.jsonl"), "w", encoding="utf-8") as f:
+    for r in rows_421:
+        f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+yt = os.path.join(root, "scripts", "yt.py")
+sum_j = json.loads(subprocess.check_output([sys.executable, "-B", yt, "retro", "summary", "--state-dir", cdir, "--json"], text=True))
+ins_j = json.loads(subprocess.check_output([sys.executable, "-B", yt, "retro", "insights", "--state-dir", cdir, "--json", "-"], text=True))
+ins_md = subprocess.check_output([sys.executable, "-B", yt, "retro", "insights", "--state-dir", cdir], text=True)
+rev_path = os.path.join(work, "contract_rev.json")
+subprocess.check_output([sys.executable, "-B", yt, "retro", "reversals", "--state-dir", cdir, "--today", "2026-12-10", "--json", rev_path], text=True)
+rev_j = json.load(open(rev_path, encoding="utf-8"))
+
+if (ins_j["total"], ins_j["structured"], ins_j["overall"]["evaluated"]) != (4, 2, 1):
+    errs.append(f"denom-421-mismatch:{ins_j['total']},{ins_j['structured']},{ins_j['overall']['evaluated']}")
+if sum_j["total"] != 4 or sum_j["withRecommendation"] != 1 or sum_j["adopted"] != 1 or sum_j["noRecommendation"] != 1:
+    errs.append(f"sum-421-mismatch:{sum_j}")
+if rev_j["overall"]["totalReplies"] != 4 or rev_j["overall"]["withRecommendation"] != 1 or rev_j["overall"]["adopted"] != 1 or rev_j["noRecommendation"] != 1:
+    errs.append(f"rev-421-mismatch:{rev_j['overall']}")
+for bucket in ("delegateCandidates", "humanOwned", "monitoring"):
+    for cell in ins_j["delegationMap"][bucket]:
+        s4 = cell["evaluated"] + cell["unresolvedCount"] + cell["noRecommendationCount"] + cell["freeformCount"]
+        if s4 != cell["total"]:
+            errs.append(f"cell-sum-mismatch:{s4}!={cell['total']}")
+if "推奨なし 1 件" not in ins_md:
+    errs.append("missing-no-rec-cell-label")
+
+# 4. 見送り推奨への同意で summary / insights / reversals の 3 計器が一致
+ddir = os.path.join(work, "defer-agree-state")
+os.makedirs(ddir, exist_ok=True)
+with open(os.path.join(ddir, "decisions-2026-12.jsonl"), "w", encoding="utf-8") as f:
+    f.write(json.dumps({"schemaVersion": 2, "id": "slack-d-1", "repliedAt": "2026-12-01T01:00:00Z", "reply": "やらない", "replyNote": "", "recommended": "やらない", "adopted": True, "title": "見送り推奨", "choices": ["やる", "やらない"]}, ensure_ascii=False) + "\n")
+ds = json.loads(subprocess.check_output([sys.executable, "-B", yt, "retro", "summary", "--state-dir", ddir, "--json"], text=True))
+dr_p = os.path.join(work, "defer_agree_rev.json")
+subprocess.check_output([sys.executable, "-B", yt, "retro", "reversals", "--state-dir", ddir, "--today", "2026-12-10", "--json", dr_p], text=True)
+dr = json.load(open(dr_p, encoding="utf-8"))
+if (ds["withRecommendation"], ds["adopted"], ds["deferred"]) != (dr["overall"]["withRecommendation"], dr["overall"]["adopted"], dr["overall"]["deferred"]) or ds["adopted"] != 1:
+    errs.append(f"defer-agree-mismatch:sum={ds},rev={dr['overall']}")
+
+# 5. watch: 通過 0 件 -> ⏳、補足一致あり -> 🟡、通過 >= 1 かつ補足なし -> ✅ + matchedExposureCount
+wdir = os.path.join(work, "watch-vis-state")
+os.makedirs(wdir, exist_ok=True)
+w_rows = [
+    {"schemaVersion": 2, "id": "pr-w-0", "repliedAt": "2026-12-01T01:00:00Z", "reply": "待つ", "replyNote": "", "recommended": "マージ", "adopted": False, "title": "Alpha migration", "domain": "pr_merge"},
+    {"schemaVersion": 2, "id": "pr-w-1", "repliedAt": "2026-12-03T01:00:00Z", "reply": "マージ", "replyNote": "", "recommended": "マージ", "adopted": True, "title": "Alpha migration ok", "domain": "pr_merge"},
+    {"schemaVersion": 2, "id": "pr-w-2", "repliedAt": "2026-12-03T02:00:00Z", "reply": "マージ", "replyNote": "次回注意", "recommended": "マージ", "adopted": True, "title": "Beta change", "domain": "pr_review"},
+]
+with open(os.path.join(wdir, "decisions-2026-12.jsonl"), "w", encoding="utf-8") as f:
+    for r in w_rows:
+        f.write(json.dumps(r, ensure_ascii=False) + "\n")
+with open(os.path.join(wdir, "retro-state.json"), "w", encoding="utf-8") as f:
+    json.dump({
+        "watches": [
+            {"id": "w-pending", "label": "未観測", "since": "2026-12-10T00:00:00Z", "match": "Alpha", "domain": "pr_merge", "status": "active"},
+            {"id": "w-mod", "label": "補足一致", "since": "2026-12-02T00:00:00Z", "match": "Beta", "domain": "pr_review", "status": "active"},
+            {"id": "w-ok", "label": "通過OK", "since": "2026-12-02T00:00:00Z", "match": "Alpha", "domain": "pr_merge", "status": "active"},
+        ]
+    }, f)
+wi_j = json.loads(subprocess.check_output([sys.executable, "-B", yt, "retro", "insights", "--state-dir", wdir, "--json", "-"], text=True))
+wi_md = subprocess.check_output([sys.executable, "-B", yt, "retro", "insights", "--state-dir", wdir], text=True)
+wmap = {w["id"]: w for w in wi_j["watches"]}
+if wmap["w-ok"]["matchedExposureCount"] != 1 or wmap["w-pending"]["exposureCount"] != 0:
+    errs.append(f"watch-matched-exposure:{wmap}")
+if "⏳" not in wi_md or "再発 0 件だが補足一致あり" not in wi_md or "✅" not in wi_md:
+    errs.append("watch-icons-mismatch")
+
+# 6. docs/output-usage.md JSON コードブロックのキー集合契約テスト
+doc_txt = open(os.path.join(root, "docs", "output-usage.md"), encoding="utf-8").read()
+bt3 = chr(96) * 3
+blocks = re.findall(bt3 + r"json\n(.*?)\n" + bt3, doc_txt, re.S)
+parsed_blocks = []
+for b in blocks:
+    try:
+        parsed_blocks.append(json.loads(b))
+    except ValueError as e:
+        errs.append(f"doc-json-invalid:{e}")
+
+# summary --json のブロックを特定してキー集合一致を検証
+sum_blocks = [b for b in parsed_blocks if isinstance(b, dict) and "adoptionRate" in b and "nonAdopted" in b]
+if len(sum_blocks) != 1 or set(sum_blocks[0].keys()) != set(sum_j.keys()):
+    errs.append(f"doc-summary-keys-mismatch:{len(sum_blocks)}")
+
+# decisions-*.jsonl のブロックを特定して実際の sync 出力キー集合と一致検証
+dec_blocks = [b for b in parsed_blocks if isinstance(b, dict) and "repliedAt" in b and "outcome" in b]
+bdir = os.path.join(work, "contract-board")
+s2dir = os.path.join(work, "contract-sync-state")
+os.makedirs(bdir, exist_ok=True)
+with open(os.path.join(bdir, "pr-acme-payments-42.json"), "w", encoding="utf-8") as f:
+    json.dump({"title": "t", "url": "https://github.com/acme/payments/pull/42", "column": "you", "state": "abc", "detail": "おすすめ: マージする", "choices": ["マージする", "人のレビューを頼む"], "reply": "マージする", "replyNote": "", "repliedAt": "2026-12-09T01:00:00Z"}, f)
+d.sync_board_decisions([bdir], out_dir=s2dir)
+actual_dec = json.loads(open(os.path.join(s2dir, "decisions-2026-12.jsonl"), encoding="utf-8").readline())
+actual_dec_keys = set(actual_dec.keys()) - {"detail"}  # detail は任意省略可
+if len(dec_blocks) != 1 or set(dec_blocks[0].keys()) != actual_dec_keys:
+    errs.append(f"doc-decisions-keys-mismatch:doc={sorted(dec_blocks[0].keys()) if dec_blocks else []},actual={sorted(actual_dec_keys)}")
+
+print("errs=" + (",".join(errs) if errs else "none"))
+PY
+)"
+check "Issue#144: stopReason下限・7種enum・4/2/1分母・3計器一致・watch⏳・docs JSON契約がすべて成立する" "$p2_res" "errs=none"
+
 exit "$FAILED"
