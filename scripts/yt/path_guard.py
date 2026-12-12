@@ -89,8 +89,9 @@ def _is_internal_state_file(resolved: str, sdir_real: str) -> bool:
         return False
     bn = _norm_cmp(os.path.basename(resolved))
     return (
-        bn in ("retro-state.json", ".decisions.lock")
+        bn in ("retro-state.json", ".decisions.lock", "item-snapshots.json")
         or bn.startswith(".retro-state.")
+        or bn.startswith(".item-snapshots.")
         or (bn.startswith("decisions-") and bn.endswith(".jsonl"))
     )
 
@@ -153,10 +154,12 @@ def main() -> int:
     try:
         raw_input = sys.stdin.read()
         if not raw_input.strip():
-            return 0
+            sys.stderr.write("path-guard internal error: empty hook payload\n")
+            return 1
         payload = json.loads(raw_input)
         if not isinstance(payload, dict):
-            return 0
+            sys.stderr.write("path-guard internal error: hook payload must be a JSON object\n")
+            return 1
         decision, hits = evaluate(payload, fallback_cwd=os.getcwd())
         if decision == "allow":
             return 0
@@ -180,6 +183,7 @@ def main() -> int:
             }
         }
         print(json.dumps(out, ensure_ascii=False))
-    except Exception:
-        return 0
+    except Exception as e:
+        sys.stderr.write(f"path-guard internal error: {e}\n")
+        return 1
     return 0

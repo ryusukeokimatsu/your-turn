@@ -185,4 +185,16 @@ check "artifact-view-context 単体と command-message 単体を除外し同居�
 check "同居メッセージから artifact-view-context を剥がして本物発言を残す" "$dec_msgs" '"text": "答えた！"' yes
 check "messages.jsonl に artifact-view-context タグが残らない" "$dec_msgs" 'artifact-view-context' no
 
+# --- Issue #143: --replies-only の fail-closed と既存ファイル保護 ---
+mkdir -p "$WORK/out-preserve" "$WORK/bad-board"
+printf '{"id":"keep-me","repliedAt":"2026-12-01T00:00:00Z"}\n' >"$WORK/out-preserve/replies.jsonl"
+rc_missing_dir="$(python3 -B "$YT" retro collect --replies-only --board "$WORK/no-such-dir" --out "$WORK/out-preserve" >/dev/null 2>&1; echo "$?")"
+check "Issue#143: --replies-only は存在しない --board で exit 1 し既存 replies.jsonl を壊さない" \
+  "${rc_missing_dir}|$(cat "$WORK/out-preserve/replies.jsonl")" '1|{"id":"keep-me","repliedAt":"2026-12-01T00:00:00Z"}' yes
+
+printf '{broken' >"$WORK/bad-board/item-1.json"
+rc_broken_json="$(python3 -B "$YT" retro collect --replies-only --board "$WORK/bad-board" --out "$WORK/out-preserve" >/dev/null 2>&1; echo "$?")"
+check "Issue#143: --replies-only は壊れた JSON で exit 1 し既存 replies.jsonl を壊さない" \
+  "${rc_broken_json}|$(cat "$WORK/out-preserve/replies.jsonl")" '1|{"id":"keep-me","repliedAt":"2026-12-01T00:00:00Z"}' yes
+
 exit "$FAILED"

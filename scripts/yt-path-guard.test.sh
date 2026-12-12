@@ -86,4 +86,15 @@ out_custom_cfg="$(YOUR_TURN_CONFIG="$WORK/custom-cfg.json" run_pg Edit "$(jq -nc
 check "YOUR_TURN_CONFIG が YOUR_TURN_CONFIG_DIR 外を指していても ask で保護する" \
   "$out_custom_cfg" ask
 
+check "Issue#143: item-snapshots.json への Write は deny する" \
+  "$(run_pg Write "$(jq -nc --arg p "$WORK/state/item-snapshots.json" '{file_path:$p}')")" deny
+
+check "Issue#143: .item-snapshots.* 一時ファイルへの Write は deny する" \
+  "$(run_pg Write "$(jq -nc --arg p "$WORK/state/.item-snapshots.tmp" '{file_path:$p}')")" deny
+
+pg_bad_rc="$(YOUR_TURN_STATE_DIR="$WORK/state" YOUR_TURN_CONFIG_DIR="$WORK/cfg" python3 -B "$YT" hook path-guard <<<"{" >/dev/null 2>&1; echo "$?")"
+pg_empty_rc="$(YOUR_TURN_STATE_DIR="$WORK/state" YOUR_TURN_CONFIG_DIR="$WORK/cfg" python3 -B "$YT" hook path-guard </dev/null >/dev/null 2>&1; echo "$?")"
+pg_arr_rc="$(YOUR_TURN_STATE_DIR="$WORK/state" YOUR_TURN_CONFIG_DIR="$WORK/cfg" python3 -B "$YT" hook path-guard <<<"[]" >/dev/null 2>&1; echo "$?")"
+check "Issue#143: 不正 JSON・空入力・配列入力時は fail-closed（exit 1）になる" "${pg_bad_rc}|${pg_empty_rc}|${pg_arr_rc}" "1|1|1"
+
 exit "$FAILED"

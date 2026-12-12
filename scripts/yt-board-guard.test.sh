@@ -327,6 +327,16 @@ D_NONDEC_PAIRNULL='{"column":"you","handledAt":"","detail":"通常の詳細","pa
 check "decide pair JSON: 非 decide 項目の pair: null（CLEAR）は通す" "$(decision "$(run "$(call s22 "$(one update "$D_NONDEC_PAIRNULL")")")")" none
 pcheck "decide 項目の pair: null はペア欠落として止める" 'null' deny
 
+# --- Issue #143: ISO epoch 比較・decide column 省略 pair:null・fail-closed ---
+D_FWD_SUBSEC_OK='{"forwardedAt":"2026-12-12T00:00:00.500Z","handledAt":"2026-12-12T00:00:00Z"}'
+check "Issue#143: forwardedAt(.500Z) > handledAt(Z) は epoch 比較で通す" "$(decision "$(run "$(call s23 "$(one update "$D_FWD_SUBSEC_OK")")")")" none
+D_FWD_TZ_DENY='{"forwardedAt":"2026-12-12T00:00:00Z","handledAt":"2026-12-12T09:00:00+09:00"}'
+check "Issue#143: forwardedAt(Z) == handledAt(+09:00) は epoch 比較で hard deny する" "$(decision "$(run "$(call s23 "$(one update "$D_FWD_TZ_DENY")")")")" deny
+bg_bad_rc="$(BOARD_GUARD_BOARD_ID="board-test" BOARD_GUARD_STATE_DIR="$WORK/bg-bad" python3 -B "$YT" hook board-guard <<<"{" >/dev/null 2>&1; echo "$?")"
+bg_empty_rc="$(BOARD_GUARD_BOARD_ID="board-test" BOARD_GUARD_STATE_DIR="$WORK/bg-bad" python3 -B "$YT" hook board-guard </dev/null >/dev/null 2>&1; echo "$?")"
+bg_null_rc="$(BOARD_GUARD_BOARD_ID="board-test" BOARD_GUARD_STATE_DIR="$WORK/bg-bad" python3 -B "$YT" hook board-guard <<<"null" >/dev/null 2>&1; echo "$?")"
+check "Issue#143: 不正 JSON・空入力・null 入力時は fail-closed（exit 1）になる" "${bg_bad_rc}|${bg_empty_rc}|${bg_null_rc}" "1|1|1"
+
 # --- settings.json の配線（SETTINGS を渡したときだけ）
 if [ -n "${SETTINGS:-}" ]; then
   m="$(jq -r '.hooks.PreToolUse[] | select(any(.hooks[]; .command | contains("board-guard"))) | .matcher' "$SETTINGS")"

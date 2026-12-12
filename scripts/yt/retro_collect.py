@@ -29,6 +29,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 from yt.config import state_dir as _default_state_dir
 
@@ -524,21 +525,45 @@ def coalesce_replies(rows, window_sec=900, reclick_sec=180):
     return kept
 
 
-def exported_replies(folder):
+def exported_replies(folder, strict=False):
     """read_db の out_dir で書き出したフォルダの、項目の返事。ファイル名を項目の ID とする。"""
+    if strict:
+        if not folder or not os.path.isdir(folder):
+            sys.exit(f"{folder}: ボードのフォルダが見つからない")
+        paths = []
+
+        def _onerror(err):
+            raise err
+
+        try:
+            for root, dirs, files in os.walk(folder, onerror=_onerror):
+                dirs.sort()
+                for fn in sorted(files):
+                    if fn.endswith(".json"):
+                        paths.append(os.path.join(root, fn))
+        except OSError as e:
+            sys.exit(f"{folder}: ボードのフォルダを読めない（{e}）")
+        paths.sort()
+    else:
+        paths = sorted(glob.glob(os.path.join(folder, "**", "*.json"), recursive=True))
     out = []
-    for path in sorted(glob.glob(os.path.join(folder, "**", "*.json"), recursive=True)):
+    for path in paths:
         doc_id = os.path.splitext(os.path.basename(path))[0]
         if doc_id.startswith("_"):
             continue
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as e:
+            if strict:
+                sys.exit(f"{path}: 読めない（{e}）")
             continue
-        if isinstance(data, dict):
-            data = data.get("data") if isinstance(data.get("data"), dict) else data
-            out += doc_replies(doc_id, data)
+        if not isinstance(data, dict):
+            if strict:
+                sys.exit(f"{path}: JSON のルートがオブジェクトではない")
+            continue
+        data = data.get("data") if isinstance(data.get("data"), dict) else data
+        out += doc_replies(doc_id, data)
     return out
 
 
@@ -689,14 +714,25 @@ def main(argv=None):
     replies = {}
     if a.replies_only:
         for folder in a.board:
-            for r in exported_replies(folder):
+            for r in exported_replies(folder, strict=True):
                 if _since_match(r["repliedAt"], a.since):
                     merge_reply(replies, r)
         os.makedirs(a.out, exist_ok=True)
         out_path = os.path.join(a.out, "replies.jsonl")
-        with open(out_path, "w", encoding="utf-8") as f:
-            for r in sorted(replies.values(), key=_reply_sort_key):
-                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        fd, tmp_path = tempfile.mkstemp(dir=a.out, prefix=".replies.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                for r in sorted(replies.values(), key=_reply_sort_key):
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, out_path)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
         print(f"返事履歴書き出し完了: {out_path}（{len(replies)} 件）")
         return
 
