@@ -2,6 +2,19 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.15] - 2026-12-12
+
+### 修正・改善
+- **計器・パーサ・監視・診断の SSOT 統一と精度改善**（`scripts/yt/markdown_util.py`・`scripts/yt/decisions.py`・`scripts/yt/retro_collect.py`・`scripts/yt/retro_reversals.py`・`scripts/yt/retro_metrics.py`・`scripts/yt/retro_audit.py`・`scripts/yt/packs/github.py`・`scripts/yt/setup_check.py`）:
+  - CommonMark 4.5 準拠のコードフェンス・HTML コメント除去を `markdown_util.py` へ単一化し、全 6 モジュールを統一しました。
+  - `classify_outcome` と `EXCLUDED_REPLIES`（`Already done` / `済んだ`）を単一化し、全集計経路で `coalesce_replies`（UTC epoch 順）→除外の順に統一して `summary` / `insights` / `reversals` の分母・採用率を一致させました。
+  - `retro reversals` で `--repo` 取得失敗を `failedRepos` 分離（欠測から `0.0%` を出さない）、未マージ revert PR の曖昧候補化、分子＞分母防止、2 文字 `work` 無境界部分一致の廃止、`profile.md` 既定読込を実装しました。
+  - `decisions.py` で保存済み `"routine"` 短絡を廃止して ASCII 境界付き環境語×操作語共起および非フェンス `証明の階段:` の下限ガードを導入し、委譲マップに `noRecommendationCount`、再発監視に `matchedExposureCount` と `⏳` / `🟡` / `✅` 分離を追加しました。
+  - `watch-pr` で `TIMED_OUT` / `CANCELLED` / `ERROR` 検知・失敗集合差分・全エンドポイント成功時基準確定を実装し、`inspect-pr` の re-run 重複を最新 1 件へ畳み込みました。
+  - `retro metrics` の公式起動語同期と resume 時 `tool_use` 重複排除、`retro audit` の 0 件ログ `confidence: no_data`、`setup check` の現在プロジェクト限定 local MCP 判定と `PreToolUse` `onFailure: "block"` 検証を追加しました。
+- **ドキュメント同期と構造契約テストの追加**（`docs/output-usage.md`・`docs/internals.md`・`docs/faq.md`）:
+  - 出力例・JSON スキーマ例・`jq` 最新行畳み込み例・フック稼働状態の説明を現行実装へ同期し、JSON キー集合・7 種 `outcome`・分母契約テストを CI へ固定しました。
+
 ## [3.3.14] - 2026-12-12
 
 ### セキュリティ・修正
