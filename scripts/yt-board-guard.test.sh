@@ -306,6 +306,27 @@ check "decide: 列を書かない update は、WAITING かもしれないので�
 check "decide: 列を書かない set は TODO なので見る" "$(decision "$(run "$(call s20 "$(one set "$D_DEC_NOCOL")")")")" deny
 check "decide: 待ちの項目は見ない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_WAIT")")")")" none
 
+# --- Issue #103 ②: 構造化 pair 欄 JSON の検証 ---
+pcheck() {
+  local name="$1" pair_json="$2" want="$3"
+  local doc
+  doc="$(jq -nc --arg det "$(printf '%b' "$DEC_BASE")" --argjson p "$pair_json" '{column:"you",handledAt:"",detail:$det,pair:$p}')"
+  check "decide pair JSON: $name" "$(decision "$(run "$(call s22 "$(one update "$doc")")")")" "$want"
+}
+pcheck "peer + verdict を通す" '{"peer":"Codex","verdict":"指摘なし"}' none
+pcheck "peer + verdict + unreached を通す" '{"peer":"subagent","verdict":"指摘1件を採用","unreached":"Gemini (CLI未設定)"}' none
+pcheck "exempt を通す" '{"exempt":"事実を確かめる Issue"}' none
+pcheck "peer が self なら止める" '{"peer":"self","verdict":"指摘なし"}' deny
+pcheck "verdict に採否語が無ければ止める" '{"peer":"Codex","verdict":"あとで確認"}' deny
+pcheck "未知キーがあれば止める" '{"peer":"Codex","verdict":"指摘なし","extra":"x"}' deny
+pcheck "exempt と peer の混在を止める" '{"exempt":"事実確認","peer":"Codex"}' deny
+pcheck "空の unreached を止める" '{"peer":"Codex","verdict":"指摘なし","unreached":"  "}' deny
+pcheck "文字列の pair を止める" '"Codex"' deny
+# pair: null は decide 以外（CLEAR）では許可し、decide 項目ではペア欠落として止める
+D_NONDEC_PAIRNULL='{"column":"you","handledAt":"","detail":"通常の詳細","pair":null}'
+check "decide pair JSON: 非 decide 項目の pair: null（CLEAR）は通す" "$(decision "$(run "$(call s22 "$(one update "$D_NONDEC_PAIRNULL")")")")" none
+pcheck "decide 項目の pair: null はペア欠落として止める" 'null' deny
+
 # --- settings.json の配線（SETTINGS を渡したときだけ）
 if [ -n "${SETTINGS:-}" ]; then
   m="$(jq -r '.hooks.PreToolUse[] | select(any(.hooks[]; .command | contains("board-guard"))) | .matcher' "$SETTINGS")"

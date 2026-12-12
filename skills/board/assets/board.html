@@ -142,6 +142,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   column: "you"（TODO）| "waiting"（WAITING）| "done"（DONE）。
   //   ask: ユーザーが次にすること。待ちの項目では、いまの状態。
   //   detail: 開いたときに出す説明（改行つきの文）。簡単なマークダウン（# 見出し、- と 1. の箇条書き、**太字**、`コード`、[文字](https://...)）で描く。
+  //   pair: decide でのペアレビュー結果（{peer, verdict[, unreached]} または {exempt}）。
   //           行の頭の「おすすめ:」「判断:」「根拠:」「読んだもの:」「リスク:」「影響:」「つながり:」（英語の Recommended: / Decision: / Evidence: / Risk: 等も可）などは、色を付けて出す。
   //   choices: 選べる答え（文字列の配列）。
   //   state: 項目を書いたときの対象の版。PR は「head のコミットの SHA の先頭 7 桁:base のブランチ名:draft か ready」、
@@ -368,6 +369,17 @@ body.dragging .drop.over{border-color:var(--you)}
     return e;
   }
 
+  function formatPair(p){
+    if(!p || typeof p !== "object") return "";
+    if(p.exempt) return "Pair (exempt): " + String(p.exempt);
+    if(p.peer || p.verdict){
+      var s = "Pair: " + String(p.peer || "") + " / " + String(p.verdict || "");
+      if(p.unreached) s += " (unreached: " + String(p.unreached) + ")";
+      return s;
+    }
+    return "";
+  }
+
   function row(id, d){
     var isYou = colOf(d) === "you";
     var li = document.createElement("li");
@@ -406,6 +418,8 @@ body.dragging .drop.over{border-color:var(--you)}
     var body = document.createElement("div");
     body.className = "body";
     if(d.detail) body.appendChild(markdown(String(d.detail)));
+    var pairLine = formatPair(d.pair);
+    if(pairLine) body.appendChild(text("p", pairLine, "detail"));
     var links = [];
     var url = safeUrl(d.url);
     if(url) links.push({label: d.title || "Open", url: url});
@@ -419,7 +433,7 @@ body.dragging .drop.over{border-color:var(--you)}
       links.forEach(function(l){ var a = text("a", l.label + " ↗", "open"); a.href = l.url; a.target = "_blank"; a.rel = "noopener noreferrer"; lw.appendChild(a); });
       body.appendChild(lw);
     }
-    if(!d.detail && !links.length) body.appendChild(text("p", "No details yet.", "detail"));
+    if(!d.detail && !pairLine && !links.length) body.appendChild(text("p", "No details yet.", "detail"));
     if(d.column === "done"){
       var dr = document.createElement("div");
       dr.className = "reply";
