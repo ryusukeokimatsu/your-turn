@@ -208,6 +208,61 @@ def _is_forwarded(item, pending_replies):
     return bool(latest_at) and iso_ge(fwd, latest_at)
 
 
+def _inspect_session_health(session_log: str = "", turns_threshold: int = 80):
+    """現在の窓口セッション記録（--session-log / CLAUDE_TRANSCRIPT_PATH / CLAUDE_SESSION_ID）から応答数・コンパクション回数を軽量計測する。"""
+    target = os.path.expanduser(session_log) if session_log else ""
+    if not target:
+        env_tp = os.environ.get("CLAUDE_TRANSCRIPT_PATH", "").strip()
+        if env_tp:
+            target = os.path.expanduser(env_tp)
+    if not target:
+        sid = os.environ.get("CLAUDE_SESSION_ID", "").strip()
+        if sid and re.fullmatch(r"[A-Za-z0-9_.-]+", sid):
+            proj_root = os.path.expanduser("~/.claude/projects")
+            hits = glob.glob(os.path.join(proj_root, "*", f"{sid}.jsonl"))
+            if hits:
+                target = hits[0]
+    if not target or not os.path.isfile(target):
+        return None
+    seen_turns = set()
+    anon_turns = 0
+    compactions = 0
+    try:
+        with open(target, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"assistant"' in line:
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(d, dict) or d.get("type") != "assistant" or d.get("isSidechain"):
+                        continue
+                    msg = d.get("message") if isinstance(d.get("message"), dict) else {}
+                    turn_key = msg.get("id") or d.get("requestId") or d.get("uuid")
+                    if isinstance(turn_key, str) and turn_key:
+                        seen_turns.add(turn_key)
+                    else:
+                        anon_turns += 1
+                elif '"compact_boundary"' in line:
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(d, dict) and d.get("type") == "system" and d.get("subtype") == "compact_boundary":
+                        compactions += 1
+    except OSError:
+        return None
+    turns = len(seen_turns) + anon_turns
+    rotate = (turns >= turns_threshold) or (compactions >= 1)
+    res = {"turns": turns, "compactions": compactions, "rotateRecommended": rotate}
+    if rotate:
+        res["message"] = (
+            f"この窓口セッションは長大化しています（応答 {turns} 回・コンパクション {compactions} 回）。"
+            "このラウンドのボード反映完了後に switch.md に従って新しいセッションへ窓口を引き継いでください（`窓口を引き継いで <このセッションID>`）。"
+        )
+    return res
+
+
 def pending(args):
     _best_effort_sync_decisions(args.board)
     items_map, paths_map = _load_board_with_paths(args.board)
@@ -234,13 +289,26 @@ def pending(args):
                 })
                 continue
             summary[route] += 1
-            plan_items.append({
+            detail_full = str(item.get("detail") or "")
+            cb_raw = item.get("choiceBindings")
+            has_ext_post = isinstance(cb_raw, dict) and any(
+                isinstance(v, dict) and v.get("action") == "external_post" for v in cb_raw.values()
+            )
+            full_detail = getattr(args, "full_detail", False) or has_ext_post
+            detail_limit = 600
+            detail_out = detail_full if (full_detail or len(detail_full) <= detail_limit) else (detail_full[:detail_limit] + "…")
+            plan_entry = {
                 "id": item_id,
                 "firstRepliedAt": str(uh[0].get("repliedAt") or ""),
                 "title": str(item.get("title") or ""),
                 "session": str(item.get("session") or ""),
                 "url": str(item.get("url") or ""),
                 "work": str(item.get("work") or ""),
+                "state": str(item.get("state") or ""),
+                "ask": str(item.get("ask") or ""),
+                "choices": item.get("choices") if isinstance(item.get("choices"), list) else [],
+                "recommendedChoice": str(item.get("recommendedChoice") or ""),
+                "detail": detail_out,
                 "file": paths_map.get(item_id, ""),
                 "route": route,
                 "forwarded": forwarded,
@@ -253,23 +321,27 @@ def pending(args):
                     }
                     for h in uh
                 ],
-            })
+            }
+            if isinstance(item.get("choiceBindings"), dict) and item.get("choiceBindings"):
+                plan_entry["choiceBindings"] = item["choiceBindings"]
+            if not full_detail and len(detail_full) > detail_limit:
+                plan_entry["detailTruncated"] = True
+            plan_items.append(plan_entry)
         plan_items.sort(key=lambda x: (_iso_sort_key(x["firstRepliedAt"]), x["id"]))
         for entry in plan_items:
             entry.pop("firstRepliedAt", None)
         already_forwarded.sort(key=lambda x: (_iso_sort_key(x["repliedAt"]), x["id"]))
-        json.dump(
-            {
-                "count": len(plan_items),
-                "alreadyForwardedCount": len(already_forwarded),
-                "alreadyForwarded": already_forwarded,
-                "summary": summary,
-                "items": plan_items,
-            },
-            sys.stdout,
-            ensure_ascii=False,
-            indent=2,
-        )
+        manifest = {
+            "count": len(plan_items),
+            "alreadyForwardedCount": len(already_forwarded),
+            "alreadyForwarded": already_forwarded,
+            "summary": summary,
+            "items": plan_items,
+        }
+        sess_health = _inspect_session_health(getattr(args, "session_log", ""))
+        if sess_health is not None:
+            manifest["sessionHealth"] = sess_health
+        json.dump(manifest, sys.stdout, ensure_ascii=False, indent=2)
         print()
         return
 
@@ -376,8 +448,11 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
     _best_effort_sync_decisions(args.board)
     board = load_board(args.board)
     try:
-        with open(args.changes, encoding="utf-8") as f:
-            changes = json.load(f)
+        if args.changes == "-":
+            changes = json.load(sys.stdin)
+        else:
+            with open(args.changes, encoding="utf-8") as f:
+                changes = json.load(f)
     except (OSError, ValueError) as e:
         sys.exit(f"変更のファイルを読めない: {e}")
     if not isinstance(changes, dict) or not all(isinstance(v, dict) for v in changes.values()):
@@ -556,6 +631,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 + "\n".join(soft_problems),
                 file=sys.stderr,
             )
+    sess_health = _inspect_session_health()
+    if sess_health and sess_health.get("rotateRecommended"):
+        print(f"⚠️ {sess_health['message']}", file=sys.stderr)
     json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
     print()
 
@@ -563,8 +641,11 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
 def receipt(args):
     board = load_board(args.board)
     try:
-        with open(args.sources, encoding="utf-8") as f:
-            sources = json.load(f)
+        if args.sources == "-":
+            sources = json.load(sys.stdin)
+        else:
+            with open(args.sources, encoding="utf-8") as f:
+                sources = json.load(f)
     except (OSError, ValueError) as e:
         sys.exit(f"レシートのファイルを読めない: {e}")
     if not isinstance(sources, list):
@@ -600,8 +681,10 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     pp = sub.add_parser("pending")
     pp.add_argument("--board", required=True)
-    pp.add_argument("--plan", action="store_true", help="項目ごとのルーティング・session・url・ファイルパスを含む JSON マニフェストを出力する")
+    pp.add_argument("--plan", action="store_true", help="項目ごとのルーティング・session・url・state・choices・detail・ファイルパスを含む JSON マニフェストを出力する")
     pp.add_argument("--include-forwarded", action="store_true", help="--plan 時に配送済み（forwardedAt >= repliedAt）の項目も items に含める")
+    pp.add_argument("--full-detail", action="store_true", help="--plan 時に detail を省略せず全文出力する")
+    pp.add_argument("--session-log", default="", help="--plan 時に指定したセッション JSONL の応答数・コンパクション回数から交代推奨を判定する")
     sub.add_parser("waiting").add_argument("--board", required=True)
     w = sub.add_parser("writes")
     w.add_argument("--board", required=True)

@@ -62,7 +62,7 @@
 | まだ進めていない返事がある（`repliedAt` があり、`handledAt` がそれより前か、ない。`forwardedAt` がある配送済みも含む） | 変えない。返事が残っていること（配送済みで作業セッション未完了ならその旨）を報告に出す |
 | 上のどれでもない | 列か `ask` が変わるときは、今の状態に合わせて聞き方を書き直す。列も `ask` も変わらなければ、変わった内容だけを反映する |
 
-新規・既存の項目は、`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <書き出したフォルダ> --changes <変更のファイル>` の出力と、今回の収集結果を記録した証跡レシート `python3 -B <プラグインのルート>/scripts/yt.py board receipt --board <書き出したフォルダ> --sources <レシート JSON>`（各発生源の `name`・`status`［`ok` / `unverified` / `skipped`］・`checkedAt`・`found`・`placed`・失敗時の `reason` を記録）を合わせて `write_db` の batch の `writes` に渡す。変更に含める欄は [SKILL.md](../SKILL.md) の「項目の書き方」に、`handledAt` の決め方は [answer.md](answer.md) の「返事の扱い」に従う。
+新規・既存の項目は、`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <書き出したフォルダ> --changes -`（標準入力または `--changes <変更のファイル>`）の出力と、今回の収集結果を記録した証跡レシート `python3 -B <プラグインのルート>/scripts/yt.py board receipt --board <書き出したフォルダ> --sources -`（標準入力または `--sources <レシート JSON>`。各発生源の `name`・`status`［`ok` / `unverified` / `skipped`］・`checkedAt`・`found`・`placed`・失敗時の `reason` を記録）を合わせて `write_db` の batch の `writes` に渡す。変更に含める欄は [SKILL.md](../SKILL.md) の「項目の書き方」に、`handledAt` の決め方は [answer.md](answer.md) の「返事の扱い」に従う。
 
 `source` が `board` の項目のうち、対象が集まらなくなったもの（マージされた、閉じられた、返信した、レビューした）は、元の置き場と紐づく Issue の残作業を確かめ、[SKILL.md](../SKILL.md) の「項目の書き方」に従って残作業が無ければ DONE に移し（`ask` に理由を書く）、残作業があれば次の TODO または WAITING に更新する。`source` が `board` でない項目（作業のセッションが書いた項目や、元の置き場を持たず会話から直接載せた `chat-*` の項目）は、対象を集めていなければ変えない。ただし、WAITING の項目は次の決まりで読み直す。
 
