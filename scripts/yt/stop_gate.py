@@ -7,6 +7,7 @@ external_post）に該当する場合、ローカルの一回限り承認レコ�
 ボード由来のスコープ検証済み承認レコード（--from-board）で安全境界を満たす単一操作に一致したときは PreToolUse permissionDecision: "allow" の JSON を返し、自己申告（--chat-approved）や複合コマンド等は従来どおりパススルーする。
 """
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -38,7 +39,14 @@ from yt.approval import (
     reserve_record,
     reserve_record_with_meta,
 )
-from yt.config import approval_dir as resolve_approval_dir, config_paths, plugin_root
+from yt.config import (
+    approval_dir as resolve_approval_dir,
+    board_guard_state_dir,
+    config_paths,
+    plugin_root,
+    state_dir as resolve_state_dir,
+)
+from yt.path_guard import evaluate as evaluate_path_guard
 from yt.stop_check import record_commit_from_post
 
 AWS_DEPLOY_ACTIONS = {
@@ -80,6 +88,504 @@ AWS_BOOL_OPTS = {
     "--help",
     "-h",
 }
+
+_SAFE_DRAFT_MCP_RE = re.compile(
+    r"(?:^|__|_)(?:create|save|update|edit|compose|new|make|write|prepare)(?:_[a-z0-9]+)*_draft(?:s)?$"
+    r"|(?:^|__|_)(?:create|save|update|edit|compose)_draft_[a-z0-9_]+$"
+)
+_UNSAFE_DRAFT_VERB_RE = re.compile(
+    r"(?:^|__|_)(?:send|post|publish|submit|dispatch|schedule|delete|remove|drop|approve|merge)(?:$|_)"
+)
+_UNSAFE_SEND_DRAFT_OTHER_RE = re.compile(
+    r"(?:^|__|_)(?:post|publish|submit|dispatch|schedule|delete|remove|drop|approve|merge)(?:$|_)"
+)
+_MUTATING_FS_BINS = {
+    "rm", "rmdir", "unlink", "mv", "cp", "install", "ln", "truncate",
+    "tee", "touch", "chmod", "chown", "chgrp", "dd", "shred", "sponge", "ed", "ex",
+}
+_ANCESTOR_RISK_BINS = {"rm", "rmdir", "mv", "shred"}
+_DEST_ONLY_FS_BINS = {"cp", "ln", "install"}
+_SCRIPT_BINS = {"python", "python3", "node", "perl", "ruby", "php"}
+
+
+def _is_safe_draft_mcp(tl: str) -> bool:
+    if tl.endswith("_send_message_draft") and not _UNSAFE_SEND_DRAFT_OTHER_RE.search(tl):
+        return True
+    return bool(_SAFE_DRAFT_MCP_RE.search(tl) and not _UNSAFE_DRAFT_VERB_RE.search(tl))
+
+
+def _resolve_deploy_targets(
+    prog: str,
+    cand_cwds: set,
+    real_cwd: str,
+    rel_dir: str = "",
+    manifest_file: bool = False,
+    ambiguous: bool = False,
+) -> list:
+    """deploy 系 CLI のターゲットを単一確定 cand_cwds（＋相対ディレクトリ指定）で解決する。"""
+    if ambiguous:
+        return [f"{prog}-unresolved:{real_cwd}"]
+    if rel_dir and any(ch in rel_dir for ch in ("$", "`", "*", "?", "[")):
+        return [f"{prog}-unresolved:{real_cwd}"]
+    resolved = sorted({c for c in (cand_cwds or {real_cwd}) if c})
+    if len(resolved) == 1 and "" not in (cand_cwds or set()):
+        base = resolved[0]
+        if rel_dir:
+            raw_d = os.path.expanduser(rel_dir)
+            target_dir = os.path.realpath(raw_d if os.path.isabs(raw_d) else os.path.join(base, raw_d))
+            if manifest_file:
+                target_dir = os.path.dirname(target_dir)
+        else:
+            target_dir = base
+        return [f"{prog}:{target_dir}", target_dir]
+    return [f"{prog}-unresolved:{real_cwd}"]
+
+
+def _extract_positional_args(tokens: list, val_opts: set) -> list:
+    """既知の値付きオプションの引数をスキップして位置引数だけを返す。"""
+    pos = []
+    i = 0
+    end_opts = False
+    while i < len(tokens):
+        t = tokens[i]
+        if end_opts:
+            pos.append(t)
+            i += 1
+            continue
+        if t == "--":
+            end_opts = True
+            i += 1
+            continue
+        if t in val_opts and i + 1 < len(tokens):
+            i += 2
+            continue
+        if t.startswith("-"):
+            i += 1
+            continue
+        pos.append(t)
+        i += 1
+    return pos
+
+
+def _glob_matches_path(pat_abs: str, target_abs: str, check_ancestors: bool = False) -> bool:
+    """パス区切りを跨がず POSIX ドット規則を尊重して glob パターンと対象パスを照合する。"""
+    pat_parts = [p for p in os.path.normpath(pat_abs).split(os.sep) if p]
+    tgt_parts = [p for p in os.path.normpath(target_abs).split(os.sep) if p]
+    if check_ancestors:
+        if len(pat_parts) > len(tgt_parts):
+            return False
+    else:
+        if len(pat_parts) != len(tgt_parts):
+            return False
+    for pp, tp in zip(pat_parts, tgt_parts):
+        if pp.startswith(("*", "?")) and tp.startswith("."):
+            return False
+        if not fnmatch.fnmatchcase(os.path.normcase(tp), os.path.normcase(pp)):
+            return False
+    return True
+
+
+def _extract_opt_values(tokens: list, opt_names: set) -> list:
+    """トークン列から指定オプションの値をすべて抽出する（--opt val / --opt=val / -Oval / -O=val 両対応）。"""
+    vals = []
+    short_opts = {o for o in opt_names if len(o) == 2 and o.startswith("-") and not o.startswith("--")}
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if t == "--":
+            break
+        if t in opt_names and i + 1 < len(tokens):
+            vals.append(tokens[i + 1])
+            i += 2
+            continue
+        matched = False
+        for opt in opt_names:
+            if opt.startswith("--") and t.startswith(opt + "="):
+                vals.append(t.split("=", 1)[1])
+                matched = True
+                break
+        if not matched:
+            for sopt in short_opts:
+                if t.startswith(sopt) and len(t) > 2:
+                    v = t[3:] if t.startswith(sopt + "=") else t[2:]
+                    vals.append(v)
+                    break
+        i += 1
+    return vals
+
+
+def _expand_shell_path_vars(raw_path: str, env_vars: dict) -> str:
+    p = raw_path.strip()
+    if not p:
+        return ""
+    merged_env = dict(os.environ)
+    merged_env.update(env_vars or {})
+    for var_name in (
+        "HOME",
+        "CLAUDE_PLUGIN_ROOT",
+        "YOUR_TURN_STATE_DIR",
+        "YOUR_TURN_APPROVAL_DIR",
+        "YOUR_TURN_CONFIG_DIR",
+        "YOUR_TURN_CONFIG",
+        "BOARD_GUARD_STATE_DIR",
+    ):
+        val = merged_env.get(var_name)
+        if val:
+            p = re.sub(rf"\$\{{{var_name}\}}|\${var_name}(?![A-Za-z0-9_])", lambda _m, v=val: v, p)
+    return os.path.expanduser(p)
+
+
+def _extract_unquoted_redirection_targets(cmd_str: str) -> list:
+    """クォート・エスケープを追跡し、クォート外の出力リダイレクト先トークン（分割クォート含む）を抽出する。"""
+    targets = []
+    s = cmd_str or ""
+    n = len(s)
+    i = 0
+    in_sq = False
+    in_dq = False
+    while i < n:
+        ch = s[i]
+        if in_sq:
+            if ch == "'":
+                in_sq = False
+            i += 1
+            continue
+        if in_dq:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_dq = False
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "'":
+            in_sq = True
+            i += 1
+            continue
+        if ch == '"':
+            in_dq = True
+            i += 1
+            continue
+        # 出力リダイレクト演算子の開始を判定（>, >>, >|, &>, &>>, <>, 1>, 2>>, 等）
+        op_len = 0
+        if ch == ">":
+            if i + 1 < n and s[i + 1] in (">", "|"):
+                op_len = 2
+            elif i + 1 < n and s[i + 1] == "&":
+                # >&2 等の fd 複製はファイル書き込みでない
+                i += 2
+                continue
+            else:
+                op_len = 1
+        elif ch == "&" and i + 1 < n and s[i + 1] == ">":
+            op_len = 3 if (i + 2 < n and s[i + 2] == ">") else 2
+        elif ch == "<" and i + 1 < n and s[i + 1] == ">":
+            op_len = 2
+        if op_len:
+            j = i + op_len
+            while j < n and s[j] in (" ", "\t"):
+                j += 1
+            # 対象ワードをクォート連結を含めて 1 トークンとして読む
+            buf = []
+            w_sq = False
+            w_dq = False
+            while j < n:
+                c2 = s[j]
+                if w_sq:
+                    if c2 == "'":
+                        w_sq = False
+                    else:
+                        buf.append(c2)
+                    j += 1
+                    continue
+                if w_dq:
+                    if c2 == "\\" and j + 1 < n:
+                        buf.append(s[j + 1])
+                        j += 2
+                        continue
+                    if c2 == '"':
+                        w_dq = False
+                    else:
+                        buf.append(c2)
+                    j += 1
+                    continue
+                if c2 in (" ", "\t", "\n", ";", "|", "&", "(", ")", "<", ">"):
+                    break
+                if c2 == "\\" and j + 1 < n:
+                    buf.append(s[j + 1])
+                    j += 2
+                    continue
+                if c2 == "'":
+                    w_sq = True
+                    j += 1
+                    continue
+                if c2 == '"':
+                    w_dq = True
+                    j += 1
+                    continue
+                buf.append(c2)
+                j += 1
+            word = "".join(buf)
+            if word:
+                targets.append(word)
+            i = j
+            continue
+        i += 1
+    return targets
+
+
+def _protected_roots_for_bash() -> tuple:
+    """Bash の祖先ディレクトリ削除・glob 照合用の保護ルート一覧を返す。"""
+    sdir_real = os.path.realpath(os.path.expanduser(resolve_state_dir()))
+    deny_paths = [
+        os.path.realpath(os.path.expanduser(resolve_approval_dir())),
+        os.path.realpath(os.path.join(sdir_real, "stop-check")),
+        os.path.realpath(os.path.expanduser(board_guard_state_dir())),
+        os.path.realpath(os.path.join(sdir_real, "retro-state.json")),
+        os.path.realpath(os.path.join(sdir_real, "item-snapshots.json")),
+        os.path.realpath(os.path.join(sdir_real, ".decisions.lock")),
+    ]
+    cfg_file, cfg_dir, profile_file = config_paths()
+    ask_paths = [
+        os.path.realpath(os.path.expanduser(cfg_dir)),
+        os.path.realpath(os.path.expanduser(cfg_file)),
+        os.path.realpath(os.path.expanduser(profile_file)),
+    ]
+    return deny_paths, ask_paths
+
+
+def _is_ancestor_dir(cand_resolved: str, target_resolved: str) -> bool:
+    """cand_resolved が target_resolved の真の祖先ディレクトリ（または同一）か判定する。"""
+    if not cand_resolved or not target_resolved:
+        return False
+    c_norm = os.path.normcase(os.path.normpath(cand_resolved))
+    t_norm = os.path.normcase(os.path.normpath(target_resolved))
+    if c_norm == t_norm:
+        return True
+    prefix = c_norm if c_norm.endswith(os.sep) else c_norm + os.sep
+    return t_norm.startswith(prefix)
+
+
+def _eval_tamper_candidate(
+    raw_path: str,
+    bases: list,
+    env_vars: dict,
+    fallback_cwd: str,
+    check_ancestors: bool = False,
+) -> tuple:
+    """パス候補（glob・祖先ディレクトリ削除含む）を path_guard.evaluate 等で検査し (decision, hits) を返す。"""
+    p = _expand_shell_path_vars(raw_path, env_vars)
+    if not p or p.startswith("/dev/"):
+        return "allow", []
+    deny_roots, ask_roots = _protected_roots_for_bash()
+    has_glob = bool(re.search(r"[*?\[\]]", p))
+    cands = [p]
+    if has_glob:
+        m_glob = re.search(r"[*?\[\]]", p)
+        raw_prefix = p[: m_glob.start()]
+        # "retro/*.tmp" のように末尾が "/" の場合はそのディレクトリ自体だけを検査し、親（state_dir）へ遡らない
+        prefix = raw_prefix.rstrip("/") if raw_prefix.endswith("/") else os.path.dirname(raw_prefix).rstrip("/")
+        if prefix:
+            cands.append(prefix)
+
+    best_dec = "allow"
+    best_hits = []
+    for base in bases or [fallback_cwd]:
+        for cand in cands:
+            dec, hits = evaluate_path_guard(
+                {"tool_name": "Write", "tool_input": {"file_path": cand}, "cwd": base},
+                fallback_cwd=fallback_cwd,
+            )
+            if dec == "deny":
+                return "deny", hits
+            if dec == "ask" and best_dec != "deny":
+                best_dec = "ask"
+                best_hits = hits
+
+        abs_p = p if os.path.isabs(p) else os.path.join(base, p)
+        if has_glob:
+            # glob パターン（例: ~/.local/state/board-*, ~/.config/your-*）が保護ルートに一致するかセグメント単位で照合
+            for dr in deny_roots:
+                if _glob_matches_path(abs_p, dr, check_ancestors=check_ancestors):
+                    return "deny", [f"`{raw_path}` (your-turn state glob)"]
+            for ar in ask_roots:
+                if _glob_matches_path(abs_p, ar, check_ancestors=check_ancestors):
+                    if best_dec != "deny":
+                        best_dec = "ask"
+                        best_hits = [f"`{raw_path}` (your-turn config glob)"]
+        elif check_ancestors:
+            resolved_p = os.path.realpath(abs_p)
+            for dr in deny_roots:
+                if _is_ancestor_dir(resolved_p, dr):
+                    return "deny", [f"`{raw_path}` (ancestor of your-turn state)"]
+            for ar in ask_roots:
+                if _is_ancestor_dir(resolved_p, ar):
+                    if best_dec != "deny":
+                        best_dec = "ask"
+                        best_hits = [f"`{raw_path}` (ancestor of your-turn config)"]
+    return best_dec, best_hits
+
+
+def _is_legitimate_yt_invocation(tl: list, bases: list, env_v: dict, yt_real: str) -> bool:
+    """コマンドが正規の yt.py（または python -m yt）実行であるかを厳密に判定する。"""
+    if not tl:
+        return False
+    p0 = _expand_shell_path_vars(tl[0], env_v)
+    if "/" in p0 or p0.endswith(".py"):
+        for b in bases:
+            cp = p0 if os.path.isabs(p0) else os.path.join(b, p0)
+            if os.path.realpath(cp) == yt_real:
+                return True
+    prog = os.path.basename(tl[0])
+    if prog not in ("python", "python3") and not prog.startswith("python3."):
+        return False
+    i = 1
+    while i < len(tl):
+        t = tl[i]
+        if t == "-c":
+            return False
+        if t == "-m":
+            if "PYTHONPATH" in env_v:
+                return False
+            return i + 1 < len(tl) and (tl[i + 1] == "yt" or tl[i + 1].startswith("yt."))
+        if t in ("-W", "-X", "-Q") and i + 1 < len(tl):
+            i += 2
+            continue
+        if t.startswith("-"):
+            i += 1
+            continue
+        # 最初の非オプション引数（スクリプトパス）のみ照合する
+        sp = _expand_shell_path_vars(t, env_v)
+        for b in bases:
+            cp = sp if os.path.isabs(sp) else os.path.join(b, sp)
+            if os.path.realpath(cp) == yt_real:
+                return True
+        return False
+    return False
+
+
+def _detect_bash_path_tamper(
+    command_str: str,
+    token_entries: list,
+    real_cwd: str,
+    yt_real: str,
+    redir_entries: Optional[list] = None,
+) -> list:
+    """単独 Bash コマンドによる承認 dir・内部状態ファイル・config.json 改ざんを検出する。"""
+    deny_hits = []
+    ask_hits = []
+
+    def _record(dec: str, hits: list) -> None:
+        if dec == "deny":
+            for h in hits:
+                if h not in deny_hits:
+                    deny_hits.append(h)
+        elif dec == "ask":
+            for h in hits:
+                if h not in ask_hits:
+                    ask_hits.append(h)
+
+    # 1. 各実行セグメント（bash -c / eval / heredoc / $(...) 展開後）から収集したクォート外リダイレクト先を検査
+    for redir_tgt, r_cwds, r_env in redir_entries or []:
+        r_bases = [b for b in r_cwds if b] or [real_cwd]
+        dec, hits = _eval_tamper_candidate(redir_tgt, r_bases, r_env, real_cwd)
+        _record(dec, hits)
+
+    # 2. 各コマンドの書き込み・削除・改変対象パスを検査
+    for tl, scwds, env_v, _gt, _vx, _vw in token_entries:
+        if not tl:
+            continue
+        bases = [b for b in scwds if b] or [real_cwd]
+        prog = os.path.basename(tl[0])
+        if _is_legitimate_yt_invocation(tl, bases, env_v, yt_real):
+            continue
+
+        cand_paths = []
+        check_anc = prog in _ANCESTOR_RISK_BINS
+        if prog in _MUTATING_FS_BINS:
+            if prog == "dd":
+                for tok in tl[1:]:
+                    if tok.startswith("of="):
+                        cand_paths.append(tok[3:])
+            elif prog in _DEST_ONLY_FS_BINS:
+                pos_args = []
+                i = 1
+                while i < len(tl):
+                    t = tl[i]
+                    if t in ("-t", "--target-directory") and i + 1 < len(tl):
+                        cand_paths.append(tl[i + 1])
+                        i += 2
+                        continue
+                    if t.startswith("--target-directory="):
+                        cand_paths.append(t.split("=", 1)[1])
+                        i += 1
+                        continue
+                    if t == "--":
+                        pos_args.extend(tl[i + 1 :])
+                        break
+                    if not t.startswith("-"):
+                        pos_args.append(t)
+                    i += 1
+                if pos_args:
+                    cand_paths.append(pos_args[-1])
+            else:
+                for tok in tl[1:]:
+                    if tok == "--" or tok.startswith("-"):
+                        continue
+                    cand_paths.append(tok)
+        elif prog == "find" and ("-delete" in tl[1:] or "-exec" in tl[1:] or "-execdir" in tl[1:]):
+            check_anc = True
+            for tok in tl[1:]:
+                if tok.startswith("-") or tok in ("(", ")", "!", ","):
+                    break
+                cand_paths.append(tok)
+        elif prog in ("sed", "perl", "ruby") and any(
+            t == "-i" or t.startswith("-i") or t == "--in-place" or t.startswith("--in-place=") for t in tl[1:]
+        ):
+            for tok in tl[1:]:
+                if not tok.startswith("-"):
+                    cand_paths.append(tok)
+        elif prog in _SCRIPT_BINS:
+            # インラインスクリプト実行（-c / -e）等で保護パスへの書き込み・削除操作を含む場合のみ検査
+            joined_s = " ".join(tl[1:])
+            if re.search(
+                r"\b(?:open|write|write_text|write_bytes|unlink|remove|rmtree|rmdir|rename|replace|truncate|chmod|move|copyfile|copy2|writeFile|writeFileSync|appendFile|appendFileSync|rmSync|unlinkSync|File\.write|FileUtils)\b",
+                joined_s,
+            ):
+                for tok in tl[1:]:
+                    for pm in re.finditer(r"(?:~|\$\{?(?:HOME|CLAUDE_PLUGIN_ROOT|YOUR_TURN_[A-Z_]+|BOARD_GUARD_STATE_DIR)\}?|/)[^\s\"'`,;)]+", tok):
+                        cand_paths.append(pm.group(0))
+
+        for cp in cand_paths:
+            dec, hits = _eval_tamper_candidate(cp, bases, env_v, real_cwd, check_ancestors=check_anc)
+            _record(dec, hits)
+
+    tamper_hits = []
+    if deny_hits:
+        tamper_hits.append(
+            {
+                "action": "state_tamper",
+                "label": "Bash state/approval tamper",
+                "targets": deny_hits,
+                "forceDeny": True,
+                "reason": "承認トークンや内部状態ファイルへの直接書き込み・削除は禁止されています: " + ", ".join(deny_hits),
+            }
+        )
+    elif ask_hits:
+        tamper_hits.append(
+            {
+                "action": "config_tamper",
+                "label": "Bash config tamper",
+                "targets": ask_hits,
+                "forceAsk": True,
+                "reason": "your-turn 設定ファイルの変更にはユーザーの画面確認が必要です: " + ", ".join(ask_hits),
+            }
+        )
+    return tamper_hits
+
 
 SHELL_BINS = {"sh", "bash", "zsh", "dash", "ksh"}
 SHELL_KEYWORDS = {"{", "}", "then", "do", "else", "elif", "fi", "done", "esac", "if", "while", "until", "for", "case", "select", "!"}
@@ -1154,7 +1660,7 @@ def unwrap_tokens(seg: str):
     return toks, nested, env_vars, env_cwd, state_taint, open_b, close_b, saw_cont_b, via_xargs
 
 
-def collect_all_token_lists(root_cmd: str, initial_cwd: str):
+def collect_all_token_lists(root_cmd: str, initial_cwd: str, redir_out: Optional[list] = None):
     caller_has_cdpath = bool(os.environ.get("YOUR_TURN_CALLER_CDPATH") or ("CDPATH" in os.environ))
     queue = [(root_cmd, 0, {initial_cwd if initial_cwd else ""}, False)]
     all_toks = []
@@ -1221,6 +1727,9 @@ def collect_all_token_lists(root_cmd: str, initial_cwd: str):
 
             child_cwds = set(eff_cwds)
             child_taint = git_tainted or state_taint or any(_is_taint_env_key(k) for k in env_vars)
+            if redir_out is not None:
+                for r_tgt in _extract_unquoted_redirection_targets(seg):
+                    redir_out.append((r_tgt, set(eff_cwds), dict(env_vars)))
             if toks and os.path.basename(toks[0]) == "git":
                 _s, _r, c_dirs_b, gd_b, wt_b, ov_b, bang_cmd, _cc_b = parse_git_invocation(toks, env_vars, child_cwds)
                 if bang_cmd:
@@ -1954,7 +2463,8 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
 
     if tool_name == "Bash":
         command_str = str(tool_input.get("command") or "")
-        token_entries = collect_all_token_lists(command_str, real_cwd)
+        redir_entries = []
+        token_entries = collect_all_token_lists(command_str, real_cwd, redir_out=redir_entries)
         real_appr_dir = os.path.realpath(os.path.expanduser(approval_dir))
         yt_real = os.path.realpath(os.path.join(plugin_root(), "scripts", "yt.py"))
         has_grant = False
@@ -2006,6 +2516,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
             extract_substitutions(command_str)
             or _strip_unquoted_redirections(command_str) != command_str
         )
+        hits.extend(_detect_bash_path_tamper(command_str, token_entries, real_cwd, yt_real, redir_entries=redir_entries))
 
         for toks, cand_cwds, env_vars, git_tainted, via_xargs, _via_wrapper in token_entries:
             eff_git_tainted = git_tainted or has_git_config_mutation
@@ -2573,15 +3084,18 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             hits.append(
                                 {"action": "external_post", "label": f"gh api {eff_method} {endpoint_norm}", "targets": tgts, "chainedGrant": has_grant}
                             )
-                        elif m_pr_reply and eff_method == "POST" and not (was_obfuscated or non_default_api_host):
+                        elif m_pr_reply and eff_method == "POST":
                             o, r, pnum = m_pr_reply.groups()
+                            if non_default_api_host or was_obfuscated:
+                                r_tgts = ["gh-post:non-default-host"]
+                            else:
+                                r_tgts = [f"{o}/{r}#{pnum}"]
                             hits.append(
                                 {
                                     "action": "external_post",
                                     "label": f"gh api POST {endpoint_norm}",
-                                    "targets": [f"{o}/{r}#{pnum}"],
+                                    "targets": r_tgts,
                                     "chainedGrant": has_grant,
-                                    "optional": True,
                                 }
                             )
 
@@ -2725,63 +3239,100 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             hit_m["displayHint"] = disp_m
                         hits.append(hit_m)
                     else:
-                        val_opts = {
-                            "-b", "--body", "-F", "--body-file", "-t", "--title",
-                            "--match-head-commit", "--target", "--notes", "--notes-file",
-                            "--reviewer", "--assignee", "-l", "--label", "--comment",
-                            "-A", "--author-email", "--reason", "-p", "--project",
-                            "-m", "--milestone", "-T", "--template", "--recover",
+                        gh_val_opts_by_cmd = {
+                            ("pr", "comment"): {"-b", "--body", "-F", "--body-file"},
+                            ("pr", "review"): {"-b", "--body", "-F", "--body-file"},
+                            ("pr", "close"): {"-c", "--comment"},
+                            ("issue", "create"): {
+                                "-b", "--body", "-F", "--body-file", "-t", "--title",
+                                "-a", "--assignee", "-l", "--label", "-p", "--project",
+                                "-m", "--milestone", "-T", "--template", "--recover",
+                            },
+                            ("issue", "comment"): {"-b", "--body", "-F", "--body-file"},
+                            ("issue", "close"): {"-c", "--comment", "-r", "--reason"},
+                            ("issue", "delete"): set(),
+                            ("release", "create"): {
+                                "-t", "--title", "-n", "--notes", "-F", "--notes-file",
+                                "--target", "--discussion-category", "--notes-start-tag",
+                            },
+                            ("release", "delete"): set(),
                         }
-                        if not (dom == "pr" and verb == "review"):
-                            val_opts.update({"-a", "-r"})
-                        if (dom == "pr" and verb == "close") or (dom == "issue" and verb == "close"):
-                            val_opts.add("-c")
+                        val_opts = set(gh_val_opts_by_cmd.get((dom, verb), {"-b", "--body", "-F", "--body-file"}))
                         pos = []
                         saw_other_gh_help = False
+                        bad_gh_opt = bad_gh_global or gh_host_tainted
+                        repo_vals = [repo_val] if repo_val else []
+                        end_opts = False
                         j = 0
                         while j < len(rest):
                             t = rest[j]
+                            if end_opts:
+                                pos.append(t)
+                                j += 1
+                                continue
+                            if t == "--":
+                                end_opts = True
+                                j += 1
+                                continue
                             if t in ("--help", "-h"):
                                 saw_other_gh_help = True
                                 j += 1
                                 continue
                             if t in ("-R", "--repo") and j + 1 < len(rest):
-                                repo_val = rest[j + 1]
+                                repo_vals.append(rest[j + 1])
                                 j += 2
                                 continue
                             if t.startswith("--repo="):
-                                repo_val = t.split("=", 1)[1]
+                                repo_vals.append(t.split("=", 1)[1])
+                                j += 1
+                                continue
+                            if t.startswith("-R") and len(t) > 2:
+                                repo_vals.append(t[3:] if t.startswith("-R=") else t[2:])
                                 j += 1
                                 continue
                             if t in val_opts and j + 1 < len(rest):
                                 j += 2
                                 continue
+                            if t.startswith("-") and not t.startswith("--") and len(t) > 2:
+                                bad_gh_opt = True
+                                j += 1
+                                continue
                             if not t.startswith("-"):
                                 pos.append(t)
                             j += 1
-                        if saw_other_gh_help:
+                        if len(repo_vals) > 1:
+                            bad_gh_opt = True
+                        if saw_other_gh_help and not bad_gh_opt:
                             continue
 
-                        eff_slug = (
-                            ""
-                            if gh_host_tainted
-                            else (_normalize_gh_repo_spec(repo_val or env_vars.get("GH_REPO") or "") if (repo_val or env_vars.get("GH_REPO")) else resolved_gh_slug)
-                        )
+                        repo_spec = repo_vals[0] if len(repo_vals) == 1 else ""
+                        explicit_repo = repo_spec or (env_vars.get("GH_REPO") or "")
+                        if not bad_gh_opt and explicit_repo:
+                            eff_slug = _normalize_gh_repo_spec(explicit_repo)
+                            if not eff_slug:
+                                bad_gh_opt = True
+                        elif bad_gh_opt:
+                            eff_slug = ""
+                        else:
+                            eff_slug = resolved_gh_slug
                         targets = []
-                        for p in pos:
-                            if p.startswith("https://github.com/"):
-                                targets.append(p)
-                            elif p.isdigit() and eff_slug:
-                                targets.append(f"{eff_slug}#{p}")
-                            elif not p.isdigit():
-                                targets.append(p)
-                        if not targets:
-                            targets.append(eff_slug if eff_slug else f"gh:{real_cwd}")
+                        if bad_gh_opt:
+                            targets = [f"gh-{dom}:unsupported-option"]
+                        else:
+                            for p in pos:
+                                if p.startswith("https://github.com/"):
+                                    targets.append(p)
+                                elif p.isdigit() and eff_slug:
+                                    targets.append(f"{eff_slug}#{p}")
+                                elif not p.isdigit():
+                                    targets.append(p)
+                            if not targets:
+                                targets.append(eff_slug if eff_slug else f"gh:{real_cwd}")
 
                         if dom == "pr" and verb in ("comment", "review", "close"):
-                            if verb == "comment" and _is_bot_only_pr_comment(rest, eff_slug, real_cwd, env_vars, gh_host_tainted):
+                            if not bad_gh_opt and verb == "comment" and _is_bot_only_pr_comment(rest, eff_slug, real_cwd, env_vars, gh_host_tainted):
                                 continue
-                            p_tgts = targets if pos else [f"gh-pr-current:{eff_slug or real_cwd}"]
+                            p_tgts = targets if (bad_gh_opt or pos) else [f"gh-pr-current:{eff_slug or real_cwd}"]
                             hits.append(
                                 {
                                     "action": "external_post",
@@ -2793,7 +3344,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                             )
                         elif dom == "issue" and verb in ("create", "comment", "close", "delete"):
                             i_tgts = list(targets)
-                            if verb == "create":
+                            if not bad_gh_opt and verb == "create":
                                 repo_tgt = eff_slug if eff_slug else f"gh:{real_cwd}"
                                 if repo_tgt not in i_tgts:
                                     i_tgts.insert(0, repo_tgt)
@@ -2807,58 +3358,77 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                                 }
                             )
                         elif dom == "release" and verb in ("create", "delete"):
-                            rel_tgts = [f"gh-release:{eff_slug}"] if eff_slug else [f"gh-release:{real_cwd}"]
-                            for p in pos:
-                                if eff_slug:
-                                    rel_tgts.append(f"{eff_slug}@{p}")
+                            if bad_gh_opt:
+                                rel_tgts = ["gh-release:unsupported-option"]
+                            else:
+                                rel_tgts = [f"gh-release:{eff_slug}"] if eff_slug else [f"gh-release:{real_cwd}"]
+                                for p in pos:
+                                    if eff_slug:
+                                        rel_tgts.append(f"{eff_slug}@{p}")
                             hits.append({"action": "deploy", "label": f"gh release {verb}", "targets": rel_tgts, "chainedGrant": has_grant})
 
             elif prog == "terraform":
                 rem, tcap = strip_leading_opts(toks[1:], {"-chdir"})
-                tdir = real_cwd
-                if "-chdir" in tcap:
-                    c = tcap["-chdir"]
-                    tdir = os.path.realpath(c if os.path.isabs(c) else os.path.join(real_cwd, c))
                 if rem and rem[0] in ("apply", "destroy"):
-                    hits.append({"action": "deploy", "label": f"terraform {rem[0]}", "targets": [f"terraform:{tdir}", tdir], "chainedGrant": has_grant})
+                    t_tgts = _resolve_deploy_targets("terraform", cand_cwds, real_cwd, rel_dir=tcap.get("-chdir", ""))
+                    hits.append({"action": "deploy", "label": f"terraform {rem[0]}", "targets": t_tgts, "chainedGrant": has_grant})
 
             elif prog == "kubectl":
                 rem, _ = strip_leading_opts(toks[1:], {"-n", "--namespace", "--context", "--cluster", "--user", "--kubeconfig", "-s", "--server"})
                 if rem and (rem[0] in ("apply", "delete", "patch") or rem[:2] == ["rollout", "restart"]):
+                    k_tgts = _resolve_deploy_targets("kubectl", cand_cwds, real_cwd)
                     hits.append(
-                        {"action": "deploy", "label": f"kubectl {' '.join(rem[:2])}", "targets": [f"kubectl:{real_cwd}", real_cwd], "chainedGrant": has_grant}
+                        {"action": "deploy", "label": f"kubectl {' '.join(rem[:2])}", "targets": k_tgts, "chainedGrant": has_grant}
                     )
 
             elif prog == "helm":
                 rem, _ = strip_leading_opts(toks[1:], {"-n", "--namespace", "--kube-context", "--kubeconfig"})
                 if rem and rem[0] in ("upgrade", "install", "uninstall"):
-                    hits.append({"action": "deploy", "label": f"helm {rem[0]}", "targets": [f"helm:{real_cwd}", real_cwd], "chainedGrant": has_grant})
+                    h_tgts = _resolve_deploy_targets("helm", cand_cwds, real_cwd)
+                    hits.append({"action": "deploy", "label": f"helm {rem[0]}", "targets": h_tgts, "chainedGrant": has_grant})
 
             elif prog in ("fly", "flyctl", "cdk", "serverless", "sls"):
                 rem, _ = strip_leading_opts(toks[1:], {"-c", "--config", "-a", "--app", "--stage", "--region", "--profile"})
                 if rem and rem[0] == "deploy":
-                    hits.append({"action": "deploy", "label": f"{prog} deploy", "targets": [f"{prog}:{real_cwd}", real_cwd], "chainedGrant": has_grant})
+                    f_tgts = _resolve_deploy_targets(prog, cand_cwds, real_cwd)
+                    hits.append({"action": "deploy", "label": f"{prog} deploy", "targets": f_tgts, "chainedGrant": has_grant})
 
             elif prog == "wrangler":
                 rem, _ = strip_leading_opts(toks[1:], {"-c", "--config", "-e", "--env"})
                 if rem and rem[0] in ("deploy", "publish"):
-                    hits.append({"action": "deploy", "label": f"wrangler {rem[0]}", "targets": [f"wrangler:{real_cwd}", real_cwd], "chainedGrant": has_grant})
+                    w_tgts = _resolve_deploy_targets("wrangler", cand_cwds, real_cwd)
+                    hits.append({"action": "deploy", "label": f"wrangler {rem[0]}", "targets": w_tgts, "chainedGrant": has_grant})
 
             elif prog == "vercel":
-                rem, _ = strip_leading_opts(toks[1:], {"--cwd", "--scope", "-t", "--token"})
+                rem, vcap = strip_leading_opts(toks[1:], {"--cwd", "--scope", "-t", "--token"})
                 if not rem or rem[0] == "deploy" or "--prod" in toks[1:]:
-                    hits.append({"action": "deploy", "label": "vercel deploy", "targets": [f"vercel:{real_cwd}", real_cwd], "chainedGrant": has_grant})
+                    v_vals = _extract_opt_values(toks[1:], {"--cwd"})
+                    vercel_val_opts = {
+                        "--cwd", "--scope", "-S", "-t", "--token", "-e", "--env",
+                        "-b", "--build-env", "-m", "--meta", "--regions", "--archive",
+                        "-A", "--local-config", "-n", "--name", "--target",
+                    }
+                    v_pos = _extract_positional_args(rem[1:] if (rem and rem[0] == "deploy") else rem, vercel_val_opts)
+                    v_all = v_vals + v_pos
+                    v_amb = len(set(v_all)) > 1
+                    v_rel = v_all[0] if len(set(v_all)) == 1 else (vcap.get("--cwd", "") if not v_all else "")
+                    v_tgts = _resolve_deploy_targets("vercel", cand_cwds, real_cwd, rel_dir=v_rel, ambiguous=v_amb)
+                    hits.append({"action": "deploy", "label": "vercel deploy", "targets": v_tgts, "chainedGrant": has_grant})
 
             elif prog == "pulumi":
                 rem, pcap = strip_leading_opts(toks[1:], {"-C", "--cwd", "-s", "--stack"})
-                pdir = os.path.realpath(pcap.get("-C") or pcap.get("--cwd") or real_cwd)
                 if rem and rem[0] in ("up", "destroy"):
-                    hits.append({"action": "deploy", "label": f"pulumi {rem[0]}", "targets": [f"pulumi:{pdir}", pdir], "chainedGrant": has_grant})
+                    p_vals = _extract_opt_values(toks[1:], {"-C", "--cwd"})
+                    p_amb = len(set(p_vals)) > 1
+                    p_rel = p_vals[0] if len(set(p_vals)) == 1 else (pcap.get("-C") or pcap.get("--cwd") or "")
+                    p_tgts = _resolve_deploy_targets("pulumi", cand_cwds, real_cwd, rel_dir=p_rel, ambiguous=p_amb)
+                    hits.append({"action": "deploy", "label": f"pulumi {rem[0]}", "targets": p_tgts, "chainedGrant": has_grant})
 
             elif prog == "gcloud":
                 rem, _ = strip_leading_opts(toks[1:], {"--project", "--account", "--configuration", "--region", "--zone"})
                 if len(rem) >= 2 and rem[0] in ("run", "app") and rem[1] == "deploy":
-                    hits.append({"action": "deploy", "label": f"gcloud {rem[0]} deploy", "targets": [f"gcloud:{real_cwd}", real_cwd], "chainedGrant": has_grant})
+                    g_tgts = _resolve_deploy_targets("gcloud", cand_cwds, real_cwd)
+                    hits.append({"action": "deploy", "label": f"gcloud {rem[0]} deploy", "targets": g_tgts, "chainedGrant": has_grant})
 
             elif prog == "aws":
                 rem, saw_unknown_pre = _parse_aws_opts(toks[1:])
@@ -2904,9 +3474,33 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                     )
 
             elif prog in ("npm", "cargo"):
-                rem, _ = strip_leading_opts(toks[1:], {"-C", "--prefix", "--manifest-path", "--registry"})
+                rem, ncap = strip_leading_opts(toks[1:], {"-C", "--prefix", "--manifest-path", "--registry"})
                 if rem and rem[0] == "publish":
-                    hits.append({"action": "deploy", "label": f"{prog} publish", "targets": [f"{prog}:{real_cwd}", real_cwd], "chainedGrant": has_grant})
+                    if prog == "npm":
+                        n_vals = _extract_opt_values(toks[1:], {"-C", "--prefix"})
+                        npm_val_opts = {
+                            "-C", "--prefix", "--registry", "--tag", "--access", "--otp",
+                            "-w", "--workspace", "--userconfig", "--cache", "--cafile",
+                        }
+                        n_pos = _extract_positional_args(rem[1:], npm_val_opts)
+                        n_all = n_vals + n_pos
+                        n_amb = len(set(n_all)) > 1
+                        n_rel = n_all[0] if len(set(n_all)) == 1 else (ncap.get("-C") or ncap.get("--prefix") or "")
+                        n_tgts = _resolve_deploy_targets("npm", cand_cwds, real_cwd, rel_dir=n_rel, ambiguous=n_amb)
+                    else:
+                        c_c_vals = _extract_opt_values(toks[1:], {"-C"})
+                        c_m_vals = _extract_opt_values(toks[1:], {"--manifest-path"})
+                        if c_c_vals and c_m_vals:
+                            n_tgts = _resolve_deploy_targets("cargo", cand_cwds, real_cwd, ambiguous=True)
+                        elif c_m_vals:
+                            c_amb = len(set(c_m_vals)) > 1
+                            n_tgts = _resolve_deploy_targets("cargo", cand_cwds, real_cwd, rel_dir=c_m_vals[0], manifest_file=True, ambiguous=c_amb)
+                        elif c_c_vals:
+                            c_amb = len(set(c_c_vals)) > 1
+                            n_tgts = _resolve_deploy_targets("cargo", cand_cwds, real_cwd, rel_dir=c_c_vals[0], ambiguous=c_amb)
+                        else:
+                            n_tgts = _resolve_deploy_targets("cargo", cand_cwds, real_cwd)
+                    hits.append({"action": "deploy", "label": f"{prog} publish", "targets": n_tgts, "chainedGrant": has_grant})
 
         last_toks = token_entries[-1][0] if token_entries else []
         last_is_non_cd = bool(last_toks and os.path.basename(last_toks[0]) not in ("cd", "chdir", "pushd", "popd", "exit", "return"))
@@ -2919,7 +3513,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
 
     elif tool_name.startswith("mcp__"):
         tl = tool_name.lower()
-        if tl.endswith("_draft") or "create_draft" in tl or "save_draft" in tl:
+        if _is_safe_draft_mcp(tl):
             return []
 
         targets = [tool_name]
@@ -2955,7 +3549,7 @@ def detect_hits(payload: dict, fallback_cwd: str, approval_dir: str):
                 mcp_m_tgts = ["gh-pr-merge:missing-match-head-commit"]
                 mcp_disp = f"{mcp_owner}/{mcp_repo}#{mcp_pn}" if (mcp_owner and mcp_repo and mcp_pn) else tool_name
             hits.append({"action": "merge", "label": tool_name, "targets": mcp_m_tgts, "displayHint": mcp_disp, "chainedGrant": False})
-        elif re.search(r"(slack|chatwork|discord|teams|gmail|mail).*(post|send|reply|forward|schedule_message|create_message|add_message)", tl):
+        elif re.search(r"(slack|chatwork|discord|teams|gmail|mail).*(post|send|reply|forward|publish|submit|dispatch|schedule(?:_message|_draft|_post|_email|$)|create_message|add_message)", tl):
             hits.append({"action": "external_post", "label": tool_name, "targets": targets, "chainedGrant": False})
         elif re.search(r"linear.*(update_issue|save_issue|create_issue|delete_issue|create_comment|save_comment|add_issue_comment)", tl):
             if not isinstance(tool_input, dict):
@@ -3704,6 +4298,14 @@ def _run(
     reserved_metas = []
     try:
         for h in hits:
+            if h.get("forceDeny"):
+                blocked.append(f"- `{h['label']}`: {h.get('reason') or '承認状態・内部状態ファイルの直接変更・削除は禁止されています。'}")
+                must_deny = True
+                unspecific = True
+                continue
+            if h.get("forceAsk"):
+                blocked.append(f"- `{h['label']}`: {h.get('reason') or 'your-turn 設定ファイルの変更にはユーザーの画面確認が必要です。'}")
+                continue
             if h.get("chainedGrant"):
                 blocked.append(
                     f"- `{h['label']}` ({h['action']}): `yt.py approval`（または承認ディレクトリ操作）と対象コマンドを同じ Bash 呼び出しに含めることはできません。ユーザーの返事を確認した手順で承認レコードを発行してから実行してください。"
