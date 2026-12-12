@@ -347,6 +347,13 @@ check "Step1: recommendedChoice が choices に含まれなければ hard deny" 
 D_REC_EXPLICIT_NONE='{"column":"you","handledAt":"","choices":["案A","案B"],"detail":"おすすめ: なし\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
 check "Step1: おすすめ: なし は recommendedChoice 未指定でも通す" "$(decision "$(run "$(call s24 "$(one set "$D_REC_EXPLICIT_NONE")")")")" none
 
+# --- v3.3.19: config.json decidePairReview: "off" で decide ペア強制を外せる ---
+mkdir -p "$WORK/cfg-pair-off"
+jq -nc --arg u "$BOARD" '{boardUrl: $u, decidePairReview: "off"}' >"$WORK/cfg-pair-off/config.json"
+D_DEC_NO_PAIR="$(jq -nc --arg det "$(printf '%b' "$DEC_BASE")" '{column:"you",handledAt:"",detail:$det}')"
+check "v3.3.19: config.json decidePairReview=off 時は pair 欠落の decide 項目を通す" \
+  "$(decision "$(YOUR_TURN_CONFIG="$WORK/cfg-pair-off/config.json" run "$(call s25 "$(one update "$D_DEC_NO_PAIR")")")")" none
+
 # --- settings.json の配線（SETTINGS を渡したときだけ）
 if [ -n "${SETTINGS:-}" ]; then
   m="$(jq -r '.hooks.PreToolUse[] | select(any(.hooks[]; .command | contains("board-guard"))) | .matcher' "$SETTINGS")"

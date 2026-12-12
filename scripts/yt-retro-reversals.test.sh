@@ -212,4 +212,29 @@ check "v3.3.18: --auto-repo 時に PR URL 不在のコード採用案件は earl
   "$(jq -r '[.earlyObservable, .matureCohort.maturedAdopted] | join("|")' "$WORK/no-prurl.json")" \
   "1|1"
 
+# v3.3.19 回帰: collect_gh_commits が 2 ページ目を辿って古い revert コミットを検出し、途中打切にならないこと
+MOCK_PAGE="$WORK/mock-page"
+mkdir -p "$MOCK_PAGE"
+cat >"$MOCK_PAGE/gh" <<'EOF'
+#!/bin/sh
+if [ "$1" = "api" ]; then
+  case "$2" in
+    *"page=2"*)
+      printf '[{"sha":"beef00001234","commit":{"committer":{"date":"2026-12-03T10:00:00Z"},"message":"Revert \\"fix #99\\" (#101)"}}]\n'
+      exit 0
+      ;;
+    *)
+      python3 -c 'import json; print(json.dumps([{"sha": f"{i:012x}", "commit": {"committer": {"date": "2026-12-10T12:00:00Z"}, "message": f"chore: {i}"}} for i in range(100)]))'
+      exit 0
+      ;;
+  esac
+fi
+exit 1
+EOF
+chmod +x "$MOCK_PAGE/gh"
+PATH="$MOCK_PAGE:$PATH" python3 -B "$YT" retro reversals --state-dir "$WORK/mc-state" --since 2026-12-06 --today 2026-12-12 --json "$WORK/mc-page.json" >/dev/null
+check "v3.3.19: collect_gh_commits がページネーションで 2 ページ目の revert を拾い unverifiedRepos に入らない" \
+  "$(jq -r '[.matureCohort.observableMatured, .matureCohort.reversed, (.unverifiedRepos|length)] | join("|")' "$WORK/mc-page.json")" \
+  "1|1|0"
+
 exit "$FAILED"

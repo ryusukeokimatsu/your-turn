@@ -717,13 +717,17 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
                 )
         elif confirmed_ev or cand_evs:
             all_cands = ([confirmed_ev] if confirmed_ev else []) + cand_evs
-            entry_cand: Dict[str, str] = {
-                "id": str(r.get("id") or ""),
-                "repliedAt": str(r.get("repliedAt") or ""),
-                "category": cat,
-                "evidence": ("【早期検出】" if is_immature else "") + " / ".join(all_cands[:2]),
-            }
-            candidate_list.append(entry_cand)
+            cand_id = str(r.get("id") or "")
+            cand_ev = ("【早期検出】" if is_immature else "") + " / ".join(all_cands[:2])
+            if not any(c["id"] == cand_id and c["evidence"] == cand_ev for c in candidate_list):
+                candidate_list.append(
+                    {
+                        "id": cand_id,
+                        "repliedAt": str(r.get("repliedAt") or ""),
+                        "category": cat,
+                        "evidence": cand_ev,
+                    }
+                )
 
     # 直前成熟コホート（[today-2W+1, today-W]）が補完取得された場合、確定撤回率を独立集計する
     mature_cohort_payload: Optional[Dict[str, object]] = None

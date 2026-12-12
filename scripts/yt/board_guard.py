@@ -8,7 +8,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional
 
-from yt.config import board_guard_state_dir, resolve_board_id
+from yt.config import board_guard_state_dir, decide_pair_mode, resolve_board_id
 
 SKEW_SECONDS = 120
 FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "replyId", "userAfter", "userMovedAt")
@@ -368,7 +368,7 @@ def validate_write_docs(
                 decide_todo = d.get("column") not in ("waiting", "done")
             else:
                 decide_todo = entry["op"] == "set"
-        if decide_todo and isinstance(eff_detail, str) and (RECOMMEND_RE.search(eff_detail) or DECIDE_RECOMMEND_RE.search(eff_detail)):
+        if decide_todo and decide_pair_mode() != "off" and isinstance(eff_detail, str) and (RECOMMEND_RE.search(eff_detail) or DECIDE_RECOMMEND_RE.search(eff_detail)):
             has_valid_pair = is_valid_pair_obj(eff_pair) or _pair_reported(eff_detail)
             if DECIDE_MARKER_RE.search(eff_detail) and not has_valid_pair:
                 hard_problems.append(
