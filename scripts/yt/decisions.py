@@ -1144,16 +1144,23 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         return 2
 
     all_rows = load_decisions(args.state_dir or None)
-    rows = all_rows
+    as_of_rows = all_rows
+    if args.now:
+        now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        as_of_rows = [
+            r for r in all_rows
+            if not str(r.get("repliedAt") or "") or not _ts_gt(str(r.get("repliedAt") or ""), now_iso)
+        ]
+    rows = as_of_rows
     if args.since:
         since_iso = f"{args.since}T00:00:00Z"
-        rows = [r for r in all_rows if _ts_ge(str(r.get("repliedAt") or ""), since_iso)]
+        rows = [r for r in as_of_rows if _ts_ge(str(r.get("repliedAt") or ""), since_iso)]
 
     res = build_insights(rows, days=args.days, now_dt=now_dt)
     sdir = _resolve_state_dir(args.state_dir or None)
     state = load_retro_state(out_dir=sdir)
     raw_watches = state.get("watches") if isinstance(state.get("watches"), list) else []
-    res["watches"] = evaluate_watches(all_rows, raw_watches)
+    res["watches"] = evaluate_watches(as_of_rows, raw_watches, now_dt=now_dt if args.now else None)
 
     if args.json_out:
         dumped = json.dumps(res, ensure_ascii=False, indent=2) + "\n"
@@ -1266,12 +1273,23 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
                 rec_n = int(w.get("recurrenceCount") or 0)
                 base_n = int(w.get("baselineCount") or 0)
                 exp_n = int(w.get("exposureCount") or 0)
+                mod_hits = w.get("modifiedHits") or []
                 ff_hits = w.get("freeformHits") or []
-                ff_note = f" / 参考: 自由記述一致 {len(ff_hits)} 件" if ff_hits else ""
+                ref_parts = []
+                if mod_hits:
+                    ref_parts.append(f"条件付き採用一致 {len(mod_hits)} 件")
+                if ff_hits:
+                    ref_parts.append(f"自由記述一致 {len(ff_hits)} 件")
+                ref_note = f" / 参考: {'・'.join(ref_parts)}" if ref_parts else ""
                 if rec_n > 0:
-                    lines.append(
-                        f"- 🔴 `{w['id']}`（{w['label']} / {since_disp} 以降）: **再発 {rec_n} 件**（導入前ベースライン: {base_n} 件 / 監視期間の通過判断: {exp_n} 件{ff_note}）→ **2 回目到達：散文追記ではなくフィルタ・CI・検査へ押し下げ対象**"
-                    )
+                    if base_n > 0 or rec_n >= 2:
+                        lines.append(
+                            f"- 🔴 `{w['id']}`（{w['label']} / {since_disp} 以降）: **再発 {rec_n} 件**（導入前ベースライン: {base_n} 件 / 監視期間の通過判断: {exp_n} 件{ref_note}）→ **2 回目到達：散文追記ではなくフィルタ・CI・検査へ押し下げ対象**"
+                        )
+                    else:
+                        lines.append(
+                            f"- 🟡 `{w['id']}`（{w['label']} / {since_disp} 以降）: **発生 {rec_n} 件**（導入前ベースライン: 0 件 / 監視期間の通過判断: {exp_n} 件{ref_note}）→ **初回発生（累計 1 件）：次回再発でフィルタ・CI・検査へ押し下げ対象**"
+                        )
                     for hit in (w.get("hits") or [])[:3]:
                         note_s = f" / `{hit['replyNote'][:60]}`" if hit.get("replyNote") else ""
                         lines.append(
@@ -1279,7 +1297,7 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
                         )
                 else:
                     lines.append(
-                        f"- ✅ `{w['id']}`（{w['label']} / {since_disp} 以降）: 再発 0 件（導入前ベースライン: {base_n} 件 / 監視期間の通過判断: {exp_n} 件{ff_note}）"
+                        f"- ✅ `{w['id']}`（{w['label']} / {since_disp} 以降）: 再発 0 件（導入前ベースライン: {base_n} 件 / 監視期間の通過判断: {exp_n} 件{ref_note}）"
                     )
         print("\n".join(lines))
 
@@ -1289,7 +1307,8 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
 
 
 WATCH_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-WATCH_PUSHBACK_OUTCOMES = ("rejected", "adopted_modified", "deferred")
+KNOWN_DOMAINS = ("pr_merge", "pr_review", "external_post", "issue_triage", "design_policy", "other")
+WATCH_PUSHBACK_OUTCOMES = ("rejected", "deferred")
 WATCH_EXPOSURE_OUTCOMES = ("adopted_clean", "adopted_modified", "rejected", "deferred")
 
 
@@ -1334,8 +1353,13 @@ def _watch_row_summary(row: Dict[str, Any], outcome: str) -> Dict[str, Any]:
     }
 
 
-def evaluate_watches(all_rows: List[Dict[str, Any]], watches: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def evaluate_watches(
+    all_rows: List[Dict[str, Any]],
+    watches: List[Dict[str, Any]],
+    now_dt: Optional[datetime.datetime] = None,
+) -> List[Dict[str, Any]]:
     """active な再発監視ルールを全履歴に対して評価し、導入前ベースライン・再発件数・通過母数を返す。"""
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if now_dt is not None else ""
     results: List[Dict[str, Any]] = []
     for w in watches:
         if not isinstance(w, dict) or str(w.get("status") or "active") != "active":
@@ -1346,17 +1370,20 @@ def evaluate_watches(all_rows: List[Dict[str, Any]], watches: List[Dict[str, Any
         if not wid or not pattern_s or not since_s:
             continue
         try:
-            rx = re.compile(pattern_s)
+            rx = re.compile(pattern_s, re.I)
         except re.error:
             continue
         domains = _parse_watch_domains(str(w.get("domain") or ""))
         baseline = 0
         exposure = 0
         hits: List[Dict[str, Any]] = []
+        modified_hits: List[Dict[str, Any]] = []
         freeform_hits: List[Dict[str, Any]] = []
         for r in all_rows:
             ts = str(r.get("repliedAt") or "")
             if not ts:
+                continue
+            if now_iso and _ts_gt(ts, now_iso):
                 continue
             if domains and classify_domain(r) not in domains:
                 continue
@@ -1370,6 +1397,9 @@ def evaluate_watches(all_rows: List[Dict[str, Any]], watches: List[Dict[str, Any
                         hits.append(_watch_row_summary(r, out))
                     else:
                         baseline += 1
+            elif out == "adopted_modified":
+                if in_watch and rx.search(_watch_match_text(r)):
+                    modified_hits.append(_watch_row_summary(r, out))
             elif out == "freeform" and str(r.get("replyNote") or "").strip():
                 if in_watch and rx.search(_watch_match_text(r)):
                     freeform_hits.append(_watch_row_summary(r, out))
@@ -1385,6 +1415,7 @@ def evaluate_watches(all_rows: List[Dict[str, Any]], watches: List[Dict[str, Any
                 "recurrenceCount": len(hits),
                 "exposureCount": exposure,
                 "hits": hits,
+                "modifiedHits": modified_hits,
                 "freeformHits": freeform_hits,
             }
         )
@@ -1448,15 +1479,28 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
             print("--match は空または空白のみにできません", file=sys.stderr)
             return 2
         try:
-            rx = re.compile(args.match)
+            rx = re.compile(args.match, re.I)
         except re.error as e:
             print(f"--match の正規表現が不正です: {e}", file=sys.stderr)
+            return 2
+        if rx.search("") or rx.search(_watch_match_text({})):
+            print(
+                "--match が空文字または空白・改行のみに一致するため全レコードに誤爆します（末尾の '|' や '.*'・'\\s+' 単体を確認してください）",
+                file=sys.stderr,
+            )
             return 2
         since_iso = _normalize_watch_since(args.since)
         if not since_iso:
             print(f"--since の形式が不正です: {args.since}", file=sys.stderr)
             return 2
         domains = _parse_watch_domains(args.domain)
+        unknown_domains = sorted(domains - set(KNOWN_DOMAINS))
+        if unknown_domains:
+            print(
+                f"--domain に未知の値が含まれています: {', '.join(unknown_domains)}（有効値: {', '.join(KNOWN_DOMAINS)}）",
+                file=sys.stderr,
+            )
+            return 2
         all_rows = load_decisions(out_dir=sdir)
 
         baseline_rows = [
@@ -1484,7 +1528,7 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
             ]
             if not pushback_seeds:
                 print(
-                    f"登録時セルフテスト失敗: --seed-id {args.seed_id} に押し戻し（rejected/adopted_modified/deferred）かつ 5 欄（title/recommended/reply/replyNote/url）一致のレコードがありません",
+                    f"登録時セルフテスト失敗: --seed-id {args.seed_id} に押し戻し（rejected/deferred）かつ 5 欄（title/recommended/reply/replyNote/url）一致のレコードがありません",
                     file=sys.stderr,
                 )
                 return 2

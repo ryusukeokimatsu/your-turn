@@ -664,4 +664,47 @@ w_prop_ok="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id prop-ok
 check "watch add: AI 提案側一致時は baselineCount と proposalMatchCount を返す" \
   "$(jq -r '"\(.id)|\(.baselineCount)|\(.proposalMatchCount)"' <<<"$w_prop_ok")" "prop-ok|1|1"
 
+# 6件の精度・バグ修正の回帰テスト: adopted_modified分離・大文字小文字無視・空一致拒否・未知domain拒否・0+1初回表示・--now上限
+WBUG="$WORK/watch-bug-state"
+mkdir -p "$WBUG"
+cat >"$WBUG/decisions-2026-12.jsonl" <<'EOF'
+{"id":"pr-b1","title":"CodeRabbit review wait","repliedAt":"2026-12-10T01:00:00Z","recommended":"Wait for CodeRabbit","reply":"Run review now","replyNote":"","adopted":false,"choices":["Wait for CodeRabbit","Run review now"],"domain":"pr_review"}
+{"id":"pr-b2","title":"coderabbit lowercase recurrence","repliedAt":"2026-12-12T02:00:00Z","recommended":"Wait for coderabbit","reply":"Run review now","replyNote":"","adopted":false,"choices":["Wait for coderabbit","Run review now"],"domain":"pr_review"}
+{"id":"pr-b3","title":"CodeRabbit adopted with URL note","repliedAt":"2026-12-12T03:00:00Z","recommended":"Run CodeRabbit","reply":"Run CodeRabbit","replyNote":"https://example.com/comment/1","adopted":true,"choices":["Run CodeRabbit","Skip"],"domain":"pr_review"}
+{"id":"pr-b4","title":"Future release check","repliedAt":"2026-12-15T10:00:00Z","recommended":"Announce","reply":"Skip","replyNote":"","adopted":false,"choices":["Announce","Skip"],"domain":"pr_merge"}
+EOF
+
+# 1 & 2: 大文字小文字無視 + adopted_modified は modifiedHits へ分離され recurrenceCount に誤計上されない
+python3 -B "$YT" retro watch add --state-dir "$WBUG" --id cr-ci --label "CodeRabbit待ち" --match "CodeRabbit" --since 2026-12-12 --domain pr_review >/dev/null
+wb_ins="$(python3 -B "$YT" retro insights --state-dir "$WBUG" --json -)"
+check "watch insights: 大文字小文字無視で小文字を拾い adopted_modified は modifiedHits へ分離する" \
+  "$(jq -r '.watches[0] | "\(.baselineCount)|\(.recurrenceCount)|\(.hits[0].id)|\(.modifiedHits | length)|\(.modifiedHits[0].id)"' <<<"$wb_ins")" \
+  "1|1|pr-b2|1|pr-b3"
+wb_md="$(python3 -B "$YT" retro insights --state-dir "$WBUG")"
+check "watch insights Markdown: modifiedHits の参考件数が出る" "$(grep -c '条件付き採用一致 1 件' <<<"$wb_md")" "1"
+
+# 3: 空文字に一致する正規表現（末尾パイプ / .*）を拒否
+wb_pipe="$(python3 -B "$YT" retro watch add --state-dir "$WBUG" --id bad-pipe --label "末尾パイプ" --match "CodeRabbit|" --since 2026-12-12 2>&1; echo "exit=$?")"
+check "watch add: 末尾パイプ等で空文字に一致する --match は exit 2 で拒否する" "$(grep -c 'exit=2' <<<"$wb_pipe")" "1"
+wb_star="$(python3 -B "$YT" retro watch add --state-dir "$WBUG" --id bad-star --label "全一致" --match ".*" --since 2026-12-12 2>&1; echo "exit=$?")"
+check "watch add: .* のように空文字に一致する --match は exit 2 で拒否する" "$(grep -c 'exit=2' <<<"$wb_star")" "1"
+wb_ws="$(python3 -B "$YT" retro watch add --state-dir "$WBUG" --id bad-ws --label "空白改行一致" --match '\s+' --since 2026-12-12 2>&1; echo "exit=$?")"
+check "watch add: \\s+ のように空レコードの改行に一致する --match は exit 2 で拒否する" "$(grep -c 'exit=2' <<<"$wb_ws")" "1"
+
+# 4: 未知の --domain（typo）を拒否
+wb_dom="$(python3 -B "$YT" retro watch add --state-dir "$WBUG" --id bad-dom --label "typo" --match "CodeRabbit" --domain pr-merge --allow-zero-baseline --since 2026-12-12 2>&1; echo "exit=$?")"
+check "watch add: 未知の --domain は exit 2 で拒否する" "$(grep -c 'exit=2' <<<"$wb_dom")" "1"
+
+# 5: baseline=0 + recurrence=1 は 🟡 初回発生（2 回目到達にしない）
+python3 -B "$YT" retro watch add --state-dir "$WBUG" --id prev-zero --label "新規予防" --match "Future release" --allow-zero-baseline --since 2026-12-12 >/dev/null
+wb_zero_md="$(python3 -B "$YT" retro insights --state-dir "$WBUG")"
+check "watch insights Markdown: baseline=0 かつ recurrence=1 は 🟡 初回発生で表示する" \
+  "$(grep -c '🟡 `prev-zero`.*初回発生（累計 1 件）' <<<"$wb_zero_md")" "1"
+
+# 6: --now 指定時は未来レコード（2026-12-15）を overall と watches の両方から除外する
+wb_now="$(python3 -B "$YT" retro insights --state-dir "$WBUG" --now "2026-12-12T06:00:00Z" --json -)"
+check "insights --now: 指定時刻より未来のレコードを overall と watches の両方から除外する" \
+  "$(jq -r '"\(.total)|\(.watches[] | select(.id == "prev-zero") | .recurrenceCount)"' <<<"$wb_now")" \
+  "3|0"
+
 exit "$FAILED"
