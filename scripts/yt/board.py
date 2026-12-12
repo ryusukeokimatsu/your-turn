@@ -63,7 +63,7 @@ from yt.pr_checklist import (
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "doneBy": "",
          "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [], "doneUndo": None,
          "rank": None, "rankReason": "", "pair": None,
-         "stopReason": "", "choiceBindings": None, "askVersion": ""}
+         "stopReason": "", "choiceBindings": None, "recommendedChoice": "", "askVersion": ""}
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
 FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "askVersion", "userAfter", "userMovedAt"}
 VALID_STOP_REASONS = {"", "irreversible", "external", "policy", "routine"}
@@ -432,13 +432,21 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             if not isinstance(sr_val, str) or sr_val not in VALID_STOP_REASONS:
                 sys.exit(f"{item_id}: stopReason は irreversible / external / policy / routine（または空文字）で書く（{sr_val!r}）")
         eff_cb = cleaned["choiceBindings"] if "choiceBindings" in cleaned else (None if moved else (old or {}).get("choiceBindings"))
+        eff_choices = cleaned.get("choices") if "choices" in cleaned else (None if moved else (old or {}).get("choices"))
         if eff_cb is not None and ("choiceBindings" in cleaned or "choices" in cleaned):
             from yt.approval import validate_choice_bindings
 
-            eff_choices = cleaned.get("choices") if "choices" in cleaned else (None if moved else (old or {}).get("choices"))
             cb_err = validate_choice_bindings(eff_cb, choices=eff_choices, require_choices=True)
             if cb_err:
                 sys.exit(f"{item_id}: {cb_err}")
+        if "recommendedChoice" in cleaned and cleaned["recommendedChoice"] is not None:
+            if not isinstance(cleaned["recommendedChoice"], str):
+                sys.exit(f"{item_id}: recommendedChoice は文字列または null で書く")
+        eff_rec = cleaned["recommendedChoice"] if "recommendedChoice" in cleaned else ("" if moved else (old or {}).get("recommendedChoice", ""))
+        if eff_rec and ("recommendedChoice" in cleaned or "choices" in cleaned):
+            valid_ch = [str(c) for c in (eff_choices or []) if isinstance(c, str) and c]
+            if not valid_ch or eff_rec not in valid_ch:
+                sys.exit(f"{item_id}: recommendedChoice（{eff_rec!r}）が choices に含まれていません")
         # 並べる順（ORDER_ONLY）または配送済み印（forwarded）だけの更新では updatedAt を変えない（待っている長さの目安を保つため）。
         keep_updated_at = old is not None and set(cleaned) <= ORDER_ONLY and "handled" not in change
         data = dict(CLEAR) if moved else {}

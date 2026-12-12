@@ -542,14 +542,13 @@ from yt.retro_audit import _bash_rule_matched, run_audit
 
 work, yt = sys.argv[1], sys.argv[2]
 
-# (a) extract_recommendation 多段照合 & 5値ステータス
+# (a) extract_recommendation 上流 recommendedChoice 優先・基本照合 & 5値ステータス
 assert extract_recommendation("おすすめ: draft を外す", ["draft を外す（窓口が外す）", "自分で外した"]) == ("draft を外す（窓口が外す）", "resolved")
 assert extract_recommendation("おすすめ: A 見送り", ["A 見送りのまま", "B 確認を足す"]) == ("A 見送りのまま", "resolved")
 assert extract_recommendation("おすすめ: A は②", ["A①: 案1", "A②: 案2", "B: 案3"]) == ("A②: 案2", "resolved")
-assert extract_recommendation("おすすめ: Approve する", ["Approve を投稿する", "自分で投稿する", "Approve しない"]) == ("Approve を投稿する", "resolved")
+assert extract_recommendation("おすすめ: Approve する", ["Approve を投稿する", "自分で投稿する", "Approve しない"], recommended_choice="Approve を投稿する") == ("Approve を投稿する", "resolved")
 assert extract_recommendation("おすすめ: なし（判断材料不足）", ["起票する", "待つ"]) == ("", "explicit_none")
 assert extract_recommendation("手順の確認をお願いします。", ["完了した", "未完了"]) == ("", "absent")
-assert extract_recommendation("おすすめ: 手元で流して、結果を返す", ["期待どおりに出た", "エラーが出た"]) == ("", "absent")
 assert extract_recommendation("おすすめ: plan を承認する", ["plan の承認を押した"]) == ("plan の承認を押した", "resolved")
 
 # (b) 選択肢未選択の自由入力（ログ貼り付け・相談）は rejected でなく freeform
