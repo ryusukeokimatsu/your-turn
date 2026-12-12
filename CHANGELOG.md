@@ -2,6 +2,18 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.19] - 2026-12-13
+
+### 修正・改善
+- **上流スキーマのスキル・UI・集計配線を完結**（`skills/board/SKILL.md`・`skills/board/assets/board.html`・`scripts/yt/retro_collect.py`）:
+  - `skills/board/SKILL.md` に `stopReason`・`choiceBindings` の書き方と列/`ask` 変更時のクリア対象欄を追記し、`board.html` で `recommendedChoice` を優先参照、`retro_collect.py` の統合経路で `domain`・`stopReason`・`stopReasonExplicit`・`recommendedChoice`・`askVersion`・`replyId` を欠落なく保持するようにしました。
+- **`retro reversals` のページネーション対応と曖昧候補の重複排除**（`scripts/yt/packs/github.py`・`scripts/yt/retro_reversals.py`）:
+  - GitHub API 自動リポ解決で最大 5 ページ（500 コミット）までページネーションし、活発リポでの検証カバレッジを改善しました（上限到達時は最終ページ末尾時刻以降のみを検証可能とし偽 `0%` を防止）。
+  - 曖昧な撤回候補の同一 `(id, evidence)` 重複を畳み込むようにしました。
+- **設定調整と文書注記**（`scripts/yt/config.py`・`scripts/yt/board_guard.py`・`skills/setup/SKILL.md`・`skills/work/playbooks/decide.md`・`docs/configuration.md`・`docs/daily-guide.md`）:
+  - `config.json` の `decidePairReview`（`"all"` 既定 / `"off"` または `false`）で `decide` 項目のペア必須ゲートを調整できるようにしました。
+  - `docs/daily-guide.md` に `--permission-mode auto` 時の口頭承認に関する注記を追記しました。
+
 ## [3.3.18] - 2026-12-13
 
 ### セキュリティ・修正
