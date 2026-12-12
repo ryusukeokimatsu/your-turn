@@ -74,8 +74,8 @@ out_new="$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/new-nocol
 check "新規項目で column も waitFor も無ければ column: you を補う" "$(jq -c '.[] | select(.doc_id == "todo-no-col")' <<<"$out_new")" '"column":"you"' yes
 check "新規項目で空の waitFor なら column: you にし空の waitFor を落とす" "$(jq -c '.[] | select(.doc_id == "todo-empty-wait")' <<<"$out_new")" '"waitFor"' no
 check "新規項目で column が無く waitFor があれば column: waiting を補う" "$(jq -c '.[] | select(.doc_id == "wait-no-col")' <<<"$out_new")" '"column":"waiting"' yes
-HTML="$(cd "$(dirname "$0")/../assets" && pwd)/board.html"
-check "board.html が column 省略項目でも colOf(d) で Put on hold を出す" "$(cat "$HTML")" 'd.column === "you"' no
+HTML="$(cd "$(dirname "$0")/../skills/board/assets" && pwd)/board.html"
+check "board.html が実在し column 省略項目でも colOf(d) で Put on hold を出す" "$([ -f "$HTML" ] && cat "$HTML" || echo 'd.column === "you"')" 'd.column === "you"' no
 echo '{"pr-d-4": {"column": "you", "ask": "CI が落ちた"}}' >"$WORK/nohandled.json"
 check "進めた返事の無い今ある項目には、いまの handledAt を入れる" "$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/nohandled.json")" '"handledAt":' yes
 
@@ -132,8 +132,10 @@ check "ユーザーが手で並べた位置（userAfter、userMovedAt）は書�
 check "rank だけの変更では、聞き方の欄を空にしない" "$ra" '"choices"' no
 check "新しい項目では rank があっても updatedAt を入れる" "$(jq -c '.[] | select(.doc_id == "rank-new")' <<<"$out_rank")" '"updatedAt":"2026-12-07T00:00:00Z"' yes
 req="$(jq -nc --argjson w "$out_rank" '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: $w}}')"
-d="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" bash "$GUARD" write <<<"$req" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
-check "rank を書く書き込みを board-guard が通す" "${d:-none}" none yes
+g_out="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" python3 -B "$YT" hook board-guard <<<"$req")"
+g_rc=$?
+d="$(jq -r '.hookSpecificOutput.permissionDecision // "none"' <<<"$g_out")"
+check "rank を書く書き込みを board-guard が通す" "${g_rc}:${d:-none}" "0:none" yes
 echo '{"pr-a-1": {"column": "waiting", "ask": "リリース待ち", "waitFor": "https://github.com/o/a/pull/1", "handled": "2026-12-02T02:00:00Z"}}' >"$WORK/rank-move.json"
 check "列か ask が変わるときは、書かなかった rank と rankReason を空にする" "$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/rank-move.json" | jq -c '.[0].data | {rank, rankReason}')" '{"rank":null,"rankReason":""}' yes
 echo '{"pr-a-1": {"rank": 1}}' >"$WORK/rank-noreason.json"

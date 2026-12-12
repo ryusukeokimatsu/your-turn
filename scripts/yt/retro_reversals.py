@@ -26,7 +26,7 @@ from yt.decisions import classify_outcome
 from yt.markdown_util import iter_non_fenced_lines
 from yt.retro_collect import coalesce_replies, is_excluded_reply
 
-PR_URL_RE = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/pull/(\d+)(?!\d)")
+PR_URL_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/(\d+)(?!\d)")
 LINEAR_ID_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
 GH_ISSUE_RE = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#\d+(?![A-Za-z0-9])")
 PROOF_STEP_RE = re.compile(
@@ -159,8 +159,20 @@ def target_tokens(r: Dict[str, object]) -> Tuple[Set[str], Optional[Tuple[str, s
         if pm_work:
             tokens.add(pm_work.group(0))
             tokens.add(f"{pm_work.group(1)}/{pm_work.group(2)}#{pm_work.group(3)}")
+            if pr_ref is None:
+                pr_ref = (f"{pm_work.group(1)}/{pm_work.group(2)}".lower(), pm_work.group(3))
         elif len(work) >= 4 and not re.search(r"\s", work) and re.search(r"[0-9/#:-]", work):
             tokens.add(work)
+    if pr_ref is None:
+        detail_s = str(r.get("detail") or "")
+        detail_prs = {(f"{o}/{rp}".lower(), num, f"{o}/{rp}#{num}", f"https://github.com/{o}/{rp}/pull/{num}") for o, rp, num in PR_URL_RE.findall(detail_s)}
+        unique_refs = {(slug, num) for slug, num, _, _ in detail_prs}
+        if len(unique_refs) == 1:
+            slug, num = next(iter(unique_refs))
+            pr_ref = (slug, num)
+            for _, _, ref_tok, full_url in detail_prs:
+                tokens.add(ref_tok)
+                tokens.add(full_url)
     for m in LINEAR_ID_RE.findall(f"{url} {work} {r.get('title', '')}"):
         tokens.add(m)
     for m in GH_ISSUE_RE.findall(f"{url} {work} {r.get('title', '')}"):
@@ -524,6 +536,7 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
         if pm:
             covered_slugs.add(f"{pm.group(1)}/{pm.group(2)}".lower())
     unverified_repos: Set[str] = set(auto_failed_repos)
+    unverified_no_pr_ref = 0
     single_repo = len(valid_repos) == 1 and not auto_resolved_repos
 
     overall = new_bucket()
@@ -654,6 +667,8 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
                     unverified_repos.add(pr_ref[0])
             elif cat in CODE_CATEGORIES:
                 unverified_repos.add(pr_ref[0])
+        elif cat in CODE_CATEGORIES and not single_repo:
+            unverified_no_pr_ref += 1
         is_code_obs = has_reversal_source and slug_covered and (cat in CODE_CATEGORIES) and (pr_ref is not None or bool(toks))
 
         if is_immature:
@@ -813,6 +828,7 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
         "reversalVerified": has_reversal_source,
         "autoResolvedRepos": auto_resolved_repos,
         "unverifiedRepos": sorted(unverified_repos),
+        "unverifiedNoPrRef": unverified_no_pr_ref,
         "failedRepos": failed_repos,
         "matureCohort": mature_cohort_payload,
         "noRecommendation": no_recommendation_count,
@@ -888,6 +904,8 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
         )
     if unverified_repos:
         print(f"- 未検証リポジトリ（未取得・上限超過・100件超打切等）: {', '.join(sorted(unverified_repos))}")
+    if unverified_no_pr_ref:
+        print(f"- PR URL 未紐付けのため検証対象外のコード採用: {unverified_no_pr_ref} 件")
     if failed_repos:
         print(f"- ⚠️ 履歴取得に失敗したリポジトリ（検証対象外）: {', '.join(failed_repos)}")
     print(f"- 人が確定する曖昧候補（修正コミット／後続発言）: {len(candidate_list)} 件")
