@@ -235,6 +235,80 @@ def collect_git_commits(repos: List[str], since_date: str) -> Tuple[List[Dict[st
     return commits, ok_repos, failed_repos
 
 
+def _match_reversal_evidence(
+    r: Dict[str, object],
+    cat: str,
+    toks: Set[str],
+    pr_ref: Optional[Tuple[str, str]],
+    min_commit_dt: datetime.datetime,
+    win_end_dt: datetime.datetime,
+    commits: List[Dict[str, str]],
+    prs_extra: List[Dict[str, object]],
+    single_repo: bool,
+) -> Tuple[Optional[str], List[str]]:
+    """採用された返事 1 件に対し、commits と prs_extra から (confirmed_ev, cand_evs) を判定する。"""
+    confirmed_ev: Optional[str] = None
+    cand_evs: List[str] = []
+    r_title = str(r.get("title") or "").strip()
+    r_is_revert_pr = bool(re.match(r"^(?:revert\b|差し戻し|ロールバック)", r_title, re.I))
+    own_pr_num = pr_ref[1] if pr_ref is not None else ""
+
+    for c in commits:
+        c_dt = parse_iso_dt(c["iso"])
+        if c_dt is None or c_dt < min_commit_dt or c_dt > win_end_dt:
+            continue
+        if not commit_matches_reply(c, toks, pr_ref, single_repo):
+            continue
+        subj = c["subject"].strip()
+        if own_pr_num:
+            if re.match(rf"^Merge pull request #{re.escape(own_pr_num)}\b", subj, re.I):
+                continue
+            if re.search(rf"\(#{re.escape(own_pr_num)}\)\s*$", subj):
+                if not re.match(r"^revert\b", subj, re.I):
+                    continue
+                if r_is_revert_pr and not re.match(r'^revert\s+"?revert\b', subj, re.I):
+                    continue
+        if re.search(r"\brevert\b|差し戻し|ロールバック", subj, re.I):
+            if r_is_revert_pr and not re.search(r'revert\s+"?revert\b', subj, re.I):
+                continue
+            if cat in CODE_CATEGORIES:
+                confirmed_ev = f"revert commit {c['sha']} ({c['date']}): {subj}"
+                break
+            cand_evs.append(f"関連 revert コミット {c['sha']} ({c['date']}): {subj}")
+            continue
+        if re.search(r"\b(?:fix|hotfix|bugfix)\b|修正|手戻り|不具合", subj, re.I):
+            cand_evs.append(f"後続修正コミット {c['sha']} ({c['date']}): {subj}")
+
+    if not confirmed_ev:
+        for pr in prs_extra:
+            created_dt = parse_iso_dt(str(pr.get("createdAt") or ""))
+            if created_dt is None or created_dt < min_commit_dt or created_dt > win_end_dt:
+                continue
+            pr_url = str(pr.get("url") or "")
+            if pr_url and pr_url == str(r.get("url") or ""):
+                continue
+            pr_text = f"{pr.get('title', '')}\n{pr.get('body', '')}"
+            if not any(token_in_text(t, pr_text) for t in toks):
+                continue
+            if re.search(r"\brevert\b|差し戻し|ロールバック", str(pr.get("title") or ""), re.I):
+                pr_state = str(pr.get("state") or "").strip().upper()
+                pr_merged = pr.get("merged")
+                pr_merged_at = str(pr.get("mergedAt") or pr.get("merged_at") or "").strip()
+                is_unmerged_pr = (pr_merged is False) or (
+                    pr_state in ("OPEN", "CLOSED") and not pr_merged_at and pr_merged is not True
+                )
+                if cat in CODE_CATEGORIES and not is_unmerged_pr:
+                    confirmed_ev = f"revert PR {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}"
+                    break
+                label = "未マージ revert PR" if is_unmerged_pr else "関連 revert PR"
+                cand_evs.append(f"{label} {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}")
+                continue
+            if re.search(r"\b(?:fix|hotfix)\b|修正|手戻り", str(pr.get("title") or ""), re.I):
+                cand_evs.append(f"後続修正 PR {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}")
+
+    return confirmed_ev, cand_evs
+
+
 def load_jsonl(path: str) -> List[Dict[str, object]]:
     if not path or not os.path.isfile(path):
         return []
@@ -313,7 +387,7 @@ def commit_matches_reply(c: Dict[str, str], toks: Set[str], pr_ref: Optional[Tup
     return False
 
 
-def run_reversals(args: argparse.Namespace) -> int:
+def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
     today = parse_iso_date(args.today) if args.today else datetime.date.today()
     if today is None:
         print("--today は YYYY-MM-DD で指定してください", file=sys.stderr)
@@ -326,6 +400,7 @@ def run_reversals(args: argparse.Namespace) -> int:
         print("--window-days は 1 以上で指定してください", file=sys.stderr)
         return 2
 
+    all_state_replies: List[Dict[str, object]] = []
     if args.replies:
         replies = load_jsonl(os.path.expanduser(args.replies))
     else:
@@ -333,10 +408,15 @@ def run_reversals(args: argparse.Namespace) -> int:
         from yt.retro_collect import _reply_sort_key, _since_match, decisions_replies, merge_reply
 
         sdir = os.path.expanduser(args.state_dir) if args.state_dir else _default_state_dir()
+        merged_all: Dict[Tuple[str, str], Dict[str, object]] = {}
         merged: Dict[Tuple[str, str], Dict[str, object]] = {}
         for r in decisions_replies(sdir):
+            merge_reply(merged_all, r)
             if _since_match(str(r.get("repliedAt") or ""), args.since or ""):
                 merge_reply(merged, r)
+        all_state_replies = [
+            r for r in coalesce_replies(sorted(merged_all.values(), key=_reply_sort_key)) if not is_excluded_reply(r)
+        ]
         replies = sorted(merged.values(), key=_reply_sort_key)
         if not replies:
             print("集計には --replies が必要です（または判断履歴 decisions-*.jsonl がありません）", file=sys.stderr)
@@ -346,6 +426,32 @@ def run_reversals(args: argparse.Namespace) -> int:
 
         replies = [r for r in replies if _since_match(str(r.get("repliedAt") or ""), args.since)]
     replies = [r for r in coalesce_replies(replies) if not is_excluded_reply(r)]
+
+    # --since が直近ウィンドウのみを覆う場合、直前の成熟コホート（[today-2W+1, today-W] の W 日間）も decisions-*.jsonl から補完取得する
+    mature_cohort_replies: List[Dict[str, object]] = []
+    cohort_start_date: Optional[datetime.date] = None
+    cohort_end_date: Optional[datetime.date] = None
+    if not args.replies and args.since and all_state_replies:
+        since_d = parse_iso_date(args.since)
+        mature_cutoff = today - datetime.timedelta(days=window_days)
+        c_start = mature_cutoff - datetime.timedelta(days=window_days - 1)
+        if since_d is not None and since_d > c_start:
+            cands = []
+            has_pre_since = False
+            for r in all_state_replies:
+                r_dt = parse_iso_dt(str(r.get("repliedAt") or ""))
+                if r_dt is None:
+                    continue
+                rd = r_dt.date()
+                if c_start <= rd <= mature_cutoff and classify_outcome(r) in ("adopted_clean", "adopted_modified"):
+                    cands.append(r)
+                    if rd < since_d:
+                        has_pre_since = True
+            if cands and has_pre_since:
+                mature_cohort_replies = cands
+                cohort_start_date = c_start
+                cohort_end_date = mature_cutoff
+
     messages = load_jsonl(os.path.expanduser(args.messages)) if args.messages else []
     prs_extra: List[Dict[str, object]] = []
     has_prs_file = bool(args.prs_json and os.path.isfile(os.path.expanduser(args.prs_json)))
@@ -355,23 +461,59 @@ def run_reversals(args: argparse.Namespace) -> int:
             if isinstance(loaded_prs, list):
                 prs_extra = loaded_prs
 
+    all_date_sources = replies + mature_cohort_replies
     earliest = min(
-        (d.isoformat() for d in (parse_iso_date(str(r.get("repliedAt") or "")) for r in replies) if d is not None),
+        (d.isoformat() for d in (parse_iso_date(str(r.get("repliedAt") or "")) for r in all_date_sources) if d is not None),
         default=today.isoformat(),
     )
     commits, valid_repos, failed_repos = (
         collect_git_commits(args.repo or [], earliest) if (args.repo or []) else ([], [], [])
     )
-    has_reversal_source = bool(valid_repos or has_prs_file)
+    auto_resolved_repos: List[str] = []
+    auto_failed_repos: List[str] = []
+    truncated_since_dt: Dict[str, datetime.datetime] = {}
+    want_auto_repo = (
+        gh_commit_fetcher is not None
+        and not (args.repo or [])
+        and not has_prs_file
+        and (getattr(args, "auto_repo", False) or (not args.replies and not getattr(args, "no_auto_repo", False)))
+    )
+    if want_auto_repo:
+        from yt.config import pack_enabled
+
+        if pack_enabled("github", default=True):
+            slug_counts: Dict[str, int] = collections.Counter()
+            for r in all_date_sources:
+                if classify_outcome(r) not in ("adopted_clean", "adopted_modified"):
+                    continue
+                if classify_category(r) not in CODE_CATEGORIES:
+                    continue
+                _, pr_ref = target_tokens(r)
+                if pr_ref is not None and pr_ref[0]:
+                    slug_counts[pr_ref[0]] += 1
+            if slug_counts:
+                ordered_slugs = [s for s, _ in sorted(slug_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+                d0 = parse_iso_date(earliest)
+                gh_since_iso = ((d0 - datetime.timedelta(days=1)).isoformat() + "T00:00:00Z") if d0 else f"{earliest}T00:00:00Z"
+                gh_commits, ok_slugs, fail_slugs, trunc_map = gh_commit_fetcher(ordered_slugs, gh_since_iso)
+                commits.extend(gh_commits)
+                auto_resolved_repos = ok_slugs
+                auto_failed_repos = fail_slugs
+                for t_slug, t_iso in (trunc_map or {}).items():
+                    t_dt = parse_iso_dt(t_iso)
+                    if t_dt is not None:
+                        truncated_since_dt[t_slug] = t_dt
+
+    has_reversal_source = bool(valid_repos or has_prs_file or auto_resolved_repos)
     repo_slugs = {origin_slug_of(r) for r in valid_repos}
     has_unidentified_local_repo = "" in repo_slugs
-    covered_slugs: Set[str] = {s for s in repo_slugs if s}
+    covered_slugs: Set[str] = {s for s in repo_slugs if s} | set(auto_resolved_repos)
     for pr in prs_extra:
         pm = PR_URL_RE.search(str(pr.get("url") or ""))
         if pm:
             covered_slugs.add(f"{pm.group(1)}/{pm.group(2)}".lower())
-    unverified_repos: Set[str] = set()
-    single_repo = len(valid_repos) == 1
+    unverified_repos: Set[str] = set(auto_failed_repos)
+    single_repo = len(valid_repos) == 1 and not auto_resolved_repos
 
     overall = new_bucket()
     by_cat: Dict[str, Dict[str, int]] = collections.defaultdict(new_bucket)
@@ -488,11 +630,15 @@ def run_reversals(args: argparse.Namespace) -> int:
             continue
 
         is_immature = (today - r_date).days < window_days
+        win_end_dt = r_dt + datetime.timedelta(days=window_days, hours=23, minutes=59, seconds=59)
+        min_commit_dt = r_dt - datetime.timedelta(minutes=5)
         toks, pr_ref = target_tokens(r)
         slug_covered = True
         if pr_ref is not None and pr_ref[0]:
             if has_reversal_source:
                 slug_covered = (pr_ref[0] in covered_slugs) or (has_unidentified_local_repo and single_repo)
+                if slug_covered and pr_ref[0] in truncated_since_dt and min_commit_dt < truncated_since_dt[pr_ref[0]]:
+                    slug_covered = False
                 if not slug_covered and (cat in CODE_CATEGORIES):
                     unverified_repos.add(pr_ref[0])
             elif cat in CODE_CATEGORIES:
@@ -514,71 +660,12 @@ def run_reversals(args: argparse.Namespace) -> int:
                 if pstep:
                     by_proof[pstep]["observableMatured"] += 1
 
-        win_end_dt = r_dt + datetime.timedelta(days=window_days, hours=23, minutes=59, seconds=59)
-        min_commit_dt = r_dt - datetime.timedelta(minutes=5)
         if not toks and pr_ref is None:
             continue
 
-        confirmed_ev: Optional[str] = None
-        cand_evs: List[str] = []
-        r_title = str(r.get("title") or "").strip()
-        r_is_revert_pr = bool(re.match(r"^(?:revert\b|差し戻し|ロールバック)", r_title, re.I))
-        own_pr_num = pr_ref[1] if pr_ref is not None else ""
-
-        for c in commits:
-            c_dt = parse_iso_dt(c["iso"])
-            if c_dt is None or c_dt < min_commit_dt or c_dt > win_end_dt:
-                continue
-            if not commit_matches_reply(c, toks, pr_ref, single_repo):
-                continue
-            subj = c["subject"].strip()
-            # 採用した PR 自身のマージ／squash コミット（例: `fix: ... (#51)`, `Merge pull request #50`,
-            # および Revert PR #50 自身の `Revert "..." (#50)`）を自己撤回・後続修正と誤認しない
-            if own_pr_num:
-                if re.match(rf"^Merge pull request #{re.escape(own_pr_num)}\b", subj, re.I):
-                    continue
-                if re.search(rf"\(#{re.escape(own_pr_num)}\)\s*$", subj):
-                    if not re.match(r"^revert\b", subj, re.I):
-                        continue
-                    if r_is_revert_pr and not re.match(r'^revert\s+"?revert\b', subj, re.I):
-                        continue
-            if re.search(r"\brevert\b|差し戻し|ロールバック", subj, re.I):
-                if r_is_revert_pr and not re.search(r'revert\s+"?revert\b', subj, re.I):
-                    continue
-                if cat in CODE_CATEGORIES:
-                    confirmed_ev = f"revert commit {c['sha']} ({c['date']}): {subj}"
-                    break
-                cand_evs.append(f"関連 revert コミット {c['sha']} ({c['date']}): {subj}")
-                continue
-            if re.search(r"\b(?:fix|hotfix|bugfix)\b|修正|手戻り|不具合", subj, re.I):
-                cand_evs.append(f"後続修正コミット {c['sha']} ({c['date']}): {subj}")
-
-        if not confirmed_ev:
-            for pr in prs_extra:
-                created_dt = parse_iso_dt(str(pr.get("createdAt") or ""))
-                if created_dt is None or created_dt < min_commit_dt or created_dt > win_end_dt:
-                    continue
-                pr_url = str(pr.get("url") or "")
-                if pr_url and pr_url == str(r.get("url") or ""):
-                    continue
-                pr_text = f"{pr.get('title', '')}\n{pr.get('body', '')}"
-                if not any(token_in_text(t, pr_text) for t in toks):
-                    continue
-                if re.search(r"\brevert\b|差し戻し|ロールバック", str(pr.get("title") or ""), re.I):
-                    pr_state = str(pr.get("state") or "").strip().upper()
-                    pr_merged = pr.get("merged")
-                    pr_merged_at = str(pr.get("mergedAt") or pr.get("merged_at") or "").strip()
-                    is_unmerged_pr = (pr_merged is False) or (
-                        pr_state in ("OPEN", "CLOSED") and not pr_merged_at and pr_merged is not True
-                    )
-                    if cat in CODE_CATEGORIES and not is_unmerged_pr:
-                        confirmed_ev = f"revert PR {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}"
-                        break
-                    label = "未マージ revert PR" if is_unmerged_pr else "関連 revert PR"
-                    cand_evs.append(f"{label} {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}")
-                    continue
-                if re.search(r"\b(?:fix|hotfix)\b|修正|手戻り", str(pr.get("title") or ""), re.I):
-                    cand_evs.append(f"後続修正 PR {pr_url} ({created_dt.date().isoformat()}): {pr.get('title', '')}")
+        confirmed_ev, cand_evs = _match_reversal_evidence(
+            r, cat, toks, pr_ref, min_commit_dt, win_end_dt, commits, prs_extra, single_repo
+        )
 
         if not confirmed_ev and not is_immature:
             for m in messages:
@@ -627,6 +714,59 @@ def run_reversals(args: argparse.Namespace) -> int:
             }
             candidate_list.append(entry_cand)
 
+    # 直前成熟コホート（[today-2W+1, today-W]）が補完取得された場合、確定撤回率を独立集計する
+    mature_cohort_payload: Optional[Dict[str, object]] = None
+    if mature_cohort_replies and cohort_start_date is not None and cohort_end_date is not None:
+        mc_matured = 0
+        mc_obs = 0
+        mc_rev = 0
+        mc_confirmed: List[Dict[str, str]] = []
+        for r in mature_cohort_replies:
+            r_dt = parse_iso_dt(str(r.get("repliedAt") or ""))
+            if r_dt is None:
+                continue
+            mc_matured += 1
+            cat = classify_category(r)
+            toks, pr_ref = target_tokens(r)
+            win_end_dt = r_dt + datetime.timedelta(days=window_days, hours=23, minutes=59, seconds=59)
+            min_commit_dt = r_dt - datetime.timedelta(minutes=5)
+            slug_cov = True
+            if pr_ref is not None and pr_ref[0]:
+                if has_reversal_source:
+                    slug_cov = (pr_ref[0] in covered_slugs) or (has_unidentified_local_repo and single_repo)
+                    if slug_cov and pr_ref[0] in truncated_since_dt and min_commit_dt < truncated_since_dt[pr_ref[0]]:
+                        slug_cov = False
+                    if not slug_cov and (cat in CODE_CATEGORIES):
+                        unverified_repos.add(pr_ref[0])
+                elif cat in CODE_CATEGORIES:
+                    unverified_repos.add(pr_ref[0])
+            is_obs = has_reversal_source and slug_cov and (cat in CODE_CATEGORIES) and (pr_ref is not None or bool(toks))
+            if not is_obs:
+                continue
+            mc_obs += 1
+            mc_ev, _ = _match_reversal_evidence(
+                r, cat, toks, pr_ref, min_commit_dt, win_end_dt, commits, prs_extra, single_repo
+            )
+            if mc_ev:
+                mc_rev += 1
+                mc_confirmed.append(
+                    {
+                        "id": str(r.get("id") or ""),
+                        "repliedAt": str(r.get("repliedAt") or ""),
+                        "category": cat,
+                        "evidence": mc_ev,
+                    }
+                )
+        mature_cohort_payload = {
+            "from": cohort_start_date.isoformat(),
+            "to": cohort_end_date.isoformat(),
+            "maturedAdopted": mc_matured,
+            "observableMatured": mc_obs,
+            "reversed": mc_rev if has_reversal_source else None,
+            "reversalRate": (round(mc_rev / mc_obs, 4) if (has_reversal_source and mc_obs > 0) else None),
+            "confirmedReversals": mc_confirmed,
+        }
+
     causes, cause_err = parse_cause_args(args.cause or [])
     if cause_err:
         print(cause_err, file=sys.stderr)
@@ -656,8 +796,10 @@ def run_reversals(args: argparse.Namespace) -> int:
         "today": today.isoformat(),
         "windowDays": window_days,
         "reversalVerified": has_reversal_source,
+        "autoResolvedRepos": auto_resolved_repos,
         "unverifiedRepos": sorted(unverified_repos),
         "failedRepos": failed_repos,
+        "matureCohort": mature_cohort_payload,
         "noRecommendation": no_recommendation_count,
         "immatureAdoptedExcluded": immature_adopted,
         "earlyObservable": early_observable,
@@ -716,8 +858,21 @@ def run_reversals(args: argparse.Namespace) -> int:
         )
     else:
         print("- 確定した撤回（revert）: unknown（--repo / --prs-json 未指定のため未検証）")
+    if auto_resolved_repos:
+        print(f"- 自動検証リポジトリ（GitHub API）: {', '.join(auto_resolved_repos)}")
+    if mature_cohort_payload is not None:
+        mc_rr = (
+            f"{mature_cohort_payload['reversalRate']:.1%}"
+            if mature_cohort_payload["reversalRate"] is not None
+            else ("unknown" if not has_reversal_source else "-")
+        )
+        mc_rev_s = str(mature_cohort_payload["reversed"]) if has_reversal_source else "unknown"
+        print(
+            f"- 直前成熟コホート（{mature_cohort_payload['from']}〜{mature_cohort_payload['to']}）の確定撤回: "
+            f"{mc_rev_s}/{mature_cohort_payload['observableMatured']} 件（採用 {mature_cohort_payload['maturedAdopted']} 件、確定撤回率: {mc_rr}）"
+        )
     if unverified_repos:
-        print(f"- 未検証リポジトリ（--repo 未指定）: {', '.join(sorted(unverified_repos))}")
+        print(f"- 未検証リポジトリ（未取得・上限超過・100件超打切等）: {', '.join(sorted(unverified_repos))}")
     if failed_repos:
         print(f"- ⚠️ 履歴取得に失敗したリポジトリ（検証対象外）: {', '.join(failed_repos)}")
     print(f"- 人が確定する曖昧候補（修正コミット／後続発言）: {len(candidate_list)} 件")
@@ -855,7 +1010,7 @@ def run_prose_audit(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: Optional[List[str]] = None, gh_commit_fetcher=None) -> int:
     p = argparse.ArgumentParser(description="Calculate adoption/reversal rates and audit prose rules")
     p.add_argument("--prose-audit", action="store_true")
     p.add_argument("--skills", default="")
@@ -865,6 +1020,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--state-dir", default="")
     p.add_argument("--messages", default="")
     p.add_argument("--repo", action="append")
+    p.add_argument("--auto-repo", action="store_true", help="--repo 未指定時に GitHub API（gh api）から対象リポのコミット履歴を自動取得する")
+    p.add_argument("--no-auto-repo", action="store_true", help="decisions-*.jsonl 読込時の GitHub API 自動リポ解決を無効化する")
     p.add_argument("--prs-json", default="")
     p.add_argument("--profile", default="")
     p.add_argument("--window-days", type=int, default=None)
@@ -882,7 +1039,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("--prose-audit には --skills が必要です", file=sys.stderr)
             return 2
         return run_prose_audit(args)
-    return run_reversals(args)
+    return run_reversals(args, gh_commit_fetcher=gh_commit_fetcher)
 
 
 if __name__ == "__main__":

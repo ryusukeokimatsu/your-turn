@@ -249,4 +249,19 @@ else
   FAILED=1
 fi
 
+if [ -f "$ROOT/CLAUDE.md" ]; then
+  echo "ok   CLAUDE.md（開発境界原則）がリポジトリ直下に存在する"
+else
+  echo "FAIL CLAUDE.md がリポジトリ直下に存在しない"
+  FAILED=1
+fi
+
+stop_gate_lines="$(wc -l < "$ROOT/scripts/yt/stop_gate.py" | tr -d '[:space:]')"
+if [ "$stop_gate_lines" -le 700 ]; then
+  echo "ok   scripts/yt/stop_gate.py が 700 行以下（現在 ${stop_gate_lines} 行：外部 CLI パーサ肥大化ガード）"
+else
+  echo "FAIL scripts/yt/stop_gate.py が 700 行を超過している（現在 ${stop_gate_lines} 行）。外部 CLI/MCP 固有パーサを足さず ask/passthrough＋対象リポ CI へ逃がしてください"
+  FAILED=1
+fi
+
 exit "$FAILED"

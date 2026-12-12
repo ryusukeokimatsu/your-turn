@@ -721,4 +721,16 @@ echo '{"issue-P4-RC2": {"column": "you", "title": "RC不正", "ask": "?", "choic
 check "優先度4: choices に含まれない recommendedChoice は board writes で exit 1 になる" \
   "$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p4-rc-bad.json" 2>&1; echo "exit=$?")" "exit=1" yes
 
+# Step 1 回帰: detail のみ更新したときに古い recommendedChoice が残留せず新 detail から再解決されること
+mkdir -p "$WORK/rc-upd-board/items"
+cat >"$WORK/rc-upd-board/items/issue-RC-UPD.json" <<'EOF'
+{"column":"you","title":"再出題","ask":"どれにする？","choices":["案A","案B"],"recommendedChoice":"案A","detail":"おすすめ: 案A\n根拠: `a.py:1`\n読んだもの: a.py","handledAt":""}
+EOF
+echo '{"issue-RC-UPD": {"detail": "おすすめ: 案B\n根拠: `a.py:2`\n読んだもの: a.py"}}' >"$WORK/rc-upd-b.json"
+check "Step1: detail 更新でおすすめが案Bへ変わると recommendedChoice も案Bへ自動更新される" \
+  "$(python3 -B "$YT" board writes --board "$WORK/rc-upd-board" --changes "$WORK/rc-upd-b.json" | jq -r '.[0].data.recommendedChoice')" "案B" yes
+echo '{"issue-RC-UPD": {"detail": "おすすめ: 曖昧表現\n根拠: `a.py:2`\n読んだもの: a.py"}}' >"$WORK/rc-upd-ambig.json"
+check "Step1: detail 更新でおすすめが曖昧になると旧 recommendedChoice を引き継がず exit 1 で止める" \
+  "$(python3 -B "$YT" board writes --board "$WORK/rc-upd-board" --changes "$WORK/rc-upd-ambig.json" 2>&1; echo "exit=$?")" "exit=1" yes
+
 exit "$FAILED"

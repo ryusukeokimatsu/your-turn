@@ -442,11 +442,30 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         if "recommendedChoice" in cleaned and cleaned["recommendedChoice"] is not None:
             if not isinstance(cleaned["recommendedChoice"], str):
                 sys.exit(f"{item_id}: recommendedChoice は文字列または null で書く")
-        eff_rec = cleaned["recommendedChoice"] if "recommendedChoice" in cleaned else ("" if moved else (old or {}).get("recommendedChoice", ""))
+        detail_changed = "detail" in cleaned
+        if "recommendedChoice" in cleaned:
+            eff_rec = cleaned["recommendedChoice"]
+        elif moved or detail_changed:
+            eff_rec = ""
+        else:
+            eff_rec = (old or {}).get("recommendedChoice", "")
+        valid_ch = [str(c) for c in (eff_choices or []) if isinstance(c, str) and c]
         if eff_rec and ("recommendedChoice" in cleaned or "choices" in cleaned):
-            valid_ch = [str(c) for c in (eff_choices or []) if isinstance(c, str) and c]
             if not valid_ch or eff_rec not in valid_ch:
                 sys.exit(f"{item_id}: recommendedChoice（{eff_rec!r}）が choices に含まれていません")
+        if not eff_rec and "recommendedChoice" not in cleaned:
+            eff_detail_for_rec = cleaned["detail"] if detail_changed else ("" if moved else (old or {}).get("detail", ""))
+            auto_rec = ""
+            if valid_ch and isinstance(eff_detail_for_rec, str) and eff_detail_for_rec:
+                from yt.retro_collect import extract_recommendation
+
+                cand_rec, auto_status = extract_recommendation(eff_detail_for_rec, valid_ch)
+                if auto_status == "resolved" and cand_rec:
+                    auto_rec = cand_rec
+            if auto_rec:
+                cleaned["recommendedChoice"] = auto_rec
+            elif detail_changed and not moved and (old or {}).get("recommendedChoice"):
+                cleaned["recommendedChoice"] = ""
         # 並べる順（ORDER_ONLY）または配送済み印（forwarded）だけの更新では updatedAt を変えない（待っている長さの目安を保つため）。
         keep_updated_at = old is not None and set(cleaned) <= ORDER_ONLY and "handled" not in change
         data = dict(CLEAR) if moved else {}

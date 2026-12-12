@@ -1056,13 +1056,17 @@ def build_insights(
                 "freeform": 0,
                 "explicit_routine": 0,
                 "repos": set(),
+                "repo_friction": {},
                 "examples": [],
             },
         )
         cell["total"] += 1
         cell[out] += 1
         if skey.startswith("github:"):
-            cell["repos"].add(skey[7:])
+            repo_slug = skey[7:]
+            cell["repos"].add(repo_slug)
+            if out in ("rejected", "adopted_modified"):
+                cell["repo_friction"][repo_slug] = cell["repo_friction"].get(repo_slug, 0) + 1
         if out in ("adopted_clean", "adopted_modified", "rejected", "deferred") and sr == "routine" and r.get("stopReasonExplicit") is True:
             cell["explicit_routine"] += 1
 
@@ -1130,6 +1134,9 @@ def build_insights(
             "deferredCount": c["deferred"],
             "humanOwnedOverlap": is_human_owned,
             "repos": sorted(c["repos"]),
+            "frictionRepos": [
+                repo for repo, cnt in sorted(c["repo_friction"].items(), key=lambda kv: (-kv[1], kv[0])) if cnt >= 2
+            ],
             "examples": c["examples"],
         }
         if is_human_owned:
@@ -1321,11 +1328,16 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             lines.append("- （該当なし）")
         lines.append("### 🟡 要仕組み化・較正（別軸のアクション候補：修正・非採用 2 件以上、または見送り 3 件以上）")
         if dm["automateCandidates"]:
-            lines.append("※第 1 優先は対象リポジトリ側の CI・Rulesets・Environments・lint・CODEOWNERS への PR 提案（使うリポジトリを育てる）です。")
+            lines.append("※修正・非採用が集中する対象リポは CI・Rulesets・Environments・lint・CODEOWNERS への PR 提案（使うリポジトリを育てる）を第 1 優先、見送り由来は収集フィルタ・通知条件の較正を検討してください。")
             for e in dm["automateCandidates"]:
                 overlap = " [🔴判断は人間維持・前段のフィルタ/材料集めを仕組み化]" if e.get("humanOwnedOverlap") else ""
-                repos = e.get("repos") or []
-                repo_hint = f" → 対象リポ `{', '.join(repos[:3])}` の CI/Rulesets/lint 強化 PR を検討" if repos else ""
+                friction_repos = e.get("frictionRepos") or []
+                if friction_repos:
+                    repo_hint = f" → 対象リポ `{', '.join(friction_repos[:3])}` の CI/Rulesets/lint 強化 PR を検討"
+                elif e["frictionCount"] < 2 and e["deferredCount"] >= 3:
+                    repo_hint = " → 収集フィルタ・通知条件の較正を検討（見送り由来）"
+                else:
+                    repo_hint = ""
                 lines.append(
                     f"- `{e['domain']} × {e['stopReason']}`: 修正/非採用 {e['frictionCount']} 件・見送り {e['deferredCount']} 件（{_format_cell_counts(e)}）{overlap}{repo_hint}"
                 )

@@ -160,4 +160,46 @@ python3 -B "$YT" retro reversals --replies "$WORK/replies-work2.jsonl" --repo "$
 check "Issue#144: 2 文字 work='ui' が 'build' の部分一致で誤撤回にならない" \
   "$(jq -r '.confirmedReversals | length' "$WORK/ui_work.json")" "0"
 
+# Step 1: --auto-repo（gh api モック）による自動リポ解決と、--since 直近ウィンドウ時の直前成熟コホート自動補完
+MOCK_BIN="$WORK/mock-bin"
+mkdir -p "$MOCK_BIN" "$WORK/mc-state"
+cat >"$MOCK_BIN/gh" <<'EOF'
+#!/bin/sh
+if [ "$1" = "api" ]; then
+  cat <<'JSON'
+[
+  {"sha": "deadbeef12345678", "commit": {"committer": {"date": "2026-12-03T10:00:00Z"}, "message": "Revert \"fix #99\" (#101)"}}
+]
+JSON
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$MOCK_BIN/gh"
+cat >"$WORK/mc-state/decisions-2026-12.jsonl" <<'EOF'
+{"id":"pr-acme-app-99","repliedAt":"2026-12-02T09:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://github.com/acme/app/pull/99","work":"","title":"PR #99","choices":["マージする","やめる"],"detail":"おすすめ: マージする","schemaVersion":2}
+{"id":"pr-acme-app-105","repliedAt":"2026-12-10T09:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://github.com/acme/app/pull/105","work":"","title":"PR #105","choices":["マージする","やめる"],"detail":"おすすめ: マージする","schemaVersion":2}
+EOF
+mc_md="$(PATH="$MOCK_BIN:$PATH" python3 -B "$YT" retro reversals --state-dir "$WORK/mc-state" --since 2026-12-06 --today 2026-12-12 --json "$WORK/mc.json")"
+check "Step1: 自動リポ解決（gh api）と直前成熟コホート（[today-2W+1, today-W]）の確定撤回率を補完表示する" \
+  "$(jq -r '[.reversalVerified, (.autoResolvedRepos|join(",")), .matureCohort.from, .matureCohort.to, .matureCohort.maturedAdopted, .matureCohort.observableMatured, .matureCohort.reversed, .matureCohort.reversalRate] | join("|")' "$WORK/mc.json")|$(grep -c '直前成熟コホート' <<<"$mc_md")" \
+  "true|acme/app|2026-11-29|2026-12-05|1|1|1|1.0|1"
+
+# Step 1 回帰: 100件上限打ち切りリポは最古コミットより前の返事を偽0%にせず未検証（observableMatured=0）に落とす
+MOCK_TRUNC="$WORK/mock-trunc"
+mkdir -p "$MOCK_TRUNC"
+cat >"$MOCK_TRUNC/gh" <<'EOF'
+#!/bin/sh
+if [ "$1" = "api" ]; then
+  python3 -c 'import json; print(json.dumps([{"sha": f"{i:012x}", "commit": {"committer": {"date": "2026-12-10T12:00:00Z"}, "message": f"chore: {i}"}} for i in range(100)]))'
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$MOCK_TRUNC/gh"
+PATH="$MOCK_TRUNC:$PATH" python3 -B "$YT" retro reversals --state-dir "$WORK/mc-state" --since 2026-12-06 --today 2026-12-12 --json "$WORK/mc-trunc.json" >/dev/null
+check "Step1: 100件上限打ち切り時は最古コミットより前の成熟返事を分母外(observableMatured=0)・unverifiedReposに落とす" \
+  "$(jq -r '[.matureCohort.observableMatured, (.matureCohort.reversalRate // "null"), (.unverifiedRepos|join(","))] | join("|")' "$WORK/mc-trunc.json")" \
+  "0|null|acme/app"
+
 exit "$FAILED"

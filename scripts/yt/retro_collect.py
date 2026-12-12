@@ -135,8 +135,11 @@ def extract_skill_files(path_str, own_set):
         if _is_external_plugin_cache(path_str[:m.end()]):
             continue
         mapped = LEGACY_SKILL_MAP.get(raw_skill, raw_skill)
+        rel = m.group(2)
+        if any(ch in rel for ch in "$*?{}") or ".." in rel.split("/"):
+            continue
         if mapped in own_set:
-            out.append(mapped + "/" + m.group(2))
+            out.append(mapped + "/" + rel)
     return out
 
 
@@ -819,9 +822,17 @@ def main(argv=None):
     print(f"- 人が打った発言: {len(messages)} 件（セッション {len(sessions)} 本）")
     if changes is not None:
         print(f"- スキルを変えたコミット: {changes} 件")
+    from yt.decisions import classify_outcome
+
+    outcome_counts = collections.Counter(classify_outcome(r) for r in final_replies)
+    clean_n = outcome_counts["adopted_clean"]
+    mod_n = outcome_counts["adopted_modified"]
+    eval_n = clean_n + mod_n + outcome_counts["rejected"]
     print(f"- ボードの返事（--board と、記録の read_db から）: {len(final_replies)} 件（うち補足のあるもの {noted} 件）")
-    print(f"- おすすめをそのまま採った返事: {sum(1 for r in final_replies if r['adopted'])} 件"
-          f"（おすすめを返事の履歴から読めた返事 {sum(1 for r in final_replies if r['recommended'])} 件のうち）")
+    print(
+        f"- おすすめ採用の返事: {clean_n + mod_n} 件（無修正 {clean_n} 件 / 条件付き {mod_n} 件、"
+        f"推奨あり評価対象 {eval_n} 件のうち。※見送り {outcome_counts['deferred']} 件・未解決 {outcome_counts['unresolved_choice']} 件は別集計）"
+    )
     print(f"- 発言の一覧: {os.path.join(a.out, 'messages.jsonl')}")
     print(f"- 返事の一覧: {os.path.join(a.out, 'replies.jsonl')}\n")
     print("## 日ごとの発言\n\n| 日 | 発言 |\n|---|---|")
