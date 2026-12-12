@@ -649,4 +649,19 @@ echo "{broken" >"$BROKEN_WSTATE/retro-state.json"
 w_broken="$(python3 -B "$YT" retro watch close db-mig --state-dir "$BROKEN_WSTATE" 2>&1; echo "exit=$?")"
 check "watch close: 破損 retro-state.json ではトレースバックせず exit 1 で止める" "$(grep -c 'exit=1' <<<"$w_broken")" "1"
 
+# AI提案側3欄一致セルフテスト: reply のみに一致する正規表現は拒否し、--reply-only で明示許可、提案側一致は件数を返す
+w_reply_only_fail="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id ro-fail --label "返事語のみ" --match "人のレビューを待つ" --since 2026-12-12 2>&1; echo "exit=$?")"
+check "watch add: reply のみに一致し AI 提案側 3 欄に 0 件一致の正規表現は拒否する" "$(grep -c 'exit=2' <<<"$w_reply_only_fail")" "1"
+
+w_seed_ro_fail="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id ro-seed-fail --label "seed返事語のみ" --match "人のレビューを待つ" --since 2026-12-12 --seed-id pr-acme-1 2>&1; echo "exit=$?")"
+check "watch add: --seed-id 指定時も AI 提案側 3 欄に 0 件一致なら拒否する" "$(grep -c 'exit=2' <<<"$w_seed_ro_fail")" "1"
+
+w_reply_only_ok="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id ro-ok --label "返事語のみ明示許可" --match "人のレビューを待つ" --since 2026-12-12 --reply-only)"
+check "watch add: --reply-only 明示時は reply のみ一致でも登録でき proposalMatchCount=0 を返す" \
+  "$(jq -r '"\(.id)|\(.baselineCount)|\(.proposalMatchCount)"' <<<"$w_reply_only_ok")" "ro-ok|1|0"
+
+w_prop_ok="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id prop-ok --label "提案側一致" --match "DB マイグレーション" --since 2026-12-12)"
+check "watch add: AI 提案側一致時は baselineCount と proposalMatchCount を返す" \
+  "$(jq -r '"\(.id)|\(.baselineCount)|\(.proposalMatchCount)"' <<<"$w_prop_ok")" "prop-ok|1|1"
+
 exit "$FAILED"
