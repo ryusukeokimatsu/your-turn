@@ -13,6 +13,7 @@ import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 from yt.config import config_paths, pack_enabled, pack_explicit, plugin_root
+from yt.markdown_util import iter_non_fenced_lines
 
 PREREQ_REQUIRED_CMDS = ("python3",)
 PREREQ_REQUIRED_AUTH_CMDS = ("gh",)
@@ -41,8 +42,6 @@ MCP_DEFS = [
     ("Google Calendar", ("google_calendar", "google-calendar", "google calendar", "gcal"), "当日以降の予定をボード収集で読むために必要です", "Claude Code デスクトップの Connectors または /mcp から Google Calendar を接続し、ブラウザで本人が Google アカウントを認可してください"),
     ("Outlook", ("outlook", "microsoft outlook"), "Outlook の予定を読むために必要です", "Microsoft 365 / Outlook MCP を追加し、/mcp またはブラウザで本人がサインインしてください"),
 ]
-
-FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
 
 
 def _find_repo_root(start_dir: str) -> str:
@@ -187,12 +186,21 @@ def _extract_local_paths(val: str) -> List[str]:
     return out
 
 
+def _project_scope_matches(proj_key: str, targets: List[str]) -> bool:
+    """~/.claude.json の projects キーが現在の作業対象（project_dir / repo_root）に一致するか。"""
+    if not proj_key or not targets:
+        return False
+    p_real = os.path.realpath(os.path.expanduser(proj_key)).rstrip(os.sep) or os.sep
+    return any(t == p_real for t in targets)
+
+
 def _check_connectors(
     profile_path: str,
     extra_conns: str,
     active_mcp_spec: str,
     repo_root: str,
     pair_pack: Optional[bool] = None,
+    project_dir: str = "",
 ) -> List[Tuple[str, str]]:
     if [n for n, _, _, _ in MCP_DEFS] != list(PREREQ_MCP_CONNECTORS):
         raise RuntimeError("PREREQ_MCP_CONNECTORS and MCP_DEFS out of sync")
@@ -203,15 +211,9 @@ def _check_connectors(
     local_dirs: List[Tuple[str, str, str]] = []
 
     if profile_path and os.path.isfile(profile_path):
-        fence = False
         with open(profile_path, encoding="utf-8", errors="ignore") as f:
-            for raw_ln in f:
+            for _, raw_ln in iter_non_fenced_lines(f):
                 s = raw_ln.rstrip("\r\n")
-                if FENCE_RE.match(s):
-                    fence = not fence
-                    continue
-                if fence:
-                    continue
                 m = re.match(r"^[ \t]*-[ \t]*(?:\*\*)?([^:：*]+)(?:\*\*)?[ \t]*[:：][ \t]*(.*)$", s)
                 if not m:
                     continue
@@ -292,8 +294,17 @@ def _check_connectors(
                 found.update(k.lower() for k in srv.keys())
             projs = data.get("projects")
             if isinstance(projs, dict):
-                for pv in projs.values():
-                    if isinstance(pv, dict) and isinstance(pv.get("mcpServers"), dict):
+                scope_targets = [
+                    os.path.realpath(os.path.expanduser(d)).rstrip(os.sep) or os.sep
+                    for d in (project_dir, repo_root)
+                    if d
+                ]
+                for pk, pv in projs.items():
+                    if not isinstance(pk, str) or not isinstance(pv, dict):
+                        continue
+                    if not _project_scope_matches(pk, scope_targets):
+                        continue
+                    if isinstance(pv.get("mcpServers"), dict):
                         found.update(k.lower() for k in pv["mcpServers"].keys())
         return found
 
@@ -406,7 +417,13 @@ def _check_hooks_json(hooks_data: Any) -> Optional[str]:
     if not isinstance(hooks, dict):
         return None
 
-    def find_cmd(event: str, matcher: Optional[str], subcmd: str) -> Optional[str]:
+    def find_cmd(
+        event: str,
+        matcher: Optional[str],
+        subcmd: str,
+        *,
+        require_on_failure: Optional[str] = None,
+    ) -> Optional[str]:
         entries = hooks.get(event)
         if not isinstance(entries, list):
             return None
@@ -425,6 +442,8 @@ def _check_hooks_json(hooks_data: Any) -> Optional[str]:
             for h in hook_list:
                 if not isinstance(h, dict) or h.get("type") != "command":
                     continue
+                if require_on_failure is not None and h.get("onFailure") != require_on_failure:
+                    continue
                 cmd = h.get("command")
                 if isinstance(cmd, str) and _valid_hook_tokens(cmd, subcmd) is not None:
                     return cmd
@@ -437,10 +456,10 @@ def _check_hooks_json(hooks_data: Any) -> Optional[str]:
     ss_cmd = find_cmd("SessionStart", "startup|resume|clear|compact", "session-start")
     if (
         ss_cmd
-        and find_cmd("PreToolUse", "^Artifact$", "board-guard")
-        and find_cmd("PreToolUse", "Bash", "stop-gate")
-        and find_cmd("PreToolUse", "^mcp__.*", "stop-gate")
-        and find_cmd("PreToolUse", "^(Edit|Write|MultiEdit)$", "path-guard")
+        and find_cmd("PreToolUse", "^Artifact$", "board-guard", require_on_failure="block")
+        and find_cmd("PreToolUse", "Bash", "stop-gate", require_on_failure="block")
+        and find_cmd("PreToolUse", "^mcp__.*", "stop-gate", require_on_failure="block")
+        and find_cmd("PreToolUse", "^(Edit|Write|MultiEdit)$", "path-guard", require_on_failure="block")
         and find_cmd("PostToolUse", "Bash", "stop-gate-post")
         and find_cmd("PostToolUse", "^mcp__.*", "stop-gate-post")
         and find_cmd("PostToolUseFailure", "Bash", "stop-gate-failure")
@@ -524,13 +543,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if (os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0) or connectors_arg:
             has_gh_issue = False
             if os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0:
-                fence = False
                 with open(profile_file, encoding="utf-8", errors="ignore") as f:
-                    for raw_ln in f:
-                        if FENCE_RE.match(raw_ln):
-                            fence = not fence
-                            continue
-                        if not fence and re.match(r"^[ \t]*-[ \t]*(\*\*)?(課題の置き場|issue tracker)(\*\*)?[ \t]*[:：].*github", raw_ln, re.I):
+                    for _, raw_ln in iter_non_fenced_lines(f):
+                        if re.match(r"^[ \t]*-[ \t]*(\*\*)?(課題の置き場|issue tracker)(\*\*)?[ \t]*[:：].*github", raw_ln, re.I):
                             has_gh_issue = True
                             break
             has_gh_extra = bool(re.search(r"gh|github", connectors_arg, re.I))
@@ -568,7 +583,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # 1C. 使う連携ごとの前提
     if (os.path.isfile(profile_file) and os.path.getsize(profile_file) > 0) or connectors_arg or args.prereq_only or pair_pack is True:
-        for sev, msg in _check_connectors(profile_file, connectors_arg, active_mcp_arg, repo_root, pair_pack=pair_pack):
+        for sev, msg in _check_connectors(profile_file, connectors_arg, active_mcp_arg, repo_root, pair_pack=pair_pack, project_dir=project_dir):
             {"OK": ok, "WARN": warn, "NG": ng}[sev](msg)
 
     if args.prereq_only:
@@ -681,7 +696,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 else:
                     ng("フック動作: session-start が期待された JSON を返しませんでした")
             else:
-                warn("フック単体実行: hooks.json の配線は確認済みですが設定ファイルのエラー解消まで停止ゲートを含む全フックは未動作です（解消後に session-start 単体出力を確認します。実効は Claude Code Plugin 有効時のみ／Codex・Antigravity 単体ではフック不在／実行時 fail-open の検知は self-check の範囲外）")
+                warn("フック単体実行: hooks.json の配線は確認済みですが設定ファイルの不備・未作成があるため session-start 単体出力を省略しました（path-guard は常時動作し、stop-gate は config.json 存在時に動作します。全フックの正常動作には設定解消が必要です。実効は Claude Code Plugin 有効時のみ／Codex・Antigravity 単体ではフック不在／フック未起動等による実行時 fail-open の検知は self-check の範囲外）")
 
     # 4. ボード設定
     if cfg_valid:

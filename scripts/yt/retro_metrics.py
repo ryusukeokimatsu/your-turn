@@ -36,7 +36,10 @@ REMINDER = re.compile(
     re.S,
 )
 # 集める回と返事の回の合図。board の description の起動の言葉に合わせる
-COLLECT = re.compile(r"さあ.{0,8}(やる|やろ)|今日やること|窓口を引き継いで|ボードを更新|(?:^|\s)今どうなって(?:る|いる)?[？?!！。]*$")
+COLLECT = re.compile(
+    r"さあ.{0,8}(やる|やろ)|今日やること|窓口を引き継いで|ボードを(?:更新|整理|載せ)|ボードに載せ"
+    r"|(?:^|\s)(?:今どうなって(?:る|いる)?|更新して|整理して)[？?!！。]*$"
+)
 REPLY = re.compile(r"答えた|返事した|\b(?:replied|answered)\b", re.I)
 BOARD_SKILLS = {"board", "your-turn:board", "flow-board", "your-turn:flow-board"}
 KINDS = ("集める", "返事", "報告", "そのほか")
@@ -154,16 +157,17 @@ def read_session(path, tz, until=None, board_id=""):
                     events.append(("window",))
                     has_window_marker = True
                 day = local_day(ts, tz)
+                msg_rid = msg.get("id") or d.get("requestId") or d.get("uuid") or ""
                 for idx, x in enumerate(content):
                     if not isinstance(x, dict) or x.get("type") != "tool_use":
                         continue
                     tname = x.get("name") or ""
                     if tname not in ("Bash", "Artifact"):
                         continue
-                    tid = str(x.get("id") or "") or f"{msg.get('id') or d.get('uuid') or ts}:{idx}:{tname}"
+                    tid = str(x.get("id") or "") or f"{msg_rid or ts}:{idx}:{tname}"
                     if tid not in seen_tools:
                         seen_tools.add(tid)
-                        events.append(("tool", day, tid, tname))
+                        events.append(("tool", day, tid, tname, msg_rid))
             if not isinstance(msg.get("usage"), dict):
                 continue
             rid = msg.get("id") or d.get("requestId") or d.get("uuid")
@@ -184,11 +188,14 @@ def read_session(path, tz, until=None, board_id=""):
     return events
 
 
-def turns_of(events, seen):
+def turns_of(events, seen, seen_tools=None):
     """届いたメッセージごとの回。各回は {kind, day, responses, read, start, end, growth, compacted, copied, tools}。
     seen は、ほかの窓口の記録で数えた応答の ID の集まりで、この記録の応答を足していく。seen にある応答は、
     文脈の基準には使うが、回の応答数と読み直しには数えない。その応答しか無い回は copied にする（再開した
     セッションの記録が、前の会話を写して持つため）。"""
+    if seen_tools is None:
+        seen_tools = set()
+    prior_seen = set(seen)
     turns, cur, prev_end = [], None, None
     for e in events:
         if e[0] == "in":
@@ -204,7 +211,12 @@ def turns_of(events, seen):
                 cur["end"] = None
             prev_end = None
         elif e[0] == "tool" and cur:
-            cur["tools"].setdefault(e[2], e[3])
+            tid, tname = e[2], e[3]
+            msg_rid = e[4] if len(e) > 4 else ""
+            if tid in seen_tools or (msg_rid and msg_rid in prior_seen):
+                continue
+            seen_tools.add(tid)
+            cur["tools"].setdefault(tid, tname)
         elif e[0] == "resp" and not e[6] and cur:
             if e[1] in seen:
                 cur["copied"] = True
@@ -323,12 +335,12 @@ def main(argv=None):
     print(f"- サブエージェントの応答: {subs} 回（うち sonnet・haiku {cheap}）")
 
     print("\n## 窓口\n\n| セッション | 応答 | 1 応答あたりの文脈 | 初回応答の文脈 | 最大の文脈 | 要約回数 |\n|---|---|---|---|---|---|")
-    all_turns, seen = [], set()
+    all_turns, seen, seen_tools = [], set(), set()
     for sid, events, resp in windows:
         ctx = [e[3] for e in resp]
         compacts = sum(1 for e in events if e[0] == "compact" and (len(e) < 2 or e[1] == a.day))
         print(f"| {sid[:8]} | {len(resp)} | {man(sum(ctx) // len(ctx))} | {man(ctx[0])} | {man(max(ctx))} | {compacts} |")
-        all_turns += [t for t in turns_of(events, seen) if t["day"] == a.day]
+        all_turns += [t for t in turns_of(events, seen, seen_tools) if t["day"] == a.day]
     if not windows:
         print("| （窓口なし） | | | | | |")
 

@@ -162,6 +162,58 @@ else
   FAILED=1
 fi
 
+fence_ssot_out="$(python3 -B - "$ROOT" <<'PY'
+import os, re, sys
+root = sys.argv[1]
+sys.path.insert(0, os.path.join(root, "scripts"))
+errs = []
+for dp, _, fns in os.walk(os.path.join(root, "scripts", "yt")):
+    for fn in sorted(fns):
+        if not fn.endswith(".py") or fn == "markdown_util.py":
+            continue
+        fp = os.path.join(dp, fn)
+        rel = os.path.relpath(fp, root)
+        txt = open(fp, encoding="utf-8").read()
+        if re.search(r"\bFENCE_RE\b", txt):
+            errs.append(f"dup-fence-re:{rel}")
+        if re.search(r"\bfence\s*=\s*not\s+fence\b", txt):
+            errs.append(f"dup-fence-toggle:{rel}")
+
+from yt.pr_checklist import extract_unchecked_items
+
+if extract_unchecked_items("```inline``` text\n- [ ] keep me\n") != ["keep me"]:
+    errs.append("inline-backticks-broke-fence")
+if extract_unchecked_items("````md\n```\n- [ ] inside\n````\n- [ ] outside\n") != ["outside"]:
+    errs.append("nested-fence-broke")
+if extract_unchecked_items("<!--\n```\n-->\n- [ ] after comment\n") != ["after comment"]:
+    errs.append("comment-fence-broke")
+if extract_unchecked_items("```html\n<!--\n```\n- [ ] after fence\n") != ["after fence"]:
+    errs.append("fence-comment-broke")
+if extract_unchecked_items("See `<!--` note\n- [ ] keep after inline code\n") != ["keep after inline code"]:
+    errs.append("inline-code-comment-broke")
+if extract_unchecked_items("<!-- unclosed\n- [ ] keep after unclosed\n```\n- [ ] skip in fence\n```\n") != ["keep after unclosed"]:
+    errs.append("unclosed-comment-broke")
+if extract_unchecked_items("<!--\nhint\n--> ```\n- [ ] after comment close fence\n") != ["after comment close fence"]:
+    errs.append("comment-close-fence-broke")
+if extract_unchecked_items("- [ ] <!--\nhint\n--> task\n") != ["task"]:
+    errs.append("multiline-comment-split-broke")
+if extract_unchecked_items("- [ ] ~~task <!--\nnote\n-->~~\n") != []:
+    errs.append("multiline-comment-struck-broke")
+if extract_unchecked_items("> <!--\nnote\n--> - [ ] quoted\n") != []:
+    errs.append("multiline-comment-quote-broke")
+if extract_unchecked_items("<!-- note --> - [ ] task <!-- unclosed\n") != ["task <!-- unclosed"]:
+    errs.append("closed-then-unclosed-comment-broke")
+
+print("errs=" + (",".join(errs) if errs else "none"))
+PY
+)"
+if [ "$fence_ssot_out" = "errs=none" ]; then
+  echo "ok   Issue#144: CommonMark コードフェンス判定が markdown_util に単一化され全エッジケースを満たす"
+else
+  echo "FAIL Issue#144: CommonMark フェンス SSOT 検査: $fence_ssot_out"
+  FAILED=1
+fi
+
 if python3 -B - "$ROOT" <<'PY'
 import importlib, os, sys
 scripts_dir = os.path.join(sys.argv[1], "scripts")

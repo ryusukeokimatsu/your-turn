@@ -21,6 +21,8 @@ import subprocess
 import sys
 from typing import Dict, List, Optional, Set, Tuple
 
+from yt.markdown_util import iter_non_fenced_lines
+
 PR_URL_RE = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/pull/(\d+)(?!\d)")
 LINEAR_ID_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
 GH_ISSUE_RE = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#\d+(?![A-Za-z0-9])")
@@ -59,15 +61,9 @@ def parse_cause_args(raw: List[str]) -> Tuple[Dict[str, str], str]:
 def parse_window_from_profile(profile_path: str) -> Optional[int]:
     if not profile_path or not os.path.isfile(profile_path):
         return None
-    fence = False
     with open(profile_path, encoding="utf-8") as f:
-        for line in f:
+        for _, line in iter_non_fenced_lines(f):
             s = line.rstrip("\r\n")
-            if re.match(r"^ {0,3}(```|~~~)", s):
-                fence = not fence
-                continue
-            if fence:
-                continue
             m = re.match(
                 r"^[ \t]*-[ \t]*(?:\*\*)?(?:撤回判定ウィンドウ|Reversal window)(?:\*\*)?[ \t]*[:：][ \t]*(.*)$",
                 s,
@@ -812,15 +808,9 @@ def run_prose_audit(args: argparse.Namespace) -> int:
         with open(path, encoding="utf-8") as f:
             text = f.read()
         byte_len = len(text.encode("utf-8"))
-        fence = False
         bullets = 0
         mech_candidates = 0
-        for ln in text.splitlines():
-            if re.match(r"^ {0,3}(```|~~~)", ln):
-                fence = not fence
-                continue
-            if fence:
-                continue
+        for _, ln in iter_non_fenced_lines(text.splitlines()):
             if re.match(r"^\s*(?:[-*]|\d+\.)\s+", ln):
                 bullets += 1
                 if MECHANICAL_WORDS_RE.search(ln):

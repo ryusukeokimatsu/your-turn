@@ -436,7 +436,12 @@ def run_audit(
             observed_days = None
 
     connector_injected_mcps = sorted(set(all_mcps) - configured_mcps)
-    confidence = "low_sample_window" if (observed_days is not None and observed_days < 14) else "normal"
+    if observed_days is None:
+        confidence = "no_data"
+    elif observed_days < 14:
+        confidence = "low_sample_window"
+    else:
+        confidence = "normal"
 
     return {
         "since": since or "all",
@@ -501,6 +506,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             )
     elif res["since"] == "all":
         lines.append("- 集計期間: 対象ログなし（※直近の棚卸しには `--since YYYY-MM-DD` を指定してください）")
+        lines.append("- ⚠️ **対象ログが 0 件（confidence: no_data）**: 観測データが無いため未使用候補の棚卸し判断は保留してください。")
+    else:
+        lines.append(f"- 集計期間: 対象ログなし（`--since {res['since']}` 以降に該当セッションがありません）")
+        lines.append("- ⚠️ **対象ログが 0 件（confidence: no_data）**: 観測データが無いため未使用候補の棚卸し判断は保留してください。")
     lines.extend(
         [
             "",
