@@ -71,143 +71,57 @@ def _read_allow_rules(settings_path: str) -> List[str]:
     return [str(x).strip() for x in allow if isinstance(x, str) and x.strip()]
 
 
+_HEREDOC_STRIP_RE = re.compile(
+    r"<<(-?)\s*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\([^\s;\|\&\n]+)|([A-Za-z0-9_-]+))([^\n]*)\n(?:.*?)\n[ \t]*(?:\2|\3|\4|\5)(?=\n|$)",
+    re.S,
+)
+
+
 def _split_bash_segments(cmd: str) -> List[str]:
+    """Bash コマンド文字列から heredoc 本文を除き、区切り演算子で簡易分割する（読取専用棚卸し用）。"""
     if not cmd or not cmd.strip():
         return []
+    stripped = _HEREDOC_STRIP_RE.sub(r"\6", cmd).replace("\\\n", " ")
+    # 簡易クォート整合チェック（未閉クォートは空扱い）
+    in_q: Optional[str] = None
+    esc = False
     segs: List[str] = []
     buf: List[str] = []
-    quote: Optional[str] = None
-    escape = False
-    pending_heredocs: List[Any] = []
-    i = 0
-    n = len(cmd)
-
-    def _flush_seg() -> None:
-        seg = "".join(buf).strip()
-        if seg:
-            segs.append(seg)
-        buf.clear()
-
-    def _consume_heredocs(pos: int) -> int:
-        for delim, strip_tabs in pending_heredocs:
-            while pos < n:
-                nl = cmd.find("\n", pos)
-                if nl == -1:
-                    raw_line = cmd[pos:]
-                    pos = n
-                else:
-                    raw_line = cmd[pos:nl]
-                    pos = nl + 1
-                chk = raw_line[:-1] if raw_line.endswith("\r") else raw_line
-                if strip_tabs:
-                    chk = chk.lstrip("\t")
-                if chk == delim:
-                    break
-        pending_heredocs.clear()
-        return pos
-
-    while i < n:
-        ch = cmd[i]
-        if quote == "'":
+    for ch in stripped:
+        if esc:
+            buf.append(ch)
+            esc = False
+            continue
+        if in_q == "'":
             buf.append(ch)
             if ch == "'":
-                quote = None
-            i += 1
-            continue
-        if escape:
-            buf.append(ch)
-            escape = False
-            i += 1
+                in_q = None
             continue
         if ch == "\\":
-            if i + 1 < n and cmd[i + 1] == "\n":
-                i += 2
-                continue
             buf.append(ch)
-            escape = True
-            i += 1
+            esc = True
             continue
-        if quote == '"':
+        if in_q == '"':
             buf.append(ch)
             if ch == '"':
-                quote = None
-            i += 1
+                in_q = None
             continue
         if ch in ("'", '"'):
-            quote = ch
+            in_q = ch
             buf.append(ch)
-            i += 1
-            continue
-        if ch == "#" and (not buf or buf[-1].isspace()):
-            while i < n and cmd[i] != "\n":
-                i += 1
-            continue
-        if ch == "<" and i + 1 < n and cmd[i + 1] == "<":
-            if i + 2 < n and cmd[i + 2] == "<":
-                buf.append("<<<")
-                i += 3
-                continue
-            strip_tabs = i + 2 < n and cmd[i + 2] == "-"
-            buf.append("<<-" if strip_tabs else "<<")
-            j = i + (3 if strip_tabs else 2)
-            while j < n and cmd[j] in (" ", "\t"):
-                buf.append(cmd[j])
-                j += 1
-            d_chars: List[str] = []
-            d_q: Optional[str] = None
-            d_esc = False
-            while j < n:
-                dc = cmd[j]
-                if d_esc:
-                    d_chars.append(dc)
-                    buf.append(dc)
-                    d_esc = False
-                    j += 1
-                    continue
-                if d_q:
-                    buf.append(dc)
-                    if dc == d_q:
-                        d_q = None
-                    else:
-                        d_chars.append(dc)
-                    j += 1
-                    continue
-                if dc in (" ", "\t", "\r", "\n", ";", "|", "&", "(", ")", "<", ">"):
-                    break
-                buf.append(dc)
-                if dc in ("'", '"'):
-                    d_q = dc
-                elif dc == "\\":
-                    d_esc = True
-                else:
-                    d_chars.append(dc)
-                j += 1
-            delim_str = "".join(d_chars)
-            if delim_str:
-                pending_heredocs.append((delim_str, strip_tabs))
-            i = j
             continue
         if ch in (";", "|", "&", "\n", "(", ")"):
-            _flush_seg()
-            if ch == "\n":
-                i += 1
-                if pending_heredocs:
-                    i = _consume_heredocs(i)
-            elif ch in (";", "|", "&") and i + 1 < n and cmd[i + 1] == ch:
-                i += 2
-            else:
-                i += 1
-            continue
-        if ch in (" ", "\t", "\r"):
-            if buf and buf[-1] != " ":
-                buf.append(" ")
-            i += 1
+            seg = " ".join("".join(buf).split())
+            if seg:
+                segs.append(seg)
+            buf.clear()
             continue
         buf.append(ch)
-        i += 1
-    if quote is not None:
+    if in_q is not None:
         return []
-    _flush_seg()
+    seg = " ".join("".join(buf).split())
+    if seg:
+        segs.append(seg)
     return segs
 
 

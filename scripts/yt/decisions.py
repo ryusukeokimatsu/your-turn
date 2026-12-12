@@ -190,7 +190,8 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
             choices = [c for c in (data.get("choices") or []) if isinstance(c, str) and c]
             if not detail and not choices:
                 continue
-            rec_guess = _extract_recommended(detail, choices) if (detail and choices) else ""
+            rc_val = str(data.get("recommendedChoice") or "").strip()
+            rec_guess = extract_recommendation(detail, choices, recommended_choice=rc_val)[0] if (detail or rc_val) and choices else ""
             ask_ver = str(data.get("askVersion") or "").strip() or compute_ask_version(detail, choices, data.get("choiceBindings"))
             stop_reason = str(data.get("stopReason") or "").strip()
             prev = snaps.get(doc_id)
@@ -389,8 +390,9 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                 reply_val = str(r.get("reply") or "")
                 rec_val = str(r.get("recommended") or "")
                 rec_status = str(r.get("recommendedStatus") or "").strip()
-                if detail_val and (not rec_val or not rec_status):
-                    rec_val, rec_status = extract_recommendation(detail_val, choices_val)
+                rc_hint = str(r.get("recommendedChoice") or "").strip()
+                if (detail_val or rc_hint) and (not rec_val or not rec_status):
+                    rec_val, rec_status = extract_recommendation(detail_val, choices_val, recommended_choice=rc_hint)
                 adopted_val = bool(rec_val) and reply_val == rec_val
                 snap = snaps.get(key[0])
                 explicit_sr = str(r.get("stopReason") or "").strip()

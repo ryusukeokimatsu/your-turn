@@ -700,6 +700,7 @@ body.dragging .drop.over{border-color:var(--you)}
     var entry = {replyId: rid, askVersion: cur.askVersion || "", repliedAt: at, reply: reply, replyNote: note,
       state: cur.state || "", detail: cur.detail || "",
       choices: Array.isArray(cur.choices) ? cur.choices : [],
+      recommendedChoice: cur.recommendedChoice || "",
       stopReason: cur.stopReason || ""};
     var patch = {reply: reply, replyNote: note, repliedAt: at, replyId: rid,
       replies: history(cur).concat([entry])};

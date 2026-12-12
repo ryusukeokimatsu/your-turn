@@ -712,4 +712,13 @@ echo '{"issue-P3-CB5": {"choices": ["別選択肢", "やらない"]}}' >"$WORK/p
 check "Issue#145: 既存 choiceBindings を残したまま choices のみ変更してキー不整合になると exit 1 になる" \
   "$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p3-cb-choices-only.json" 2>&1; echo "exit=$?")" "exit=1" yes
 
+# 優先度4: recommendedChoice 上流バリデーション
+echo '{"issue-P4-RC1": {"column": "you", "title": "RC正常", "ask": "?", "choices": ["案A", "案B"], "recommendedChoice": "案A"}}' >"$WORK/p4-rc-ok.json"
+check "優先度4: choices に含まれる recommendedChoice は board writes を通る" \
+  "$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p4-rc-ok.json" | jq -r '.[0].data.recommendedChoice')" "案A" yes
+
+echo '{"issue-P4-RC2": {"column": "you", "title": "RC不正", "ask": "?", "choices": ["案A", "案B"], "recommendedChoice": "存在しない案"}}' >"$WORK/p4-rc-bad.json"
+check "優先度4: choices に含まれない recommendedChoice は board writes で exit 1 になる" \
+  "$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p4-rc-bad.json" 2>&1; echo "exit=$?")" "exit=1" yes
+
 exit "$FAILED"

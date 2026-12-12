@@ -251,8 +251,9 @@ def doc_replies(doc_id, data):
         if not ask_ver and (in_history or unmoved_single) and (detail or choices):
             ask_ver = compute_ask_version(detail, choices, h.get("choiceBindings") if in_history else data.get("choiceBindings"))
         stop_reason = _clean_str(h.get("stopReason")).strip() if keep_snapshot else ""
+        rc_hint = _clean_str(h.get("recommendedChoice")) if in_history else _clean_str(data.get("recommendedChoice"))
         if in_history or unmoved_single:
-            rec, rec_status = extract_recommendation(detail, choices)
+            rec, rec_status = extract_recommendation(detail, choices, recommended_choice=rc_hint)
         else:
             rec, rec_status = "", ("missing_detail" if not detail else "absent")
         rec_out = {"id": doc_id, "repliedAt": ra, "reply": reply_s,
@@ -262,6 +263,8 @@ def doc_replies(doc_id, data):
                    "detail": detail, "choices": choices, "recommended": rec,
                    "recommendedStatus": rec_status,
                    "adopted": bool(rec) and reply_s == rec}
+        if rc_hint and (in_history or unmoved_single):
+            rec_out["recommendedChoice"] = rc_hint
         if reply_id:
             rec_out["replyId"] = reply_id
         if ask_ver:
@@ -320,13 +323,8 @@ _NEGATIVE_REC_RE = re.compile(
     r"^\s*[*_`「『（(]*(?:なし|無し|見送|やらない|保留|スキップ|none|skip|defer|won'?t)",
     re.I,
 )
-_POLARITY_NEG_RE = re.compile(r"しない|しなくてよい|しなくていい|不要|なし|無し|ずに|せず|やらない|見送|返さない|書かない|出さない|待たず|\b(?:not|don'?t|without|skip|no)\b", re.I)
-_REPORT_PROMPT_RE = re.compile(r"結果を返す|出力を.*貼|流して.*結果|確かめて.*結果")
-_REPORT_OK_RE = re.compile(r"期待どおり|見立てどおり|問題なし|正常|成功|OK")
-_REPORT_ERR_RE = re.compile(r"エラー|違った|失敗|出なかった|NG")
 _PARENS_RE = re.compile(r"[（(][^（）()]*[）)]")
 _REASON_SPLIT_RE = re.compile(r"(?:[。\n]\s*(?:根拠|理由|背景|注意|補足|Reason|Because|Note)\s*[:：]|(?:\s+(?:根拠|理由)\s*[:：]))", re.I)
-_VERB_TAIL_RE = re.compile(r"(?:を押した|を押す|しておく|します|した|する|して|済んだ|済み|完了)[。．.!！\s]*$")
 
 
 def _norm_choice_key(raw: str) -> str:
@@ -342,37 +340,8 @@ def _strip_parens(text: str) -> str:
     return re.sub(r"\s+", " ", cur).strip()
 
 
-def _norm_claim(text: str) -> str:
-    s = _strip_parens(text)
-    s = s.replace("`", "").replace("*", "").replace("「", "").replace("」", "")
-    s = re.sub(r"\s+", " ", s).strip()
-    s = _VERB_TAIL_RE.sub("", s).strip()
-    return s.lower()
-
-
-def _bigrams(text: str) -> "set[str]":
-    compact = re.sub(r"[\s、。.,:：/・\-—_()（）「」『』`'\"]+", "", text.lower())
-    if len(compact) < 2:
-        return {compact} if compact else set()
-    return {compact[i : i + 2] for i in range(len(compact) - 1)}
-
-
-def _bigram_sim(a: str, b: str) -> float:
-    ba, bb = _bigrams(a), _bigrams(b)
-    if not ba or not bb:
-        return 0.0
-    inter = len(ba & bb)
-    if inter == 0:
-        return 0.0
-    union = len(ba | bb)
-    # 短い側に対する包含率と Jaccard の調和で、修飾語が足された選択肢も安定照合する
-    jaccard = inter / union
-    contain = inter / min(len(ba), len(bb))
-    return 0.5 * jaccard + 0.5 * contain
-
-
-def extract_recommendation(detail, choices):
-    """detail と choices から (recommended_choice, status) を返す。
+def extract_recommendation(detail, choices, recommended_choice=""):
+    """recommendedChoice（上流構造化欄）または detail と choices から (recommended_choice, status) を返す。
     status:
       - resolved: choices の 1 つに一意解決
       - explicit_none: 「おすすめ: なし」等の明示的な推奨なし
@@ -380,8 +349,11 @@ def extract_recommendation(detail, choices):
       - missing_detail: detail が空で判定不能
       - unmatched: おすすめ見出しはあるがどの選択肢にも一意解決できない（真の計器異常）
     """
-    detail_s = detail if isinstance(detail, str) else ""
     valid_choices = [c for c in (choices or []) if isinstance(c, str) and c]
+    rc_s = str(recommended_choice or "").strip()
+    if rc_s and rc_s in valid_choices:
+        return rc_s, "resolved"
+    detail_s = detail if isinstance(detail, str) else ""
     if not detail_s.strip():
         return "", "missing_detail"
     lines = detail_s.splitlines()
@@ -431,14 +403,6 @@ def extract_recommendation(detail, choices):
         claim = _REASON_SPLIT_RE.split(rest_s, maxsplit=1)[0].strip()
         claim_first = claim.split("。", 1)[0].strip() or claim
         claim_core = _strip_parens(claim_first)
-        # 事実報告の 2 択（期待どおり/見立てどおり vs エラー/違った）に対する実行依頼は推奨比較ではなく報告扱い
-        if (
-            len(valid_choices) == 2
-            and _REPORT_PROMPT_RE.search(claim)
-            and any(_REPORT_OK_RE.search(c) for c in valid_choices)
-            and any(_REPORT_ERR_RE.search(c) for c in valid_choices)
-        ):
-            return "", "absent"
         # Stage 2: 括弧除去コア一致（唯一 1 件に決まるときのみ）
         if len(claim_core) >= 2:
             exact_core = [c for c in valid_choices if _strip_parens(c) == claim_core]
@@ -472,32 +436,7 @@ def extract_recommendation(detail, choices):
             key_matches = [c for k, c in keyed_choices if k == want_key]
             if len(key_matches) == 1:
                 return key_matches[0], "resolved"
-        # Stage 4: 末尾活用正規化 + bi-gram 類似度（極性整合 + 安全マージン付きで唯一採用）
-        norm_claim = _norm_claim(claim_first)
-        # 括弧内テキストも候補比較に含める（例: 「1（末尾に 1 行足して書く）」）
-        paren_inners = [pm.group(0)[1:-1].strip() for pm in _PARENS_RE.finditer(claim_first) if len(pm.group(0)) >= 5]
-        claim_neg = bool(_POLARITY_NEG_RE.search(claim_first))
-        if len(norm_claim) >= 3 or paren_inners:
-            def _choice_score(c: str) -> float:
-                nc = _norm_claim(c)
-                sims = [
-                    _bigram_sim(norm_claim, nc) if len(norm_claim) >= 3 else 0.0,
-                    _bigram_sim(claim_first.lower(), c.lower()),
-                ]
-                for pin in paren_inners:
-                    sims.append(_bigram_sim(_norm_claim(pin), nc))
-                sc = max(sims)
-                c_neg = bool(_POLARITY_NEG_RE.search(c))
-                if claim_neg != c_neg:
-                    sc = max(0.0, sc - 0.30)
-                return sc
-
-            scored = sorted(((_choice_score(c), c) for c in valid_choices), key=lambda x: -x[0])
-            top_score, top_choice = scored[0]
-            second_score = scored[1][0] if len(scored) >= 2 else 0.0
-            if (len(scored) == 1 and top_score >= 0.35) or (top_score >= 0.42 and (top_score - second_score) >= 0.15):
-                return top_choice, "resolved"
-        # Stage 5: 単一選択肢かつ肯定的な推奨主張（完了確認・承認ボタン等）
+        # Stage 4: 単一選択肢かつ肯定的な推奨主張（完了確認・承認ボタン等）
         if len(valid_choices) == 1 and not _NEGATIVE_REC_RE.match(claim):
             return valid_choices[0], "resolved"
     if not found_heading:
