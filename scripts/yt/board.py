@@ -170,6 +170,23 @@ def _best_effort_sync_decisions(board_dir: str) -> None:
         pass
 
 
+def _revoke_undone_approvals(board: dict, board_dir: str = "") -> None:
+    """Undo・再回答・削除された返事に紐づく未消費承認トークンを自動失効する。"""
+    if not board and not board_dir:
+        return
+    try:
+        from yt.approval import revoke_records
+
+        state_map = {
+            str(doc_id): (str(d.get("repliedAt") or "").strip(), str(d.get("replyId") or "").strip())
+            for doc_id, d in (board or {}).items()
+            if isinstance(d, dict)
+        }
+        revoke_records(active_reply_state_by_doc=state_map, board_item_dir=board_dir or None)
+    except Exception:
+        pass
+
+
 def _classify_route(item, pending_replies):
     if str(item.get("session") or "").strip():
         return "forward_session"
@@ -194,6 +211,7 @@ def _is_forwarded(item, pending_replies):
 def pending(args):
     _best_effort_sync_decisions(args.board)
     items_map, paths_map = _load_board_with_paths(args.board)
+    _revoke_undone_approvals(items_map, args.board)
     if getattr(args, "plan", False):
         include_forwarded = getattr(args, "include_forwarded", False)
         plan_items = []
@@ -413,6 +431,14 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             sr_val = cleaned["stopReason"]
             if not isinstance(sr_val, str) or sr_val not in VALID_STOP_REASONS:
                 sys.exit(f"{item_id}: stopReason は irreversible / external / policy / routine（または空文字）で書く（{sr_val!r}）")
+        eff_cb = cleaned["choiceBindings"] if "choiceBindings" in cleaned else (None if moved else (old or {}).get("choiceBindings"))
+        if eff_cb is not None and ("choiceBindings" in cleaned or "choices" in cleaned):
+            from yt.approval import validate_choice_bindings
+
+            eff_choices = cleaned.get("choices") if "choices" in cleaned else (None if moved else (old or {}).get("choices"))
+            cb_err = validate_choice_bindings(eff_cb, choices=eff_choices, require_choices=True)
+            if cb_err:
+                sys.exit(f"{item_id}: {cb_err}")
         # 並べる順（ORDER_ONLY）または配送済み印（forwarded）だけの更新では updatedAt を変えない（待っている長さの目安を保つため）。
         keep_updated_at = old is not None and set(cleaned) <= ORDER_ONLY and "handled" not in change
         data = dict(CLEAR) if moved else {}

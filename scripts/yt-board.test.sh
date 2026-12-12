@@ -698,4 +698,18 @@ echo '{"issue-P3-2": {"column": "you", "title": "不正SR", "ask": "?", "stopRea
 p3_bad_sr="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p3-bad-sr.json" 2>&1; echo "exit=$?")"
 check "Issue#145: 不正な stopReason は board writes で exit 1 になる" "$p3_bad_sr" "exit=1" yes
 
+# --- Issue #145 PR 2: choiceBindings バリデーション（空 {}・choices 外キー・choices 単独変更不整合） ---
+echo '{"issue-P3-CB1": {"column": "you", "title": "空CB", "ask": "?", "choices": ["投稿する", "やらない"], "choiceBindings": {}}}' >"$WORK/p3-cb-empty.json"
+check "Issue#145: 空の choiceBindings {} は board writes で exit 1 になる" \
+  "$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p3-cb-empty.json" 2>&1; echo "exit=$?")" "exit=1" yes
+
+echo '{"issue-P3-CB2": {"column": "you", "title": "choices外", "ask": "?", "choices": ["投稿する", "やらない"], "choiceBindings": {"存在しない選択肢": {"action": "external_post", "target": "acme/app#1"}}}}' >"$WORK/p3-cb-key.json"
+check "Issue#145: choices に含まれない choiceBindings キーは board writes で exit 1 になる" \
+  "$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p3-cb-key.json" 2>&1; echo "exit=$?")" "exit=1" yes
+
+echo '{"title":"既存CB","column":"you","ask":"?","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"acme/app#1"}}}' >"$DEC_BOARD/issue-P3-CB5.json"
+echo '{"issue-P3-CB5": {"choices": ["別選択肢", "やらない"]}}' >"$WORK/p3-cb-choices-only.json"
+check "Issue#145: 既存 choiceBindings を残したまま choices のみ変更してキー不整合になると exit 1 になる" \
+  "$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p3-cb-choices-only.json" 2>&1; echo "exit=$?")" "exit=1" yes
+
 exit "$FAILED"

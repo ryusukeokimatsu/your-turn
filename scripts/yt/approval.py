@@ -69,6 +69,27 @@ REJECT_OR_HOLD_RE = re.compile(
 )
 
 
+def validate_choice_bindings(cb_val: object, choices: object = None, require_choices: bool = False) -> Optional[str]:
+    """choiceBindings のスキーマ・choices 整合を検証する（各選択肢は {action, target} の 1 操作）。"""
+    if not isinstance(cb_val, dict) or not cb_val:
+        return "choiceBindings は 1 件以上の {選択肢: {action, target}} を持つオブジェクトで書く"
+    valid_choices: Set[str] = set()
+    if isinstance(choices, list) and choices:
+        valid_choices = {str(c).strip() for c in choices if str(c).strip()}
+    if require_choices and not valid_choices:
+        return "choiceBindings を指定するときは非空の choices が必要"
+    for k_lbl, b_obj in cb_val.items():
+        if not isinstance(k_lbl, str) or not k_lbl.strip() or not isinstance(b_obj, dict):
+            return "choiceBindings の各項目は {action, target} のオブジェクトで書く"
+        if valid_choices and k_lbl not in valid_choices:
+            return f"choiceBindings のキー {k_lbl!r} が choices に含まれていません"
+        act_v = b_obj.get("action")
+        tgt_v = b_obj.get("target")
+        if not isinstance(act_v, str) or act_v not in VALID_ACTIONS or not isinstance(tgt_v, str) or not tgt_v.strip():
+            return f"choiceBindings[{k_lbl!r}] には有効な action と非空文字列 target が必要"
+    return None
+
+
 @contextmanager
 def _approval_lock(adir: str, deadline: Optional[float] = None) -> Iterator[None]:
     os.makedirs(adir, mode=0o700, exist_ok=True)
@@ -744,6 +765,47 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         if valid_choices and reply not in valid_choices:
             sys.exit(f"返事が choices に含まれていません: {reply}")
 
+    # 選択肢に束縛された 1 操作（choiceBindings）がある場合は厳格一致＋replyNote 空を強制する
+    reply_note = str(item.get("replyNote") or "").strip()
+    raw_cb = item.get("choiceBindings")
+    if raw_cb is not None:
+        cb_err = validate_choice_bindings(raw_cb, choices=choices, require_choices=True)
+        if cb_err:
+            sys.exit(cb_err)
+    has_choice_bindings = isinstance(raw_cb, dict) and bool(raw_cb)
+    if has_choice_bindings:
+        binding = raw_cb.get(reply)
+        if not isinstance(binding, dict):
+            sys.exit(f"選択された返事「{reply}」は choiceBindings に登録されていない非承認選択肢のため発行できません")
+        if reply_note:
+            sys.exit(f"条件・補足メモ（replyNote）付きの返事は白紙委任防止のため choiceBindings からの自動発行を拒否します: {reply_note[:60]}")
+        b_action = str(binding.get("action") or "").strip()
+        if b_action != action:
+            sys.exit(f"choiceBindings の action（{b_action}）と --action（{action}）が一致しません")
+        b_target = str(binding.get("target") or "").strip()
+        if not b_target:
+            sys.exit(f"choiceBindings[{reply!r}] に target がありません")
+        if action == "merge":
+            b_pr = parse_pr_merge_target(b_target)
+            r_pr = parse_pr_merge_target(raw_target)
+            if not b_pr or not r_pr or (b_pr[0].lower(), b_pr[1].lower(), b_pr[2]) != (r_pr[0].lower(), r_pr[1].lower(), r_pr[2]):
+                sys.exit(f"choiceBindings の merge target（{b_target}）と --target（{raw_target}）が一致しません")
+        elif action == "force_push":
+            b_fp = parse_git_force_push_target(b_target)
+            r_fp = parse_git_force_push_target(raw_target)
+            if not b_fp or not r_fp or b_fp[0] != r_fp[0] or b_fp[1] != r_fp[1] or canonical_force_push_ref(b_fp[2]) != canonical_force_push_ref(r_fp[2]):
+                sys.exit(f"choiceBindings の force_push target（{b_target}）と --target（{raw_target}）が一致しません")
+        else:
+            b_norm = normalize_targets(b_target)
+            sm_req = SLUG_NUM_RE.fullmatch(raw_target.strip())
+            if sm_req:
+                canonical_req = f"{sm_req.group(1)}/{sm_req.group(2)}#{sm_req.group(3)}".lower()
+                tgt_ok = canonical_req in b_norm
+            else:
+                tgt_ok = bool(b_norm and requested_norm and (requested_norm <= b_norm))
+            if not tgt_ok:
+                sys.exit(f"choiceBindings の target（{b_target}）と --target（{raw_target}）が一致しません")
+
     explicit_id = str(item.get("id") or raw.get("doc_id") or "").strip()
     doc_id = explicit_id or os.path.splitext(os.path.basename(item_path))[0]
     item_scopes, item_numbered = extract_item_scopes(item, doc_id)
@@ -927,6 +989,13 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
             board_scoped = bool((not is_local_origin_doc) and linear_team_grounded)
         else:
             board_scoped = bool((not is_local_origin_doc) and (not repo_escalation) and item_scopes and bool(item_scopes & req_scopes))
+        # 高リスク action（external_post / deploy）で choiceBindings が無い旧項目は、
+        # 移行互換のため発行は残しつつ自動 allow（boardScoped）は付与せず確認画面（ask）へ倒す
+        if action in ("external_post", "deploy") and not has_choice_bindings:
+            board_scoped = False
+    # choiceBindings 無しの項目でも replyNote（条件・補足メモ）が付いている場合は自動 allow せず確認画面へ倒す
+    if reply_note:
+        board_scoped = False
     return {
         "source": f"board:{doc_id}@{replied_at}",
         "replayKey": replay_key,
@@ -935,6 +1004,9 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         "boardSha": board_sha,
         "boardBase": board_base,
         "boardScoped": board_scoped,
+        "replyId": str(item.get("replyId") or "").strip(),
+        "boardReply": reply,
+        "boardItemPath": os.path.realpath(item_path),
     }
 
 
@@ -1068,6 +1140,13 @@ def cmd_grant(
             rec["baseRef"] = base_ref
         if base_repo and base_ref:
             rec["baseRepo"] = base_repo
+        if board_info is not None:
+            if str(board_info.get("replyId") or "").strip():
+                rec["replyId"] = str(board_info["replyId"]).strip()
+            if str(board_info.get("boardReply") or "").strip():
+                rec["boardReply"] = str(board_info["boardReply"]).strip()
+            if str(board_info.get("boardItemPath") or "").strip():
+                rec["boardItemPath"] = str(board_info["boardItemPath"]).strip()
 
         dst = os.path.join(adir, f"{token_id}.json")
         fd, tmp = tempfile.mkstemp(prefix=".appr.", suffix=".tmp", dir=adir)
@@ -1136,6 +1215,41 @@ def _build_wanted(action: str, targets: List[str], head_sha: str = "") -> Tuple[
     return wanted, wanted_pr_merges
 
 
+def _is_board_reply_still_active(rec: Dict[str, object]) -> bool:
+    """board:<doc_id>@<repliedAt> 由来トークンが、最新のボード項目ファイル上で Undo・再回答・削除されていないか検証する。"""
+    src = str(rec.get("source") or "")
+    if not (src.startswith("board:") and "@" in src[6:]):
+        return True
+    item_path = str(rec.get("boardItemPath") or "").strip()
+    if not item_path:
+        return True
+    if not os.path.isfile(item_path):
+        return False
+    try:
+        with open(item_path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:
+        return False
+    item = raw.get("data") if isinstance(raw, dict) and isinstance(raw.get("data"), dict) else raw
+    if not isinstance(item, dict):
+        return False
+    cur_replied_at = str(item.get("repliedAt") or "").strip()
+    if not cur_replied_at:
+        return False
+    _src_doc, src_ts = src[6:].rsplit("@", 1)
+    if src_ts and cur_replied_at != src_ts:
+        return False
+    tok_rid = str(rec.get("replyId") or "").strip()
+    cur_rid = str(item.get("replyId") or "").strip()
+    if tok_rid != cur_rid:
+        return False
+    tok_reply = str(rec.get("boardReply") or "").strip()
+    cur_reply = str(item.get("reply") or "").strip()
+    if tok_reply and cur_reply != tok_reply:
+        return False
+    return True
+
+
 def _snapshot_candidates_locked(
     adir: str,
     action: str,
@@ -1161,6 +1275,12 @@ def _snapshot_candidates_locked(
             continue
         exp_ts = _parse_valid_ts(rec.get("expiresAt"))
         if exp_ts is None or exp_ts <= now_ts:
+            continue
+        if not _is_board_reply_still_active(rec):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
             continue
 
         if action == "merge" and wanted_pr_merges:
@@ -1566,9 +1686,11 @@ def revoke_records(
     doc_ids: Optional[List[str]] = None,
     token_ids: Optional[List[str]] = None,
     before_or_at_by_doc: Optional[Dict[str, str]] = None,
+    active_reply_state_by_doc: Optional[Dict[str, Tuple[str, str]]] = None,
+    board_item_dir: Optional[str] = None,
     deadline: Optional[float] = None,
 ) -> int:
-    """未消費（AVAILABLE）の承認レコードを doc_id / token_id / 時刻上限で失効（削除）する。"""
+    """未消費（AVAILABLE）の承認レコードを doc_id / token_id / 時刻上限 / 現在有効な返事状態不一致で失効（削除）する。"""
     adir = approval_dir()
     if not os.path.isdir(adir):
         return 0
@@ -1579,7 +1701,14 @@ def revoke_records(
         for k, v in (before_or_at_by_doc or {}).items()
         if str(k).strip() and str(v).strip()
     }
-    if not dids and not tids and not cut_map:
+    has_state_map = active_reply_state_by_doc is not None
+    reply_state_map = {
+        str(k).strip(): (str(v[0] or "").strip(), str(v[1] or "").strip())
+        for k, v in (active_reply_state_by_doc or {}).items()
+        if str(k).strip() and isinstance(v, (tuple, list)) and len(v) >= 2
+    }
+    norm_board_dir = os.path.realpath(board_item_dir) if board_item_dir else ""
+    if not dids and not tids and not cut_map and not has_state_map:
         return 0
     revoked = 0
     try:
@@ -1607,7 +1736,17 @@ def revoke_records(
                         src_doc, src_ts = src[6:].rsplit("@", 1)
                         if src_doc in dids:
                             matched = True
-                        elif src_doc in cut_map:
+                        elif has_state_map:
+                            tok_rid = str(rec.get("replyId") or "").strip()
+                            if src_doc in reply_state_map:
+                                cur_replied_at, cur_rid = reply_state_map[src_doc]
+                                if not cur_replied_at or (src_ts and cur_replied_at != src_ts) or tok_rid != cur_rid:
+                                    matched = True
+                            elif norm_board_dir:
+                                rec_item_path = str(rec.get("boardItemPath") or "").strip()
+                                if rec_item_path and os.path.dirname(os.path.realpath(rec_item_path)) == norm_board_dir:
+                                    matched = True
+                        if not matched and src_doc in cut_map:
                             cut_ts = cut_map[src_doc]
                             d_src = parse_iso_dt(src_ts)
                             d_cut = parse_iso_dt(cut_ts)
