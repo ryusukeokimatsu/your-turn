@@ -2,6 +2,17 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.21] - 2026-12-13
+
+### セキュリティ・修正
+- **`stop-gate` の環境変数プレフィックス素通り修正と `gh pr edit --add-reviewer` 検出**（`scripts/yt/stop_gate.py`）:
+  - 先頭の環境変数代入（`NAME=VALUE`）を読み飛ばしてコマンド本体を検査するようにし、環境変数プレフィックス付きコマンドは自動 `allow` せず `ask` / `deny` に倒すようにしました。
+  - `gh pr edit` を read-only 短絡から外し、`gh pr edit --add-reviewer` を外部通知として検出するようにしました。
+- **`board-guard` のスクリプト内 fail-open 解消**（`scripts/yt/board_guard.py`）:
+  - `session_id` が空またはドットを含む場合でも hard deny 検査を必ず実行し（soft deny 状態ファイル名のみ安全にハッシュ退避）、`write_db` の `file_path` が読取・パース不可のときはスキップせず fail-closed（終了コード 1）で止めるようにしました。
+- **`links` の返事履歴・スナップショット・`retro reversals` 結線**（`scripts/yt/retro_collect.py`・`scripts/yt/decisions.py`・`scripts/yt/retro_reversals.py`）:
+  - `links` を返事履歴・スナップショット復元・`--reconcile` 統合で保持し、`retro reversals` で `links` / `detail` 内の一意な PR URL から `pr_ref` を解決できるようにしました。
+
 ## [3.3.20] - 2026-12-13
 
 ### 修正
