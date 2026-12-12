@@ -1298,6 +1298,11 @@ def _watch_match_text(row: Dict[str, Any]) -> str:
     return "\n".join(str(row.get(k) or "") for k in ("title", "recommended", "reply", "replyNote", "url"))
 
 
+def _watch_proposal_text(row: Dict[str, Any]) -> str:
+    # AI 提案側の 3 欄（人間の言い換え返事でも取りこぼさない正規表現かを検証するために使う）
+    return "\n".join(str(row.get(k) or "") for k in ("title", "recommended", "url"))
+
+
 def _parse_watch_domains(domain_raw: str) -> Set[str]:
     return {d.strip() for d in str(domain_raw or "").split(",") if d.strip()}
 
@@ -1393,11 +1398,12 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
     p_add = sub.add_parser("add", help="文書ルール導入後の再発監視（watch）を登録する")
     p_add.add_argument("--id", required=True, help="監視 ID（英数字と ._- のみ）")
     p_add.add_argument("--label", required=True, help="監視対象ルールの短い説明")
-    p_add.add_argument("--match", required=True, help="title/recommended/reply/replyNote/url に当てる正規表現")
+    p_add.add_argument("--match", required=True, help="5 欄に当てる正規表現（言い換えすり抜け防止のため AI 提案側 title/recommended/url の汎用語を含める）")
     p_add.add_argument("--since", default="", help="ルール導入日時（YYYY-MM-DD または ISO8601。省略時は現在 UTC）")
     p_add.add_argument("--domain", default="", help="対象 domain の絞り込み（カンマ区切り可）")
     p_add.add_argument("--seed-id", default="", help="1 回目の押し戻し項目 ID（登録時セルフテストで一致を強制検証）")
     p_add.add_argument("--allow-zero-baseline", action="store_true", help="導入前ベースライン 0 件での登録を明示許可する")
+    p_add.add_argument("--reply-only", action="store_true", help="AI 提案側 3 欄に一致せず reply/replyNote のみ一致する正規表現を明示許可する")
     p_add.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
 
     p_list = sub.add_parser("list", help="登録済みの監視ルール一覧を表示する")
@@ -1453,6 +1459,17 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
         domains = _parse_watch_domains(args.domain)
         all_rows = load_decisions(out_dir=sdir)
 
+        baseline_rows = [
+            r
+            for r in all_rows
+            if str(r.get("repliedAt") or "")
+            and not _ts_ge(str(r.get("repliedAt") or ""), since_iso)
+            and (not domains or classify_domain(r) in domains)
+            and classify_outcome(r) in WATCH_PUSHBACK_OUTCOMES
+            and bool(rx.search(_watch_match_text(r)))
+        ]
+        proposal_match_count = sum(1 for r in baseline_rows if rx.search(_watch_proposal_text(r)))
+
         if args.seed_id:
             seed_rows = [r for r in all_rows if str(r.get("id") or "") == args.seed_id]
             if not seed_rows:
@@ -1481,19 +1498,22 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
                     file=sys.stderr,
                 )
                 return 2
+            if not args.reply_only and not any(rx.search(_watch_proposal_text(r)) for r in before_since):
+                print(
+                    f"登録時セルフテスト失敗: --seed-id {args.seed_id} の AI 提案側 3 欄（title/recommended/url）に --match が一致せず、reply/replyNote のみに当たっています（次回「やらない」等と言い換えられるとすり抜けます）。AI 提案側の汎用語を含めるか --reply-only を明示してください",
+                    file=sys.stderr,
+                )
+                return 2
         elif not args.allow_zero_baseline:
-            base_hits = sum(
-                1
-                for r in all_rows
-                if str(r.get("repliedAt") or "")
-                and not _ts_ge(str(r.get("repliedAt") or ""), since_iso)
-                and (not domains or classify_domain(r) in domains)
-                and classify_outcome(r) in WATCH_PUSHBACK_OUTCOMES
-                and bool(rx.search(_watch_match_text(r)))
-            )
-            if base_hits == 0:
+            if not baseline_rows:
                 print(
                     f"登録時セルフテスト失敗: {since_iso} より前の押し戻し履歴に --match が 0 件一致しました（嘘の『再発 0 件』を防ぐため拒否します）。正規表現を見直すか、新規予防ルールなら --allow-zero-baseline を明示してください",
+                    file=sys.stderr,
+                )
+                return 2
+            if not args.reply_only and proposal_match_count == 0:
+                print(
+                    f"登録時セルフテスト失敗: 導入前一致 {len(baseline_rows)} 件のうち AI 提案側 3 欄（title/recommended/url）への一致が 0 件です（reply/replyNote のみに当たっており言い換えですり抜けます）。AI 提案側の汎用語を含めるか --reply-only を明示してください",
                     file=sys.stderr,
                 )
                 return 2
@@ -1528,7 +1548,10 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
                 _write_retro_state_unlocked(sdir, cur)
             finally:
                 fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
-        print(json.dumps(entry, ensure_ascii=False))
+        out_summary = dict(entry)
+        out_summary["baselineCount"] = len(baseline_rows)
+        out_summary["proposalMatchCount"] = proposal_match_count
+        print(json.dumps(out_summary, ensure_ascii=False))
         return 0
 
     if args.watch_cmd == "close":
