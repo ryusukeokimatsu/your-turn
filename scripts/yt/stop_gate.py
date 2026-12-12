@@ -3673,13 +3673,16 @@ def _run(
     yt_entry = os.path.join(plugin_root(), "scripts", "yt.py")
     raw_input = sys.stdin.read()
     if not raw_input.strip():
-        return 0
+        sys.stderr.write("stop-gate internal error: empty hook payload\n")
+        return 1
     try:
         payload = json.loads(raw_input)
-    except Exception:
-        return 0
+    except Exception as e:
+        sys.stderr.write(f"stop-gate internal error: {e}\n")
+        return 1
     if not isinstance(payload, dict):
-        return 0
+        sys.stderr.write("stop-gate internal error: hook payload must be a JSON object\n")
+        return 1
 
     deadline = time.monotonic() + 7.0
     _ACTIVE_DEADLINE = deadline
@@ -3896,5 +3899,6 @@ def main(
             pure_base_merge_verifier=pure_base_merge_verifier,
             pr_meta_fetcher=pr_meta_fetcher,
         )
-    except Exception:
-        return 0
+    except Exception as e:
+        sys.stderr.write(f"stop-gate internal error: {e}\n")
+        return 1

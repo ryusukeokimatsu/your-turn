@@ -128,8 +128,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         return github_pack.main_github(rest)
     if group == "retro":
-        args, rem = p.parse_known_args(raw)
-        rc = args.retro_cmd
+        if rest and rest[0] in ("collect", "reversals", "metrics", "sync-decisions", "summary", "insights", "audit", "nudge", "watch"):
+            rc, rem = rest[0], rest[1:]
+        else:
+            args, rem = p.parse_known_args(raw)
+            rc = args.retro_cmd
         if rc == "collect":
             from yt import retro_collect
 
@@ -168,8 +171,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             return decisions.main_watch(rem)
     if group == "setup":
-        args, rem = p.parse_known_args(raw)
-        sc = args.setup_cmd
+        if rest and rest[0] in ("check", "migrate"):
+            sc, rem = rest[0], rest[1:]
+        else:
+            args, rem = p.parse_known_args(raw)
+            sc = args.setup_cmd
         if sc == "check":
             from yt import setup_check
 
@@ -179,8 +185,22 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             return setup_migrate.main(rem)
     if group == "hook":
-        args, rem = p.parse_known_args(raw)
-        hc = args.hook_cmd
+        if rest and rest[0] in (
+            "session-start",
+            "board-guard",
+            "path-guard",
+            "stop-gate",
+            "stop-gate-post",
+            "stop-gate-failure",
+            "stop-check",
+        ):
+            hc, rem = rest[0], rest[1:]
+            if any(tok in ("-h", "--help") for tok in rem):
+                print(f"usage: yt hook {hc} (reads Claude Code hook JSON from stdin)")
+                return 0
+        else:
+            args, rem = p.parse_known_args(raw)
+            hc = args.hook_cmd
         if hc == "session-start":
             from yt import session_start
 

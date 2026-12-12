@@ -613,4 +613,78 @@ console.log([
   check "Issue#103: board.html の formatPair が構造化 pair を整形する" "$pair_html_chk" "Pair: Codex / 指摘なし|Pair: sub / 採用 (unreached: Gemini)|Pair (exempt): 事実確認|" yes
 fi
 
+# --- Issue #143: fail-closed 読み込み・epoch 比較・ORDER_ONLY handledAt 省略・decide column 省略事前検査・board.html ---
+no_dir_out="$(python3 -B "$YT" board writes --board "$WORK/no-such-board" --changes "$WORK/pair-clear.json" 2>&1; echo "exit=$?")"
+check "Issue#143: 存在しない --board フォルダは fail-closed（exit 1）で止める" "$no_dir_out" "exit=1" yes
+
+ARR_BOARD="$WORK/arr-board"
+mkdir -p "$ARR_BOARD"
+printf '[]\n' >"$ARR_BOARD/pr-arr.json"
+arr_out="$(python3 -B "$YT" board writes --board "$ARR_BOARD" --changes "$WORK/pair-clear.json" 2>&1; echo "exit=$?")"
+check "Issue#143: ルートが配列の JSON を含む --board は fail-closed（exit 1）で止める" "$arr_out" "exit=1" yes
+
+ISO_BOARD="$WORK/iso-board"
+mkdir -p "$ISO_BOARD"
+cat >"$ISO_BOARD/pr-subsec.json" <<'EOF'
+{"title":"Subsec","column":"you","ask":"どうする？","reply":"進める","repliedAt":"2026-12-12T00:00:00.500Z","handledAt":"2026-12-12T00:00:00Z","forwardedAt":"2026-12-12T09:00:00.500+09:00"}
+EOF
+iso_pend="$(python3 -B "$YT" board pending --board "$ISO_BOARD")"
+check "Issue#143: repliedAt(.500Z) > handledAt(Z) を未処理返事として検出する" "$iso_pend" "pr-subsec" yes
+iso_plan="$(python3 -B "$YT" board pending --board "$ISO_BOARD" --plan)"
+check "Issue#143: forwardedAt(+09:00) == repliedAt(.500Z) を配送済みとして扱う" "$(jq -r '.alreadyForwarded | length' <<<"$iso_plan")" "1" yes
+
+echo '{"pr-subsec": {"rank": 1, "rankReason": "最優先"}}' >"$WORK/order-only.json"
+order_err_file="$WORK/order-only.err"
+order_out="$(python3 -B "$YT" board writes --board "$ISO_BOARD" --changes "$WORK/order-only.json" 2>"$order_err_file")"
+check "Issue#143: ORDER_ONLY 更新では handledAt を出力に含めず事前警告も出さない" "$(jq -r '.[0].data | has("handledAt")' <<<"$order_out")|$(wc -c <"$order_err_file" | tr -d ' ')" "false|0" yes
+
+echo '{"pr-subsec": {"ask": "聞き直し", "detail": "詳細"}}' >"$WORK/subsec-ask.json"
+subsec_ask_out="$(python3 -B "$YT" board writes --board "$ISO_BOARD" --changes "$WORK/subsec-ask.json" 2>&1; echo "exit=$?")"
+check "Issue#143: repliedAt(.500Z) > handledAt(Z) の未処理返事あり項目は handled 無しの ask 変更を止める" "$subsec_ask_out" "exit=1" yes
+
+DEC_BOARD="$WORK/dec-nocol-board"
+mkdir -p "$DEC_BOARD"
+cat >"$DEC_BOARD/issue-DEC-1.json" <<'EOF'
+{"title":"DEC-1","column":"you","ask":"旧質問","detail":"おすすめ: 案A\n読んだもの: a.py\n根拠: a.py:1\n残す先: Issue","pair":{"peer":"Codex","verdict":"指摘なし"},"handledAt":""}
+EOF
+cat >"$DEC_BOARD/issue-DEC-WAIT.json" <<'EOF'
+{"title":"DEC-WAIT","column":"waiting","waitFor":"owner/repo#9","ask":"旧質問","detail":"おすすめ: 案A\n読んだもの: a.py\n根拠: a.py:1\n残す先: Issue","handledAt":""}
+EOF
+cat >"$DEC_BOARD/issue-DEC-NOCOLKEY.json" <<'EOF'
+{"title":"DEC-NOCOLKEY","ask":"旧質問","detail":"おすすめ: 案A\n読んだもの: a.py\n根拠: a.py:1\n残す先: Issue","pair":{"peer":"Codex","verdict":"指摘なし"},"handledAt":""}
+EOF
+echo '{"issue-DEC-1": {"ask": "新質問", "detail": "おすすめ: 案B\n読んだもの: a.py\n根拠: a.py:2\n残す先: Issue"}}' >"$WORK/dec-ask-only.json"
+dec_nocol_out="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-ask-only.json" 2>&1; echo "exit=$?")"
+check "Issue#143: 既存 decide(you) 項目の column 省略 ask 更新で pair 欠落を事前停止する" "$dec_nocol_out" "exit=1" yes
+echo '{"issue-DEC-1": {"detail": "おすすめ: 案A\n読んだもの: a.py\n根拠: a.py:2\n残す先: Issue"}}' >"$WORK/dec-detail-only.json"
+dec_det_out="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-detail-only.json")"
+check "Issue#143: 構造化 pair 付き decide(you) 項目の detail のみ部分更新は既存 pair を保持して通す" "$(jq -r '.[0].doc_id' <<<"$dec_det_out")" "issue-DEC-1" yes
+echo '{"issue-DEC-1": {"pair": null}}' >"$WORK/dec-pair-null.json"
+dec_pnull_out="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-pair-null.json" 2>&1; echo "exit=$?")"
+check "Issue#143: decide(you) 項目の pair: null 単独消去を事前停止する" "$dec_pnull_out" "exit=1" yes
+echo '{"issue-DEC-NOCOLKEY": {"ask": "新質問", "detail": "おすすめ: 案B\n読んだもの: a.py\n根拠: a.py:2\n残す先: Issue"}}' >"$WORK/dec-nocolkey-ask.json"
+dec_nck_out="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-nocolkey-ask.json" 2>&1; echo "exit=$?")"
+check "Issue#143: column キー省略の既存 decide 項目でも ask 更新時の pair 欠落を事前停止する" "$dec_nck_out" "exit=1" yes
+echo '{"issue-DEC-WAIT": {"ask": "新質問", "detail": "おすすめ: 案B\n読んだもの: a.py\n根拠: a.py:2\n残す先: Issue"}}' >"$WORK/dec-wait-ask.json"
+dec_wait_out="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-wait-ask.json")"
+check "Issue#143: 既存 waiting 項目の column 省略 ask 更新は誤ブロックせず通す" "$(jq -r '.[0].doc_id' <<<"$dec_wait_out")" "issue-DEC-WAIT" yes
+
+if command -v node >/dev/null 2>&1; then
+  iso_html_chk="$(TZ=Asia/Tokyo node -e '
+const fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const m = html.match(/var NAIVE_ISO_RE[\s\S]*?function hasActiveDispatch\(d\)\{[^\n]+\}/);
+const fn = new Function("var COLS=[\"you\",\"waiting\",\"done\"];function colOf(d){return COLS.indexOf(d.column)>=0?d.column:\"you\";}\n" + m[0] + "\nreturn {waitingForClaude,isDispatched,hasActiveDispatch,isoCmp};")();
+console.log([
+  fn.waitingForClaude({repliedAt:"2026-12-12T00:00:00.500Z", handledAt:"2026-12-12T00:00:00Z"}),
+  fn.isDispatched({column:"you", repliedAt:"2026-12-12T00:00:00.500Z", forwardedAt:"2026-12-12T09:00:00.500+09:00"}),
+  fn.hasActiveDispatch({forwardedAt:"2026-12-12T00:00:00.500Z", handledAt:"2026-12-12T00:00:00Z"}),
+  fn.isoCmp("2026-12-12T09:00:00+09:00", "2026-12-12T00:00:00Z"),
+  fn.isoCmp("2026-12-12T00:00:00", "2026-12-12T00:00:00Z"),
+  fn.isoCmp("2026-12-12T00:00:00.000501Z", "2026-12-12T00:00:00.000500Z") > 0,
+].join("|"));
+' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
+  check "Issue#143: board.html の isoCmp がタイムゾーン省略(UTC)・マイクロ秒差を Python と一致させる" "$iso_html_chk" "true|true|true|0|0|true" yes
+fi
+
 exit "$FAILED"

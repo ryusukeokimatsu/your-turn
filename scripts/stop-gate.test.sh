@@ -1657,4 +1657,9 @@ check "gh pr comment: 変数展開入りは素通りせず ask" \
 check "gh pr comment: bot コマンドと gh pr merge の複合は merge で止まる" \
   "$(PATH="$BOT_GH_BIN:$PATH" run_bash_gate_raw 'gh pr comment 369 -R acme/app --body "@coderabbitai review" && gh pr merge 369 -R acme/app --squash')" "deny"
 
+sg_bad_rc="$(python3 -B "$YT" hook stop-gate <<<"{" >/dev/null 2>&1; echo "$?")"
+sg_empty_rc="$(python3 -B "$YT" hook stop-gate </dev/null >/dev/null 2>&1; echo "$?")"
+sg_arr_rc="$(python3 -B "$YT" hook stop-gate <<<"[]" >/dev/null 2>&1; echo "$?")"
+check "Issue#143: stop-gate は不正 JSON・空入力・配列入力時に fail-closed（exit 1）になる" "${sg_bad_rc}|${sg_empty_rc}|${sg_arr_rc}" "1|1|1"
+
 exit "$FAILED"

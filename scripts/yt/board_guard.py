@@ -86,15 +86,20 @@ BOT_REPLY_ASK_RE = re.compile(r"bot[の\s]*(?:コメント|指摘).*対応")
 PATH_ONLY_DETAIL_RE = re.compile(
     r"^(?:[^\n]{0,24}[:：][ \t]*)?(?:~|\./|/[A-Za-z0-9._-]+/)[ A-Za-z0-9._/-]*$"
 )
-FRAC_SEC_RE = re.compile(r"\.[0-9]+")
-NAIVE_ISO_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$")
+FRAC_SEC_RE = re.compile(r"\.([0-9]+)")
+NAIVE_ISO_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?$")
+
+
+def _norm_frac_sec(m: re.Match) -> str:
+    # Python 3.9/3.10 の fromisoformat 互換のため小数秒を 6 桁（マイクロ秒）に正規化して精度を保つ
+    return "." + m.group(1)[:6].ljust(6, "0")
 
 
 def _parse_iso_epoch(val: Any) -> Optional[float]:
     if not isinstance(val, str) or not val:
         return None
-    s = FRAC_SEC_RE.sub("", val.strip())
-    if s.endswith("Z"):
+    s = FRAC_SEC_RE.sub(_norm_frac_sec, val.strip(), count=1)
+    if s.endswith(("Z", "z")):
         s = s[:-1] + "+00:00"
     elif NAIVE_ISO_RE.match(s):
         s = s + "+00:00"
@@ -105,6 +110,20 @@ def _parse_iso_epoch(val: Any) -> Optional[float]:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=datetime.timezone.utc)
     return dt.timestamp()
+
+
+def iso_ge(a: str, b: str) -> bool:
+    ea, eb = _parse_iso_epoch(a), _parse_iso_epoch(b)
+    if ea is not None and eb is not None:
+        return ea >= eb
+    return a >= b
+
+
+def iso_gt(a: str, b: str) -> bool:
+    ea, eb = _parse_iso_epoch(a), _parse_iso_epoch(b)
+    if ea is not None and eb is not None:
+        return ea > eb
+    return a > b
 
 
 def _deny(reason: str) -> None:
@@ -235,6 +254,7 @@ def _pair_reported(detail: str) -> bool:
 def validate_write_docs(
     docs: List[Dict[str, Any]],
     now_epoch: Optional[float] = None,
+    existing_items: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> tuple:
     """書き込みドキュメント一覧を検証し (reply_lines, hard_problems, soft_problems) を返す。"""
     reply_lines: List[str] = []
@@ -269,7 +289,7 @@ def validate_write_docs(
             state["handledAt"] = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
         fwd_s = state["forwardedAt"]
         hnd_s = state["handledAt"]
-        if fwd_s and hnd_s and hnd_s >= fwd_s:
+        if fwd_s and hnd_s and iso_ge(hnd_s, fwd_s):
             hard_problems.append(
                 f"- {doc_id}: forwardedAt（{fwd_s}）と handledAt（{hnd_s}）を同時に同じ時刻以上で書いている。"
                 "作業セッションへ中継した返事は handled を付けず forwarded: true のみ指定する（同時に書くとボード上で未回答 TODO に戻って見える）"
@@ -291,14 +311,26 @@ def validate_write_docs(
             )
         # decide のペアの欄は、TODO に出ると分かる書き込み（column に you を書いたか、列を書かずに新しく作る set）なら、
         # waitFor が残っていても見る。列を書かない update は、今の列が WAITING かもしれないので見ない。
+        # existing_items が渡された事前検査では、detail / pair / column / ask のいずれかを触る update について
+        # 既存値と今回更新を重ねた実効値で判定する（detail のみ部分更新で既存 pair を誤ブロックせず、pair: null 単独消去も止める）。
         # ボード（board.html の colOf）は、waiting・done 以外の列（null や知らない値を含む）を TODO に出す。
-        if "column" in d:
-            decide_todo = d.get("column") not in ("waiting", "done")
+        old_item = existing_items.get(doc_id) if (existing_items is not None and entry["op"] == "update") else None
+        if isinstance(old_item, dict):
+            touches_decide = any(k in d for k in ("detail", "pair", "column", "ask"))
+            eff_col = d["column"] if "column" in d else old_item.get("column")
+            eff_detail = d["detail"] if "detail" in d else old_item.get("detail")
+            eff_pair = d["pair"] if "pair" in d else old_item.get("pair")
+            decide_todo = touches_decide and (eff_col not in ("waiting", "done"))
         else:
-            decide_todo = entry["op"] == "set"
-        if decide_todo and isinstance(detail, str) and (RECOMMEND_RE.search(detail) or DECIDE_RECOMMEND_RE.search(detail)):
-            has_valid_pair = is_valid_pair_obj(d.get("pair")) or _pair_reported(detail)
-            if DECIDE_MARKER_RE.search(detail) and not has_valid_pair:
+            eff_detail = detail
+            eff_pair = d.get("pair")
+            if "column" in d:
+                decide_todo = d.get("column") not in ("waiting", "done")
+            else:
+                decide_todo = entry["op"] == "set"
+        if decide_todo and isinstance(eff_detail, str) and (RECOMMEND_RE.search(eff_detail) or DECIDE_RECOMMEND_RE.search(eff_detail)):
+            has_valid_pair = is_valid_pair_obj(eff_pair) or _pair_reported(eff_detail)
+            if DECIDE_MARKER_RE.search(eff_detail) and not has_valid_pair:
                 hard_problems.append(
                     f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、pair 欄（または従来の「ペア:」1 行）が無い。pair 欄に {{\"peer\": \"<当てた相手>\", \"verdict\": \"<指摘ごとの採否か『指摘なし』>\"}}（呼べなかった相手があれば \"unreached\" を追加、事実確認のみなら {{\"exempt\": \"事実を確かめる Issue\"}}）を書いてください（work の playbooks/decide.md 手順 3・4）"
                 )
@@ -381,10 +413,12 @@ def _revoke_stale_approvals(docs: List[Dict[str, Any]]) -> None:
 def run() -> int:
     raw = sys.stdin.read()
     if not raw.strip():
-        return 0
+        sys.stderr.write("board-guard internal error: empty hook payload\n")
+        return 1
     payload = json.loads(raw)
     if not isinstance(payload, dict):
-        return 0
+        sys.stderr.write("board-guard internal error: hook payload must be a JSON object\n")
+        return 1
     session = str(payload.get("session_id") or "")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", session):
         return 0
@@ -464,5 +498,6 @@ def run() -> int:
 def main() -> int:
     try:
         return run()
-    except Exception:
-        return 0
+    except Exception as e:
+        sys.stderr.write(f"board-guard internal error: {e}\n")
+        return 1

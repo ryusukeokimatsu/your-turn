@@ -47,6 +47,7 @@ _SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+from yt.board_guard import _parse_iso_epoch, iso_ge, iso_gt, validate_write_docs
 from yt.config import config_paths
 from yt.decisions import sync_board_decisions
 from yt.pr_checklist import (
@@ -59,7 +60,8 @@ from yt.pr_checklist import (
 )
 
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "doneBy": "",
-         "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [], "rank": None, "rankReason": "", "pair": None}
+         "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [], "doneUndo": None,
+         "rank": None, "rankReason": "", "pair": None}
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
 FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "userAfter", "userMovedAt"}
 # 並べる順だけの欄。これだけを書く変更では updatedAt を変えない（updatedAt は中身を書いた日時で、待っている長さの目安に使う）。
@@ -80,22 +82,49 @@ def check_rank(item_id, change):
             sys.exit(f"{item_id}: rankReason は改行の無い 1 行の文字列で書く")
 
 
+def _walk_json_files(folder):
+    if not folder or not os.path.isdir(folder):
+        sys.exit(f"{folder}: ボードのフォルダが見つからない。read_db で書き出し直す")
+    found = []
+
+    def _onerror(err):
+        raise err
+
+    try:
+        for root, dirs, files in os.walk(folder, onerror=_onerror):
+            dirs.sort()
+            for fn in sorted(files):
+                if fn.endswith(".json"):
+                    found.append(os.path.join(root, fn))
+    except OSError as e:
+        sys.exit(f"{folder}: ボードのフォルダを読めない（{e}）。read_db で書き出し直す")
+    found.sort()
+    return found
+
+
+def _iso_sort_key(val):
+    s = str(val or "")
+    ep = _parse_iso_epoch(s)
+    return (0 if ep is not None else 1, ep if ep is not None else 0.0, s)
+
+
 def _load_board_with_paths(folder):
     items = {}
     paths = {}
-    for path in sorted(glob.glob(os.path.join(folder, "**", "*.json"), recursive=True)):
+    for path in _walk_json_files(folder):
         try:
             with open(path, encoding="utf-8") as f:
                 item = json.load(f)
         except (OSError, ValueError) as e:
             # 読めない項目を飛ばすと、その ID の書き込みが set になり、保存済みの返事を消す。止めて読み直させる。
             sys.exit(f"{path}: 読めない（{e}）。read_db で書き出し直す")
-        if isinstance(item, dict) and isinstance(item.get("data"), dict):
+        if not isinstance(item, dict):
+            sys.exit(f"{path}: JSON のルートがオブジェクトではない。read_db で書き出し直す")
+        if isinstance(item.get("data"), dict):
             item = item["data"]
-        if isinstance(item, dict):
-            item_id = os.path.splitext(os.path.basename(path))[0]
-            items[item_id] = item
-            paths[item_id] = os.path.abspath(path)
+        item_id = os.path.splitext(os.path.basename(path))[0]
+        items[item_id] = item
+        paths[item_id] = os.path.abspath(path)
     return items, paths
 
 
@@ -111,11 +140,20 @@ def one_line(s):
 def unhandled(item):
     """進めていない返事を、古い順に [{repliedAt, reply, replyNote, state}] で返す。"""
     at, done = str(item.get("repliedAt") or ""), str(item.get("handledAt") or "")
-    if not at or (done and done >= at):
+    if not at or (done and iso_ge(done, at)):
         return []
-    history = [h for h in item.get("replies") or [] if isinstance(h, dict) and str(h.get("repliedAt") or "") > done]
+    history = [
+        h for h in item.get("replies") or []
+        if isinstance(h, dict) and str(h.get("repliedAt") or "") and (not done or iso_gt(str(h.get("repliedAt") or ""), done))
+    ]
     if history:
-        return sorted(history, key=lambda h: str(h.get("repliedAt")))
+        return sorted(
+            history,
+            key=lambda h: (
+                _parse_iso_epoch(h.get("repliedAt")) if _parse_iso_epoch(h.get("repliedAt")) is not None else float("inf"),
+                str(h.get("repliedAt") or ""),
+            ),
+        )
     return [{"repliedAt": at, "reply": item.get("reply", ""), "replyNote": item.get("replyNote", ""),
              "state": item.get("state", "")}]
 
@@ -147,7 +185,7 @@ def _is_forwarded(item, pending_replies):
     if not fwd or not pending_replies:
         return False
     latest_at = str(pending_replies[-1].get("repliedAt") or item.get("repliedAt") or "")
-    return bool(latest_at) and fwd >= latest_at
+    return bool(latest_at) and iso_ge(fwd, latest_at)
 
 
 def pending(args):
@@ -195,10 +233,10 @@ def pending(args):
                     for h in uh
                 ],
             })
-        plan_items.sort(key=lambda x: (x["firstRepliedAt"], x["id"]))
+        plan_items.sort(key=lambda x: (_iso_sort_key(x["firstRepliedAt"]), x["id"]))
         for entry in plan_items:
             entry.pop("firstRepliedAt", None)
-        already_forwarded.sort(key=lambda x: (x["repliedAt"], x["id"]))
+        already_forwarded.sort(key=lambda x: (_iso_sort_key(x["repliedAt"]), x["id"]))
         json.dump(
             {
                 "count": len(plan_items),
@@ -220,7 +258,7 @@ def pending(args):
             continue
         for h in unhandled(item):
             rows.append((str(h.get("repliedAt")), item_id, h))
-    for at, item_id, h in sorted(rows):
+    for at, item_id, h in sorted(rows, key=lambda r: (_iso_sort_key(r[0]), r[1])):
         print("\t".join([item_id, at, one_line(h.get("reply")), one_line(h.get("replyNote")), one_line(h.get("state"))]))
     if not rows:
         print("進めていない返事はない")
@@ -341,7 +379,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         if old is not None:
             old_replied = str(old.get("repliedAt") or "")
             old_handled = str(old.get("handledAt") or "")
-            has_unhandled = bool(old_replied) and (not old_handled or old_handled < old_replied)
+            has_unhandled = bool(old_replied) and (not old_handled or iso_gt(old_replied, old_handled))
             changed_q_or_col = any(k in change and change[k] != old.get(k) for k in ("column", "ask", "choices"))
             handled_val = change.get("handled")
             has_valid_handled = (handled_val is True) or (isinstance(handled_val, str) and bool(handled_val.strip()))
@@ -391,9 +429,10 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             data["handledAt"] = old["repliedAt"]
         elif isinstance(handled, str):
             data["handledAt"] = handled
-        else:
+        elif not keep_updated_at or "forwarded" in change:
             # 進めた返事が無いときは、いまの handledAt（新しい項目は空）を入れる。board-guard は、ask・column・choices を
-            # 書くのに handledAt の無い書き込みを止めるため。
+            # 書くのに handledAt の無い書き込みを止めるため。rank / rankReason のみの更新（keep_updated_at）では
+            # handledAt を書かず、他セッションが先に進めた handledAt を古い値で巻き戻さない。
             data["handledAt"] = old.get("handledAt") or ""
         if "forwarded" in change:
             forwarded = change.get("forwarded")
@@ -403,13 +442,13 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             old_handled_s = str(old.get("handledAt") or "")
             if item_id not in board or not old_replied_s:
                 sys.exit(f"{item_id}: forwarded が true だが、書き出しに repliedAt が無い")
-            if old_handled_s and old_handled_s >= old_replied_s:
+            if old_handled_s and iso_ge(old_handled_s, old_replied_s):
                 sys.exit(f"{item_id}: forwarded が true だが、書き出しに未処理の返事（repliedAt > handledAt）が無い")
             data["forwardedAt"] = old_replied_s
         elif old:
             old_fwd_s = str(old.get("forwardedAt") or "")
             has_handled_adv = handled is True or (isinstance(handled, str) and bool(handled.strip()))
-            if old_fwd_s and ((has_handled_adv and str(data["handledAt"]) >= old_fwd_s) or change.get("column") == "done"):
+            if old_fwd_s and ((has_handled_adv and iso_ge(str(data.get("handledAt") or ""), old_fwd_s)) or change.get("column") == "done"):
                 data["forwardedAt"] = ""
         # DONE のまま ask だけ更新するときは doneReason / doneUncheckedDigest / donePrUrls を CLEAR で消さない
         staying_done = old.get("column") == "done" and change.get("column", "done") == "done"
@@ -431,10 +470,11 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         op = "update" if item_id in board else "set"
         out.append({"op": op, "collection": "items", "doc_id": item_id, "data": data})
     if out:
-        from yt.board_guard import _parse_iso_epoch, validate_write_docs
-
         now_ep = _parse_iso_epoch(now) if args.now else None
-        reply_lines, hard_problems, soft_problems = validate_write_docs(out, now_epoch=now_ep)
+        existing_items = {k: v for k, v in board.items() if isinstance(v, dict)}
+        reply_lines, hard_problems, soft_problems = validate_write_docs(
+            out, now_epoch=now_ep, existing_items=existing_items
+        )
         if reply_lines or hard_problems:
             sys.exit(
                 "board-guard 事前検査で書き込みを止めました（Artifact 書き込み前に内容を修正してください）:\n"

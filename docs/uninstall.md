@@ -26,10 +26,10 @@ python3 -B <your-turnのパス>/scripts/yt.py retro collect --replies-only --boa
 
 1. クラウド上のボードも削除する場合は、先に `~/.config/your-turn/config.json` の `boardUrl` を `claude.ai` で開いて削除します。削除しない場合は再導入時に同じ `boardUrl` から復元できます。
 2. `claude plugin uninstall your-turn@your-turn` を実行し、不要であれば `claude plugin marketplace remove your-turn` も実行します。
-3. ローカル状態も削除します。GitHub・Linear・Slack などの発生源にはプラグイン固有の設定や常駐状態は一切残りません（`~/.local/state/your-turn/` には承認トークン・判断履歴 `decisions-*.jsonl`・`retro-state.json`・`stop-check/` が入ります）。
+3. ローカル状態も削除します。GitHub・Linear・Slack などの発生源にはプラグイン固有の設定や常駐状態は一切残りません（`~/.local/state/your-turn/` には承認トークン・判断履歴 `decisions-*.jsonl`・`retro-state.json`・`item-snapshots.json`・`stop-check/` が入ります）。
    - 個人の振り返り文書を `~/.local/state/your-turn/retro/` 等に残す場合:
      ```bash
-     rm -rf ~/.config/your-turn ~/.local/state/board-guard ~/.local/state/your-turn/approvals ~/.local/state/your-turn/stop-check ~/.local/state/your-turn/retro-state.json ~/.local/state/your-turn/.decisions.lock && find ~/.local/state/your-turn -maxdepth 1 -name 'decisions-*.jsonl' -delete
+     rm -rf ~/.config/your-turn ~/.local/state/board-guard ~/.local/state/your-turn/approvals ~/.local/state/your-turn/stop-check ~/.local/state/your-turn/retro-state.json ~/.local/state/your-turn/item-snapshots.json ~/.local/state/your-turn/.decisions.lock && find ~/.local/state/your-turn -maxdepth 1 -name 'decisions-*.jsonl' -delete
      ```
    - 振り返り文書も含めて完全に削除する場合:
      ```bash

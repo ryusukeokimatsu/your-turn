@@ -132,6 +132,36 @@ else
   FAILED=1
 fi
 
+help_errs=""
+for pair in \
+  "board:pending" "check:missing" "approval:grant" "watch-pr:owner/repo" "github:inspect-pr" \
+  "retro collect:--replies-only" "retro reversals:--replies" "retro metrics:--day" \
+  "retro sync-decisions:--board" "retro summary:--state-dir" "retro insights:--state-dir" \
+  "retro audit:--skills" "retro nudge:--record" "retro watch:add" \
+  "setup check:--prereq-only" "setup migrate:--apply" \
+  "hook session-start:usage: yt hook session-start" \
+  "hook board-guard:usage: yt hook board-guard" \
+  "hook path-guard:usage: yt hook path-guard" \
+  "hook stop-gate:usage: yt hook stop-gate" \
+  "hook stop-gate-post:usage: yt hook stop-gate-post" \
+  "hook stop-gate-failure:usage: yt hook stop-gate-failure" \
+  "hook stop-check:usage: yt hook stop-check"; do
+  cmd="${pair%%:*}"
+  needle="${pair#*:}"
+  # shellcheck disable=SC2086
+  if ! out="$(python3 -B "$ROOT/scripts/yt.py" $cmd --help </dev/null 2>&1)"; then
+    help_errs="${help_errs} ${cmd}(rc!=0)"
+  elif ! grep -qF -- "$needle" <<<"$out"; then
+    help_errs="${help_errs} ${cmd}(missing ${needle})"
+  fi
+done
+if [ -z "$help_errs" ]; then
+  echo "ok   Issue#143: 全サブコマンド（2 階層・hook 含む）の --help が exit 0 で固有の usage を返す"
+else
+  echo "FAIL Issue#143: サブコマンド --help 不整合:$help_errs"
+  FAILED=1
+fi
+
 if python3 -B - "$ROOT" <<'PY'
 import importlib, os, sys
 scripts_dir = os.path.join(sys.argv[1], "scripts")

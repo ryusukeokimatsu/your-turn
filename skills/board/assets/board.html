@@ -304,13 +304,35 @@ body.dragging .drop.over{border-color:var(--you)}
   function safeUrl(u){ return typeof u === "string" && /^https:\/\//.test(u) ? u : ""; }
   function text(tag, s, cls){ var e = document.createElement(tag); e.textContent = s; if(cls) e.className = cls; return e; }
   function colOf(d){ return COLS.indexOf(d.column) >= 0 ? d.column : "you"; }
+  var NAIVE_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
+  var FRAC_ISO_RE = /\.(\d+)/;
+  function parseIsoKey(s){
+    if(typeof s !== "string" || !s) return null;
+    var raw = s.trim();
+    if(!raw) return null;
+    var m = FRAC_ISO_RE.exec(raw);
+    var micros = m ? parseInt((m[1].slice(0, 6) + "000000").slice(0, 6), 10) : 0;
+    var base = raw.replace(FRAC_ISO_RE, "");
+    if(NAIVE_ISO_RE.test(base)) base += "Z";
+    var secMs = Date.parse(base);
+    if(isNaN(secMs)) return null;
+    return [secMs, micros];
+  }
+  function isoCmp(a, b){
+    var ka = parseIsoKey(a), kb = parseIsoKey(b);
+    if(ka !== null && kb !== null){
+      if(ka[0] !== kb[0]) return ka[0] - kb[0];
+      return ka[1] - kb[1];
+    }
+    return String(a || "").localeCompare(String(b || ""));
+  }
   // 返事を保存したあと、Claude がまだ読んで進めていない項目。
-  function waitingForClaude(d){ return d.repliedAt && (!d.handledAt || String(d.handledAt) < String(d.repliedAt)); }
+  function waitingForClaude(d){ return !!(d.repliedAt && (!d.handledAt || isoCmp(d.handledAt, d.repliedAt) < 0)); }
   // 返事を窓口が作業セッションへ配送し、実行・報告を待っている項目。
   // forwardedAt >= repliedAt の間は、誤って handledAt が付いていても done に移るまで未回答 TODO に戻さず Dispatched として出す。
-  function isDispatched(d){ return colOf(d) !== "done" && !!(d.forwardedAt && d.repliedAt && String(d.forwardedAt) >= String(d.repliedAt)); }
+  function isDispatched(d){ return colOf(d) !== "done" && !!(d.forwardedAt && d.repliedAt && isoCmp(d.forwardedAt, d.repliedAt) >= 0); }
   // 未完了の配送（forwardedAt > handledAt）が進行中かどうか。上書き返信後も Undo で実行中の配送を消せないようにする。
-  function hasActiveDispatch(d){ return !!(d.forwardedAt && (!d.handledAt || String(d.forwardedAt) > String(d.handledAt))); }
+  function hasActiveDispatch(d){ return !!(d.forwardedAt && (!d.handledAt || isoCmp(d.forwardedAt, d.handledAt) > 0)); }
 
   function isNum(v){ return typeof v === "number" && isFinite(v); }
   function orderKey(d){ return isNum(d.rank) ? d.rank : null; }
@@ -439,11 +461,23 @@ body.dragging .drop.over{border-color:var(--you)}
       dr.className = "reply";
       var drow = document.createElement("div");
       drow.className = "row";
-      // ページで済みにした項目は、押し間違いを戻せるようにする。
-      if(d.doneBy === "user" && d.handledAt && d.handledAt === d.repliedAt){
+      // ページで済みにした項目は、押し間違いを戻せるようにする（ページ即時完了の記録 doneUndo があるときだけその 1 件と handledAt を巻き戻す）。
+      if(d.doneBy === "user" && d.handledAt && isoCmp(d.handledAt, d.repliedAt) === 0){
         var back = text("button", "Back to TODO");
         back.type = "button";
-        back.addEventListener("click", function(){ write(back, id, {column: "you", doneBy: ""}, "Moved back to TODO."); });
+        back.addEventListener("click", function(){
+          var patch = {column: "you", doneBy: "", doneUndo: null};
+          if(d.doneUndo && d.doneUndo.repliedAt && isoCmp(d.doneUndo.repliedAt, d.repliedAt) === 0){
+            var kept = history(d).filter(function(h){ return h.repliedAt !== d.doneUndo.repliedAt; });
+            var prev = kept[kept.length - 1];
+            patch.reply = prev ? (prev.reply || "") : "";
+            patch.replyNote = prev ? (prev.replyNote || "") : "";
+            patch.repliedAt = prev ? (prev.repliedAt || "") : "";
+            patch.handledAt = d.doneUndo.prevHandledAt || "";
+            patch.replies = kept;
+          }
+          write(back, id, patch, "Moved back to TODO.");
+        });
         drow.appendChild(back);
       }
       if(d.updatedAt) drow.appendChild(text("span", "Updated " + ago(d.updatedAt), "when"));
@@ -593,7 +627,7 @@ body.dragging .drop.over{border-color:var(--you)}
         delete drafts[id];
         var kept = history(d).filter(function(h){ return h.repliedAt !== d.repliedAt; });
         // 進めていない返事がほかにも残っていれば、その最新を返事の欄に戻す。Claude は repliedAt を見て進める。
-        var rest = kept.filter(function(h){ return !d.handledAt || h.repliedAt > d.handledAt; });
+        var rest = kept.filter(function(h){ return !d.handledAt || isoCmp(h.repliedAt, d.handledAt) > 0; });
         var last = rest[rest.length - 1];
         var patch = last ? {reply: last.reply || "", replyNote: last.replyNote || "", repliedAt: last.repliedAt, replies: kept}
           : {reply: "", replyNote: "", repliedAt: d.handledAt || "", replies: kept};
@@ -640,6 +674,7 @@ body.dragging .drop.over{border-color:var(--you)}
         detail: d.detail || "", choices: Array.isArray(d.choices) ? d.choices : []}])};
     if(w){
       patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false;
+      patch.doneUndo = {repliedAt: at, prevHandledAt: d.handledAt || ""};
     }
     delete drafts[id];
     delete opened[id]; // 答えた項目は閉じて、REPLIED か DONE に移す。
@@ -766,7 +801,7 @@ body.dragging .drop.over{border-color:var(--you)}
         return true;
       });
     });
-    dispatched.sort(function(a, b){ return String(b[1].repliedAt).localeCompare(String(a[1].repliedAt)); });
+    dispatched.sort(function(a, b){ return isoCmp(b[1].repliedAt, a[1].repliedAt); });
     COLS.forEach(function(c){
       // TODO は、Claude の順番に出す（手で動かした位置は、下で入れる）。ほかの列は、新しく更新したものを上に出す。
       groups[c].sort(c === "you" ? byOrder : function(a, b){ return String(b[1].updatedAt || "").localeCompare(String(a[1].updatedAt || "")); });
@@ -776,7 +811,7 @@ body.dragging .drop.over{border-color:var(--you)}
       if(c === "you"){
         // 未通知の返事（REPLIED）は TODO の下にまとめる。残りの項目の並びは、答えても動かない。
         answered = list.filter(function(p){ return waitingForClaude(p[1]); });
-        answered.sort(function(a, b){ return String(b[1].repliedAt).localeCompare(String(a[1].repliedAt)); });
+        answered.sort(function(a, b){ return isoCmp(b[1].repliedAt, a[1].repliedAt); });
         list = list.filter(function(p){ return !waitingForClaude(p[1]); });
         var held = list.filter(function(p){ return p[1].hold; });
         list = groups[c] = arrange(list.filter(function(p){ return !p[1].hold; }));
