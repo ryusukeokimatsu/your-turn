@@ -302,32 +302,64 @@ def missing(args, github_provider=None):
             found.append(f"- {msg}")
             failed.append(msg)
 
-    # W3: 計測日が到来したのに retro 未実施の項目を missing に混ぜる
+    # W3: 計測日が到来したのに retro 未実施（または個別計測未了）の項目を missing に混ぜる
     today_str = args.today or datetime.date.today().isoformat()
     latest_retro_end = ""
+    measured_by_item = {}
+
+    def _norm_local_date(raw_val):
+        s = str(raw_val or "").strip()
+        if not s:
+            return ""
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+            return s
+        dt_v = parse_time(s)
+        if dt_v is not None:
+            return dt_v.astimezone().date().isoformat()
+        return s[:10] if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", s) else ""
+
+    def _record_measured(key, val):
+        k = str(key or "").strip()
+        d = _norm_local_date(val)
+        if k and d and d > measured_by_item.get(k, ""):
+            measured_by_item[k] = d
+
     if args.digest and os.path.isfile(os.path.expanduser(args.digest)):
         try:
             with open(os.path.expanduser(args.digest), encoding="utf-8") as f:
                 dg = json.load(f)
-            for p in (dg.get("periods") or []) if isinstance(dg, dict) else []:
-                if isinstance(p, dict) and ".." in str(p.get("period") or ""):
-                    end_d = str(p["period"]).split("..", 1)[1][:10]
-                    if end_d > latest_retro_end:
-                        latest_retro_end = end_d
+            if isinstance(dg, dict):
+                for p in dg.get("periods") or []:
+                    if isinstance(p, dict) and ".." in str(p.get("period") or ""):
+                        end_d = str(p["period"]).split("..", 1)[1][:10]
+                        if end_d > latest_retro_end:
+                            latest_retro_end = end_d
+                if isinstance(dg.get("measuredItems"), dict):
+                    for mk, mv in dg["measuredItems"].items():
+                        _record_measured(mk, mv)
         except (OSError, ValueError):
             pass
     rs = load_retro_state()
+    active_watch_ids = set()
     if isinstance(rs, dict):
-        raw_run = str(rs.get("last_run_at") or "").strip()
-        last_run = ""
-        if raw_run:
-            dt_run = parse_time(raw_run)
-            if dt_run is not None:
-                last_run = dt_run.astimezone().date().isoformat()
-            elif re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", raw_run):
-                last_run = raw_run[:10]
+        last_run = _norm_local_date(rs.get("last_run_at"))
         if last_run and last_run > latest_retro_end:
             latest_retro_end = last_run
+        if isinstance(rs.get("measuredItems"), dict):
+            for mk, mv in rs["measuredItems"].items():
+                _record_measured(mk, mv)
+        if isinstance(rs.get("watches"), list):
+            for w in rs["watches"]:
+                if not isinstance(w, dict):
+                    continue
+                wid = str(w.get("id") or "").strip()
+                if not wid:
+                    continue
+                if str(w.get("status") or "").strip().lower() == "closed":
+                    if w.get("closedAt"):
+                        _record_measured(wid, w.get("closedAt"))
+                else:
+                    active_watch_ids.add(wid)
 
     for item_id, (item, _) in sorted(board.items()):
         col = item.get("column") or "you"
@@ -338,7 +370,19 @@ def missing(args, github_provider=None):
         dates = DATE.findall(wait_for)
         if dates and max(dates) <= today_str and RETRO_WAIT.search(ask_detail):
             due_d = max(dates)
-            if not latest_retro_end or latest_retro_end < due_d:
+            watch_id = str(item.get("watchId") or "").strip()
+            item_measured = max(
+                _norm_local_date(item.get("measuredAt")),
+                measured_by_item.get(item_id, ""),
+                measured_by_item.get(watch_id, "") if watch_id else "",
+            )
+            # watchId や個別計測記録（measuredAt / measuredItems）がある場合は全体 last_run_at だけで消さず個別判定する
+            if watch_id or item_measured:
+                if watch_id and watch_id in active_watch_ids and (not item_measured or item_measured < due_d):
+                    found.append(f"- 計測日到来（個別計測未了）: {item_id} ({due_d} / watch:{watch_id} / {wait_for})")
+                elif not item_measured or item_measured < due_d:
+                    found.append(f"- 計測日到来（個別計測未了）: {item_id} ({due_d} / {wait_for})")
+            elif not latest_retro_end or latest_retro_end < due_d:
                 found.append(f"- 計測日到来（retro 未実施）: {item_id} ({due_d} / {wait_for})")
 
     print("## ボードに無い対象")

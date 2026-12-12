@@ -1,4 +1,5 @@
 """GitHub 連携パック（gh CLI 呼び出し・PR 監視・ボード照会プロバイダ）。"""
+import hashlib
 import json
 import os
 import re
@@ -414,11 +415,12 @@ def _summarize_rollup(rollup: Any) -> Dict[str, Any]:
     }
 
 
-def _compute_pr_patch_id(owner: str, repo: str, num: str, timeout: float = 60.0) -> Tuple[str, str]:
-    """gh pr diff | git patch-id --stable の結果を (patch_id, error) で返す。"""
+def _compute_pr_diff_hashes(owner: str, repo: str, num: str, timeout: float = 60.0) -> Tuple[str, str, str]:
+    """gh pr diff の生 SHA-256（diffSha256）と git patch-id --stable の結果を (patch_id, diff_sha256, error) で返す。"""
     diff = gh(["pr", "diff", str(num), "-R", f"{owner}/{repo}"], timeout=timeout)
     if diff is None:
-        return "", "gh pr diff failed"
+        return "", "", "gh pr diff failed"
+    diff_sha256 = hashlib.sha256(diff.encode("utf-8")).hexdigest() if diff.strip() else ""
     try:
         r = subprocess.run(
             GIT_PURE_PREFIX + ["patch-id", "--stable"],
@@ -429,20 +431,20 @@ def _compute_pr_patch_id(owner: str, repo: str, num: str, timeout: float = 60.0)
             env=_pure_git_env(),
         )
     except (OSError, subprocess.TimeoutExpired) as e:
-        return "", f"git patch-id failed: {e}"
+        return "", diff_sha256, f"git patch-id failed: {e}"
     if r.returncode != 0:
-        return "", f"git patch-id exited {r.returncode}"
+        return "", diff_sha256, f"git patch-id exited {r.returncode}"
     first = (r.stdout or "").strip().splitlines()
     if not first:
-        return "", "empty patch-id"
+        return "", diff_sha256, "empty patch-id"
     pid = first[0].split()[0].strip().lower()
     if not FULL_HEX_OID_RE.fullmatch(pid):
-        return "", "invalid patch-id"
-    return pid, ""
+        return "", diff_sha256, "invalid patch-id"
+    return pid, diff_sha256, ""
 
 
 def inspect_pr(ref: str, include_diff: bool = True) -> Dict[str, Any]:
-    """PR の版・CI・レビュー・未チェック項目・patch-id を 1 回の照会でまとめて返す。"""
+    """PR の版・CI・レビュー・未チェック項目・diffSha256・patch-id を 1 回の照会でまとめて返す。"""
     parsed = parse_pr_ref(ref)
     if parsed is None:
         return {"ref": ref, "error": f"PR 参照の形式が不正です: {ref}"}
@@ -463,9 +465,10 @@ def inspect_pr(ref: str, include_diff: bool = True) -> Dict[str, Any]:
 
     unchecked = extract_unchecked_items(str(data.get("body") or ""))
     patch_id = ""
+    diff_sha256 = ""
     patch_err = ""
     if include_diff:
-        patch_id, patch_err = _compute_pr_patch_id(owner, repo, num)
+        patch_id, diff_sha256, patch_err = _compute_pr_diff_hashes(owner, repo, num)
 
     res: Dict[str, Any] = {
         "ref": ref,
@@ -485,6 +488,7 @@ def inspect_pr(ref: str, include_diff: bool = True) -> Dict[str, Any]:
         "uncheckedChecklist": unchecked,
     }
     if include_diff:
+        res["diffSha256"] = diff_sha256
         res["patchId"] = patch_id
         if patch_err:
             res["patchIdError"] = patch_err
