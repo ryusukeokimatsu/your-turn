@@ -50,6 +50,7 @@ if _SCRIPTS_DIR not in sys.path:
 from yt.board_guard import _parse_iso_epoch, iso_ge, iso_gt, validate_write_docs
 from yt.config import config_paths
 from yt.decisions import sync_board_decisions
+from yt.retro_collect import compute_ask_version
 from yt.pr_checklist import (
     PrBodyFetcher,
     extract_item_pr_refs,
@@ -61,9 +62,11 @@ from yt.pr_checklist import (
 
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "doneBy": "",
          "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [], "doneUndo": None,
-         "rank": None, "rankReason": "", "pair": None}
+         "rank": None, "rankReason": "", "pair": None,
+         "stopReason": "", "choiceBindings": None, "askVersion": ""}
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
-FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "userAfter", "userMovedAt"}
+FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "askVersion", "userAfter", "userMovedAt"}
+VALID_STOP_REASONS = {"", "irreversible", "external", "policy", "routine"}
 # 並べる順だけの欄。これだけを書く変更では updatedAt を変えない（updatedAt は中身を書いた日時で、待っている長さの目安に使う）。
 ORDER_ONLY = {"rank", "rankReason"}
 
@@ -406,6 +409,10 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         if not cleaned and "handled" not in change and "forwarded" not in change:
             continue
         check_rank(item_id, cleaned)
+        if "stopReason" in cleaned:
+            sr_val = cleaned["stopReason"]
+            if not isinstance(sr_val, str) or sr_val not in VALID_STOP_REASONS:
+                sys.exit(f"{item_id}: stopReason は irreversible / external / policy / routine（または空文字）で書く（{sr_val!r}）")
         # 並べる順（ORDER_ONLY）または配送済み印（forwarded）だけの更新では updatedAt を変えない（待っている長さの目安を保つため）。
         keep_updated_at = old is not None and set(cleaned) <= ORDER_ONLY and "handled" not in change
         data = dict(CLEAR) if moved else {}
@@ -467,6 +474,16 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 data["donePrUrls"] = pr_urls
         if not keep_updated_at:
             data["updatedAt"] = now
+            eff_col = data.get("column") or old.get("column") or "you"
+            if eff_col == "you" and (
+                item_id not in board
+                or moved
+                or any(k in cleaned for k in ("detail", "choices", "choiceBindings"))
+            ):
+                eff_detail = data["detail"] if "detail" in data else old.get("detail", "")
+                eff_choices = data["choices"] if "choices" in data else old.get("choices", [])
+                eff_cb = data["choiceBindings"] if "choiceBindings" in data else old.get("choiceBindings")
+                data["askVersion"] = compute_ask_version(eff_detail, eff_choices, eff_cb)
         op = "update" if item_id in board else "set"
         out.append({"op": op, "collection": "items", "doc_id": item_id, "data": data})
     if out:

@@ -24,6 +24,7 @@ import argparse
 import collections
 import datetime
 import glob
+import hashlib
 import json
 import os
 import re
@@ -39,6 +40,20 @@ EXCLUDED_REPLIES = {"already done", "済んだ"}
 def is_excluded_reply(r):
     """振り返り集計対象外のクイック終了返事（Already done / 済んだ）か。"""
     return str((r or {}).get("reply") or "").strip().lower() in EXCLUDED_REPLIES
+
+
+def compute_ask_version(detail, choices=None, choice_bindings=None):
+    """質問内容（detail / choices / choiceBindings）から決定的な短い版ハッシュ（12桁）を算出する。"""
+    d_norm = str(detail or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    c_norm = [str(c) for c in (choices or []) if isinstance(c, str) and c]
+    cb_norm = choice_bindings if isinstance(choice_bindings, dict) and choice_bindings else None
+    if not d_norm and not c_norm and cb_norm is None:
+        return ""
+    payload = {"detail": d_norm, "choices": c_norm}
+    if cb_norm is not None:
+        payload["choiceBindings"] = cb_norm
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
 REMINDER = re.compile(
     r"<(system-reminder|artifact-view-context|command-message|command-name|command-args|local-command-stdout)\b[^>]*>.*?</\1>",
@@ -188,10 +203,10 @@ def merge_reply(replies, r):
     cur_v = int(cur.get("schemaVersion") or 1)
     r_v = int(r.get("schemaVersion") or 1)
     if (not cur.get("recommended") and r.get("recommended")) or (r_v > cur_v):
-        for k in ("detail", "choices", "state", "recommended", "recommendedStatus", "adopted", "schemaVersion"):
+        for k in ("detail", "choices", "state", "recommended", "recommendedStatus", "adopted", "schemaVersion", "replyId", "askVersion", "stopReason"):
             if r.get(k) or k == "adopted":
                 cur[k] = r[k]
-    for k in ("title", "url", "work", "state", "doneBy", "detail", "choices", "reply", "replyNote", "recommendedStatus", "schemaVersion"):
+    for k in ("title", "url", "work", "state", "doneBy", "detail", "choices", "reply", "replyNote", "recommendedStatus", "schemaVersion", "replyId", "askVersion", "stopReason"):
         if not cur.get(k) and r.get(k):
             cur[k] = r[k]
 
@@ -226,22 +241,34 @@ def doc_replies(doc_id, data):
         detail = _clean_str(h.get("detail")) if keep_snapshot else ""
         choices = [c for c in (h.get("choices") or []) if isinstance(c, str)] if keep_snapshot else []
         state = _clean_str(h.get("state")) if keep_snapshot else ""
+        reply_id = _clean_str(h.get("replyId")).strip()
         unmoved_single = (
             not history
             and (_clean_str(data.get("column")) or "you") == "you"
             and (not handled_at or _iso_gt(ra, handled_at))
         )
+        ask_ver = _clean_str(h.get("askVersion")).strip() if keep_snapshot else ""
+        if not ask_ver and (in_history or unmoved_single) and (detail or choices):
+            ask_ver = compute_ask_version(detail, choices, h.get("choiceBindings") if in_history else data.get("choiceBindings"))
+        stop_reason = _clean_str(h.get("stopReason")).strip() if keep_snapshot else ""
         if in_history or unmoved_single:
             rec, rec_status = extract_recommendation(detail, choices)
         else:
             rec, rec_status = "", ("missing_detail" if not detail else "absent")
-        out.append({"id": doc_id, "repliedAt": ra, "reply": reply_s,
-                    "replyNote": note_s, "title": _clean_str(data.get("title")),
-                    "url": _clean_str(data.get("url")), "work": _clean_str(data.get("work")),
-                    "state": state, "doneBy": done_by,
-                    "detail": detail, "choices": choices, "recommended": rec,
-                    "recommendedStatus": rec_status,
-                    "adopted": bool(rec) and reply_s == rec})
+        rec_out = {"id": doc_id, "repliedAt": ra, "reply": reply_s,
+                   "replyNote": note_s, "title": _clean_str(data.get("title")),
+                   "url": _clean_str(data.get("url")), "work": _clean_str(data.get("work")),
+                   "state": state, "doneBy": done_by,
+                   "detail": detail, "choices": choices, "recommended": rec,
+                   "recommendedStatus": rec_status,
+                   "adopted": bool(rec) and reply_s == rec}
+        if reply_id:
+            rec_out["replyId"] = reply_id
+        if ask_ver:
+            rec_out["askVersion"] = ask_ver
+        if stop_reason:
+            rec_out["stopReason"] = stop_reason
+        out.append(rec_out)
     return out
 
 
@@ -510,9 +537,12 @@ def coalesce_replies(rows, window_sec=900, reclick_sec=180):
         prev_state = str(prev.get("state") or "").strip()
         cur_state = str(r.get("state") or "").strip()
         same_state = (not prev_state) or (not cur_state) or (prev_state == cur_state)
+        prev_av = str(prev.get("askVersion") or "").strip()
+        cur_av = str(r.get("askVersion") or "").strip()
+        same_ask = (not prev_av) or (not cur_av) or (prev_av == cur_av)
         dt_prev = _parse_iso_utc(str(prev.get("repliedAt") or ""))
         dt_cur = _parse_iso_utc(str(r.get("repliedAt") or ""))
-        if not same_state or dt_prev is None or dt_cur is None:
+        if not same_state or not same_ask or dt_prev is None or dt_cur is None:
             kept.append(r)
             continue
         delta = (dt_cur - dt_prev).total_seconds()

@@ -466,14 +466,19 @@ body.dragging .drop.over{border-color:var(--you)}
         var back = text("button", "Back to TODO");
         back.type = "button";
         back.addEventListener("click", function(){
+          var cur = (items && items[id]) || d;
           var patch = {column: "you", doneBy: "", doneUndo: null};
-          if(d.doneUndo && d.doneUndo.repliedAt && isoCmp(d.doneUndo.repliedAt, d.repliedAt) === 0){
-            var kept = history(d).filter(function(h){ return h.repliedAt !== d.doneUndo.repliedAt; });
+          if(cur.doneUndo && cur.doneUndo.repliedAt && isoCmp(cur.doneUndo.repliedAt, cur.repliedAt) === 0){
+            var kept = history(cur).filter(function(h){
+              if(cur.doneUndo.replyId && h.replyId) return h.replyId !== cur.doneUndo.replyId;
+              return h.repliedAt !== cur.doneUndo.repliedAt;
+            });
             var prev = kept[kept.length - 1];
             patch.reply = prev ? (prev.reply || "") : "";
             patch.replyNote = prev ? (prev.replyNote || "") : "";
             patch.repliedAt = prev ? (prev.repliedAt || "") : "";
-            patch.handledAt = d.doneUndo.prevHandledAt || "";
+            patch.replyId = prev ? (prev.replyId || "") : "";
+            patch.handledAt = cur.doneUndo.prevHandledAt || "";
             patch.replies = kept;
           }
           write(back, id, patch, "Moved back to TODO.");
@@ -624,13 +629,27 @@ body.dragging .drop.over{border-color:var(--you)}
       var undo = text("button", "Undo reply");
       undo.type = "button";
       undo.addEventListener("click", function(){
+        var cur = (items && items[id]) || d;
+        if(hasActiveDispatch(cur)
+           || (cur.column || "you") !== "you"
+           || String(cur.askVersion || "") !== String(d.askVersion || "")
+           || String(cur.replyId || "") !== String(d.replyId || "")
+           || isoCmp(cur.repliedAt || "", d.repliedAt || "") !== 0
+           || (cur.handledAt && isoCmp(cur.repliedAt || "", cur.handledAt) <= 0)){
+          say("Cannot undo: item was updated since this reply.");
+          return;
+        }
         delete drafts[id];
-        var kept = history(d).filter(function(h){ return h.repliedAt !== d.repliedAt; });
+        var kept = history(cur).filter(function(h){
+          if(cur.replyId && h.replyId) return h.replyId !== cur.replyId;
+          return h.repliedAt !== cur.repliedAt;
+        });
         // 進めていない返事がほかにも残っていれば、その最新を返事の欄に戻す。Claude は repliedAt を見て進める。
-        var rest = kept.filter(function(h){ return !d.handledAt || isoCmp(h.repliedAt, d.handledAt) > 0; });
+        var rest = kept.filter(function(h){ return !cur.handledAt || isoCmp(h.repliedAt, cur.handledAt) > 0; });
         var last = rest[rest.length - 1];
-        var patch = last ? {reply: last.reply || "", replyNote: last.replyNote || "", repliedAt: last.repliedAt, replies: kept}
-          : {reply: "", replyNote: "", repliedAt: d.handledAt || "", replies: kept};
+        var patch = last
+          ? {reply: last.reply || "", replyNote: last.replyNote || "", repliedAt: last.repliedAt, replyId: last.replyId || "", replies: kept}
+          : {reply: "", replyNote: "", repliedAt: cur.handledAt || "", replyId: "", replies: kept};
         write(undo, id, patch, "Reply undone.");
       });
       r.appendChild(undo);
@@ -664,17 +683,29 @@ body.dragging .drop.over{border-color:var(--you)}
     if(!reply && CLOSE_WORDS.indexOf(t(note)) >= 0) return t(note);
     return "";
   }
-  // 返事を保存する。履歴（replies）に足し、最新の返事を reply・replyNote・repliedAt に入れる。
+  function makeReplyId(){
+    return "r_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+  }
+  // 返事を保存する。最新スナップショット（items[id]）の履歴（replies）に足し、最新の返事を reply・replyNote・repliedAt・replyId に入れる。
   function saveReply(btn, id, d, reply, note){
-    var at = new Date().toISOString();
+    var cur = (items && items[id]) || d;
     var w = closingWord(reply, note);
+    if(!w && ((cur.column || "you") !== "you" || String(cur.askVersion || "") !== String(d.askVersion || ""))){
+      say("Question was updated since opened. Please review the latest ask.");
+      return;
+    }
+    var at = new Date().toISOString();
+    var rid = makeReplyId();
     if(w){ reply = w; note = ""; }
-    var patch = {reply: reply, replyNote: note, repliedAt: at,
-      replies: history(d).concat([{repliedAt: at, reply: reply, replyNote: note, state: d.state || "",
-        detail: d.detail || "", choices: Array.isArray(d.choices) ? d.choices : []}])};
+    var entry = {replyId: rid, askVersion: cur.askVersion || "", repliedAt: at, reply: reply, replyNote: note,
+      state: cur.state || "", detail: cur.detail || "",
+      choices: Array.isArray(cur.choices) ? cur.choices : [],
+      stopReason: cur.stopReason || ""};
+    var patch = {reply: reply, replyNote: note, repliedAt: at, replyId: rid,
+      replies: history(cur).concat([entry])};
     if(w){
       patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false;
-      patch.doneUndo = {repliedAt: at, prevHandledAt: d.handledAt || ""};
+      patch.doneUndo = {replyId: rid, repliedAt: at, prevHandledAt: cur.handledAt || ""};
     }
     delete drafts[id];
     delete opened[id]; // 答えた項目は閉じて、REPLIED か DONE に移す。

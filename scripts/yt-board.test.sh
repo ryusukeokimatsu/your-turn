@@ -687,4 +687,15 @@ console.log([
   check "Issue#143: board.html の isoCmp がタイムゾーン省略(UTC)・マイクロ秒差を Python と一致させる" "$iso_html_chk" "true|true|true|0|0|true" yes
 fi
 
+# --- Issue #145 PR 1: askVersion 自動算出・replyId 保護・stopReason バリデーション ---
+echo '{"issue-P3-1": {"column": "you", "title": "P3テスト", "ask": "進める？", "detail": "おすすめ: 進める\n読んだもの: a.py\n根拠: a.py:1", "choices": ["進める", "待つ"], "stopReason": "routine", "replyId": "forged", "askVersion": "forged"}}' >"$WORK/p3-new.json"
+p3_out="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p3-new.json")"
+check "Issue#145: board writes が askVersion を自動算出し replyId/手動 askVersion を除外・stopReason を保持する" \
+  "$(jq -r '.[0].data | [((.askVersion | length) == 12 and .askVersion != "forged"), (has("replyId") | not), .stopReason] | join("|")' <<<"$p3_out")" \
+  "true|true|routine" yes
+
+echo '{"issue-P3-2": {"column": "you", "title": "不正SR", "ask": "?", "stopReason": "invalid_val"}}' >"$WORK/p3-bad-sr.json"
+p3_bad_sr="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p3-bad-sr.json" 2>&1; echo "exit=$?")"
+check "Issue#145: 不正な stopReason は board writes で exit 1 になる" "$p3_bad_sr" "exit=1" yes
+
 exit "$FAILED"
