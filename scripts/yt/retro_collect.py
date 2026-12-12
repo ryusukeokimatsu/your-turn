@@ -33,6 +33,13 @@ import tempfile
 
 from yt.config import state_dir as _default_state_dir
 
+EXCLUDED_REPLIES = {"already done", "済んだ"}
+
+
+def is_excluded_reply(r):
+    """振り返り集計対象外のクイック終了返事（Already done / 済んだ）か。"""
+    return str((r or {}).get("reply") or "").strip().lower() in EXCLUDED_REPLIES
+
 REMINDER = re.compile(
     r"<(system-reminder|artifact-view-context|command-message|command-name|command-args|local-command-stdout)\b[^>]*>.*?</\1>",
     re.S,
@@ -521,7 +528,7 @@ def coalesce_replies(rows, window_sec=900, reclick_sec=180):
             kept[-1] = merged
         else:
             kept.append(r)
-    kept.sort(key=lambda r: (str(r.get("repliedAt") or ""), str(r.get("id") or "")))
+    kept.sort(key=_reply_sort_key)
     return kept
 
 
@@ -822,25 +829,30 @@ def main(argv=None):
         if _since_match(r["repliedAt"], a.since):
             merge_reply(replies, r)
 
+    final_replies = [
+        r for r in coalesce_replies(sorted(replies.values(), key=_reply_sort_key))
+        if not is_excluded_reply(r)
+    ]
+
     os.makedirs(a.out, exist_ok=True)
     messages.sort(key=lambda m: m["time"])
     with open(os.path.join(a.out, "messages.jsonl"), "w") as f:
         for m in messages:
             f.write(json.dumps(m, ensure_ascii=False) + "\n")
     with open(os.path.join(a.out, "replies.jsonl"), "w") as f:
-        for r in sorted(replies.values(), key=_reply_sort_key):
+        for r in final_replies:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
     changes = count_skill_commits(skills_dir, a.since)
-    noted = sum(1 for r in replies.values() if r["replyNote"])
+    noted = sum(1 for r in final_replies if r["replyNote"])
     period_label = f"{a.since} 以降、UTC" if a.since else "全期間、UTC"
     print(f"# 数えた結果（{period_label}）\n")
     print(f"- 人が打った発言: {len(messages)} 件（セッション {len(sessions)} 本）")
     if changes is not None:
         print(f"- スキルを変えたコミット: {changes} 件")
-    print(f"- ボードの返事（--board と、記録の read_db から）: {len(replies)} 件（うち補足のあるもの {noted} 件）")
-    print(f"- おすすめをそのまま採った返事: {sum(1 for r in replies.values() if r['adopted'])} 件"
-          f"（おすすめを返事の履歴から読めた返事 {sum(1 for r in replies.values() if r['recommended'])} 件のうち）")
+    print(f"- ボードの返事（--board と、記録の read_db から）: {len(final_replies)} 件（うち補足のあるもの {noted} 件）")
+    print(f"- おすすめをそのまま採った返事: {sum(1 for r in final_replies if r['adopted'])} 件"
+          f"（おすすめを返事の履歴から読めた返事 {sum(1 for r in final_replies if r['recommended'])} 件のうち）")
     print(f"- 発言の一覧: {os.path.join(a.out, 'messages.jsonl')}")
     print(f"- 返事の一覧: {os.path.join(a.out, 'replies.jsonl')}\n")
     print("## 日ごとの発言\n\n| 日 | 発言 |\n|---|---|")
