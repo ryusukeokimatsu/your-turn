@@ -2,6 +2,18 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.17] - 2026-12-12
+
+### 修正・改善
+- **境界原則の機械化と `retro` 計器・`board-guard` の整合修正**（`CLAUDE.md`・`scripts/yt-arch.test.sh`・`scripts/yt/packs/github.py`・`scripts/yt/retro_reversals.py`・`scripts/yt/decisions.py`・`scripts/yt/board_guard.py`・`scripts/yt/board.py`・`scripts/yt/retro_collect.py`）:
+  - リポジトリ直下に開発境界原則（`CLAUDE.md`）を配置し、`yt-arch.test.sh` で `stop_gate.py <= 700` 行を機械検査するようにしました。
+  - `yt.py retro reversals` で `--repo` 未指定時の GitHub API 自動リポ解決（`packs/github.py` 注入・100 件上限打切時の未検証降格）と直前成熟コホート（`matureCohort`）補完を追加しました。
+  - `yt.py retro insights` で対象リポ CI/Rulesets/lint 強化 PR 提案を摩擦 2 件以上のリポ（`frictionRepos`）に限定し、見送り由来セルは収集フィルタ較正候補へ分離しました。
+  - `board-guard` / `yt.py board writes` で `detail` におすすめがあり `choices` 未解決かつ `recommendedChoice` 未指定の書き込みをブロック（一意解決時は自動補完、`detail` 更新時は旧値残留を防止）し、`yt.py retro collect` の採用表示統一と未展開変数・相対脱出パス除外を行いました。
+- **窓口セッションの文脈肥大化対策**（`scripts/yt/board.py`・`scripts/yt/session_start.py`・`skills/board/SKILL.md`・`skills/board/playbooks/{answer.md,collect.md,switch.md}`）:
+  - `yt.py board pending --plan` に `state`・`ask`・`choices`・`recommendedChoice`・`choiceBindings`・`detail` 要約（`external_post` 項目と `--full-detail` 指定時は全文）を同梱し、`yt.py board writes --changes -` / `board receipt --sources -` で標準入力 JSON を受理できるようにしました。
+  - `SessionStart` フックが `session_id` / `transcript_path` を `CLAUDE_ENV_FILE` へ書き出し、`board pending --plan` / `writes` で重複排除済み実応答数（80 回以上）またはコンパクション発生時に `switch.md` による窓口引き継ぎを案内するようにしました。
+
 ## [3.3.16] - 2026-12-12
 
 ### 設計刷新・改善
