@@ -2,6 +2,15 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.13] - 2026-12-12
+
+### 追加・改善
+- **一回限り承認トークンの失効条件を強化**（`scripts/yt/approval.py`・`scripts/yt/board_guard.py`・`scripts/yt/cli.py`）:
+  - `approval grant` の既定 `--ttl` を `1800` 秒から `300` 秒（5 分）へ短縮し、明示的に未消費（`AVAILABLE`）トークンを失効できる `yt.py approval revoke [--doc-id ...] [--token-id ...]` を追加しました（実行中の `RESERVED` トークンは保護）。
+  - `board-guard` が `write_db` を許可する境界で、`handledAt` 更新や `column`・`ask`・`choices` 変更を伴う項目の未消費トークンを自動失効するようにしました（`forwardedAt` のみの更新や deny 時は温存）。
+- **`decide` 項目への構造化 `pair` 欄 JSON を追加**（`scripts/yt/board_guard.py`・`scripts/yt/board.py`・`skills/board/assets/board.html`・`skills/board/SKILL.md`・`skills/work/playbooks/decide.md`）:
+  - ボード項目に `{peer, verdict[, unreached]}` または `{exempt}` の構造化 `pair` 欄を追加し、`board-guard` 検証・`board writes` の `CLEAR`・`board.html` 描画に対応しました（従来の `detail` 内 1 行 `ペア:` も後方互換で受理）。
+
 ## [3.3.12] - 2026-12-12
 
 ### 修正・改善
