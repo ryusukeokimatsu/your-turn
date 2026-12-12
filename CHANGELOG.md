@@ -2,6 +2,17 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.18] - 2026-12-13
+
+### セキュリティ・修正
+- **`stop-gate` のバックスラッシュ改行（`\\\n`）素通り修正と `git` 先頭オプション対応**（`scripts/yt/stop_gate.py`）:
+  - エスケープ直後の改行をメタ文字扱いとして `shlex.split` 短絡や自動 `allow` に入れないようにし、フォールバック検出前に POSIX 行継続（`\\\r?\n`）を結合するようにしました。
+  - 単一行 `git` 短絡で先頭グローバルオプション（`-C` 等）を読み飛ばしつつ、安全な組込みローカルサブコマンド群のみを短絡対象に限定しました。
+- **`retro` 計器の誠実性と手順配線の整合修正**（`scripts/yt/retro_reversals.py`・`skills/retro/SKILL.md`・`scripts/yt/decisions.py`・`CLAUDE.md`）:
+  - `retro reversals` で `--auto-repo` や複数リポ検証時に PR URL を持たない案件がリポ未取得・100 件打切チェックを素通りして検証可能分母へ混入しないよう修正しました。
+  - `skills/retro/SKILL.md` の `reversals` コマンドに `--since --auto-repo` を明記し、`--replies` 併用時でも `--auto-repo` / `--repo` / `--prs-json` と `--since` があれば直前成熟コホート（`matureCohort`）を補完するようにしました。
+  - `retro insights` の文書ルール再発監視（`watches`）で `対象一致 0 件` を `✅` ではなく `⏳ 未観測` で表示するようにしました。
+
 ## [3.3.17] - 2026-12-12
 
 ### 修正・改善
