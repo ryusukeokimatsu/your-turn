@@ -2,6 +2,23 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.14] - 2026-12-12
+
+### セキュリティ・修正
+- **PreToolUse フックの fail-closed 化と内部状態保護の強化**（`scripts/yt/stop_gate.py`・`scripts/yt/board_guard.py`・`scripts/yt/path_guard.py`・`docs/uninstall.md`）:
+  - 3 つの PreToolUse フックで例外・空入力・非 JSON オブジェクト入力時に終了コード 1 を返し、`hooks.json` の `onFailure: "block"` が有効に機能するよう修正しました。
+  - `path-guard` と `docs/uninstall.md` の保護・削除対象に `item-snapshots.json` を追加しました。
+- **`stop-gate` のバイパス経路を修正**（`scripts/yt/stop_gate.py`）:
+  - deploy 系 CLI（`terraform` / `kubectl` / `helm` / `fly` / `wrangler` / `vercel` / `pulumi` / `gcloud` / `npm` / `cargo`）のターゲット解決を単一確定 `cand_cwds` と相対ディレクトリ指定へ統一しました。
+  - `gh pr` / `gh issue` / `gh release` のオプション解析をコマンド別に分離し、`-R` 結合・未知連結短オプション・値位置および `--` 以降の `--help` を fail-closed 化しました。
+  - `pulls/*/comments/*/replies` の無条件 `optional` 免除を削除し、`draft` MCP 免除を作成・保存専用ツールのみに厳格化しました。
+  - 単独の `Bash` コマンドによる承認ディレクトリ・内部状態ファイル・`config.json` 改ざん（リダイレクト・ネスト実行・glob・祖先削除・`find -delete`・スクリプト書き込み）を検出してブロックするようにしました。
+- **ボードデータ整合性・CLI `--help`・`retro --replies-only` の安全化**（`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`skills/board/assets/board.html`・`scripts/yt/cli.py`・`scripts/yt/retro_collect.py`）:
+  - Python と `board.html` の ISO 8601 時刻比較・並び順をタイムゾーン補完＋マイクロ秒精度の epoch 比較へ統一しました。
+  - `board writes` の `--board` 読み込みを走査エラー・非 dict JSON で fail-closed 化し、`ORDER_ONLY` 更新から `handledAt` を省略、`existing_items` による decide 実効値事前検査を導入しました。
+  - `board.html` の `Back to TODO` でページ即時完了（`doneUndo`）の 1 件と直前 `handledAt` のみを巻き戻すようにしました。
+  - 2 階層サブコマンド（`retro` / `setup` / `hook`）の `--help` 転送を修正し、`retro collect --replies-only` に欠損/破損入力の fail-closed と原子書き込みを導入しました。
+
 ## [3.3.13] - 2026-12-12
 
 ### 追加・改善
