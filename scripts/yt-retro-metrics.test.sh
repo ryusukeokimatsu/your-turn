@@ -126,6 +126,23 @@ bash_fail_rc="$(python3 -B "$YT" retro metrics --day 2026-12-02 --projects "$WOR
 check "tool_use.id 重複排除しつつ --max-bash-per-turn 超過時に --strict-cost が rc=1 を返す" "$bash_fail_rc" "rc=1" yes
 check "--strict-cost は予算超過で rc=1、予算内で rc=0 を返す" "${cost_fail_rc}|${cost_ok_rc}" "rc=1|rc=0" yes
 
+# Issue#144: 公式起動語（「更新して」「整理して」「ボードを整理して」）と resume 時 tool_use 重複排除
+mkdir -p "$WORK/resume_proj"
+cat >"$WORK/resume_proj/sess1.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-12-03T01:00:00Z","message":{"content":"更新して"}}
+{"type":"assistant","timestamp":"2026-12-03T01:00:05Z","message":{"id":"r_res1","model":"claude-opus","usage":{"input_tokens":1000,"cache_read_input_tokens":20000,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","name":"Bash","input":{"command":"echo 1"}}]}}
+EOF
+cat >"$WORK/resume_proj/sess2.jsonl" <<'EOF'
+{"type":"user","timestamp":"2026-12-03T01:00:00Z","message":{"content":"更新して"}}
+{"type":"assistant","timestamp":"2026-12-03T01:00:05Z","message":{"id":"r_res1","model":"claude-opus","usage":{"input_tokens":1000,"cache_read_input_tokens":20000,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","name":"Bash","input":{"command":"echo 1"}}]}}
+{"type":"user","timestamp":"2026-12-03T02:00:00Z","message":{"content":"整理して"}}
+{"type":"assistant","timestamp":"2026-12-03T02:00:04Z","message":{"id":"r_res2","model":"claude-opus","usage":{"input_tokens":1000,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0},"content":[{"type":"text","text":"checking"}]}}
+{"type":"assistant","timestamp":"2026-12-03T02:00:05Z","message":{"id":"r_res2","model":"claude-opus","usage":{"input_tokens":1000,"cache_read_input_tokens":30000,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","name":"Artifact","input":{"action":"read_db","collection":"items"}}]}}
+EOF
+resume_out="$(python3 -B "$YT" retro metrics --day 2026-12-03 --projects "$WORK/resume_proj")"
+check "Issue#144: 「更新して」「整理して」を窓口の集める回として集計する" "$resume_out" '| 集める | 2 |' yes
+check "Issue#144: resume コピー重複排除しつつ自セッションの分割行 tool_use を落とさない" "$resume_out" 'Bash 0.50 回（計 1 回）・Artifact 0.50 回（計 1 回）' yes
+
 if [ "${YT_CDPATH_SUBTEST:-0}" != "1" ]; then
   REPO_ROOT="$(cd "$(dirname "$YT")/.." && pwd)"
   cdpath_rc="$(cd "$REPO_ROOT" && CDPATH=. YT_CDPATH_SUBTEST=1 "${TEST_BASH:-bash}" "scripts/yt-retro-metrics.test.sh" >/dev/null 2>&1; echo "rc=$?")"

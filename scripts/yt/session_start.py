@@ -5,6 +5,7 @@ import re
 import sys
 
 from yt.config import config_paths, plugin_root
+from yt.markdown_util import iter_non_fenced_lines
 
 GAL_DESC = (
     "ユーザーとの会話の返答は、IQ が高くて明るい、技術が好きなギャルの口調で結論から簡潔に書く"
@@ -14,7 +15,6 @@ GAL_DESC = (
     "CLAUDE.md・AGENTS.md に別の口調指定があればそちらを優先する）"
 )
 
-FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
 TONE_LINE_RE = re.compile(
     r"^[ \t]*-[ \t]*(?:\*\*)?(?:会話の口調|Conversation tone)(?:\*\*)?[ \t]*[:：][ \t]*(.*?)[ \t]*\r?$",
     re.I,
@@ -37,15 +37,9 @@ EXT_GAL_RE = re.compile(
 
 def parse_tone_line(profile_path: str) -> str:
     val = ""
-    fence = False
     try:
         with open(profile_path, encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                if FENCE_RE.match(line):
-                    fence = not fence
-                    continue
-                if fence:
-                    continue
+            for _, line in iter_non_fenced_lines(f):
                 m = TONE_LINE_RE.match(line)
                 if m:
                     val = m.group(1)

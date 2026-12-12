@@ -112,4 +112,12 @@ check "observedFrom/To/Days・historicalOnlyMcps が出力され、--since 省�
   "$(jq -r '[.observedFrom, .observedTo, .observedDays, (.historicalOnlyMcps | join(","))] | join("|")' <<<"$out_json")|$(grep -c '全期間走査' <<<"$all_md")" \
   "2026-12-05|2026-12-05|1|out_of_window_old|1"
 
+# Issue#144: 対象ログ 0 件では confidence が normal にならず no_data になる
+mkdir -p "$WORK/empty_projects"
+empty_json="$(python3 -B "$YT" retro audit --since 2026-12-01 --projects "$WORK/empty_projects" --skills "$WORK/skills" --claude-json "$WORK/claude.json" --mcp-json "$WORK/mcp.json" --settings "$WORK/settings.json" --json)"
+empty_md="$(python3 -B "$YT" retro audit --since 2026-12-01 --projects "$WORK/empty_projects" --skills "$WORK/skills" --claude-json "$WORK/claude.json" --mcp-json "$WORK/mcp.json" --settings "$WORK/settings.json")"
+check "Issue#144: ログ 0 件で confidence=no_data と保留警告が出る" \
+  "$(jq -r '.confidence' <<<"$empty_json")|$(grep -c 'confidence: no_data' <<<"$empty_md")" \
+  "no_data|1"
+
 exit "$FAILED"

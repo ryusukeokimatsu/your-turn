@@ -18,10 +18,11 @@ from yt.retro_collect import (
     recommended as _extract_recommended,
 )
 
+from yt.markdown_util import iter_non_fenced_lines
+
 CURRENT_SCHEMA_VERSION = 2
 EXCLUDED_REPLIES = {"already done", "済んだ"}
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
-FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
 DEFERRED_RE = re.compile(
     r"^(?:やらない|保留|スキップ|見送|後で|あとで|今はやらない|今は残す|今回は見送"
     r"|(?:skip|defer|later|won'?t do|not now|cancel)(?:\s+(?:for now|this|it))?\s*(?:[.,!?:;（(]|$))",
@@ -558,22 +559,10 @@ def load_nudge_config(profile_path: Optional[str] = None) -> Tuple[bool, int, in
     if not p or not os.path.isfile(p):
         return True, DEFAULT_NUDGE_MIN_DECISIONS, DEFAULT_NUDGE_MIN_DAYS
 
-    fence: Optional[Tuple[str, int]] = None
     raw_val: Optional[str] = None
     with open(p, encoding="utf-8", errors="ignore") as f:
-        for line in f:
+        for _, line in iter_non_fenced_lines(f):
             s = line.rstrip("\r\n")
-            if fence is not None:
-                m_close = re.match(r"^ {0,3}(`{3,}|~{3,})[ \t]*$", s)
-                if m_close and m_close.group(1)[0] == fence[0] and len(m_close.group(1)) >= fence[1]:
-                    fence = None
-                continue
-            m_open = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", s)
-            if m_open:
-                f_marker, f_info = m_open.group(1), m_open.group(2)
-                if not (f_marker[0] == "`" and "`" in f_info):
-                    fence = (f_marker[0], len(f_marker))
-                    continue
             m = re.match(
                 r"^[ \t]*-[ \t]*(?:\*\*)?(?:振り返りの促し|Retro nudge)(?:\*\*)?[ \t]*[:：][ \t]*(.*)$",
                 s,

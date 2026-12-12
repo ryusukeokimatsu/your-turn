@@ -55,6 +55,69 @@ check "user が null のレビューでも落ちずに ghost として出す" "$
 check "人のレビューに 人 を付ける" "$out" "review 人 bob APPROVED https://h/r3" yes
 check "開始前からあったレビューは出さない" "$out" "https://h/r0" no
 
+# Issue#144: TIMED_OUT/CANCELLED/ERROR 検知・初期 API 失敗からの誤発火防止・rollup re-run 重複畳み込み
+cat >"$WORK/bin/gh" <<'EOF'
+#!/bin/bash
+fx="$GH_FIXTURES"
+if [ "$1 $2" = "api user" ]; then echo me; exit 0; fi
+if [ "$1 $2" = "pr checks" ]; then
+  cfile="$fx/checks_step"
+  cn="$(cat "$cfile")"
+  echo $((cn + 1)) >"$cfile"
+  if [ "$cn" = "0" ] && [ "${FAIL_FIRST_CHECK:-0}" = "1" ]; then
+    exit 1
+  fi
+  f="$fx/checks_${cn}.json"
+  [ -f "$f" ] || f="$fx/checks_default.json"
+  cat "$f"
+  exit 0
+fi
+if [ "$1" = api ]; then
+  path="${2%%\?*}"
+  if [ "$path" = "repos/o/r/pulls/1" ]; then echo "open"; exit 0; fi
+  echo "[]"
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$WORK/bin/gh"
+
+echo 0 >"$WORK/fx/checks_step"
+echo '[{"name":"lint","state":"SUCCESS","bucket":"pass"}]' >"$WORK/fx/checks_0.json"
+echo '[{"name":"e2e","state":"TIMED_OUT","bucket":"fail"}]' >"$WORK/fx/checks_default.json"
+out_to="$(python3 -B "$YT" watch-pr o/r 1 5 0)"
+check "Issue#144: watch-pr が TIMED_OUT 等の CI 失敗を検知する" "$out_to" "CI の失敗: e2e" yes
+
+# 初期チェック API が失敗し、2 回目で既存失敗が返った場合は新規失敗と誤発火せずタイムアウト（動きなし）になる
+echo 0 >"$WORK/fx/checks_step"
+echo '[{"name":"old-fail","state":"CANCELLED","bucket":"cancel"}]' >"$WORK/fx/checks_default.json"
+out_init_fail="$(FAIL_FIRST_CHECK=1 python3 -B "$YT" watch-pr o/r 1 0 0)"
+check "Issue#144: 初期チェック API 失敗後に既存失敗を取得しても誤発火しない" "$out_init_fail" "動きなし" yes
+
+# 既存失敗が減っただけでは新規失敗として誤発火しない
+echo 0 >"$WORK/fx/checks_step"
+echo '[{"name":"a","state":"FAILURE","bucket":"fail"},{"name":"b","state":"FAILURE","bucket":"fail"}]' >"$WORK/fx/checks_0.json"
+echo '[{"name":"a","state":"FAILURE","bucket":"fail"},{"name":"b","state":"SUCCESS","bucket":"pass"}]' >"$WORK/fx/checks_default.json"
+out_shrink="$(python3 -B "$YT" watch-pr o/r 1 0 0)"
+check "Issue#144: 失敗チェックが減っただけでは誤発火しない" "$out_shrink" "動きなし" yes
+
+rollup_res="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
+from yt.packs.github import _summarize_rollup
+rollup = [
+    {"name": "test", "workflowName": "CI", "conclusion": "FAILURE", "startedAt": "2026-12-12T01:00:00Z", "completedAt": "2026-12-12T01:03:00Z"},
+    {"name": "test", "workflowName": "CI", "conclusion": "SUCCESS", "startedAt": "2026-12-12T01:04:00Z", "completedAt": "2026-12-12T01:05:00Z"},
+    {"name": "lint", "workflowName": "CI", "conclusion": "TIMED_OUT", "startedAt": "2026-12-12T01:00:00Z", "completedAt": "2026-12-12T01:02:00Z"},
+    {"name": "e2e", "workflowName": "CI", "conclusion": "FAILURE", "startedAt": "2026-12-12T01:00:00Z", "completedAt": "2026-12-12T01:10:00Z"},
+    {"name": "e2e", "workflowName": "CI", "status": "IN_PROGRESS", "startedAt": "2026-12-12T01:05:00Z"},
+    {"name": "build", "workflowName": "CI", "conclusion": "FAILURE", "startedAt": "2026-12-12T01:00:00Z", "completedAt": "2026-12-12T01:02:00Z"},
+    {"name": "build", "workflowName": "CI", "status": "QUEUED"},
+]
+res = _summarize_rollup(rollup)
+print(f"{res['total']}|{res['passed']}|{res['failed']}|{res['pending']}|{','.join(res['failedNames'])}|{','.join(res['pendingNames'])}")
+PY
+)"
+check "Issue#144: inspect-pr の _summarize_rollup が re-run 重複（SUCCESS/IN_PROGRESS/QUEUED）を最新 1 件へ畳み込む" "$rollup_res" "4|1|1|2|lint|build,e2e" yes
+
 if [ "${YT_CDPATH_SUBTEST:-0}" != "1" ]; then
   REPO_ROOT="$(cd "$(dirname "$YT")/.." && pwd)"
   cdpath_rc="$(cd "$REPO_ROOT" && CDPATH=. YT_CDPATH_SUBTEST=1 "${TEST_BASH:-bash}" "scripts/yt-watch-pr.test.sh" >/dev/null 2>&1; echo "rc=$?")"

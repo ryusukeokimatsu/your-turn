@@ -23,11 +23,12 @@ import sys
 import tempfile
 from typing import Dict, List, Optional, Tuple
 
+from yt.markdown_util import FenceTracker, iter_non_fenced_lines
+
 CURRENT_GEN = 2
 
 MARKER_HTML_RE = re.compile(r"^\s*<!--\s*your-turn-defaults:\s*(\d+)\s*-->\s*$")
 MARKER_HASH_RE = re.compile(r"^\s*#\s*defaults:\s*(\d+)\s*$")
-FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
 HEADING_RE = re.compile(r"^##\s+(.*?)\s*$")
 BULLET_RE = re.compile(
     r"^([ \t]*-[ \t]*(|\*\*))([^:：*\n]+?)(\2)([ \t]*[:：][ \t]*)(.*?)([ \t]*\r?)$"
@@ -70,14 +71,8 @@ def build_marker(gen: int) -> str:
 
 
 def find_marker_line(lines: List[str]) -> Tuple[Optional[int], int]:
-    fence = False
-    for idx, raw in enumerate(lines):
+    for idx, raw in iter_non_fenced_lines(lines):
         s = raw.rstrip("\r\n")
-        if FENCE_RE.match(s):
-            fence = not fence
-            continue
-        if fence:
-            continue
         m = MARKER_HTML_RE.match(s) or MARKER_HASH_RE.match(s)
         if m:
             return idx, int(m.group(1))
@@ -106,16 +101,13 @@ def migrate_text(
     last_top_bullet: Optional[int] = None
     current_sec = ""
 
-    fence = False
+    tracker = FenceTracker()
     out_lines = list(lines)
 
     for idx, raw in enumerate(out_lines):
         line_body = raw.rstrip("\r\n")
         line_ending = raw[len(line_body) :] or nl
-        if FENCE_RE.match(line_body):
-            fence = not fence
-            continue
-        if fence:
+        if tracker.feed(line_body):
             continue
         hm = HEADING_RE.match(line_body)
         if hm:
@@ -235,14 +227,13 @@ def migrate_text(
             else (rules_sec_start if rules_sec_start is not None else last_top_bullet)
         )
         if anchor is not None:
-            scan_fence = False
+            scan_tracker = FenceTracker()
             while anchor + 1 < len(out_lines):
                 nxt = out_lines[anchor + 1].rstrip("\r\n")
-                if FENCE_RE.match(nxt):
-                    scan_fence = not scan_fence
+                if scan_tracker.feed(nxt):
                     anchor += 1
                     continue
-                if scan_fence or nxt.startswith((" ", "\t")):
+                if nxt.startswith((" ", "\t")):
                     anchor += 1
                     continue
                 if nxt == "":
@@ -274,14 +265,9 @@ def migrate_text(
         if out_lines[cur_marker_idx].rstrip("\r\n") != new_marker_line.rstrip("\r\n"):
             out_lines[cur_marker_idx] = new_marker_line
     elif target_gen >= CURRENT_GEN:
-        fence_scan = False
         insert_pos = 0
-        for i, l in enumerate(out_lines):
-            s = l.rstrip("\r\n")
-            if FENCE_RE.match(s):
-                fence_scan = not fence_scan
-                continue
-            if not fence_scan and l.startswith("# "):
+        for i, l in iter_non_fenced_lines(out_lines):
+            if l.startswith("# "):
                 insert_pos = i + 1
                 break
         if insert_pos > 0 and not out_lines[insert_pos - 1].endswith(("\n", "\r")):

@@ -7,6 +7,8 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from yt.board_guard import iso_gt
+
 FULL_HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
 
 
@@ -493,7 +495,7 @@ def watch_pr(repo: str, pr: str, window: int = 1200, interval: int = 60) -> int:
         except ValueError:
             return None
 
-    def collect_activity(since: Optional[str] = None) -> tuple:
+    def collect_activity(since: Optional[str] = None) -> Tuple[Optional[str], List[str]]:
         max_ts = ""
         lines: List[str] = []
         endpoints = (
@@ -504,7 +506,7 @@ def watch_pr(repo: str, pr: str, window: int = 1200, interval: int = 60) -> int:
         for kind, ep, ts_key in endpoints:
             rows = fetch_items(ep)
             if rows is None:
-                continue
+                return None, []
             for row in rows:
                 login, who = _who(row.get("user"))
                 if me and login == me:
@@ -512,9 +514,9 @@ def watch_pr(repo: str, pr: str, window: int = 1200, interval: int = 60) -> int:
                 at = str(row.get(ts_key) or "")
                 if not at:
                     continue
-                if at > max_ts:
+                if not max_ts or iso_gt(at, max_ts):
                     max_ts = at
-                if since is not None and at > since:
+                if since is not None and (not since or iso_gt(at, since)):
                     url = str(row.get("html_url") or "")
                     if kind == "review":
                         lines.append(f"review {who} {login} {row.get('state', '')} {url}")
@@ -524,18 +526,25 @@ def watch_pr(repo: str, pr: str, window: int = 1200, interval: int = 60) -> int:
                         lines.append(f"pr-comment {who} {login} {url}")
         return max_ts, lines
 
-    def failed_checks() -> str:
-        raw = gh(["pr", "checks", str(pr), "-R", repo, "--json", "name,state"])
-        if not raw:
-            return ""
+    def failed_checks() -> Optional[Set[str]]:
+        raw = gh(["pr", "checks", str(pr), "-R", repo, "--json", "name,state,bucket"])
+        if raw is None or not raw.strip():
+            return None
         try:
             rows = json.loads(raw)
         except ValueError:
-            return ""
+            return None
         if not isinstance(rows, list):
-            return ""
-        names = sorted(str(r.get("name") or "") for r in rows if isinstance(r, dict) and r.get("state") == "FAILURE")
-        return ",".join(names)
+            return None
+        failed_names: Set[str] = set()
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            bucket = str(r.get("bucket") or "").lower()
+            state = str(r.get("state") or "").upper()
+            if bucket in ("fail", "cancel") or state in _CHECK_FAIL_STATES:
+                failed_names.add(str(r.get("name") or "") or "(unnamed)")
+        return failed_names
 
     def pr_state() -> str:
         raw = gh(["api", f"repos/{repo}/pulls/{pr}"])
@@ -571,17 +580,25 @@ def watch_pr(repo: str, pr: str, window: int = 1200, interval: int = 60) -> int:
         if s and s != "open":
             print(f"PR の状態が変わった: {s}")
             return 0
-        latest_t, _ = collect_activity()
-        if latest_t and latest_t > base_t:
-            _, lines = collect_activity(since=base_t)
-            print(f"新しいレビュー・コメント（{base_t} より後）:")
-            for ln in lines:
-                print(ln)
-            return 0
+        latest_t, lines = collect_activity(since=base_t)
+        if latest_t is not None:
+            if base_t is None:
+                base_t = latest_t
+            elif lines:
+                print(f"新しいレビュー・コメント（{base_t} より後）:")
+                for ln in lines:
+                    print(ln)
+                return 0
         f = failed_checks()
-        if f != base_f and f:
-            print(f"CI の失敗: {f}")
-            return 0
+        if f is not None:
+            if base_f is None:
+                base_f = f
+            else:
+                new_fails = f - base_f
+                if new_fails:
+                    print(f"CI の失敗: {','.join(sorted(new_fails))}")
+                    return 0
+                base_f = f
         if time.time() >= end:
             print(f"動きなし（{window} 秒）")
             return 0
@@ -601,14 +618,57 @@ def parse_pr_ref(ref: str) -> Optional[Tuple[str, str, str]]:
     return (m.group(1), m.group(2), m.group(3)) if m else None
 
 
+def _rollup_ts(row: Dict[str, Any]) -> str:
+    # 実行中（startedAt のみ）と旧完了（completedAt あり）の比較逆転を防ぐため開始基準を優先する
+    return str(row.get("startedAt") or row.get("createdAt") or row.get("completedAt") or "")
+
+
+def _rollup_is_pending(row: Dict[str, Any]) -> bool:
+    concl = str(row.get("conclusion") or "").upper()
+    st = str(row.get("status") or row.get("state") or "").upper()
+    val = concl or st
+    return val not in _CHECK_PASS_STATES and val not in _CHECK_FAIL_STATES
+
+
+def _dedupe_rollup(rows: List[Any]) -> List[Dict[str, Any]]:
+    """同一チェック（re-run 重複）を最新エントリ 1 件へ畳み込む。"""
+    latest: Dict[Tuple[str, str], Tuple[str, int, Dict[str, Any]]] = {}
+    for idx, r in enumerate(rows):
+        if not isinstance(r, dict):
+            continue
+        name = (
+            str(r.get("name") or "").strip()
+            or str(r.get("context") or "").strip()
+            or str(r.get("workflowName") or "").strip()
+            or f"(unnamed:{idx})"
+        )
+        wf = str(r.get("workflowName") or "").strip()
+        key = (name, wf)
+        ts = _rollup_ts(r)
+        prev = latest.get(key)
+        if prev is None:
+            latest[key] = (ts, idx, r)
+        else:
+            prev_ts, prev_idx, prev_r = prev
+            if ts and prev_ts:
+                if iso_gt(ts, prev_ts) or (not iso_gt(prev_ts, ts) and idx > prev_idx):
+                    latest[key] = (ts, idx, r)
+            elif not ts and _rollup_is_pending(r) and not _rollup_is_pending(prev_r):
+                # re-run 直後の QUEUED/PENDING CheckRun は時刻未設定のため完了済み旧 run より優先する
+                latest[key] = (ts, idx, r)
+            elif ts and not prev_ts and not _rollup_is_pending(prev_r):
+                latest[key] = (ts, idx, r)
+            elif not ts and not prev_ts and idx > prev_idx:
+                latest[key] = (ts, idx, r)
+    return [entry[2] for entry in sorted(latest.values(), key=lambda x: x[1])]
+
+
 def _summarize_rollup(rollup: Any) -> Dict[str, Any]:
     passed = failed = pending = 0
     failed_names: List[str] = []
     pending_names: List[str] = []
-    rows = rollup if isinstance(rollup, list) else []
+    rows = _dedupe_rollup(rollup) if isinstance(rollup, list) else []
     for r in rows:
-        if not isinstance(r, dict):
-            continue
         name = (
             str(r.get("name") or "").strip()
             or str(r.get("context") or "").strip()

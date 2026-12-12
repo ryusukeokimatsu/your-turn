@@ -436,4 +436,36 @@ PY
 )"
 check "self-check.sh の確認対象一覧と docs/configuration.md・setup・help の記述が双方向で一致している" "$prereq_sync_check" "ok"
 
+# Issue#144: 別プロジェクト限定 MCP は現在プロジェクトで OK にしない／PreToolUse の onFailure: block 欠落を NG にする
+mkdir -p "$WORK/proj-a" "$WORK/proj-b" "$WORK/mcp-scope-cfg"
+printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"}\n' >"$WORK/mcp-scope-cfg/config.json"
+printf '# profile\n- 課題の置き場: Linear\n' >"$WORK/mcp-scope-cfg/profile.md"
+cat >"$WORK/scoped-claude.json" <<EOF
+{
+  "projects": {
+    "$WORK/proj-b": { "mcpServers": { "linear": { "command": "linear-mcp" } } }
+  }
+}
+EOF
+out_other_proj="$(YOUR_TURN_MCP_CONFIG="$WORK/scoped-claude.json" YOUR_TURN_CONFIG_DIR="$WORK/mcp-scope-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" PATH="$WORK/bin:$PATH" python3 -B "$YT" setup check --project "$WORK/proj-a" 2>&1; echo "rc=$?")"
+out_same_proj="$(YOUR_TURN_MCP_CONFIG="$WORK/scoped-claude.json" YOUR_TURN_CONFIG_DIR="$WORK/mcp-scope-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" PATH="$WORK/bin:$PATH" python3 -B "$YT" setup check --project "$WORK/proj-b" 2>&1; echo "rc=$?")"
+check "Issue#144: 別プロジェクト限定 MCP は現在プロジェクトで WARN（OK にしない）、同一プロジェクトなら OK" \
+  "$(grep -c '^\[WARN\].*Linear' <<<"$out_other_proj")-$(grep -c '^\[OK\].*Linear' <<<"$out_other_proj")-$(grep -c '^\[OK\].*Linear' <<<"$out_same_proj")" \
+  "1-0-1"
+
+mkdir -p "$WORK/bad-onfailure-plugin/.claude-plugin" "$WORK/bad-onfailure-plugin/hooks" "$WORK/bad-onfailure-plugin/scripts"
+cp "$ROOT/.claude-plugin/plugin.json" "$WORK/bad-onfailure-plugin/.claude-plugin/plugin.json"
+cp "$ROOT/scripts/yt.py" "$WORK/bad-onfailure-plugin/scripts/yt.py"
+python3 -B - "$ROOT/hooks/hooks.json" "$WORK/bad-onfailure-plugin/hooks/hooks.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+for ent in data["hooks"]["PreToolUse"]:
+    for h in ent.get("hooks", []):
+        h.pop("onFailure", None)
+json.dump(data, open(sys.argv[2], "w", encoding="utf-8"), indent=2)
+PY
+out_no_onf="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/bad-onfailure-plugin")"
+check "Issue#144: hooks.json の PreToolUse で onFailure: block が欠落していれば NG・rc=1 にする" \
+  "$(grep -c '^\[NG\].*hooks.json' <<<"$out_no_onf")-$(tail -n 1 <<<"$out_no_onf")" "1-rc=1"
+
 exit "$FAILED"

@@ -8,10 +8,9 @@ import subprocess
 from typing import Callable, Dict, List, Optional, Tuple
 
 from yt.config import config_paths
+from yt.markdown_util import strip_fenced_and_html_comments
 
 PR_URL_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([0-9]+)(?!\d)")
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-_FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _UNCHECKED_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[ \][ \t]+(.+?)[ \t]*$")
 _STRUCK_RE = re.compile(r"^~~.+~~$")
 
@@ -38,26 +37,7 @@ def strip_non_task_markdown(body: str) -> str:
     """コードフェンス（``` / ~~~）・HTML コメント・引用行（>）を除いた本文を返す。"""
     if not body:
         return ""
-    # フェンス内を先に除外（フェンス内の <!-- をコメントと誤認しないため）
-    kept_lines: List[str] = []
-    fence_char = ""
-    fence_len = 0
-    for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        if fence_char:
-            close_re = re.compile(r"^[ \t]*" + re.escape(fence_char) + "{" + str(fence_len) + r",}[ \t]*$")
-            if close_re.match(line):
-                fence_char = ""
-                fence_len = 0
-            continue
-        m = _FENCE_OPEN_RE.match(line)
-        if m:
-            tok = m.group(1)
-            fence_char = tok[0]
-            fence_len = len(tok)
-            continue
-        kept_lines.append(line)
-    text = "\n".join(kept_lines)
-    text = _HTML_COMMENT_RE.sub("", text)
+    text = strip_fenced_and_html_comments(body, allow_indent=True)
     return "\n".join(ln for ln in text.split("\n") if not ln.lstrip(" \t").startswith(">"))
 
 
