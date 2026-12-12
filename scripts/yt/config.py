@@ -69,6 +69,19 @@ def pack_enabled(name: str, default: bool = True, config_file: Optional[str] = N
     return default if explicit is None else explicit
 
 
+def decide_pair_mode(config_file: Optional[str] = None) -> str:
+    """config.json の decidePairReview（"all" | "off" または真偽値）を読む。未指定・解釈不能時は "all" を返す。"""
+    cfg = load_config(config_file)
+    if not cfg:
+        return "all"
+    val = cfg.get("decidePairReview")
+    if isinstance(val, bool):
+        return "all" if val else "off"
+    if isinstance(val, str) and val.strip().lower() in ("all", "off"):
+        return val.strip().lower()
+    return "all"
+
+
 def _board_id_from_url(url: str) -> str:
     u = (url or "").split("#", 1)[0].split("?", 1)[0].rstrip("/")
     return u.rsplit("/", 1)[-1] if u else ""

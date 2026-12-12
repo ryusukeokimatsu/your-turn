@@ -539,7 +539,9 @@ body.dragging .drop.over{border-color:var(--you)}
     var dispatched = isDispatched(d);
     var showReply = unhandled || dispatched;
     var picked = draft.reply !== undefined ? draft.reply : (showReply ? (d.reply || "") : "");
-    var rec = recommendedChoice(d.detail, d.choices);
+    var rec = (typeof d.recommendedChoice === "string" && d.recommendedChoice && Array.isArray(d.choices) && d.choices.indexOf(d.recommendedChoice) >= 0)
+      ? d.recommendedChoice
+      : recommendedChoice(d.detail, d.choices);
     var ta = document.createElement("textarea");
     var chipBox = null;
     var chipButtons = [];

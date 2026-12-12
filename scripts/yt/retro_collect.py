@@ -206,12 +206,16 @@ def merge_reply(replies, r):
     cur_v = int(cur.get("schemaVersion") or 1)
     r_v = int(r.get("schemaVersion") or 1)
     if (not cur.get("recommended") and r.get("recommended")) or (r_v > cur_v):
-        for k in ("detail", "choices", "state", "recommended", "recommendedStatus", "adopted", "schemaVersion", "replyId", "askVersion", "stopReason"):
+        for k in ("detail", "choices", "state", "recommended", "recommendedChoice", "recommendedStatus", "adopted", "schemaVersion", "replyId", "askVersion", "stopReason", "domain"):
             if r.get(k) or k == "adopted":
                 cur[k] = r[k]
-    for k in ("title", "url", "work", "state", "doneBy", "detail", "choices", "reply", "replyNote", "recommendedStatus", "schemaVersion", "replyId", "askVersion", "stopReason"):
+        if isinstance(r.get("stopReasonExplicit"), bool):
+            cur["stopReasonExplicit"] = r["stopReasonExplicit"]
+    for k in ("title", "url", "work", "state", "doneBy", "detail", "choices", "reply", "replyNote", "recommendedChoice", "recommendedStatus", "schemaVersion", "replyId", "askVersion", "stopReason", "domain"):
         if not cur.get(k) and r.get(k):
             cur[k] = r[k]
+    if "stopReasonExplicit" not in cur and isinstance(r.get("stopReasonExplicit"), bool):
+        cur["stopReasonExplicit"] = r["stopReasonExplicit"]
 
 
 def doc_replies(doc_id, data):
@@ -492,9 +496,11 @@ def coalesce_replies(rows, window_sec=900, reclick_sec=180):
         if (same_reply and 0 <= delta <= window_sec) or (0 <= delta <= reclick_sec):
             # 最新側を優先しつつ、欠けているメタデータは前レコードから補完する
             merged = dict(r)
-            for k in ("title", "url", "work", "state", "detail", "choices", "recommended", "recommendedStatus"):
+            for k in ("title", "url", "work", "state", "detail", "choices", "recommended", "recommendedChoice", "recommendedStatus", "stopReason", "domain", "askVersion", "replyId"):
                 if not merged.get(k) and prev.get(k):
                     merged[k] = prev[k]
+            if "stopReasonExplicit" not in merged and isinstance(prev.get("stopReasonExplicit"), bool):
+                merged["stopReasonExplicit"] = prev["stopReasonExplicit"]
             if merged.get("recommended"):
                 merged["adopted"] = str(merged.get("reply") or "") == str(merged.get("recommended") or "")
             kept[-1] = merged
@@ -631,7 +637,7 @@ def decisions_replies(sdir):
                         continue
                     rec = _clean_str(d.get("recommended"))
                     adopted = bool(d.get("adopted")) if isinstance(d.get("adopted"), bool) else (bool(rec) and reply_s == rec)
-                    out.append({
+                    rec_row = {
                         "id": did,
                         "repliedAt": ra,
                         "reply": reply_s,
@@ -647,7 +653,14 @@ def decisions_replies(sdir):
                         "recommendedStatus": _clean_str(d.get("recommendedStatus")),
                         "schemaVersion": int(d.get("schemaVersion") or 1),
                         "adopted": adopted,
-                    })
+                    }
+                    for extra_k in ("domain", "stopReason", "askVersion", "replyId"):
+                        ev = _clean_str(d.get(extra_k)).strip()
+                        if ev:
+                            rec_row[extra_k] = ev
+                    if isinstance(d.get("stopReasonExplicit"), bool):
+                        rec_row["stopReasonExplicit"] = d["stopReasonExplicit"]
+                    out.append(rec_row)
         except OSError:
             continue
     return out

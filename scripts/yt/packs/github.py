@@ -499,11 +499,12 @@ def collect_gh_commits(
     slugs: List[str],
     since_iso: str,
     max_repos: int = 5,
+    max_pages: int = 5,
     timeout: int = 10,
 ) -> Tuple[List[Dict[str, str]], List[str], List[str], Dict[str, str]]:
-    """GitHub API (gh api) から最大 max_repos リポのコミット履歴を 1 リポ 1 リクエストで取得する。
+    """GitHub API (gh api) から最大 max_repos リポのコミット履歴をページネーション（最大 max_pages ページ）で取得する。
     (commits, ok_slugs, failed_slugs, truncated_since_iso_by_slug) を返す。
-    100 件上限に到達したリポは取得できた最古コミット時刻を記録し、それより前の返事を偽 0% にしない。
+    上限ページ到達後も since_iso まで届かない活発リポは取得できた最古コミット時刻を記録し、それより前の返事を偽 0% にしない。
     """
     commits: List[Dict[str, str]] = []
     ok_slugs: List[str] = []
@@ -513,51 +514,73 @@ def collect_gh_commits(
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", slug):
             failed_slugs.append(slug)
             continue
-        cmd = ["gh", "api", f"repos/{slug}/commits?since={since_iso}&per_page=100"]
-        try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-        except (OSError, subprocess.TimeoutExpired):
-            failed_slugs.append(slug)
-            continue
-        if res.returncode != 0:
-            failed_slugs.append(slug)
-            continue
-        try:
-            items = json.loads(res.stdout)
-        except ValueError:
-            failed_slugs.append(slug)
-            continue
-        if not isinstance(items, list):
+        seen_shas: set = set()
+        repo_commits: List[Dict[str, str]] = []
+        last_page_tail_iso = ""
+        reached_end = False
+        failed = False
+        for page in range(1, max_pages + 1):
+            qs = f"since={since_iso}&per_page=100" if page == 1 else f"since={since_iso}&per_page=100&page={page}"
+            cmd = ["gh", "api", f"repos/{slug}/commits?{qs}"]
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            except (OSError, subprocess.TimeoutExpired):
+                failed = True
+                break
+            if res.returncode != 0:
+                failed = True
+                break
+            try:
+                items = json.loads(res.stdout)
+            except ValueError:
+                failed = True
+                break
+            if not isinstance(items, list):
+                failed = True
+                break
+            new_in_page = 0
+            page_tail_iso = ""
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                sha = str(item.get("sha") or "")
+                c_obj = item.get("commit") if isinstance(item.get("commit"), dict) else {}
+                committer = c_obj.get("committer") if isinstance(c_obj.get("committer"), dict) else {}
+                author = c_obj.get("author") if isinstance(c_obj.get("author"), dict) else {}
+                iso_dt = str(committer.get("date") or author.get("date") or "")
+                msg = str(c_obj.get("message") or "")
+                subj = msg.splitlines()[0].strip() if msg else ""
+                if not sha or not iso_dt:
+                    continue
+                page_tail_iso = iso_dt
+                if sha in seen_shas:
+                    continue
+                seen_shas.add(sha)
+                new_in_page += 1
+                repo_commits.append(
+                    {
+                        "sha": sha[:8],
+                        "iso": iso_dt,
+                        "date": iso_dt[:10],
+                        "repoSlug": slug,
+                        "subject": subj,
+                        "text": msg,
+                    }
+                )
+            if page_tail_iso:
+                last_page_tail_iso = page_tail_iso
+            if len(items) < 100:
+                reached_end = True
+                break
+            if new_in_page == 0:
+                break
+        if failed and not repo_commits:
             failed_slugs.append(slug)
             continue
         ok_slugs.append(slug)
-        oldest_iso = ""
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            sha = str(item.get("sha") or "")
-            c_obj = item.get("commit") if isinstance(item.get("commit"), dict) else {}
-            committer = c_obj.get("committer") if isinstance(c_obj.get("committer"), dict) else {}
-            author = c_obj.get("author") if isinstance(c_obj.get("author"), dict) else {}
-            iso_dt = str(committer.get("date") or author.get("date") or "")
-            msg = str(c_obj.get("message") or "")
-            subj = msg.splitlines()[0].strip() if msg else ""
-            if not sha or not iso_dt:
-                continue
-            if not oldest_iso or iso_dt < oldest_iso:
-                oldest_iso = iso_dt
-            commits.append(
-                {
-                    "sha": sha[:8],
-                    "iso": iso_dt,
-                    "date": iso_dt[:10],
-                    "repoSlug": slug,
-                    "subject": subj,
-                    "text": msg,
-                }
-            )
-        if len(items) >= 100 and oldest_iso:
-            truncated_since[slug] = oldest_iso
+        commits.extend(repo_commits)
+        if (not reached_end or failed) and last_page_tail_iso:
+            truncated_since[slug] = last_page_tail_iso
     return commits, ok_slugs, failed_slugs, truncated_since
 
 
