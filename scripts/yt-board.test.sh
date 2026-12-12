@@ -733,4 +733,39 @@ echo '{"issue-RC-UPD": {"detail": "おすすめ: 曖昧表現\n根拠: `a.py:2`\
 check "Step1: detail 更新でおすすめが曖昧になると旧 recommendedChoice を引き継がず exit 1 で止める" \
   "$(python3 -B "$YT" board writes --board "$WORK/rc-upd-board" --changes "$WORK/rc-upd-ambig.json" 2>&1; echo "exit=$?")" "exit=1" yes
 
+# Step 2: board pending --plan の 1発集約欄・sessionHealth 交代推奨、board writes/receipt の stdin ("-") 対応
+mkdir -p "$WORK/s2-board/items"
+python3 -c '
+import json, sys
+d = {
+    "column": "you", "title": "PR確認", "ask": "マージする？", "state": "sha1234",
+    "choices": ["マージする", "やめる"], "recommendedChoice": "マージする",
+    "choiceBindings": {"マージする": {"action": "merge", "target": "acme/app#1"}},
+    "detail": "おすすめ: マージする\n" + ("あ" * 700),
+    "reply": "マージする", "repliedAt": "2026-12-12T01:00:00Z", "handledAt": ""
+}
+open(sys.argv[1], "w", encoding="utf-8").write(json.dumps(d, ensure_ascii=False))
+' "$WORK/s2-board/items/pr-acme-app-1.json"
+cat >"$WORK/s2-session.jsonl" <<'EOF'
+{"type":"assistant","message":{"id":"msg_1","content":[]}}
+{"type":"assistant","message":{"id":"msg_1","content":[]}}
+{"type":"assistant","isSidechain":true,"message":{"id":"msg_side","content":[]}}
+{"type":"system","subtype":"compact_boundary"}
+EOF
+s2_plan="$(python3 -B "$YT" board pending --board "$WORK/s2-board" --plan --session-log "$WORK/s2-session.jsonl")"
+check "Step2: board pending --plan が state/choices/choiceBindings/detailTruncated と重複排除済み sessionHealth を1発で返す" \
+  "$(jq -r '[.items[0].state, .items[0].recommendedChoice, .items[0].choiceBindings["マージする"].action, .items[0].detailTruncated, .sessionHealth.turns, .sessionHealth.compactions, .sessionHealth.rotateRecommended] | join("|")' <<<"$s2_plan")" \
+  "sha1234|マージする|merge|true|1|1|true" yes
+s2_writes_err="$(CLAUDE_TRANSCRIPT_PATH="$WORK/s2-session.jsonl" python3 -B "$YT" board writes --board "$WORK/s2-board" --changes - <<<'{"issue-STDIN-1": {"column": "you", "title": "stdin", "ask": "?"}}' 2>&1 >/dev/null)"
+check "Step2: board writes が CLAUDE_TRANSCRIPT_PATH 肥大化時に stderr へ switch.md 交代警告を出す" \
+  "$(grep -c 'switch.md' <<<"$s2_writes_err")" "1" yes
+s2_env_file="$WORK/s2-claude-env.sh"
+CLAUDE_ENV_FILE="$s2_env_file" YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" python3 -B "$YT" hook session-start <<<'{"session_id":"sess-abc","transcript_path":"/tmp/sess-abc.jsonl"}' >/dev/null
+check "Step2: session-start が CLAUDE_ENV_FILE へ CLAUDE_SESSION_ID と CLAUDE_TRANSCRIPT_PATH を書き出す" \
+  "$(grep -c 'CLAUDE_SESSION_ID=sess-abc' "$s2_env_file")|$(grep -c 'CLAUDE_TRANSCRIPT_PATH=/tmp/sess-abc.jsonl' "$s2_env_file")" "1|1" yes
+s2_stdin_w="$(printf '%s\n' '{"issue-STDIN-1": {"column": "you", "title": "stdin", "ask": "?"}}' | python3 -B "$YT" board writes --board "$WORK/s2-board" --changes - | jq -r '.[0].doc_id')"
+s2_stdin_r="$(printf '%s\n' '[{"name":"github","status":"ok","found":1,"placed":1}]' | python3 -B "$YT" board receipt --board "$WORK/s2-board" --sources - | jq -r '.[0].doc_id')"
+check "Step2: board writes --changes - と board receipt --sources - が標準入力から JSON を受け取る" \
+  "${s2_stdin_w}|${s2_stdin_r}" "issue-STDIN-1|_receipt" yes
+
 exit "$FAILED"
