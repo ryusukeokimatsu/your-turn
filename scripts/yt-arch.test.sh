@@ -181,19 +181,22 @@ for dp, _, fns in os.walk(os.path.join(root, "scripts", "yt")):
 
 from yt.pr_checklist import extract_unchecked_items
 
-if extract_unchecked_items("```inline``` text\n- [ ] keep me\n") != ["keep me"]:
+bt = chr(96)
+bt3 = bt * 3
+bt4 = bt * 4
+if extract_unchecked_items(f"{bt3}inline{bt3} text\n- [ ] keep me\n") != ["keep me"]:
     errs.append("inline-backticks-broke-fence")
-if extract_unchecked_items("````md\n```\n- [ ] inside\n````\n- [ ] outside\n") != ["outside"]:
+if extract_unchecked_items(f"{bt4}md\n{bt3}\n- [ ] inside\n{bt4}\n- [ ] outside\n") != ["outside"]:
     errs.append("nested-fence-broke")
-if extract_unchecked_items("<!--\n```\n-->\n- [ ] after comment\n") != ["after comment"]:
+if extract_unchecked_items(f"<!--\n{bt3}\n-->\n- [ ] after comment\n") != ["after comment"]:
     errs.append("comment-fence-broke")
-if extract_unchecked_items("```html\n<!--\n```\n- [ ] after fence\n") != ["after fence"]:
+if extract_unchecked_items(f"{bt3}html\n<!--\n{bt3}\n- [ ] after fence\n") != ["after fence"]:
     errs.append("fence-comment-broke")
-if extract_unchecked_items("See `<!--` note\n- [ ] keep after inline code\n") != ["keep after inline code"]:
+if extract_unchecked_items(f"See {bt}<!--{bt} note\n- [ ] keep after inline code\n") != ["keep after inline code"]:
     errs.append("inline-code-comment-broke")
-if extract_unchecked_items("<!-- unclosed\n- [ ] keep after unclosed\n```\n- [ ] skip in fence\n```\n") != ["keep after unclosed"]:
+if extract_unchecked_items(f"<!-- unclosed\n- [ ] keep after unclosed\n{bt3}\n- [ ] skip in fence\n{bt3}\n") != ["keep after unclosed"]:
     errs.append("unclosed-comment-broke")
-if extract_unchecked_items("<!--\nhint\n--> ```\n- [ ] after comment close fence\n") != ["after comment close fence"]:
+if extract_unchecked_items(f"<!--\nhint\n--> {bt3}\n- [ ] after comment close fence\n") != ["after comment close fence"]:
     errs.append("comment-close-fence-broke")
 if extract_unchecked_items("- [ ] <!--\nhint\n--> task\n") != ["task"]:
     errs.append("multiline-comment-split-broke")
