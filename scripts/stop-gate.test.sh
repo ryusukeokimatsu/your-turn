@@ -1169,9 +1169,9 @@ mint_pr_comment_board_token "03"
 check "Issue#87: 単純な cd && gh pr comment は明示 allow を返す" \
   "$(run_bash_gate_raw "cd \"$WORK/repo\" && gh pr comment 42 -R acme/app -b hello")" "allow"
 
-# 4. レビューコメント返信 API（.../replies）はトークン無しで passthrough、--from-board ありで allow
-check "Issue#87: gh api .../comments/.../replies はトークン無しでは止めず passthrough" \
-  "$(run_bash_gate_raw "gh api -X POST repos/acme/app/pulls/42/comments/101/replies -f body=ok")" "passthrough"
+# 4. レビューコメント返信 API（.../replies）はトークン無しで ask、--from-board ありで allow
+check "Issue#143: gh api .../comments/.../replies はトークン無しでは ask で止める" \
+  "$(run_bash_gate_raw "gh api -X POST repos/acme/app/pulls/42/comments/101/replies -f body=ok")" "ask"
 mint_pr_comment_board_token "04"
 check "Issue#87: gh api .../comments/.../replies は --from-board トークンありで明示 allow を返す" \
   "$(run_bash_gate_raw "gh api -X POST repos/acme/app/pulls/42/comments/101/replies -f body=ok")" "allow"
@@ -1661,5 +1661,94 @@ sg_bad_rc="$(python3 -B "$YT" hook stop-gate <<<"{" >/dev/null 2>&1; echo "$?")"
 sg_empty_rc="$(python3 -B "$YT" hook stop-gate </dev/null >/dev/null 2>&1; echo "$?")"
 sg_arr_rc="$(python3 -B "$YT" hook stop-gate <<<"[]" >/dev/null 2>&1; echo "$?")"
 check "Issue#143: stop-gate は不正 JSON・空入力・配列入力時に fail-closed（exit 1）になる" "${sg_bad_rc}|${sg_empty_rc}|${sg_arr_rc}" "1|1|1"
+
+# --- Issue #143 PR B: stop_gate バイパス修正（deploy cand_cwds / gh 連結短オプション / draft MCP / 単独 Bash 改ざん） ---
+# 1. deploy CLI の cand_cwds 解決と --cwd / --prefix / -C 反映
+DEPLOY_A="$WORK/deploy-a"
+DEPLOY_B="$WORK/deploy-b"
+mkdir -p "$DEPLOY_A" "$DEPLOY_B"
+python3 -B "$YT" approval grant --action deploy --target "terraform:$DEPLOY_A" --chat-approved --source "deploy test" >/dev/null
+check "Issue#143: 承認対象と異なる cd 先での terraform apply は通さず ask する" \
+  "$(run_bash_gate_raw "cd \"$DEPLOY_B\" && terraform apply -auto-approve")" "ask"
+python3 -B "$YT" approval grant --action deploy --target "npm:$DEPLOY_A" --chat-approved --source "npm test" >/dev/null
+check "Issue#143: npm publish --prefix で別ディレクトリを指定すると deploy-a 承認で通らず ask する" \
+  "$(run_bash_gate_raw "npm publish --prefix \"$DEPLOY_B\"")" "ask"
+rm -f "$WORK/approvals/"*.json
+
+# 2. gh pr/issue/release の連結短オプション・-R結合・値位置 --help
+python3 -B "$YT" approval grant --action external_post --target "acme/app#42" --chat-approved --source "gh test" >/dev/null
+check "Issue#143: gh pr comment 42 -Revil/repo は acme/app#42 承認で通らず ask する" \
+  "$(run_bash_gate_raw 'gh pr comment 42 -Revil/repo -b hi')" "ask"
+check "Issue#143: gh pr comment 42 -b --help は値位置の --help で免除されず ask する" \
+  "$(run_bash_gate_raw 'gh pr comment 42 -R other/repo -b --help')" "ask"
+check "Issue#143: gh pr comment 42 -ab --help（連結短オプション）は免除されず ask する" \
+  "$(run_bash_gate_raw 'gh pr comment 42 -R other/repo -ab --help')" "ask"
+check "Issue#143: gh pr comment 42 -- --help はオプション終端後のため免除されず ask する" \
+  "$(run_bash_gate_raw 'gh pr comment 42 -R other/repo -- --help')" "ask"
+rm -f "$WORK/approvals/"*.json
+
+# 3. draft MCP 送信系ツールは免除せず ask（作成系のみ allow）
+check "Issue#143: mcp__gmail__send_draft は下書き送信のため免除せず ask する" \
+  "$(run_mcp_gate "mcp__gmail__send_draft" '{"id":"d1"}')" "ask"
+check "Issue#143: mcp__slack__publish_draft は下書き公開のため免除せず ask する" \
+  "$(run_mcp_gate "mcp__slack__publish_draft" '{"id":"d1"}')" "ask"
+check "Issue#143: mcp__gmail__create_draft は下書き作成のため通す" \
+  "$(run_mcp_gate "mcp__gmail__create_draft" '{"to":"a@example.com"}')" "allow"
+
+# 4. 単独 Bash コマンドによる承認 dir・内部状態・config.json 改ざんをブロック
+check "Issue#143: 単独 rm による承認 dir 削除は deny する" \
+  "$(run_bash_gate_raw "rm -rf \"$WORK/approvals/\"*")" "deny"
+check "Issue#143: 単独リダイレクトによる retro-state.json 破壊は deny する" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/st-tamper" run_bash_gate_raw "echo '{}' > \"$WORK/st-tamper/retro-state.json\"")" "deny"
+check "Issue#143: 単独リダイレクトによる config.json 書き換えは ask する" \
+  "$(run_bash_gate_raw "echo '{}' > \"$WORK/cfg/config.json\"")" "ask"
+check "Issue#143: 単独 cat による config.json 読み取りは誤爆せず passthrough する" \
+  "$(run_bash_gate_raw "cat \"$WORK/cfg/config.json\"")" "passthrough"
+
+# Carbon レビュー指摘の回帰テスト（5 件）
+check "Issue#143: gh api .../replies/（末尾スラッシュ難読化）も素通りせず ask する" \
+  "$(run_bash_gate_raw "gh api -X POST repos/acme/app/pulls/42/comments/101/replies/ -f body=ok")" "ask"
+check "Issue#143: gh release create -n --help は値位置のため免除されず ask する" \
+  "$(run_bash_gate_raw 'gh release create v1.0.0 -R evil/repo -n --help')" "ask"
+python3 -B "$YT" approval grant --action external_post --target "acme/app#42" --chat-approved --source "review test" >/dev/null
+check "Issue#143: gh pr review 42 --comment -R evil/repo は --comment が -R を飲まず ask する" \
+  "$(run_bash_gate_raw 'gh pr review 42 --comment -R evil/repo -b hi')" "ask"
+rm -f "$WORK/approvals/"*.json
+python3 -B "$YT" approval grant --action deploy --target "pulumi:$DEPLOY_A" --chat-approved --source "pulumi test" >/dev/null
+check "Issue#143: pulumi -C結合形で別ディレクトリを指定すると deploy-a 承認で通らず ask する" \
+  "$(run_bash_gate_raw "cd \"$DEPLOY_A\" && pulumi -C\"$DEPLOY_B\" up")" "ask"
+python3 -B "$YT" approval grant --action deploy --target "cargo:$DEPLOY_A" --chat-approved --source "cargo test" >/dev/null
+check "Issue#143: cargo -C で別ディレクトリを指定すると deploy-a 承認で通らず ask する" \
+  "$(run_bash_gate_raw "cd \"$DEPLOY_A\" && cargo -C \"$DEPLOY_B\" publish")" "ask"
+python3 -B "$YT" approval grant --action deploy --target "npm:$DEPLOY_A" --chat-approved --source "npm pos test" >/dev/null
+check "Issue#143: npm publish の位置引数で別ディレクトリを指定すると deploy-a 承認で通らず ask する" \
+  "$(run_bash_gate_raw "cd \"$DEPLOY_A\" && npm publish \"$DEPLOY_B\"")" "ask"
+rm -f "$WORK/approvals/"*.json
+check "Issue#143: mcp__slack__schedule_draft は送信予約のため ask する" \
+  "$(run_mcp_gate "mcp__slack__schedule_draft" '{"id":"d1"}')" "ask"
+check "Issue#143: mcp__gmail__create_draft_and_send は後半送信動詞のため ask する" \
+  "$(run_mcp_gate "mcp__gmail__create_draft_and_send" '{"to":"a@example.com"}')" "ask"
+check "Issue#143: クォート内の > retro-state.json（git commit -m 等）は誤爆せず passthrough する" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/st-tamper" run_bash_gate_raw "git commit -m \"fix: > $WORK/st-tamper/retro-state.json\"")" "passthrough"
+check "Issue#143: 空白なしリダイレクトによる retro-state.json 破壊は deny する" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/st-tamper" run_bash_gate_raw "echo '{}'>\"$WORK/st-tamper/retro-state.json\"")" "deny"
+check "Issue#143: 許可サブディレクトリ retro/*.tmp の削除は誤爆せず passthrough する" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/st-tamper" run_bash_gate_raw "rm -f \"$WORK/st-tamper/retro/\"*.tmp")" "passthrough"
+check "Issue#143: コピー元に yt.py を混ぜた cp による retro-state.json 上書きは deny する" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/st-tamper" run_bash_gate_raw "cp \"$YT\" \"$WORK/st-tamper/retro-state.json\"")" "deny"
+check "Issue#143: state_dir の祖先ディレクトリ削除（rm -rf）は deny する" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/st-tamper" run_bash_gate_raw "rm -rf \"$WORK/st-tamper\"")" "deny"
+check "Issue#143: find -delete による state_dir 削除は deny する" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/st-tamper" run_bash_gate_raw "find \"$WORK/st-tamper\" -delete")" "deny"
+python3 -B "$YT" approval grant --action deploy --target "npm:$DEPLOY_A" --chat-approved --source "npm access test" >/dev/null
+check "Issue#143: npm publish --access public は public を位置引数と誤認せず承認済み deploy-a を通す" \
+  "$(run_bash_gate_raw "cd \"$DEPLOY_A\" && npm publish --access public")" "passthrough"
+rm -f "$WORK/approvals/"*.json
+check "Issue#143: 親ディレクトリの *.json glob は配下の retro-state.json に誤爆せず passthrough する" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/st-tamper" run_bash_gate_raw "rm -f \"$WORK/\"*.json")" "passthrough"
+check "Issue#143: bash -c 内の出力リダイレクトによる retro-state.json 破壊は deny する" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/st-tamper" run_bash_gate_raw "bash -c \"echo '{}' > $WORK/st-tamper/retro-state.json\"")" "deny"
+check "Issue#143: python3 Path.write_text による retro-state.json 破壊は deny する" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/st-tamper" run_bash_gate_raw "python3 -c \"from pathlib import Path; Path('$WORK/st-tamper/retro-state.json').write_text('{}')\"")" "deny"
 
 exit "$FAILED"
