@@ -4,7 +4,7 @@
 使い方:
   approval.py grant --action <merge|force_push|deploy|external_post> --target <対象>
                     (--from-board <書き出した項目.json> | --chat-approved --source <説明>)
-                    [--head-sha <コミットSHA>] [--ttl 1800]
+                    [--head-sha <コミットSHA>] [--ttl 300]
       ボードの未処理承認返事（repliedAt > handledAt、選択肢選択済み、拒否・保留語でない、スコープ一致）
       または会話での明示承認に基づき、ローカルに一回限りの承認レコードを作成する。
       merge の --target は PR（owner/repo#番号 または PR URL。発行時に承認済み head SHA を記録し、消費時に
@@ -15,6 +15,8 @@
   approval.py consume --action <merge|force_push|deploy|external_post> [--target <候補> ...] [--head-sha <SHA>]
       hooks/stop-gate.sh から呼ばれ、有効期限内かつ対象が一致する承認レコードがあれば 1 件だけ原子的に
       削除（消費）して 0 を返す。無ければ 1 を返す（ゲートは、レコードが無い操作を、ユーザーの画面での確認に回す。対象と版を特定できない PR の merge は、確認に回さず止める）。
+  approval.py revoke [--doc-id <項目ID> ...] [--token-id <トークンID> ...]
+      未消費（AVAILABLE）の承認レコードを失効（削除）する（実行中の RESERVED は壊さない）。
 """
 
 import argparse
@@ -35,6 +37,7 @@ from urllib.parse import urlparse
 
 from yt.config import approval_dir
 
+DEFAULT_TTL_SECONDS = 300
 DEFAULT_LEASE_SECONDS = 900
 MIN_LEASE_SECONDS = 600
 STATE_AVAILABLE = "AVAILABLE"
@@ -1559,6 +1562,70 @@ def release_token_ids(
     return release_reserved(token_ids=token_ids, force_rollback=force_rollback, deadline=deadline)
 
 
+def revoke_records(
+    doc_ids: Optional[List[str]] = None,
+    token_ids: Optional[List[str]] = None,
+    before_or_at_by_doc: Optional[Dict[str, str]] = None,
+    deadline: Optional[float] = None,
+) -> int:
+    """未消費（AVAILABLE）の承認レコードを doc_id / token_id / 時刻上限で失効（削除）する。"""
+    adir = approval_dir()
+    if not os.path.isdir(adir):
+        return 0
+    dids = {str(x).strip() for x in (doc_ids or []) if str(x).strip()}
+    tids = {str(x).strip() for x in (token_ids or []) if str(x).strip()}
+    cut_map = {
+        str(k).strip(): str(v).strip()
+        for k, v in (before_or_at_by_doc or {}).items()
+        if str(k).strip() and str(v).strip()
+    }
+    if not dids and not tids and not cut_map:
+        return 0
+    revoked = 0
+    try:
+        with _approval_lock(adir, deadline=deadline):
+            if deadline is not None and time.monotonic() >= deadline:
+                return 0
+            now_ts = time.time()
+            _purge_locked(adir, now_ts)
+            for fn in sorted(os.listdir(adir)):
+                if not fn.endswith(".json"):
+                    continue
+                p = os.path.join(adir, fn)
+                try:
+                    with open(p, encoding="utf-8") as f:
+                        rec = json.load(f)
+                except Exception:
+                    continue
+                if not isinstance(rec, dict) or (rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
+                    continue
+                rid = str(rec.get("id") or os.path.splitext(fn)[0])
+                matched = rid in tids
+                if not matched:
+                    src = str(rec.get("source") or "")
+                    if src.startswith("board:") and "@" in src[6:]:
+                        src_doc, src_ts = src[6:].rsplit("@", 1)
+                        if src_doc in dids:
+                            matched = True
+                        elif src_doc in cut_map:
+                            cut_ts = cut_map[src_doc]
+                            d_src = parse_iso_dt(src_ts)
+                            d_cut = parse_iso_dt(cut_ts)
+                            if d_src is not None and d_cut is not None:
+                                matched = d_src <= d_cut
+                            else:
+                                matched = src_ts <= cut_ts
+                if matched:
+                    try:
+                        os.unlink(p)
+                        revoked += 1
+                    except OSError:
+                        pass
+    except TimeoutError:
+        return 0
+    return revoked
+
+
 def consume_record(
     action: str,
     targets: List[str],
@@ -1660,7 +1727,7 @@ def main(
     gr.add_argument("--source", default="")
     gr.add_argument("--head-sha", default="")
     gr.add_argument("--base-ref", default="")
-    gr.add_argument("--ttl", type=int, default=1800)
+    gr.add_argument("--ttl", type=int, default=DEFAULT_TTL_SECONDS)
 
     cs = sub.add_parser("consume")
     cs.add_argument("--action", required=True, choices=VALID_ACTIONS)
@@ -1684,9 +1751,17 @@ def main(
     rl.add_argument("--invocation-id", default="")
     rl.add_argument("--token-id", action="append", default=[])
 
+    rv = sub.add_parser("revoke")
+    rv.add_argument("--doc-id", action="append", default=[])
+    rv.add_argument("--token-id", action="append", default=[])
+
     args = p.parse_args(argv)
     if args.cmd == "grant":
         return cmd_grant(args, remote_sha_fetcher=remote_sha_fetcher, pr_meta_fetcher=pr_meta_fetcher)
+    if args.cmd == "revoke":
+        n = revoke_records(doc_ids=list(args.doc_id or []), token_ids=list(args.token_id or []))
+        print(json.dumps({"revoked": n}, ensure_ascii=False))
+        return 0
     if args.cmd == "reserve":
         tid = reserve_record(
             args.action,

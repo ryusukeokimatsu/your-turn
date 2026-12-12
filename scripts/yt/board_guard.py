@@ -316,6 +316,36 @@ def validate_write_docs(
     return [], [], problems
 
 
+def _revoke_stale_approvals(docs: List[Dict[str, Any]]) -> None:
+    """write_db が許可される直前に、handled / 列・質問変更された項目の未消費（AVAILABLE）承認トークンを自動失効する。"""
+    doc_ids: List[str] = []
+    before_by_doc: Dict[str, str] = {}
+    for entry in docs:
+        doc_id = str(entry.get("doc_id") or "").strip()
+        if not doc_id or doc_id == "_receipt":
+            continue
+        d = entry.get("data")
+        if not isinstance(d, dict):
+            continue
+        has_struct = any(k in d for k in ("column", "ask", "choices"))
+        handled_s = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
+        fwd_s = str(d.get("forwardedAt") or "").strip() if isinstance(d.get("forwardedAt"), str) else ""
+        if fwd_s and not handled_s and not has_struct:
+            continue
+        if has_struct:
+            doc_ids.append(doc_id)
+        elif handled_s:
+            before_by_doc[doc_id] = handled_s
+    if not doc_ids and not before_by_doc:
+        return
+    try:
+        from yt.approval import revoke_records
+
+        revoke_records(doc_ids=doc_ids, before_or_at_by_doc=before_by_doc)
+    except Exception:
+        pass
+
+
 def run() -> int:
     raw = sys.stdin.read()
     if not raw.strip():
@@ -355,6 +385,7 @@ def run() -> int:
         return 0
 
     if not problems:
+        _revoke_stale_approvals(docs)
         return 0
 
     state_dir = board_guard_state_dir()
@@ -380,6 +411,7 @@ def run() -> int:
         if os.path.isfile(denied_path):
             with open(denied_path, encoding="utf-8", errors="ignore") as f:
                 if digest in f.read().splitlines():
+                    _revoke_stale_approvals(docs)
                     return 0
     except OSError:
         pass
