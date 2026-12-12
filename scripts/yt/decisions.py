@@ -14,6 +14,7 @@ from yt.config import config_paths, state_dir
 from yt.retro_collect import (
     EXCLUDED_REPLIES,
     coalesce_replies,
+    compute_ask_version,
     exported_replies,
     extract_recommendation,
     recommended as _extract_recommended,
@@ -190,14 +191,25 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
             if not detail and not choices:
                 continue
             rec_guess = _extract_recommended(detail, choices) if (detail and choices) else ""
+            ask_ver = str(data.get("askVersion") or "").strip() or compute_ask_version(detail, choices, data.get("choiceBindings"))
+            stop_reason = str(data.get("stopReason") or "").strip()
             prev = snaps.get(doc_id)
             entry = {
                 "state": str(data.get("state") or ""),
+                "askVersion": ask_ver,
+                "stopReason": stop_reason,
                 "choices": choices,
                 "recommended": rec_guess,
                 "capturedAt": now_iso,
             }
-            if prev is None or prev.get("state") != entry["state"] or prev.get("choices") != entry["choices"] or prev.get("recommended") != entry["recommended"]:
+            if (
+                prev is None
+                or prev.get("state") != entry["state"]
+                or prev.get("askVersion") != entry["askVersion"]
+                or prev.get("stopReason") != entry["stopReason"]
+                or prev.get("choices") != entry["choices"]
+                or prev.get("recommended") != entry["recommended"]
+            ):
                 snaps[doc_id] = entry
                 changed = True
     return changed
@@ -380,17 +392,29 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                 if detail_val and (not rec_val or not rec_status):
                     rec_val, rec_status = extract_recommendation(detail_val, choices_val)
                 adopted_val = bool(rec_val) and reply_val == rec_val
-                snap = snaps.get(key[0]) if (not rec_val or not choices_val) else None
+                snap = snaps.get(key[0])
+                explicit_sr = str(r.get("stopReason") or "").strip()
+                r_av = str(r.get("askVersion") or "").strip()
                 if isinstance(snap, dict):
                     snap_state = str(snap.get("state") or "")
                     r_state = str(r.get("state") or "")
-                    if not snap_state or not r_state or snap_state == r_state:
+                    snap_av = str(snap.get("askVersion") or "")
+                    snap_cap = str(snap.get("capturedAt") or "")
+                    state_ok = (not snap_state) or (not r_state) or (snap_state == r_state)
+                    both_state_match = bool(snap_state and r_state and snap_state == r_state)
+                    exact_ask = bool(snap_av and r_av and snap_av == r_av)
+                    fallback_ask_ok = (not snap_av or not r_av) and (
+                        both_state_match or not snap_cap or _ts_ge(key[1], snap_cap)
+                    )
+                    if state_ok and (exact_ask or fallback_ask_ok):
                         if not choices_val and isinstance(snap.get("choices"), list):
                             choices_val = [c for c in snap["choices"] if isinstance(c, str) and c]
                         if not rec_val and snap.get("recommended"):
                             rec_val = str(snap["recommended"])
                             rec_status = "resolved"
                             adopted_val = bool(rec_val) and reply_val == rec_val
+                        if not explicit_sr and snap.get("stopReason"):
+                            explicit_sr = str(snap["stopReason"]).strip()
                 rec: Dict[str, Any] = {
                     "schemaVersion": CURRENT_SCHEMA_VERSION,
                     "id": key[0],
@@ -413,9 +437,21 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                     rec["detail"] = detail_val[:4000]
                 if rec_status:
                     rec["recommendedStatus"] = rec_status
+                if str(r.get("replyId") or "").strip():
+                    rec["replyId"] = str(r.get("replyId") or "").strip()
+                if r_av:
+                    rec["askVersion"] = r_av
                 rec["outcome"] = classify_outcome(rec)
                 rec["domain"] = classify_domain(rec)
-                rec["stopReason"] = classify_stop_reason(rec)
+                # stopReason は上流明示値と下流下限ガードの強い方を採用し、上流明示時のみ stopReasonExplicit=True を記録する
+                sr_rank = {"": 0, "routine": 1, "policy": 2, "external": 3, "irreversible": 4}
+                inferred_sr = classify_stop_reason(rec)
+                if explicit_sr in ("irreversible", "external", "policy", "routine"):
+                    final_sr = inferred_sr if sr_rank[inferred_sr] > sr_rank[explicit_sr] else explicit_sr
+                    rec["stopReason"] = final_sr
+                    rec["stopReasonExplicit"] = True
+                else:
+                    rec["stopReason"] = "" if inferred_sr == "routine" else inferred_sr
                 rec["recommendedStatus"] = classify_recommended_status(rec)
                 if is_existing:
                     prev_rec = existing_map.get(key) or {}
@@ -996,11 +1032,14 @@ def build_insights(
                 "unresolved_choice": 0,
                 "no_recommendation": 0,
                 "freeform": 0,
+                "explicit_routine": 0,
                 "examples": [],
             },
         )
         cell["total"] += 1
         cell[out] += 1
+        if out in ("adopted_clean", "adopted_modified", "rejected", "deferred") and sr == "routine" and r.get("stopReasonExplicit") is True:
+            cell["explicit_routine"] += 1
 
         note = str(r.get("replyNote") or "").strip()
         if out in ("adopted_modified", "rejected") or note:
@@ -1069,7 +1108,7 @@ def build_insights(
         }
         if is_human_owned:
             human_owned.append(entry)
-        elif eval_n >= 10 and clean_rate is not None and clean_rate > 0.90:
+        elif eval_n >= 10 and clean_rate is not None and clean_rate > 0.90 and c["explicit_routine"] == eval_n:
             delegate_candidates.append(entry)
         else:
             monitoring.append(entry)

@@ -505,9 +505,9 @@ rows = []
 # policy x 10 (100% clean) -> 停止下限なので必ず humanOwned、delegateCandidates に入らない
 for i in range(10):
     rows.append({"id": f"chat-pol-{i}", "repliedAt": f"2026-12-10T01:{i:02d}:00Z", "reply": "A案", "replyNote": "", "recommended": "A案", "adopted": True, "title": f"方針決定 {i}"})
-# routine x 10 (10/10 clean) -> delegateCandidates に入る
+# routine x 10 (10/10 clean + 上流明示 stopReason=routine) -> delegateCandidates に入る
 for i in range(10):
-    rows.append({"id": f"issue-RT-{i}", "repliedAt": f"2026-12-10T02:{i:02d}:00Z", "reply": "着手する", "replyNote": "", "recommended": "着手する", "adopted": True, "title": f"定型タスク {i}"})
+    rows.append({"id": f"issue-RT-{i}", "repliedAt": f"2026-12-10T02:{i:02d}:00Z", "reply": "着手する", "replyNote": "", "recommended": "着手する", "adopted": True, "title": f"定型タスク {i}", "stopReason": "routine", "stopReasonExplicit": True})
 # routine x 3 (3/3 clean だが n<10) -> monitoring に入る（蒸発しない）
 for i in range(3):
     rows.append({"id": f"other-mon-{i}", "repliedAt": f"2026-12-10T03:{i:02d}:00Z", "reply": "OK", "replyNote": "", "recommended": "OK", "adopted": True, "title": f"その他定型 {i}"})
@@ -846,9 +846,32 @@ with open(os.path.join(bdir, "pr-acme-payments-42.json"), "w", encoding="utf-8")
     json.dump({"title": "t", "url": "https://github.com/acme/payments/pull/42", "column": "you", "state": "abc", "detail": "おすすめ: マージする", "choices": ["マージする", "人のレビューを頼む"], "reply": "マージする", "replyNote": "", "repliedAt": "2026-12-09T01:00:00Z"}, f)
 d.sync_board_decisions([bdir], out_dir=s2dir)
 actual_dec = json.loads(open(os.path.join(s2dir, "decisions-2026-12.jsonl"), encoding="utf-8").readline())
-actual_dec_keys = set(actual_dec.keys()) - {"detail"}  # detail は任意省略可
+actual_dec_keys = set(actual_dec.keys()) - {"detail", "askVersion", "replyId", "stopReasonExplicit"}  # 任意オプショナル欄
 if len(dec_blocks) != 1 or set(dec_blocks[0].keys()) != actual_dec_keys:
     errs.append(f"doc-decisions-keys-mismatch:doc={sorted(dec_blocks[0].keys()) if dec_blocks else []},actual={sorted(actual_dec_keys)}")
+
+# 7. Phase 3 PR 1: 旧 JSONL の推論 routine（stopReasonExplicit なし）の 10/10 clean セルは 🟢 へ昇格しない（⚪に留まる）
+inf_rows = [
+    {"id": f"issue-INF-{i}", "repliedAt": f"2026-12-10T03:{i:02d}:00Z", "reply": "着手する", "replyNote": "", "recommended": "着手する", "adopted": True, "title": f"旧推論タスク {i}", "stopReason": "routine"}
+    for i in range(10)
+]
+inf_ins = d.build_insights(inf_rows)
+if inf_ins["delegationMap"]["delegateCandidates"] or not inf_ins["delegationMap"]["monitoring"]:
+    errs.append("unexplicit-routine-promoted")
+
+# 8. Phase 3 PR 1: スナップショットの askVersion 不一致時は別質問のおすすめを誤注入しない
+s3dir = os.path.join(work, "snap-av-state")
+b3dir = os.path.join(work, "snap-av-board")
+os.makedirs(s3dir, exist_ok=True)
+os.makedirs(b3dir, exist_ok=True)
+with open(os.path.join(s3dir, "item-snapshots.json"), "w", encoding="utf-8") as f:
+    json.dump({"issue-AV-1": {"state": "", "askVersion": "newver000001", "stopReason": "routine", "choices": ["新案"], "recommended": "新案", "capturedAt": "2026-12-10T05:00:00Z"}}, f)
+with open(os.path.join(b3dir, "issue-AV-1.json"), "w", encoding="utf-8") as f:
+    json.dump({"title": "AV", "column": "done", "replies": [{"replyId": "r_old_1", "askVersion": "oldver000001", "reply": "旧案", "replyNote": "", "repliedAt": "2026-12-10T01:00:00Z", "state": "", "detail": "", "choices": ["旧案", "別案"]}]}, f)
+d.sync_board_decisions([b3dir], out_dir=s3dir)
+av_rec = json.loads(open(os.path.join(s3dir, "decisions-2026-12.jsonl"), encoding="utf-8").readline())
+if av_rec.get("recommended") != "" or av_rec.get("replyId") != "r_old_1" or av_rec.get("askVersion") != "oldver000001":
+    errs.append(f"snap-askversion-leak:{av_rec}")
 
 print("errs=" + (",".join(errs) if errs else "none"))
 PY

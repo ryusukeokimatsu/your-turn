@@ -218,4 +218,16 @@ excl_txt="$(cat "$WORK/excl-out/replies.jsonl")"
 check "Issue#144: 通常 collect --board で「済んだ」を除外し短時間連打を 1 件に畳み込む" \
   "${excl_lines}|$(grep -c 'item-excl' <<<"$excl_txt")|$(grep -c '補足追加' <<<"$excl_txt")" "1|0|1" yes
 
+# --- Issue #145 PR 1: askVersion が異なる短時間 2 返事は coalesce_replies で統合しない ---
+av_coal="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
+from yt.retro_collect import coalesce_replies
+rows = [
+    {"id": "x-1", "repliedAt": "2026-12-05T01:00:00Z", "reply": "A", "askVersion": "ver_aaaaaaaa"},
+    {"id": "x-1", "repliedAt": "2026-12-05T01:01:00Z", "reply": "B", "askVersion": "ver_bbbbbbbb"},
+]
+print(len(coalesce_replies(rows)))
+PY
+)"
+check "Issue#145: askVersion が異なる短時間 2 返事は統合せず 2 件のまま残す" "$av_coal" "2" yes
+
 exit "$FAILED"
