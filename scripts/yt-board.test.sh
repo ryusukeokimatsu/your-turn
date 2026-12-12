@@ -588,4 +588,29 @@ YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval release --invocatio
 rev_out_av="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval revoke --doc-id "slack-C0REV-2")"
 check "Issue#126: approval revoke --doc-id は AVAILABLE のトークンを失効する" "$(jq -r '.revoked' <<<"$rev_out_av")" "1" yes
 
+# --- Issue #103 ②: board writes の pair CLEAR と board.html の formatPair ---
+PAIR_DIR="$WORK/pair-board"
+mkdir -p "$PAIR_DIR"
+cat >"$PAIR_DIR/issue-P1.json" <<'EOF'
+{"title":"P1","column":"you","ask":"旧質問","detail":"旧本文","pair":{"peer":"Codex","verdict":"指摘なし"},"handledAt":""}
+EOF
+echo '{"issue-P1": {"ask": "新質問", "detail": "新本文"}}' >"$WORK/pair-clear.json"
+pair_clear_out="$(python3 -B "$YT" board writes --board "$PAIR_DIR" --changes "$WORK/pair-clear.json")"
+check "Issue#103: ask 変更時に未指定の pair 欄は CLEAR で null になる" "$(jq -r '.[0].data | has("pair") and .pair == null' <<<"$pair_clear_out")" "true" yes
+if command -v node >/dev/null 2>&1; then
+  pair_html_chk="$(node -e '
+const fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const m = html.match(/function formatPair\(p\)\{[\s\S]*?\n  \}/);
+const fn = new Function(m[0] + "\nreturn formatPair;")();
+console.log([
+  fn({peer:"Codex", verdict:"指摘なし"}),
+  fn({peer:"sub", verdict:"採用", unreached:"Gemini"}),
+  fn({exempt:"事実確認"}),
+  fn(null),
+].join("|"));
+' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
+  check "Issue#103: board.html の formatPair が構造化 pair を整形する" "$pair_html_chk" "Pair: Codex / 指摘なし|Pair: sub / 採用 (unreached: Gemini)|Pair (exempt): 事実確認|" yes
+fi
+
 exit "$FAILED"

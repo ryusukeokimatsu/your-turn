@@ -59,7 +59,7 @@ from yt.pr_checklist import (
 )
 
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "doneBy": "",
-         "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [], "rank": None, "rankReason": ""}
+         "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [], "rank": None, "rankReason": "", "pair": None}
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
 FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "userAfter", "userMovedAt"}
 # 並べる順だけの欄。これだけを書く変更では updatedAt を変えない（updatedAt は中身を書いた日時で、待っている長さの目安に使う）。

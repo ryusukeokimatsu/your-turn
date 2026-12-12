@@ -191,6 +191,33 @@ def _pair_fields(label: str, rest: str) -> Optional[Dict[int, str]]:
     return fields
 
 
+def is_valid_pair_obj(pair: Any) -> bool:
+    """構造化 pair 欄（{peer, verdict[, unreached]} または {exempt}）が妥当かを検証する。"""
+    if not isinstance(pair, dict) or not pair:
+        return False
+    keys = set(pair.keys())
+    if keys == {"exempt"}:
+        val = pair.get("exempt")
+        return isinstance(val, str) and bool(val.strip())
+    if keys in ({"peer", "verdict"}, {"peer", "verdict", "unreached"}):
+        peer = pair.get("peer")
+        verdict = pair.get("verdict")
+        if not isinstance(peer, str) or not peer.strip():
+            return False
+        if not isinstance(verdict, str) or not verdict.strip():
+            return False
+        if PAIR_NO_PEER_RE.match(peer.strip()) or PAIR_UNREACHED_RE.search(peer):
+            return False
+        if not PAIR_VERDICT_RE.search(verdict):
+            return False
+        if "unreached" in pair:
+            unr = pair.get("unreached")
+            if not isinstance(unr, str) or not unr.strip():
+                return False
+        return True
+    return False
+
+
 def _pair_reported(detail: str) -> bool:
     """decide の「ペア:」が決まった形の 1 行で書かれ、相手と採否（または対象外の理由）があるか。"""
     for m in PAIR_LINE_RE.finditer(detail.replace("\r\n", "\n")):
@@ -258,6 +285,10 @@ def validate_write_docs(
                 hard_problems.append(
                     f"- {doc_id}: detail におすすめがあるのに、原典（読んだもの / Sources / links）と具体的な根拠（ファイル:行・PR/Issue番号・コマンド出力・根拠: …）の両方が揃っていない。links に URL を置くだけでも通らないため、detail に確認した原典と具体的根拠を書く"
                 )
+        if "pair" in d and d["pair"] is not None and not is_valid_pair_obj(d["pair"]):
+            hard_problems.append(
+                f"- {doc_id}: pair 欄の形式が不正です。{{\"peer\": \"<当てた相手>\", \"verdict\": \"<採否・指摘なし>\"}}（必要時 \"unreached\" を追加）または {{\"exempt\": \"<対象外理由>\"}}（消すときは null）で書いてください"
+            )
         # decide のペアの欄は、TODO に出ると分かる書き込み（column に you を書いたか、列を書かずに新しく作る set）なら、
         # waitFor が残っていても見る。列を書かない update は、今の列が WAITING かもしれないので見ない。
         # ボード（board.html の colOf）は、waiting・done 以外の列（null や知らない値を含む）を TODO に出す。
@@ -266,9 +297,10 @@ def validate_write_docs(
         else:
             decide_todo = entry["op"] == "set"
         if decide_todo and isinstance(detail, str) and (RECOMMEND_RE.search(detail) or DECIDE_RECOMMEND_RE.search(detail)):
-            if DECIDE_MARKER_RE.search(detail) and not _pair_reported(detail):
+            has_valid_pair = is_valid_pair_obj(d.get("pair")) or _pair_reported(detail)
+            if DECIDE_MARKER_RE.search(detail) and not has_valid_pair:
                 hard_problems.append(
-                    f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、決まった形の「ペア:」の 1 行が無い。「ペア: 相手=<当てた相手> / 採否=<指摘ごとの採否か「指摘なし」>」と 1 行で書く。外部モデルを呼べなかったときは、代わりに当てた相手を相手= に書き、行の末尾に「 / 呼べなかった=<相手と理由>」を足す。事実を確かめれば終わる Issue なら「ペア: 対象外=事実を確かめる Issue」と書く（work の playbooks/decide.md 手順 3・4）"
+                    f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、pair 欄（または従来の「ペア:」1 行）が無い。pair 欄に {{\"peer\": \"<当てた相手>\", \"verdict\": \"<指摘ごとの採否か『指摘なし』>\"}}（呼べなかった相手があれば \"unreached\" を追加、事実確認のみなら {{\"exempt\": \"事実を確かめる Issue\"}}）を書いてください（work の playbooks/decide.md 手順 3・4）"
                 )
         ask = d.get("ask")
         if (
