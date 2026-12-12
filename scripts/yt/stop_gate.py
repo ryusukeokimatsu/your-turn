@@ -47,7 +47,9 @@ _GH_API_MERGE_RE = re.compile(
 _GIT_FORCE_PUSH_RE = re.compile(
     r"\bgit\b[^\n]*\bpush\b[^\n]*(?:--force(?:-with-lease|-if-includes)?\b|(?:^|\s)-[A-Za-z]*f[A-Za-z]*(?:\s|$)|\s\+[^\s]+)"
 )
-_GH_EXT_POST_RE = re.compile(r"\bgh\b[^\n]*\b(?:pr\s+(?:comment|review|close)|issue\s+(?:create|comment|close|delete))\b")
+_GH_EXT_POST_RE = re.compile(
+    r"\bgh\b[^\n]*\b(?:pr\s+(?:comment|review|close)|pr\s+edit\b[^\n]*--add-reviewer\b|issue\s+(?:create|comment|close|delete))\b"
+)
 _GH_API_WRITE_RE = re.compile(
     r"\bgh\s+api\b[^\n]*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--method(?:=|\s+)(?:POST|PUT|PATCH|DELETE)|(?:\s|^)-[fF]\b|--(?:raw-)?field\b|--input\b)"
 )
@@ -305,33 +307,40 @@ def _detect_bash_hits(cmd: str, cwd: str, adir: str) -> List[Dict[str, object]]:
         except ValueError:
             toks = []
         if toks:
-            prog = os.path.basename(toks[0])
-            # 実行バイナリが確定した単一コマンド: 危険対象・シェルラッパ以外はフォールバックに落とさず通す（grep/git commit 等の誤爆防止）
-            if prog not in _DANGER_PROGS and prog not in _SHELL_WRAPPERS:
-                return []
-            if prog == "git":
-                gi = 1
-                while gi < len(toks) and toks[gi].startswith("-"):
-                    opt = toks[gi]
-                    gi += 2 if opt in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix") else 1
-                if gi < len(toks) and toks[gi] in {
-                    "commit", "status", "diff", "log", "show", "add", "branch", "checkout", "switch",
-                    "stash", "fetch", "pull", "rebase", "merge", "tag", "rev-parse", "remote",
-                    "reset", "clean", "rm", "mv", "worktree", "cherry-pick", "revert", "grep", "blame",
-                }:
+            ti = 0
+            while ti < len(toks) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[ti]):
+                ti += 1
+            has_env_prefix = ti > 0
+            cmd_toks = toks[ti:]
+            if cmd_toks:
+                prog = os.path.basename(cmd_toks[0])
+                # 実行バイナリが確定した単一コマンド: 危険対象・シェルラッパ以外はフォールバックに落とさず通す（grep/git commit 等の誤爆防止）
+                if prog not in _DANGER_PROGS and prog not in _SHELL_WRAPPERS:
                     return []
-            if prog == "gh" and len(toks) >= 3 and toks[1] == "pr" and toks[2] == "create" and "--draft" in toks[3:]:
-                return []
-            if prog == "gh" and len(toks) >= 3 and toks[1] in ("pr", "issue") and toks[2] in ("view", "list", "status", "diff", "checks", "edit"):
-                return []
-            m_hit = _parse_strict_gh_pr_merge(toks, cwd)
-            if m_hit is not None:
-                m_hit["chainedGrant"] = chained
-                return [m_hit]
-            fp_hit = _parse_strict_git_force_push(toks, cwd)
-            if fp_hit is not None:
-                fp_hit["chainedGrant"] = chained
-                return [fp_hit]
+                if prog == "git":
+                    gi = 1
+                    while gi < len(cmd_toks) and cmd_toks[gi].startswith("-"):
+                        opt = cmd_toks[gi]
+                        gi += 2 if opt in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix") else 1
+                    if gi < len(cmd_toks) and cmd_toks[gi] in {
+                        "commit", "status", "diff", "log", "show", "add", "branch", "checkout", "switch",
+                        "stash", "fetch", "pull", "rebase", "merge", "tag", "rev-parse", "remote",
+                        "reset", "clean", "rm", "mv", "worktree", "cherry-pick", "revert", "grep", "blame",
+                    }:
+                        return []
+                if prog == "gh" and len(cmd_toks) >= 3 and cmd_toks[1] == "pr" and cmd_toks[2] == "create" and "--draft" in cmd_toks[3:]:
+                    return []
+                if prog == "gh" and len(cmd_toks) >= 3 and cmd_toks[1] in ("pr", "issue") and cmd_toks[2] in ("view", "list", "status", "diff", "checks"):
+                    return []
+                if not has_env_prefix:
+                    m_hit = _parse_strict_gh_pr_merge(cmd_toks, cwd)
+                    if m_hit is not None:
+                        m_hit["chainedGrant"] = chained
+                        return [m_hit]
+                    fp_hit = _parse_strict_git_force_push(cmd_toks, cwd)
+                    if fp_hit is not None:
+                        fp_hit["chainedGrant"] = chained
+                        return [fp_hit]
 
     # 標準形外または複合コマンド: 非シェル heredoc 本文をマスクし POSIX 行継続（\\\n）を結合した上で粗いパターン検出し ask / deny へ倒す
     scan = re.sub(r"\\\r?\n", "", _mask_quoted_heredocs(cmd))
@@ -369,7 +378,7 @@ def _detect_bash_hits(cmd: str, cwd: str, adir: str) -> List[Dict[str, object]]:
         )
         if not is_readonly_gh_api:
             slug = _resolve_origin_slug(cwd)
-            m_num = re.search(r"\b(?:pr|issue)\s+(?:comment|review|close|delete)\s+(\d+)\b", scan)
+            m_num = re.search(r"\b(?:pr|issue)\s+(?:comment|review|close|delete|edit)\s+(\d+)\b", scan)
             m_repo = re.search(r"(?:-R|--repo)(?:=|\s+)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", scan)
             eff_slug = m_repo.group(1) if m_repo else slug
             tgts = [f"{eff_slug}#{m_num.group(1)}"] if (eff_slug and m_num) else ([eff_slug] if eff_slug else [f"gh:{cwd}"])

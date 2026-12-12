@@ -163,14 +163,17 @@ def _load_docs(tool: Dict[str, Any]) -> List[Dict[str, Any]]:
         data = w.get("data")
         if not isinstance(data, dict):
             fpath = w.get("file_path")
-            if not isinstance(fpath, str) or not fpath or not os.path.isfile(fpath):
+            if fpath is None or fpath == "":
                 continue
-            try:
-                loaded = json.load(open(fpath, encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
+            if not isinstance(fpath, str):
+                raise ValueError("write_db file_path must be a string")
+            exp_path = os.path.expanduser(fpath)
+            if not os.path.isfile(exp_path):
+                raise ValueError(f"write_db file_path not found: {fpath}")
+            with open(exp_path, encoding="utf-8") as fp_obj:
+                loaded = json.load(fp_obj)
             if not isinstance(loaded, dict):
-                continue
+                raise ValueError(f"write_db file_path must contain a JSON object: {fpath}")
             data = loaded
         docs.append({"doc_id": str(w.get("doc_id") or ""), "op": op, "data": data})
     return docs
@@ -460,8 +463,6 @@ def run() -> int:
         sys.stderr.write("board-guard internal error: hook payload must be a JSON object\n")
         return 1
     session = str(payload.get("session_id") or "")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", session):
-        return 0
     tool = payload.get("tool_input")
     if not isinstance(tool, dict) or tool.get("action") != "write_db":
         return 0
@@ -512,7 +513,12 @@ def run() -> int:
     digest = hashlib.sha256(
         json.dumps(tool, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     ).hexdigest()
-    denied_path = os.path.join(state_dir, f"{session}.denied")
+    safe_session = (
+        session
+        if re.fullmatch(r"[A-Za-z0-9_-]+", session)
+        else (f"h_{hashlib.sha256(session.encode('utf-8')).hexdigest()[:16]}" if session else "_anon")
+    )
+    denied_path = os.path.join(state_dir, f"{safe_session}.denied")
     try:
         if os.path.isfile(denied_path):
             with open(denied_path, encoding="utf-8", errors="ignore") as f:
