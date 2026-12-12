@@ -327,7 +327,6 @@ def parse_pr_merge_target(raw_target: str) -> Optional[Tuple[str, str, str]]:
 
 
 RemoteShaFetcher = Optional[Callable[[str, str, str], str]]
-PureBaseMergeVerifier = Optional[Callable[..., bool]]
 PrMetaFetcher = Optional[Callable[[str, str, str], Dict[str, str]]]
 
 
@@ -1339,7 +1338,6 @@ def _verify_pr_merge_candidate(
     deadline: float,
     remote_sha_fetcher: RemoteShaFetcher,
     pr_meta_fetcher: PrMetaFetcher,
-    pure_base_merge_verifier: PureBaseMergeVerifier,
     repo_dir: str,
 ) -> bool:
     if not pr_reqs:
@@ -1373,7 +1371,6 @@ def _verify_pr_merge_candidate(
         if not remote_sha or cmd_sha != remote_sha:
             continue
         cur_base = str(meta.get("baseRef") or "").strip()
-        cur_base_sha = str(meta.get("baseSha") or "").strip().lower()
         cur_base_repo = str(meta.get("baseRepo") or "").strip().lower()
         expected_slug = f"{owner_p}/{repo_p}".lower()
         if rec_base_repo != expected_slug:
@@ -1383,22 +1380,6 @@ def _verify_pr_merge_candidate(
         if not cur_base or cur_base != rec_base:
             continue
         if remote_sha == rec_sha:
-            return True
-        if pure_base_merge_verifier is not None and pure_base_merge_verifier(
-            owner_p,
-            repo_p,
-            num_p,
-            rec_sha,
-            remote_sha,
-            base_ref=rec_base,
-            repo_dir=repo_dir,
-            current_base_ref=cur_base,
-            current_base_sha=cur_base_sha,
-            base_repo=cur_base_repo,
-            deadline=deadline,
-        ):
-            if time.monotonic() >= deadline:
-                return False
             return True
     return False
 
@@ -1410,7 +1391,6 @@ def _select_verified_paths(
     wanted_pr_merges: List[Tuple[str, str]],
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
-    pure_base_merge_verifier: PureBaseMergeVerifier = None,
     repo_dir: str = "",
     deadline: Optional[float] = None,
 ) -> List[str]:
@@ -1441,7 +1421,6 @@ def _select_verified_paths(
             eff_deadline,
             remote_sha_fetcher,
             pr_meta_fetcher,
-            pure_base_merge_verifier,
             repo_dir,
         ):
             verified.append(path)
@@ -1457,7 +1436,6 @@ def reserve_record_with_meta(
     releasable: bool = True,
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
-    pure_base_merge_verifier: PureBaseMergeVerifier = None,
     repo_dir: str = "",
     deadline: Optional[float] = None,
 ) -> Optional[Dict[str, object]]:
@@ -1477,7 +1455,6 @@ def reserve_record_with_meta(
         wanted_pr_merges,
         remote_sha_fetcher=remote_sha_fetcher,
         pr_meta_fetcher=pr_meta_fetcher,
-        pure_base_merge_verifier=pure_base_merge_verifier,
         repo_dir=repo_dir,
         deadline=eff_deadline,
     )
@@ -1541,7 +1518,6 @@ def reserve_record(
     releasable: bool = True,
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
-    pure_base_merge_verifier: PureBaseMergeVerifier = None,
     repo_dir: str = "",
     deadline: Optional[float] = None,
 ) -> Optional[str]:
@@ -1554,7 +1530,6 @@ def reserve_record(
         releasable=releasable,
         remote_sha_fetcher=remote_sha_fetcher,
         pr_meta_fetcher=pr_meta_fetcher,
-        pure_base_merge_verifier=pure_base_merge_verifier,
         repo_dir=repo_dir,
         deadline=deadline,
     )
@@ -1771,7 +1746,6 @@ def consume_record(
     head_sha: str = "",
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
-    pure_base_merge_verifier: PureBaseMergeVerifier = None,
     repo_dir: str = "",
     deadline: Optional[float] = None,
     emit_stdout: bool = False,
@@ -1792,7 +1766,6 @@ def consume_record(
         wanted_pr_merges,
         remote_sha_fetcher=remote_sha_fetcher,
         pr_meta_fetcher=pr_meta_fetcher,
-        pure_base_merge_verifier=pure_base_merge_verifier,
         repo_dir=repo_dir,
         deadline=eff_deadline,
     )
@@ -1835,7 +1808,6 @@ def cmd_consume(
     args: argparse.Namespace,
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
-    pure_base_merge_verifier: PureBaseMergeVerifier = None,
 ) -> int:
     return consume_record(
         args.action,
@@ -1843,7 +1815,6 @@ def cmd_consume(
         head_sha=args.head_sha or "",
         remote_sha_fetcher=remote_sha_fetcher,
         pr_meta_fetcher=pr_meta_fetcher,
-        pure_base_merge_verifier=pure_base_merge_verifier,
         repo_dir=getattr(args, "repo_dir", "") or "",
         emit_stdout=True,
     )
@@ -1852,7 +1823,6 @@ def cmd_consume(
 def main(
     argv: Optional[List[str]] = None,
     remote_sha_fetcher: RemoteShaFetcher = None,
-    pure_base_merge_verifier: PureBaseMergeVerifier = None,
     pr_meta_fetcher: PrMetaFetcher = None,
 ) -> int:
     p = argparse.ArgumentParser(description="Manage one-time stop-rule approval records")
@@ -1910,7 +1880,6 @@ def main(
             invocation_id=args.invocation_id or "",
             remote_sha_fetcher=remote_sha_fetcher,
             pr_meta_fetcher=pr_meta_fetcher,
-            pure_base_merge_verifier=pure_base_merge_verifier,
             repo_dir=args.repo_dir or "",
         )
         if not tid:
@@ -1929,7 +1898,6 @@ def main(
         args,
         remote_sha_fetcher=remote_sha_fetcher,
         pr_meta_fetcher=pr_meta_fetcher,
-        pure_base_merge_verifier=pure_base_merge_verifier,
     )
 
 
