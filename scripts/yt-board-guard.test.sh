@@ -354,6 +354,13 @@ D_DEC_NO_PAIR="$(jq -nc --arg det "$(printf '%b' "$DEC_BASE")" '{column:"you",ha
 check "v3.3.19: config.json decidePairReview=off 時は pair 欠落の decide 項目を通す" \
   "$(decision "$(YOUR_TURN_CONFIG="$WORK/cfg-pair-off/config.json" run "$(call s25 "$(one update "$D_DEC_NO_PAIR")")")")" none
 
+# --- v3.3.21: session_id 空・ドット入りでも hard deny を実行し、読取不可 file_path は fail-closed（exit 1） ---
+D_BAD_REPLY='{"reply":"偽造"}'
+check "v3.3.21: session_id が空やドット入りでも返事欄書き込みを hard deny する" \
+  "$(decision "$(run "$(call "" "$(one update "$D_BAD_REPLY")")")")|$(decision "$(run "$(call "sess.v1" "$(one update "$D_BAD_REPLY")")")")" "deny|deny"
+bg_bad_fp_rc="$(run "$(call s26 "$(jq -nc --arg u "$BOARD" '{action: "write_db", url: $u, db_op: "update", collection: "items", doc_id: "x", file_path: "/nonexistent/board-doc.json"}')")" >/dev/null 2>&1; echo "$?")"
+check "v3.3.21: write_db の file_path が読めないときはスキップせず fail-closed（exit 1）にする" "$bg_bad_fp_rc" "1"
+
 # --- settings.json の配線（SETTINGS を渡したときだけ）
 if [ -n "${SETTINGS:-}" ]; then
   m="$(jq -r '.hooks.PreToolUse[] | select(any(.hooks[]; .command | contains("board-guard"))) | .matcher' "$SETTINGS")"

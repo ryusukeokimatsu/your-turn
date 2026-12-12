@@ -194,12 +194,19 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
             rec_guess = extract_recommendation(detail, choices, recommended_choice=rc_val)[0] if (detail or rc_val) and choices else ""
             ask_ver = str(data.get("askVersion") or "").strip() or compute_ask_version(detail, choices, data.get("choiceBindings"))
             stop_reason = str(data.get("stopReason") or "").strip()
+            raw_links = data.get("links") if isinstance(data.get("links"), list) else []
+            snap_links = [
+                (e.get("url") if isinstance(e, dict) else e).strip()
+                for e in raw_links
+                if isinstance((e.get("url") if isinstance(e, dict) else e), str) and (e.get("url") if isinstance(e, dict) else e).strip()
+            ][:20]
             prev = snaps.get(doc_id)
             entry = {
                 "state": str(data.get("state") or ""),
                 "askVersion": ask_ver,
                 "stopReason": stop_reason,
                 "choices": choices,
+                "links": snap_links,
                 "recommended": rec_guess,
                 "capturedAt": now_iso,
             }
@@ -209,6 +216,7 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
                 or prev.get("askVersion") != entry["askVersion"]
                 or prev.get("stopReason") != entry["stopReason"]
                 or prev.get("choices") != entry["choices"]
+                or prev.get("links") != entry["links"]
                 or prev.get("recommended") != entry["recommended"]
             ):
                 snaps[doc_id] = entry
@@ -336,7 +344,7 @@ def _merge_decision_record(prev: Optional[Dict[str, Any]], cur: Dict[str, Any]) 
         base, other = dict(prev), cur
     else:
         base, other = dict(cur), prev
-    for k in ("title", "url", "work", "state", "doneBy", "choices", "detail", "reply", "replyNote"):
+    for k in ("title", "url", "work", "state", "doneBy", "choices", "links", "detail", "reply", "replyNote"):
         if not base.get(k) and other.get(k):
             base[k] = other[k]
     if not base.get("recommended") and other.get("recommended"):
@@ -397,6 +405,7 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                 snap = snaps.get(key[0])
                 explicit_sr = str(r.get("stopReason") or "").strip()
                 r_av = str(r.get("askVersion") or "").strip()
+                links_val = [str(u) for u in r["links"] if isinstance(u, str) and u][:20] if isinstance(r.get("links"), list) else []
                 if isinstance(snap, dict):
                     snap_state = str(snap.get("state") or "")
                     r_state = str(r.get("state") or "")
@@ -417,6 +426,8 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                             adopted_val = bool(rec_val) and reply_val == rec_val
                         if not explicit_sr and snap.get("stopReason"):
                             explicit_sr = str(snap["stopReason"]).strip()
+                        if not links_val and isinstance(snap.get("links"), list):
+                            links_val = [str(u) for u in snap["links"] if isinstance(u, str) and u][:20]
                 rec: Dict[str, Any] = {
                     "schemaVersion": CURRENT_SCHEMA_VERSION,
                     "id": key[0],
@@ -435,6 +446,8 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                 }
                 if choices_val:
                     rec["choices"] = choices_val
+                if links_val:
+                    rec["links"] = links_val
                 if detail_val:
                     rec["detail"] = detail_val[:4000]
                 if rec_status:

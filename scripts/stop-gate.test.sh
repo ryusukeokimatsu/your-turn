@@ -301,4 +301,10 @@ check "バックスラッシュ改行（gh\\\n pr merge / gh \\\n pr merge）は
 check "先頭オプション付き git -C <dir> commit -m '... gh pr merge ...' は誤爆せず passthrough する" \
   "$(run_bash_gate 'git -C /tmp/repo commit -m "docs: mention gh pr merge"')" "passthrough"
 
+# 11. v3.3.21 回帰: 環境変数プレフィックス（FOO=bar <cmd>）素通り防止 & gh pr edit --add-reviewer 検出
+check "環境変数プレフィックス付き FOO=bar gh pr merge / git push --force は素通りせず deny/ask する" \
+  "$(run_bash_gate 'FOO=bar gh pr merge 42 -R acme/app --squash')-$(run_bash_gate 'GIT_SSH=x git push --force origin feat/x')" "deny-ask"
+check "gh pr edit --add-reviewer は read-only 短絡せず ask する" \
+  "$(run_bash_gate 'gh pr edit 42 -R acme/app --add-reviewer someone')" "ask"
+
 exit "$FAILED"

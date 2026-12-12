@@ -164,8 +164,15 @@ def target_tokens(r: Dict[str, object]) -> Tuple[Set[str], Optional[Tuple[str, s
         elif len(work) >= 4 and not re.search(r"\s", work) and re.search(r"[0-9/#:-]", work):
             tokens.add(work)
     if pr_ref is None:
+        raw_links = r.get("links") if isinstance(r.get("links"), list) else []
+        links_text = "\n".join(
+            (e.get("url") if isinstance(e, dict) else e)
+            for e in raw_links
+            if isinstance((e.get("url") if isinstance(e, dict) else e), str)
+        )
         detail_s = str(r.get("detail") or "")
-        detail_prs = {(f"{o}/{rp}".lower(), num, f"{o}/{rp}#{num}", f"https://github.com/{o}/{rp}/pull/{num}") for o, rp, num in PR_URL_RE.findall(detail_s)}
+        scan_pr_text = f"{links_text}\n{detail_s}"
+        detail_prs = {(f"{o}/{rp}".lower(), num, f"{o}/{rp}#{num}", f"https://github.com/{o}/{rp}/pull/{num}") for o, rp, num in PR_URL_RE.findall(scan_pr_text)}
         unique_refs = {(slug, num) for slug, num, _, _ in detail_prs}
         if len(unique_refs) == 1:
             slug, num = next(iter(unique_refs))

@@ -240,11 +240,12 @@ check "v3.3.19: collect_gh_commits がページネーションで 2 ページ目
 # v3.3.20 回帰: detail 内の一意な PR URL を解決し、PR URL 不在のコード採用件数は unverifiedNoPrRef に明示計上する
 cat >"$WORK/detail-pr-replies.jsonl" <<'EOF'
 {"id":"issue-TASK-10","repliedAt":"2026-12-10T09:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://example.com/issue/TASK-10","work":"","title":"PRマージ TASK-10","choices":["マージする","やめる"],"detail":"おすすめ: マージする\n対象: https://github.com/acme/app/pull/110","schemaVersion":2}
+{"id":"issue-TASK-12","repliedAt":"2026-12-10T09:30:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://example.com/issue/TASK-12","work":"","title":"PRマージ TASK-12","choices":["マージする","やめる"],"links":["https://github.com/acme/app/pull/112"],"detail":"おすすめ: マージする","schemaVersion":2}
 {"id":"issue-TASK-11","repliedAt":"2026-12-10T10:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://example.com/issue/TASK-11","work":"","title":"PRマージ TASK-11","choices":["マージする","やめる"],"detail":"おすすめ: マージする","schemaVersion":2}
 EOF
 dpr_md="$(PATH="$MOCK_BIN:$PATH" python3 -B "$YT" retro reversals --replies "$WORK/detail-pr-replies.jsonl" --since 2026-12-06 --auto-repo --today 2026-12-12 --json "$WORK/dpr.json")"
-check "v3.3.20: detail 内の一意 PR URL を解決して earlyObservable に計上し、PR URL 不在件数は unverifiedNoPrRef に明示する" \
+check "v3.3.20: detail/links 内の一意 PR URL を解決して earlyObservable に計上し、PR URL 不在件数は unverifiedNoPrRef に明示する" \
   "$(jq -r '[.earlyObservable, .unverifiedNoPrRef] | join("|")' "$WORK/dpr.json")|$(grep -c 'PR URL 未紐付けのため検証対象外のコード採用: 1 件' <<<"$dpr_md")" \
-  "1|1|1"
+  "2|1|1"
 
 exit "$FAILED"

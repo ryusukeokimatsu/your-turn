@@ -196,6 +196,17 @@ def _clean_str(v):
     return str(v)
 
 
+def _extract_link_urls(raw_links):
+    if not isinstance(raw_links, list):
+        return []
+    out = []
+    for entry in raw_links:
+        u = entry.get("url") if isinstance(entry, dict) else entry
+        if isinstance(u, str) and u.strip():
+            out.append(u.strip())
+    return out[:20]
+
+
 def merge_reply(replies, r):
     """同一 (id, repliedAt) の返事が複数経路（read_db と --board 等）から届いたとき、欠けている欄を補完統合する。"""
     key = (r["id"], r["repliedAt"])
@@ -211,7 +222,7 @@ def merge_reply(replies, r):
                 cur[k] = r[k]
         if isinstance(r.get("stopReasonExplicit"), bool):
             cur["stopReasonExplicit"] = r["stopReasonExplicit"]
-    for k in ("title", "url", "work", "state", "doneBy", "detail", "choices", "reply", "replyNote", "recommendedChoice", "recommendedStatus", "schemaVersion", "replyId", "askVersion", "stopReason", "domain"):
+    for k in ("title", "url", "work", "state", "doneBy", "detail", "choices", "links", "reply", "replyNote", "recommendedChoice", "recommendedStatus", "schemaVersion", "replyId", "askVersion", "stopReason", "domain"):
         if not cur.get(k) and r.get(k):
             cur[k] = r[k]
     if "stopReasonExplicit" not in cur and isinstance(r.get("stopReasonExplicit"), bool):
@@ -278,6 +289,9 @@ def doc_replies(doc_id, data):
             rec_out["askVersion"] = ask_ver
         if stop_reason:
             rec_out["stopReason"] = stop_reason
+        links_u = _extract_link_urls(h.get("links") if in_history else None) or _extract_link_urls(data.get("links"))
+        if links_u:
+            rec_out["links"] = links_u
         out.append(rec_out)
     return out
 
@@ -496,7 +510,7 @@ def coalesce_replies(rows, window_sec=900, reclick_sec=180):
         if (same_reply and 0 <= delta <= window_sec) or (0 <= delta <= reclick_sec):
             # 最新側を優先しつつ、欠けているメタデータは前レコードから補完する
             merged = dict(r)
-            for k in ("title", "url", "work", "state", "detail", "choices", "recommended", "recommendedChoice", "recommendedStatus", "stopReason", "domain", "askVersion", "replyId"):
+            for k in ("title", "url", "work", "state", "detail", "choices", "links", "recommended", "recommendedChoice", "recommendedStatus", "stopReason", "domain", "askVersion", "replyId"):
                 if not merged.get(k) and prev.get(k):
                     merged[k] = prev[k]
             if "stopReasonExplicit" not in merged and isinstance(prev.get("stopReasonExplicit"), bool):
@@ -660,6 +674,9 @@ def decisions_replies(sdir):
                             rec_row[extra_k] = ev
                     if isinstance(d.get("stopReasonExplicit"), bool):
                         rec_row["stopReasonExplicit"] = d["stopReasonExplicit"]
+                    links_u = _extract_link_urls(d.get("links"))
+                    if links_u:
+                        rec_row["links"] = links_u
                     out.append(rec_row)
         except OSError:
             continue
