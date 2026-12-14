@@ -139,8 +139,9 @@ fi
 YT="$ROOT/scripts/yt.py"
 check "scripts/yt.py がある" "$([ -f "$YT" ] && echo yes || echo no)" yes
 if [ -f "$YT" ]; then
-  out_empty="$(YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
-  check "未キッティング（profile.md 無し）では何も出力しない" "${out_empty:-empty}" "empty"
+  rc_empty=0
+  YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}' >"$WORK/session-start-empty.out" || rc_empty=$?
+  check "未キッティング（profile.md 無し）では何も出力しない" "${rc_empty}:$([ ! -s "$WORK/session-start-empty.out" ] && echo 0bytes || echo nonempty)" "0:0bytes"
 
   mkdir -p "$WORK/cfg"
   printf '{"boardUrl":""}\n' >"$WORK/cfg/config.json"
@@ -186,9 +187,10 @@ if [ -f "$YT" ]; then
   done
 
   printf '# profile\n- 会話の口調: ギャル口調を使わず丁寧語にする\n' >"$WORK/cfg/profile.md"
-  out_neg="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
-  check "ギャル口調の否定指定ではギャル口調展開を行わない" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_neg" 2>/dev/null | grep -c '技術が好きなギャル')" "0"
+  rc_neg=0
+  out_neg="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')" || rc_neg=$?
+  neg_ok="$(jq -se 'length == 1 and (.[0] | type == "object") and (.[0].hookSpecificOutput.hookEventName == "SessionStart") and ((.[0].hookSpecificOutput.additionalContext // "") | (type == "string" and (contains("技術が好きなギャル") | not)))' >/dev/null 2>&1 <<<"$out_neg" && echo ok || echo ng)"
+  check "ギャル口調の否定指定ではギャル口調展開を行わない" "${rc_neg}-${neg_ok}" "0-ok"
 
   printf '# profile\n- Conversation tone: Gallant butler\n' >"$WORK/cfg/profile.md"
   out_word="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"

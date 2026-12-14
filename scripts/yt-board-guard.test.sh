@@ -21,11 +21,34 @@ jq -nc --arg u "$BOARD" '{boardUrl: $u}' >"$YOUR_TURN_CONFIG"
 PAST="2020-01-01T00:00:00.000Z"
 FUTURE="2999-01-01T00:00:00Z"
 
-run() { python3 -B "$YT" hook board-guard <<<"$1"; }
+run() {
+  local out rc=0
+  out="$(python3 -B "$YT" hook board-guard <<<"$1")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf '{"hookSpecificOutput":{"permissionDecision":"exit:%s"}}\n' "$rc"
+    return "$rc"
+  fi
+  printf '%s' "$out"
+}
 check() {
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want: $3"; echo "  got:  $2"; FAILED=1; fi
 }
-decision() { local d; d="$(jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null <<<"$1")"; echo "${d:-none}"; }
+decision() {
+  if [ -z "$1" ]; then
+    echo "none"
+    return 0
+  fi
+  local d
+  if ! jq -se 'length == 1 and (.[0] | type == "object")' >/dev/null 2>&1 <<<"$1"; then
+    echo "bad-json:$1"
+    return 0
+  fi
+  if ! d="$(jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null <<<"$1")"; then
+    echo "bad-json:$1"
+    return 0
+  fi
+  echo "${d:-none}"
+}
 # $1: セッション, $2: tool_input の JSON
 call() { jq -nc --arg s "$1" --argjson t "$2" '{session_id: $s, tool_name: "Artifact", tool_input: $t}'; }
 one() { jq -nc --arg u "${3:-$BOARD}" --argjson d "$2" --arg op "$1" '{action: "write_db", url: $u, db_op: $op, collection: "items", doc_id: "x", data: $d}'; }
@@ -227,9 +250,9 @@ check "YOUR_TURN_CONFIG と YOUR_TURN_CONFIG_DIR が別でも profile.md から�
 
 mkdir -p "$WORK/guard-keep"
 touch -t 202001010000 "$WORK/guard-keep/keep.txt"
-BOARD_GUARD_STATE_DIR="$WORK/guard-keep" run "$(call s21 "$T_ASK")" >/dev/null
+keep_dec="$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/guard-keep" run "$(call s21 "$T_ASK")")")"
 check "board-guard は状態ディレクトリの .denied 以外の古いファイルを消さない" \
-  "$([ -f "$WORK/guard-keep/keep.txt" ] && echo yes || echo no)" yes
+  "${keep_dec}-$([ -f "$WORK/guard-keep/keep.txt" ] && echo yes || echo no)" "deny-yes"
 check "環境変数のボードを、config.json より先に使う" "$(BOARD_GUARD_BOARD_ID=env-board decision "$(BOARD_GUARD_BOARD_ID=env-board run "$(call s6 "$T_ASK2")")")" deny
 printf 'やることボード: [board](%s?x=1)\n' "$BOARD" >"$WORK/link.md"
 check "BOARD_GUARD_CLAUDE_MD を明示したときは旧形式のリンク行も読む" "$( YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" run "$(call s7 "$T_ASK")")")" deny
@@ -358,7 +381,8 @@ check "v3.3.19: config.json decidePairReview=off 時は pair 欠落の decide �
 D_BAD_REPLY='{"reply":"偽造"}'
 check "v3.3.21: session_id が空やドット入りでも返事欄書き込みを hard deny する" \
   "$(decision "$(run "$(call "" "$(one update "$D_BAD_REPLY")")")")|$(decision "$(run "$(call "sess.v1" "$(one update "$D_BAD_REPLY")")")")" "deny|deny"
-bg_bad_fp_rc="$(run "$(call s26 "$(jq -nc --arg u "$BOARD" '{action: "write_db", url: $u, db_op: "update", collection: "items", doc_id: "x", file_path: "/nonexistent/board-doc.json"}')")" >/dev/null 2>&1; echo "$?")"
+bg_bad_fp_req="$(call s26 "$(jq -nc --arg u "$BOARD" '{action: "write_db", url: $u, db_op: "update", collection: "items", doc_id: "x", file_path: "/nonexistent/board-doc.json"}')")" || bg_bad_fp_req=""
+bg_bad_fp_rc="$(rc=0; [ -n "$bg_bad_fp_req" ] || { echo "bad-input"; exit 0; }; run "$bg_bad_fp_req" >/dev/null 2>&1 || rc=$?; echo "$rc")"
 check "v3.3.21: write_db の file_path が読めないときはスキップせず fail-closed（exit 1）にする" "$bg_bad_fp_rc" "1"
 
 # --- settings.json の配線（SETTINGS を渡したときだけ）
