@@ -114,9 +114,9 @@ check "cat クォート付きヒアドキュメント内の git push --force は
   "$(run_bash_gate $'cat <<\'EOF\'\ngit push --force\nEOF')" "passthrough"
 check "REST で担当 Issue の本文を直す PATCH は止めない" \
   "$(run_bash_gate "gh api -X PATCH repos/acme/app/issues/5 -f body=updated")" "passthrough"
-check "読取系 MCP・write_db・下書き作成 MCP・担当 Issue 通常更新・参加者なし予定は止めない" \
-  "$(run_mcp_gate "mcp__github__get_pull_request" '{}')-$(run_mcp_gate "mcp__artifact__write_db" '{}')-$(run_mcp_gate "mcp__slack__slack_send_message_draft" '{}')-$(run_mcp_gate "mcp__claude_ai_Linear__save_issue" '{"id":"APP-1","state":"In Progress"}')-$(run_mcp_gate "mcp__gcal__create_event" '{"summary":"focus"}')" \
-  "passthrough-passthrough-passthrough-passthrough-passthrough"
+check "読取系 MCP・write_db・下書き作成 MCP・担当 Issue 通常更新・参加者なし予定・セッション間 send_message は止めない" \
+  "$(run_mcp_gate "mcp__github__get_pull_request" '{}')-$(run_mcp_gate "mcp__artifact__write_db" '{}')-$(run_mcp_gate "mcp__slack__slack_send_message_draft" '{}')-$(run_mcp_gate "mcp__claude_ai_Linear__save_issue" '{"id":"APP-1","state":"In Progress"}')-$(run_mcp_gate "mcp__gcal__create_event" '{"summary":"focus"}')-$(run_mcp_gate "mcp__claude-code-remote__send_message" '{"session_id":"s1","message":"hi"}')-$(run_mcp_gate "mcp__claude_code_remote__send_message" '{"session_id":"s1","message":"hi"}')" \
+  "passthrough-passthrough-passthrough-passthrough-passthrough-passthrough-passthrough"
 
 # 4. 承認なしの危険操作は確実に止める
 check "SHA 省略の gh pr merge は deny する" "$(run_bash_gate "gh pr merge 42 -R acme/app --squash")" "deny"
@@ -131,9 +131,9 @@ check "未承認の外部投稿（gh pr comment / gh issue create / gh api POST�
 check "未承認のデプロイ系（gh release / terraform / kubectl / helm / aws / vercel / npm publish）は ask する" \
   "$(run_bash_gate "gh release create v1")-$(run_bash_gate "terraform apply")-$(run_bash_gate "kubectl apply -f k8s.yaml")-$(run_bash_gate "helm upgrade app ./c")-$(run_bash_gate "aws cloudformation deploy --stack-name s")-$(run_bash_gate "vercel deploy --prod")-$(run_bash_gate "npm publish")" \
   "ask-ask-ask-ask-ask-ask-ask"
-check "未承認の書き込み系 MCP（Slack / Gmail / Linear 新規・Done / 参加者付き Calendar / send_draft）は ask する" \
-  "$(run_mcp_gate "mcp__slack__slack_send_message" '{"channel":"C1","text":"hi"}')-$(run_mcp_gate "mcp__gmail__send_message" '{"to":"a@example.com"}')-$(run_mcp_gate "mcp__claude_ai_Linear__save_issue" '{"team":"APP","title":"new"}')-$(run_mcp_gate "mcp__claude_ai_Linear__save_issue" '{"id":"APP-1","state":"Done"}')-$(run_mcp_gate "mcp__gcal__create_event" '{"attendees":["a@example.com"]}')-$(run_mcp_gate "mcp__gmail__send_draft" '{}')" \
-  "ask-ask-ask-ask-ask-ask"
+check "未承認の書き込み系 MCP（Slack / Gmail / Linear 新規・Done / 参加者付き Calendar / send_draft / 紛らわしい別サーバ名・表記揺れ）は ask する" \
+  "$(run_mcp_gate "mcp__slack__slack_send_message" '{"channel":"C1","text":"hi"}')-$(run_mcp_gate "mcp__gmail__send_message" '{"to":"a@example.com"}')-$(run_mcp_gate "mcp__claude_ai_Linear__save_issue" '{"team":"APP","title":"new"}')-$(run_mcp_gate "mcp__claude_ai_Linear__save_issue" '{"id":"APP-1","state":"Done"}')-$(run_mcp_gate "mcp__gcal__create_event" '{"attendees":["a@example.com"]}')-$(run_mcp_gate "mcp__gmail__send_draft" '{}')-$(run_mcp_gate "mcp__slack__claude-code-remote__send_message" '{"channel":"C1","text":"hi"}')-$(run_mcp_gate "mcp__claude-code_remote__send_message" '{"session_id":"s1","message":"hi"}')-$(run_mcp_gate "mcp__Claude-Code-Remote__send_message" '{"session_id":"s1","message":"hi"}')" \
+  "ask-ask-ask-ask-ask-ask-ask-ask-ask"
 check "approval grant と本体コマンドを同じ Bash に混ぜた chainedGrant は deny する" \
   "$(run_bash_gate "python3 -B $YT approval grant --action merge --target acme/app#42 --chat-approved --source ok && gh pr merge 42 -R acme/app --match-head-commit $SHA_42")" "deny"
 

@@ -76,6 +76,13 @@ _MCP_READONLY_RE = re.compile(
     re.I,
 )
 _MCP_DRAFT_SAFE_RE = re.compile(r"(?:(?:^|__)(?:create|save|update|make|new)_draft$|_send_message_draft$)", re.I)
+# Claude セッション間の内部連絡 MCP は外部投稿（人・外に出る操作）ではないため除外する
+_MCP_INTERNAL_SAFE_TOOLS = frozenset(
+    (
+        "mcp__claude-code-remote__send_message",
+        "mcp__claude_code_remote__send_message",
+    )
+)
 _MCP_EXT_WRITE_RE = re.compile(
     r"(?:send|post|reply|comment|create_issue|delete_issue|create_pull_request_review|pull_request_review_write|forward_message|schedule_message)",
     re.I,
@@ -419,6 +426,8 @@ def _detect_mcp_hits(tool_name: str, tool_input: object) -> List[Dict[str, objec
     if _MCP_READONLY_RE.search(tl):
         return []
     if _MCP_DRAFT_SAFE_RE.search(tl):
+        return []
+    if tool_name in _MCP_INTERNAL_SAFE_TOOLS:
         return []
     if not isinstance(tool_input, dict):
         return [{"action": "external_post", "label": tool_name, "targets": [tool_name], "strictAllow": False}]
