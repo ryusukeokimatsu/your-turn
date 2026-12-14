@@ -913,4 +913,25 @@ w0_out="$(python3 -B "$YT" retro insights --state-dir "$W0_STATE" --since 2026-1
 check "v3.3.18: watch でドメイン通過 1 件・対象一致 0 件は ✅ にせず ⏳ 未観測にする" \
   "$(grep -c '⏳ `w-alpha`' <<<"$w0_out")|$(grep -c '✅ `w-alpha`' <<<"$w0_out")" "1|0"
 
+# v3.4.0 (#169 & AC 3-2/3-3): --since 指定時も期間トレンドの前期間を as_of_rows から集計し N と標本不足を明示、証跡 URL のみの replyNote は adopted_clean として扱う
+TR_STATE="$WORK/v340-trend-state"
+mkdir -p "$TR_STATE" "$WORK/v340-ev-cfg"
+cat >"$WORK/v340-ev-cfg/config.json" <<'EOF'
+{
+  "boardUrl": "https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001",
+  "approvalEvidenceUrlPrefixes": ["https://chat.example.com/archives/C01/p"]
+}
+EOF
+cat >"$TR_STATE/decisions-2026-12.jsonl" <<'EOF'
+{"id":"pr-acme-app-1","url":"https://github.com/acme/app/pull/1","repliedAt":"2026-12-03T10:00:00Z","recommended":"マージする","reply":"マージする","replyNote":"","adopted":true,"choices":["マージする","待つ"],"schemaVersion":2}
+{"id":"pr-acme-app-2","url":"https://github.com/acme/app/pull/2","repliedAt":"2026-12-04T10:00:00Z","recommended":"マージする","reply":"待つ","replyNote":"先に確認","adopted":false,"choices":["マージする","待つ"],"schemaVersion":2}
+{"id":"pr-acme-app-3","url":"https://github.com/acme/app/pull/3","repliedAt":"2026-12-11T10:00:00Z","recommended":"マージする","reply":"マージする","replyNote":"https://chat.example.com/archives/C01/p1797247847662489","adopted":true,"choices":["マージする","待つ"],"schemaVersion":2}
+{"id":"pr-acme-app-4","url":"https://github.com/acme/app/pull/4","repliedAt":"2026-12-12T10:00:00Z","recommended":"マージする","reply":"マージする","replyNote":"","adopted":true,"choices":["マージする","待つ"],"schemaVersion":2}
+EOF
+tr_json="$(YOUR_TURN_CONFIG="$WORK/v340-ev-cfg/config.json" python3 -B "$YT" retro insights --state-dir "$TR_STATE" --since 2026-12-08 --days 7 --now 2026-12-14T12:00:00Z --json -)"
+tr_md="$(YOUR_TURN_CONFIG="$WORK/v340-ev-cfg/config.json" python3 -B "$YT" retro insights --state-dir "$TR_STATE" --since 2026-12-08 --days 7 --now 2026-12-14T12:00:00Z)"
+check "v3.4.0: --since 指定時も前期間を as_of_rows から比較し N と標本不足を出し、証跡 URL のみの replyNote は adopted_clean (steering 0件) になる" \
+  "$(jq -r '[.overall.counts.adopted_clean, .overall.counts.adopted_modified, (.steeringExamples|length), .trend.previous.evaluated, .trend.recent.evaluated, .trend.sufficientSample] | join("|")' <<<"$tr_json")|$(grep -c 'N=2 vs 前 7 日 N=2' <<<"$tr_md")|$(grep -c '標本不足' <<<"$tr_md")" \
+  "2|0|0|2|2|false|1|1"
+
 exit "$FAILED"

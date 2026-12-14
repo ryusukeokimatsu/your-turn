@@ -35,13 +35,15 @@ import time
 from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
-from yt.config import approval_dir
+from yt.config import approval_dir, board_items_cache_path, is_pure_evidence_note, resolve_board_id
 
 DEFAULT_TTL_SECONDS = 300
 DEFAULT_LEASE_SECONDS = 900
 MIN_LEASE_SECONDS = 600
+DEFAULT_PRETOOL_LEASE_SECONDS = 900
 STATE_AVAILABLE = "AVAILABLE"
 STATE_RESERVED = "RESERVED"
+SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post")
 PR_URL_RE = re.compile(r"https://github\.com/([^/\s\"']+)/([^/\s\"']+)/pull/(\d+)(?!\d)")
@@ -69,16 +71,47 @@ REJECT_OR_HOLD_RE = re.compile(
 )
 
 
-def validate_choice_bindings(cb_val: object, choices: object = None, require_choices: bool = False) -> Optional[str]:
+def is_literal_delete_marker(val: object) -> bool:
+    """Artifact write_db のフィールド削除マーカー辞書（{"__delete__": ...}）か判定する（JSON null は含まない）。"""
+    return isinstance(val, dict) and "__delete__" in val
+
+
+def is_delete_tombstone(val: object) -> bool:
+    """Artifact write_db(update) のフィールド削除マーカー {"__delete__": True} または None か判定する。"""
+    if val is None:
+        return True
+    return isinstance(val, dict) and len(val) == 1 and val.get("__delete__") is True
+
+
+def strip_tombstones_dict(raw: object) -> Dict[str, object]:
+    """辞書から None および {"__delete__": True} の削除対象キーを取り除いた浅いコピーを返す。"""
+    if not isinstance(raw, dict) or is_delete_tombstone(raw):
+        return {}
+    return {str(k): v for k, v in raw.items() if not is_delete_tombstone(v)}
+
+
+def validate_choice_bindings(
+    cb_val: object,
+    choices: object = None,
+    require_choices: bool = False,
+    allow_all_deleted: bool = False,
+) -> Optional[str]:
     """choiceBindings のスキーマ・choices 整合を検証する（各選択肢は {action, target} の 1 操作）。"""
+    if allow_all_deleted and is_delete_tombstone(cb_val):
+        return None
     if not isinstance(cb_val, dict) or not cb_val:
+        return "choiceBindings は 1 件以上の {選択肢: {action, target}} を持つオブジェクトで書く"
+    live_cb = strip_tombstones_dict(cb_val)
+    if not live_cb:
+        if allow_all_deleted:
+            return None
         return "choiceBindings は 1 件以上の {選択肢: {action, target}} を持つオブジェクトで書く"
     valid_choices: Set[str] = set()
     if isinstance(choices, list) and choices:
         valid_choices = {str(c).strip() for c in choices if str(c).strip()}
     if require_choices and not valid_choices:
         return "choiceBindings を指定するときは非空の choices が必要"
-    for k_lbl, b_obj in cb_val.items():
+    for k_lbl, b_obj in live_cb.items():
         if not isinstance(k_lbl, str) or not k_lbl.strip() or not isinstance(b_obj, dict):
             return "choiceBindings の各項目は {action, target} のオブジェクトで書く"
         if valid_choices and k_lbl not in valid_choices:
@@ -328,10 +361,60 @@ def parse_pr_merge_target(raw_target: str) -> Optional[Tuple[str, str, str]]:
 
 RemoteShaFetcher = Optional[Callable[[str, str, str], str]]
 PrMetaFetcher = Optional[Callable[[str, str, str], Dict[str, str]]]
+PrDiffEquivChecker = Optional[Callable[..., bool]]
+
+
+def _call_diff_equiv_checker(
+    fn: Callable[..., bool],
+    owner: str,
+    repo: str,
+    num: str,
+    base_ref: str,
+    approved_sha: str,
+    current_sha: str,
+    expected_diff_sha256: str,
+    deadline: Optional[float],
+    base_sha: str = "",
+) -> bool:
+    rem = 5.0 if deadline is None else min(5.0, deadline - time.monotonic())
+    if deadline is not None and rem <= 0.05:
+        return False
+    try:
+        return bool(
+            fn(
+                owner,
+                repo,
+                num,
+                base_ref,
+                approved_sha,
+                current_sha,
+                expected_diff_sha256,
+                timeout=rem,
+                base_sha=base_sha,
+            )
+        )
+    except TypeError:
+        try:
+            return bool(
+                fn(
+                    owner,
+                    repo,
+                    num,
+                    base_ref,
+                    approved_sha,
+                    current_sha,
+                    expected_diff_sha256,
+                    timeout=rem,
+                )
+            )
+        except TypeError:
+            return bool(fn(owner, repo, num, base_ref, approved_sha, current_sha, expected_diff_sha256))
+    except Exception:
+        return False
 
 
 def _extract_pr_state_sha(raw_state: str) -> str:
-    """ボード項目の state（生 SHA または '<7+桁SHA>:<base>:<draft|ready>'）から SHA 部分を抽出する。"""
+    """ボード項目の state（生 SHA、'<7+桁SHA>:<base>:<draft|ready>'、または '<repo>#<num>@<7+桁SHA>'）から SHA 部分を抽出する。"""
     s = (raw_state or "").strip()
     if not s:
         return ""
@@ -340,6 +423,9 @@ def _extract_pr_state_sha(raw_state: str) -> str:
     head_part = s.split(":", 1)[0].strip()
     if ":" in s and HEX_OID_RE.fullmatch(head_part):
         return head_part.lower()
+    m_at = re.match(r"^[A-Za-z0-9_./-]+#\d+@([0-9a-fA-F]{7,40})(?:\s|$)", s)
+    if m_at:
+        return m_at.group(1).lower()
     return ""
 
 
@@ -362,7 +448,19 @@ def _sha_compatible(a: str, b: str) -> bool:
     return len(short) >= 7 and full.startswith(short)
 
 
-def resolve_pr_merge_head_sha(owner: str, repo: str, pr_num: str, board_sha: str, arg_head_sha: str, remote_sha_fetcher: RemoteShaFetcher = None) -> str:
+def resolve_pr_merge_head_sha(
+    owner: str,
+    repo: str,
+    pr_num: str,
+    board_sha: str,
+    arg_head_sha: str,
+    remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None,
+    base_ref: str = "",
+    expected_diff_sha256: str = "",
+    deadline: Optional[float] = None,
+    base_sha: str = "",
+) -> str:
     """PR merge トークン発行時に束縛する完全長 head SHA を検証・確定する。"""
     arg_clean = (arg_head_sha or "").strip().lower()
     if arg_head_sha and not FULL_HEX_OID_RE.fullmatch(arg_clean):
@@ -372,19 +470,34 @@ def resolve_pr_merge_head_sha(owner: str, repo: str, pr_num: str, board_sha: str
             "PR の merge 承認トークン発行には承認時点の期待 head SHA（ボード項目の state / headRefOid、"
             "または --head-sha <40桁SHA>）が必要です"
         )
-    if board_sha and arg_clean and not _sha_compatible(board_sha, arg_clean):
-        sys.exit(f"ボード項目の承認時点 state ({board_sha}) と --head-sha ({arg_clean}) が一致しません")
 
     remote_sha = remote_sha_fetcher(owner, repo, pr_num) if remote_sha_fetcher else ""
     if not remote_sha:
         sys.exit(f"GitHub API から {owner}/{repo}#{pr_num} の現在 head SHA を取得できないため merge 承認レコードを発行できません")
-    if board_sha and not _sha_compatible(board_sha, remote_sha):
-        sys.exit(
-            f"ボード承認時点の head SHA ({board_sha}) と現在の PR head SHA ({remote_sha}) が一致しません"
-            "（承認後に新しいコミットが追加された可能性があります）"
-        )
     if arg_clean and arg_clean != remote_sha:
         sys.exit(f"指定された --head-sha ({arg_clean}) と現在の PR head SHA ({remote_sha}) が一致しません")
+    if board_sha and not _sha_compatible(board_sha, remote_sha):
+        diff_unchanged = False
+        if pr_diff_equiv_checker is not None and base_ref:
+            diff_unchanged = _call_diff_equiv_checker(
+                pr_diff_equiv_checker,
+                owner,
+                repo,
+                pr_num,
+                base_ref,
+                board_sha,
+                remote_sha,
+                expected_diff_sha256,
+                deadline,
+                base_sha=base_sha,
+            )
+        if not diff_unchanged:
+            if board_sha and arg_clean and not _sha_compatible(board_sha, arg_clean):
+                sys.exit(f"ボード項目の承認時点 state ({board_sha}) と --head-sha ({arg_clean}) が一致しません")
+            sys.exit(
+                f"ボード承認時点の head SHA ({board_sha}) と現在の PR head SHA ({remote_sha}) が一致しません"
+                "（承認後に実質差分が変わるコミットが追加されたか、差分不変を確認できませんでした）"
+            )
     return remote_sha
 
 
@@ -535,6 +648,69 @@ def _parse_valid_ts(val: object) -> Optional[float]:
     return ts
 
 
+def _transcript_pretool_outcome(transcript_path: str, tool_use_id: str) -> str:
+    """transcript_path 全体を走査し、tool_use_id に実実行結果が 1 件でもあれば 'executed'、
+    Claude Code の PreToolUse フック拒否のみであれば 'pretool_blocked'、まだ記録が無ければ 'pending' を返す。"""
+    tu = (tool_use_id or "").strip()
+    tp = (transcript_path or "").strip()
+    if not tu or not tp or not os.path.isfile(tp):
+        return "pending"
+    saw_pretool_block = False
+    try:
+        with open(tp, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if tu not in line or '"tool_result"' not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(e, dict) or e.get("type") != "user" or e.get("isSidechain"):
+                    continue
+                tur = e.get("toolUseResult")
+                msg = e.get("message")
+                content = msg.get("content") if isinstance(msg, dict) else None
+                if not isinstance(content, list):
+                    continue
+                for blk in content:
+                    if not isinstance(blk, dict) or blk.get("type") != "tool_result":
+                        continue
+                    if str(blk.get("tool_use_id") or "").strip() != tu:
+                        continue
+                    raw_c = blk.get("content")
+                    if isinstance(raw_c, str):
+                        txt = raw_c
+                    elif isinstance(raw_c, list):
+                        txt = "\n".join(
+                            str(x.get("text") or "") for x in raw_c if isinstance(x, dict)
+                        )
+                    else:
+                        txt = str(raw_c or "")
+                    is_pretool_tur = isinstance(tur, str) and tur.lstrip().startswith("Error: PreToolUse:")
+                    if bool(blk.get("is_error")) and is_pretool_tur and txt.lstrip().startswith("PreToolUse:"):
+                        saw_pretool_block = True
+                    else:
+                        return "executed"
+    except OSError:
+        return "pending"
+    return "pretool_blocked" if saw_pretool_block else "pending"
+
+
+def _restore_pretool_reserved(path: str, obj: Dict[str, object]) -> None:
+    obj["state"] = STATE_AVAILABLE
+    for k in (
+        "reservedAt",
+        "leaseUntil",
+        "invocationId",
+        "releasable",
+        "pretoolReserved",
+        "reservedToolUseId",
+        "reservedTranscriptPath",
+    ):
+        obj.pop(k, None)
+    _write_json_atomic(path, obj)
+
+
 def _purge_locked(adir: str, now_ts: float) -> None:
     if not os.path.isdir(adir):
         return
@@ -551,11 +727,27 @@ def _purge_locked(adir: str, now_ts: float) -> None:
             if exp_ts is None or exp_ts <= now_ts:
                 os.unlink(p)
                 continue
-            # Fail-closed: expired or malformed RESERVED leases are deleted rather than returned to AVAILABLE.
             if obj.get("state") == STATE_RESERVED:
                 lease_ts = _parse_valid_ts(obj.get("leaseUntil"))
-                if lease_ts is None or lease_ts <= now_ts:
-                    os.unlink(p)
+                if obj.get("pretoolReserved") is True:
+                    outcome = _transcript_pretool_outcome(
+                        str(obj.get("reservedTranscriptPath") or ""),
+                        str(obj.get("reservedToolUseId") or ""),
+                    )
+                    if outcome == "pretool_blocked":
+                        if not obj.get("revokedAfterReserve") and _is_board_reply_still_active(obj):
+                            _restore_pretool_reserved(p, obj)
+                        else:
+                            os.unlink(p)
+                        continue
+                    # Fail-closed: 実実行済み、または PreToolUse 拒否の証明がないままリース満了した予約は削除する（時間だけで復活させない）
+                    if outcome == "executed" or lease_ts is None or lease_ts <= now_ts:
+                        os.unlink(p)
+                        continue
+                else:
+                    # Fail-closed: non-pretool expired or malformed RESERVED leases are deleted.
+                    if lease_ts is None or lease_ts <= now_ts:
+                        os.unlink(p)
         except Exception:
             pass
 
@@ -730,6 +922,137 @@ def validate_force_push_target(raw_target: str) -> Set[str]:
     )
 
 
+def _primary_github_numbered_refs(item: Dict[str, object], clean_id: str, item_pr_numbered: Set[str]) -> Set[str]:
+    """項目の主 URL（および一意な pr-/issue- ID）が指す主対象 GitHub PR/Issue (owner/repo#N) 集合を返す（参考 links は含めない）。"""
+    refs: Set[str] = set(item_pr_numbered)
+    primary_url = str(item.get("url") or "").strip().rstrip("/")
+    for im in ISSUE_URL_RE.finditer(primary_url):
+        o, r, n = im.groups()
+        refs.add(f"{o}/{r}#{n}".lower())
+    if not refs:
+        m_unamb = UNAMBIGUOUS_BOARD_PR_ID_RE.match(clean_id)
+        if m_unamb:
+            o, r, n = m_unamb.groups()
+            refs.add(f"{o}/{r}#{n}".lower())
+    return refs
+
+
+def validate_item_choice_bindings_scope(
+    doc_id: str,
+    item: Dict[str, object],
+    cb_val: object,
+    choices: object = None,
+    require_choices: bool = False,
+    allow_all_deleted: bool = False,
+    scope_known: bool = True,
+) -> Optional[str]:
+    """ボード項目の choiceBindings について、choices キー整合・target 構文・項目の PR 番号およびスコープ整合を一括検証する（SSOT）。"""
+    err = validate_choice_bindings(
+        cb_val,
+        choices=choices,
+        require_choices=require_choices,
+        allow_all_deleted=allow_all_deleted,
+    )
+    if err:
+        return err
+    live_cb = strip_tombstones_dict(cb_val)
+    if not live_cb:
+        return None
+
+    clean_id = (doc_id or "").strip()
+    item_scopes, item_numbered = extract_item_scopes(item, clean_id)
+    primary_gh_numbered = _primary_github_numbered_refs(item, clean_id, item_numbered)
+    is_local_origin_doc = clean_id.startswith(("chat-", "note-"))
+    doc_pr_m = re.match(r"^pr-.+-(\d+)$", clean_id)
+    doc_pr_num = doc_pr_m.group(1) if doc_pr_m else ""
+    if AMBIGUOUS_BOARD_PR_ID_RE.match(clean_id) and scope_known and not primary_gh_numbered and not item_scopes:
+        return f"主 URL のないハイフン入りボード項目 ID からは owner/repo を一意に特定できません（url を指定してください）: {clean_id}"
+
+    for k_lbl, b_obj in live_cb.items():
+        if not isinstance(b_obj, dict):
+            continue
+        act = str(b_obj.get("action") or "").strip()
+        raw_target = str(b_obj.get("target") or "").strip()
+        if act == "merge":
+            pr_p = parse_pr_merge_target(raw_target)
+            if not pr_p:
+                return f"choiceBindings[{k_lbl!r}] の merge target には PR（owner/repo#番号 または PR URL）を指定してください: {raw_target}"
+            req_pr_ref = f"{pr_p[0]}/{pr_p[1]}#{pr_p[2]}".lower()
+            req_pr_num = pr_p[2]
+            if item_numbered and req_pr_ref not in item_numbered:
+                return (
+                    f"choiceBindings[{k_lbl!r}] の対象 PR（{req_pr_ref}）が項目の対象 PR（{sorted(item_numbered)}）と一致しません"
+                    "（別 PR の判断は相乗りさせず新しい項目にしてください）"
+                )
+            if doc_pr_num and req_pr_num != doc_pr_num:
+                return (
+                    f"choiceBindings[{k_lbl!r}] の PR 番号（#{req_pr_num}）が項目 ID（{clean_id}）の PR 番号（#{doc_pr_num}）と一致しません"
+                    "（別 PR の判断は相乗りさせず新しい項目にしてください）"
+                )
+            if scope_known and item_scopes and not is_local_origin_doc:
+                norm_m = {req_pr_ref, f"https://github.com/{pr_p[0]}/{pr_p[1]}/pull/{pr_p[2]}".lower()}
+                req_sc, _, _ = requested_scopes(raw_target, norm_m, action="merge")
+                if not (item_scopes & req_sc):
+                    return f"choiceBindings[{k_lbl!r}] の対象 PR（{raw_target}）が項目のスコープ（{sorted(item_scopes)}）と一致しません"
+        elif act == "force_push":
+            fp = parse_git_force_push_target(raw_target)
+            if not fp:
+                return (
+                    f"choiceBindings[{k_lbl!r}] の force_push target にはリポジトリ束縛付きの宛先ブランチ/ref"
+                    f"（owner/repo@ブランチ または /path/to/repo@ブランチ）を指定してください: {raw_target}"
+                )
+            item_branch = str(item.get("headRefName") or item.get("branch") or "").strip()
+            if item_branch and (not _valid_force_push_ref(item_branch) or canonical_force_push_ref(fp[2]) != canonical_force_push_ref(item_branch)):
+                return f"choiceBindings[{k_lbl!r}] のブランチ（{fp[2]}）とボード項目のブランチ（{item_branch}）が一致しません"
+            if scope_known and fp[0] == "slug" and item_scopes and not is_local_origin_doc:
+                if fp[1] not in item_scopes:
+                    return f"choiceBindings[{k_lbl!r}] のリポジトリ（{fp[1]}）が項目のスコープ（{sorted(item_scopes)}）と一致しません"
+        else:
+            norm_t = normalize_targets(raw_target)
+            if not norm_t:
+                return f"choiceBindings[{k_lbl!r}] の target を正規化できません: {raw_target}"
+            linear_grounded = False
+            if act == "external_post" and raw_target.lower().startswith("linear-team:"):
+                lt_val = raw_target.split(":", 1)[1].strip()
+                if not lt_val or not re.fullmatch(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?", lt_val):
+                    return f"choiceBindings[{k_lbl!r}] の linear-team: キーが不正です: {raw_target}"
+                if scope_known:
+                    lt_low = lt_val.lower()
+                    url_str = str(item.get("url") or "")
+                    body_str = "\n".join(str(item.get(k) or "") for k in ("ask", "detail"))
+                    linear_url_teams = {
+                        m.group(1).rstrip(".").lower()
+                        for m in re.finditer(r"https?://linear\.app/[^/\s]+/team/([A-Za-z0-9_.-]+)(?:/|[\s)>\]\"']|$)", url_str, re.I)
+                        if m.group(1).rstrip(".")
+                    }
+                    explicit_team_refs = {
+                        m.group(1).rstrip(".").lower()
+                        for m in re.finditer(r"(?<![A-Za-z0-9_./-])linear-team:([A-Za-z0-9_.-]+)(?![A-Za-z0-9_.-])", body_str, re.I)
+                        if m.group(1).rstrip(".")
+                    }
+                    if lt_low not in (linear_url_teams | explicit_team_refs):
+                        return f"choiceBindings[{k_lbl!r}] の Linear チーム（{lt_val}）の根拠（Linear Team URL または linear-team:{lt_val}）が項目にありません"
+                    linear_grounded = True
+                else:
+                    linear_grounded = True
+            req_sc, req_num_sc, _ = requested_scopes(raw_target, norm_t, action=act)
+            if req_num_sc and not is_local_origin_doc:
+                if doc_pr_num and not any(r.endswith(f"#{doc_pr_num}") for r in req_num_sc):
+                    return (
+                        f"choiceBindings[{k_lbl!r}] の対象番号（{sorted(req_num_sc)}）が項目 ID（{clean_id}）の PR 番号（#{doc_pr_num}）と一致しません"
+                        "（別 PR の判断は相乗りさせず新しい項目にしてください）"
+                    )
+                if primary_gh_numbered and not (primary_gh_numbered & req_num_sc):
+                    return (
+                        f"choiceBindings[{k_lbl!r}] の対象番号（{sorted(req_num_sc)}）が項目の主対象（{sorted(primary_gh_numbered)}）と一致しません"
+                        "（参考 links の別 PR/Issue は対象にできません）"
+                    )
+            if scope_known and item_scopes and not is_local_origin_doc and not linear_grounded:
+                if not (item_scopes & req_sc):
+                    return f"choiceBindings[{k_lbl!r}] の target（{raw_target}）が項目のスコープ（{sorted(item_scopes)}）と一致しません"
+    return None
+
+
 def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, requested_norm: Set[str]) -> Dict[str, object]:
     if not os.path.isfile(item_path):
         sys.exit(f"ボード項目ファイルが見つかりません: {item_path}")
@@ -764,19 +1087,22 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         if valid_choices and reply not in valid_choices:
             sys.exit(f"返事が choices に含まれていません: {reply}")
 
-    # 選択肢に束縛された 1 操作（choiceBindings）がある場合は厳格一致＋replyNote 空を強制する
+    # 選択肢に束縛された 1 操作（choiceBindings）がある場合は厳格一致＋replyNote 空（または設定済み証跡 URL のみ）を強制する
     reply_note = str(item.get("replyNote") or "").strip()
+    evidence_only_note = bool(reply_note) and is_pure_evidence_note(reply_note)
     raw_cb = item.get("choiceBindings")
-    if raw_cb is not None:
-        cb_err = validate_choice_bindings(raw_cb, choices=choices, require_choices=True)
+    live_cb: Dict[str, object] = {}
+    if raw_cb is not None and not is_delete_tombstone(raw_cb):
+        cb_err = validate_choice_bindings(raw_cb, choices=choices, require_choices=True, allow_all_deleted=True)
         if cb_err:
             sys.exit(cb_err)
-    has_choice_bindings = isinstance(raw_cb, dict) and bool(raw_cb)
+        live_cb = strip_tombstones_dict(raw_cb)
+    has_choice_bindings = bool(live_cb)
     if has_choice_bindings:
-        binding = raw_cb.get(reply)
+        binding = live_cb.get(reply)
         if not isinstance(binding, dict):
             sys.exit(f"選択された返事「{reply}」は choiceBindings に登録されていない非承認選択肢のため発行できません")
-        if reply_note:
+        if reply_note and not evidence_only_note:
             sys.exit(f"条件・補足メモ（replyNote）付きの返事は白紙委任防止のため choiceBindings からの自動発行を拒否します: {reply_note[:60]}")
         b_action = str(binding.get("action") or "").strip()
         if b_action != action:
@@ -817,6 +1143,9 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         if req_numbered:
             if item_numbered and not (item_numbered & req_numbered):
                 sys.exit(f"ボード項目の PR 番号と --target の PR 番号が一致しません: {sorted(item_numbered)} vs {sorted(req_numbered)}")
+            doc_pr_m = re.match(r"^pr-.+-(\d+)$", doc_id)
+            if doc_pr_m and not any(r.endswith(f"#{doc_pr_m.group(1)}") for r in req_numbered):
+                sys.exit(f"ボード項目 ID（{doc_id}）の PR 番号と --target の PR 番号が一致しません: #{doc_pr_m.group(1)} vs {sorted(req_numbered)}")
         else:
             sys.exit(f"PR の merge 承認では PR 番号を指定してください: {raw_target}")
     elif action == "force_push":
@@ -921,19 +1250,92 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
 
     if item_scopes and not is_local_origin_doc and not (item_scopes & req_scopes) and not linear_team_grounded:
         sys.exit(f"ボード項目のスコープと --target が一致しません: {sorted(item_scopes)} vs {sorted(req_scopes)}")
+    if action not in ("merge", "force_push") and req_numbered and not is_local_origin_doc:
+        primary_gh_numbered = _primary_github_numbered_refs(item, doc_id, item_numbered)
+        if primary_gh_numbered and not (primary_gh_numbered & req_numbered):
+            sys.exit(f"ボード項目の主対象番号と --target の番号が一致しません: {sorted(primary_gh_numbered)} vs {sorted(req_numbered)}")
+        doc_pr_m_ext = re.match(r"^pr-.+-(\d+)$", doc_id)
+        if doc_pr_m_ext and not any(r.endswith(f"#{doc_pr_m_ext.group(1)}") for r in req_numbered):
+            sys.exit(f"ボード項目 ID（{doc_id}）の PR 番号と --target の番号が一致しません: #{doc_pr_m_ext.group(1)} vs {sorted(req_numbered)}")
 
     board_sha = ""
     board_base = ""
+    board_diff_sha = ""
+    reply_ask_ver = ""
+    matched_reply_entry: Optional[Dict[str, object]] = None
     saw_matching_reply = False
+    cur_reply_id = str(item.get("replyId") or "").strip()
     replies_arr = item.get("replies")
     if isinstance(replies_arr, list):
         for h in reversed(replies_arr):
-            if isinstance(h, dict) and str(h.get("repliedAt") or "").strip() == replied_at:
+            if not isinstance(h, dict):
+                continue
+            h_rid = str(h.get("replyId") or "").strip()
+            h_rat = str(h.get("repliedAt") or "").strip()
+            if (cur_reply_id and h_rid == cur_reply_id) or (not cur_reply_id and h_rat == replied_at):
                 saw_matching_reply = True
+                matched_reply_entry = h
                 raw_st = str(h.get("state") or "")
                 board_sha = _extract_pr_state_sha(raw_st)
                 board_base = _extract_pr_state_base(raw_st)
+                reply_ask_ver = str(h.get("askVersion") or "").strip()
+                raw_ds = str(h.get("diffSha256") or "").strip().lower()
+                if SHA256_HEX_RE.fullmatch(raw_ds):
+                    board_diff_sha = raw_ds
                 break
+    if matched_reply_entry is not None:
+        if action == "external_post" and "detail" in matched_reply_entry:
+            if str(item.get("detail") or "").strip() != str(matched_reply_entry.get("detail") or "").strip():
+                sys.exit("返事保存時点の投稿本文（detail）から項目が変更されているため、古い返事から承認レコードを発行できません")
+    if reply_ask_ver and matched_reply_entry is not None:
+        from yt.retro_collect import compute_ask_version
+
+        snap_detail = str(matched_reply_entry.get("detail") or "")
+        snap_choices = matched_reply_entry.get("choices") if isinstance(matched_reply_entry.get("choices"), list) else (
+            item.get("choices") if isinstance(item.get("choices"), list) else []
+        )
+        reconstructed_ver = compute_ask_version(
+            snap_detail,
+            snap_choices,
+            live_cb if has_choice_bindings else None,
+        )
+        cur_full_ver = compute_ask_version(
+            str(item.get("detail") or ""),
+            item.get("choices") if isinstance(item.get("choices"), list) else [],
+            live_cb if has_choice_bindings else None,
+        )
+        cur_item_ver = str(item.get("askVersion") or "").strip()
+        cb_mutated = bool(reconstructed_ver and reconstructed_ver != reply_ask_ver)
+        ext_body_mutated = action == "external_post" and (
+            (cur_item_ver and cur_item_ver != reply_ask_ver)
+            or (cur_full_ver and cur_full_ver != reply_ask_ver)
+        )
+        if cb_mutated or ext_body_mutated:
+            sys.exit(
+                f"返事時点の質問・操作内容（askVersion={reply_ask_ver}）から choiceBindings または投稿本文が変更されているため、"
+                "古い返事から承認レコードを発行できません（新しい内容で再回答を取得してください）"
+            )
+
+    # 渡された項目ファイルより新しいボードスナップショット（board pending 等）で既に Undo / 再回答されていれば発行を拒否する
+    bid_grant = resolve_board_id()
+    if bid_grant:
+        snap_p_grant = board_items_cache_path(bid_grant)
+        if os.path.isfile(snap_p_grant):
+            try:
+                item_mtime = os.path.getmtime(item_path)
+                if os.path.getmtime(snap_p_grant) > item_mtime:
+                    with open(snap_p_grant, encoding="utf-8") as sf_g:
+                        snap_g = json.load(sf_g)
+                    if isinstance(snap_g, dict):
+                        s_item = snap_g.get(doc_id)
+                        if not isinstance(s_item, dict) or not _item_matches_reply_token(
+                            s_item, replied_at, cur_reply_id, reply
+                        ):
+                            sys.exit("最新のボード状態で返事が取り消し（Undo）または更新されているため、古い書き出しから承認レコードを発行できません")
+            except SystemExit:
+                raise
+            except Exception:
+                pass
     if not saw_matching_reply:
         for k_sha in ("state", "headRefOid"):
             raw_st = str(item.get(k_sha) or "")
@@ -943,6 +1345,10 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
                 board_base = _extract_pr_state_base(raw_st)
             if board_sha and board_base:
                 break
+    if not board_diff_sha:
+        raw_ds_item = str(item.get("diffSha256") or "").strip().lower()
+        if SHA256_HEX_RE.fullmatch(raw_ds_item):
+            board_diff_sha = raw_ds_item
     if not board_base:
         for k_base in ("baseRefName", "baseRef"):
             bval = str(item.get(k_base) or "").strip()
@@ -992,8 +1398,8 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         # 移行互換のため発行は残しつつ自動 allow（boardScoped）は付与せず確認画面（ask）へ倒す
         if action in ("external_post", "deploy") and not has_choice_bindings:
             board_scoped = False
-    # choiceBindings 無しの項目でも replyNote（条件・補足メモ）が付いている場合は自動 allow せず確認画面へ倒す
-    if reply_note:
+    # choiceBindings 無しの項目でも証跡 URL 以外の replyNote（条件・補足メモ）が付いている場合は自動 allow せず確認画面へ倒す
+    if reply_note and not evidence_only_note:
         board_scoped = False
     return {
         "source": f"board:{doc_id}@{replied_at}",
@@ -1002,6 +1408,7 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         "logPath": log_path,
         "boardSha": board_sha,
         "boardBase": board_base,
+        "boardDiffSha256": board_diff_sha,
         "boardScoped": board_scoped,
         "replyId": str(item.get("replyId") or "").strip(),
         "boardReply": reply,
@@ -1016,10 +1423,59 @@ def _used_replay_hashes(log_path: str) -> Set[str]:
         return {ln.strip().split("#")[-1] for ln in lf if ln.strip()}
 
 
+def _allowed_merge_flags_from_meta(meta: Dict[str, str]) -> List[str]:
+    flags: List[str] = []
+    for k, flag in (("allowMerge", "--merge"), ("allowSquash", "--squash"), ("allowRebase", "--rebase")):
+        v = str(meta.get(k) or "").strip().lower()
+        if v == "true":
+            flags.append(flag)
+    return flags
+
+
+def pretool_lease_seconds() -> int:
+    raw = (os.environ.get("YOUR_TURN_PRETOOL_LEASE_SECONDS") or "").strip()
+    if raw:
+        try:
+            v = int(raw)
+            if v >= 1:
+                return v
+        except ValueError:
+            pass
+    return DEFAULT_PRETOOL_LEASE_SECONDS
+
+
+def check_pr_merge_method_allowed(
+    pr_slug: str,
+    pr_num: str,
+    merge_flag: str,
+    pr_meta_fetcher: PrMetaFetcher,
+    deadline: Optional[float] = None,
+) -> Optional[str]:
+    """明示されたマージ方式フラグ（--merge / --squash / --rebase）がリポジトリ設定で許可（true）と確認できない場合はエラー理由を返す（fail-closed）。"""
+    if not merge_flag or pr_meta_fetcher is None or "/" not in pr_slug:
+        return None
+    key_map = {"--merge": "allowMerge", "--squash": "allowSquash", "--rebase": "allowRebase"}
+    meta_key = key_map.get(merge_flag)
+    if not meta_key:
+        return None
+    owner, repo = pr_slug.split("/", 1)
+    raw_meta = _call_pr_fetcher(pr_meta_fetcher, owner, repo, pr_num, deadline)
+    meta = {str(k): str(v) for k, v in raw_meta.items() if v is not None} if isinstance(raw_meta, dict) else {}
+    flag_state = str(meta.get(meta_key) or "").strip().lower()
+    if flag_state == "true":
+        return None
+    if flag_state == "false":
+        allowed = _allowed_merge_flags_from_meta(meta)
+        hint = " / ".join(allowed) if allowed else "リポジトリで許可されたマージ方式"
+        return f"リポジトリ {pr_slug} では `{merge_flag}` が許可されていません（許可: {hint}）。承認レコードは消費されていないため、許可された方式で再実行してください。"
+    return f"リポジトリ {pr_slug} の許可マージ方式（`{merge_flag}`）を確認できなかったため、承認レコードを消費せずに停止しました（再試行してください）。"
+
+
 def cmd_grant(
     args: argparse.Namespace,
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None,
 ) -> int:
     if args.action not in VALID_ACTIONS:
         sys.exit(f"不正な action: {args.action}")
@@ -1043,11 +1499,13 @@ def cmd_grant(
     board_info: Optional[Dict[str, object]] = None
     board_sha = ""
     board_base = ""
+    board_diff_sha = ""
     if args.from_board:
         board_info = verify_board_item(os.path.expanduser(args.from_board), adir, args.action, args.target, requested_norm)
         source_str = str(board_info["source"])
         board_sha = str(board_info.get("boardSha") or "")
         board_base = str(board_info.get("boardBase") or "")
+        board_diff_sha = str(board_info.get("boardDiffSha256") or "")
     elif args.chat_approved:
         if not args.source.strip():
             sys.exit("--chat-approved には --source（会話での承認根拠）が必須です")
@@ -1063,6 +1521,9 @@ def cmd_grant(
     head_sha = ""
     base_ref = arg_base_ref
     base_repo = ""
+    diff_sha256 = ""
+    allowed_merge_flags: List[str] = []
+    recommended_cmd = ""
     if args.action == "merge":
         pr_parsed = parse_pr_merge_target(args.target)
         if pr_parsed:
@@ -1084,6 +1545,14 @@ def cmd_grant(
                     )
                 if meta_base_repo != pr_slug:
                     sys.exit(f"PR の base リポジトリ ({meta_base_repo}) が対象 ({pr_slug}) と一致しません")
+                if board_base and arg_base_ref and board_base != arg_base_ref:
+                    sys.exit(f"ボード項目の base ブランチ ({board_base}) と --base-ref ({arg_base_ref}) が一致しません")
+                if board_base and meta_base_ref and board_base != meta_base_ref:
+                    sys.exit(f"ボード承認時点の base ブランチ ({board_base}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
+                if arg_base_ref and meta_base_ref and meta_base_ref != arg_base_ref:
+                    sys.exit(f"指定された --base-ref ({arg_base_ref}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
+                # --from-board の場合はボード項目に記録された board_base のみを承認時 base の証明として認める（--base-ref による後付け不可）
+                proven_base_ref = board_base if args.from_board else arg_base_ref
                 head_sha = resolve_pr_merge_head_sha(
                     o_pr,
                     r_pr,
@@ -1091,22 +1560,43 @@ def cmd_grant(
                     board_sha,
                     args.head_sha,
                     remote_sha_fetcher=lambda _o, _r, _n, s=meta_head: s,
+                    pr_diff_equiv_checker=pr_diff_equiv_checker,
+                    base_ref=proven_base_ref,
+                    expected_diff_sha256=board_diff_sha,
+                    deadline=grant_deadline,
+                    base_sha=str(meta.get("baseSha") or ""),
                 )
             else:
+                if board_base and arg_base_ref and board_base != arg_base_ref:
+                    sys.exit(f"ボード項目の base ブランチ ({board_base}) と --base-ref ({arg_base_ref}) が一致しません")
+                eff_b = arg_base_ref or board_base
                 head_sha = resolve_pr_merge_head_sha(
-                    o_pr, r_pr, n_pr, board_sha, args.head_sha, remote_sha_fetcher=remote_sha_fetcher
+                    o_pr,
+                    r_pr,
+                    n_pr,
+                    board_sha,
+                    args.head_sha,
+                    remote_sha_fetcher=remote_sha_fetcher,
+                    pr_diff_equiv_checker=pr_diff_equiv_checker,
+                    base_ref=eff_b,
+                    expected_diff_sha256=board_diff_sha,
+                    deadline=grant_deadline,
                 )
                 meta_base_ref = ""
                 meta_base_repo = ""
             requested_norm = {encode_pr_merge_key(pr_slug, n_pr, head_sha)}
-            if board_base and arg_base_ref and board_base != arg_base_ref:
-                sys.exit(f"ボード項目の base ブランチ ({board_base}) と --base-ref ({arg_base_ref}) が一致しません")
-            if board_base and meta_base_ref and board_base != meta_base_ref:
-                sys.exit(f"ボード承認時点の base ブランチ ({board_base}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
-            if arg_base_ref and meta_base_ref and meta_base_ref != arg_base_ref:
-                sys.exit(f"指定された --base-ref ({arg_base_ref}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
             base_ref = meta_base_ref or arg_base_ref or board_base
             base_repo = meta_base_repo or (pr_slug if base_ref else "")
+            raw_meta_diff = str(meta.get("diffSha256") or "").strip().lower()
+            if SHA256_HEX_RE.fullmatch(raw_meta_diff):
+                diff_sha256 = raw_meta_diff
+            elif board_diff_sha:
+                diff_sha256 = board_diff_sha
+            allowed_merge_flags = _allowed_merge_flags_from_meta(meta)
+            if allowed_merge_flags:
+                recommended_cmd = f"gh pr merge {n_pr} -R {o_pr}/{r_pr} {allowed_merge_flags[0]} --match-head-commit {head_sha}"
+            else:
+                recommended_cmd = f"gh pr merge {n_pr} -R {o_pr}/{r_pr} --match-head-commit {head_sha}"
         elif args.head_sha:
             sys.exit("--head-sha は PR の merge 承認（owner/repo#番号 または PR URL）でのみ指定できます")
     elif args.head_sha:
@@ -1139,6 +1629,10 @@ def cmd_grant(
             rec["baseRef"] = base_ref
         if base_repo and base_ref:
             rec["baseRepo"] = base_repo
+        if diff_sha256:
+            rec["diffSha256"] = diff_sha256
+        if allowed_merge_flags:
+            rec["allowedMergeFlags"] = allowed_merge_flags
         if board_info is not None:
             if str(board_info.get("replyId") or "").strip():
                 rec["replyId"] = str(board_info["replyId"]).strip()
@@ -1175,6 +1669,10 @@ def cmd_grant(
         out_obj["headSha"] = head_sha
     if base_ref:
         out_obj["baseRef"] = base_ref
+    if allowed_merge_flags:
+        out_obj["allowedMergeFlags"] = allowed_merge_flags
+    if recommended_cmd:
+        out_obj["recommendedCommand"] = recommended_cmd
     print(json.dumps(out_obj, ensure_ascii=False))
     return 0
 
@@ -1214,39 +1712,67 @@ def _build_wanted(action: str, targets: List[str], head_sha: str = "") -> Tuple[
     return wanted, wanted_pr_merges
 
 
-def _is_board_reply_still_active(rec: Dict[str, object]) -> bool:
-    """board:<doc_id>@<repliedAt> 由来トークンが、最新のボード項目ファイル上で Undo・再回答・削除されていないか検証する。"""
-    src = str(rec.get("source") or "")
-    if not (src.startswith("board:") and "@" in src[6:]):
-        return True
-    item_path = str(rec.get("boardItemPath") or "").strip()
-    if not item_path:
-        return True
-    if not os.path.isfile(item_path):
-        return False
-    try:
-        with open(item_path, encoding="utf-8") as f:
-            raw = json.load(f)
-    except Exception:
-        return False
-    item = raw.get("data") if isinstance(raw, dict) and isinstance(raw.get("data"), dict) else raw
-    if not isinstance(item, dict):
-        return False
+def _item_matches_reply_token(item: Dict[str, object], src_ts: str, tok_rid: str, tok_reply: str) -> bool:
     cur_replied_at = str(item.get("repliedAt") or "").strip()
     if not cur_replied_at:
         return False
-    _src_doc, src_ts = src[6:].rsplit("@", 1)
     if src_ts and cur_replied_at != src_ts:
         return False
-    tok_rid = str(rec.get("replyId") or "").strip()
     cur_rid = str(item.get("replyId") or "").strip()
     if tok_rid != cur_rid:
         return False
-    tok_reply = str(rec.get("boardReply") or "").strip()
     cur_reply = str(item.get("reply") or "").strip()
     if tok_reply and cur_reply != tok_reply:
         return False
     return True
+
+
+def _is_board_reply_still_active(rec: Dict[str, object]) -> bool:
+    """board:<doc_id>@<repliedAt> 由来トークンが、最新のボードスナップショットおよび項目ファイル上で Undo・再回答・削除されていないか検証する。"""
+    src = str(rec.get("source") or "")
+    if not (src.startswith("board:") and "@" in src[6:]):
+        return True
+    src_doc, src_ts = src[6:].rsplit("@", 1)
+    tok_rid = str(rec.get("replyId") or "").strip()
+    tok_reply = str(rec.get("boardReply") or "").strip()
+
+    checked_any = False
+    item_path = str(rec.get("boardItemPath") or "").strip()
+    ref_mtime = _parse_valid_ts(rec.get("createdAt")) or 0.0
+    if item_path and os.path.isfile(item_path):
+        try:
+            ref_mtime = min(ref_mtime, os.path.getmtime(item_path)) if ref_mtime > 0 else os.path.getmtime(item_path)
+        except OSError:
+            pass
+    bid = resolve_board_id()
+    if bid:
+        snap_path = board_items_cache_path(bid)
+        if os.path.isfile(snap_path):
+            try:
+                if os.path.getmtime(snap_path) >= ref_mtime:
+                    with open(snap_path, encoding="utf-8") as sf:
+                        snap_obj = json.load(sf)
+                    if isinstance(snap_obj, dict):
+                        snap_item = snap_obj.get(src_doc)
+                        if not isinstance(snap_item, dict) or not _item_matches_reply_token(snap_item, src_ts, tok_rid, tok_reply):
+                            return False
+                        checked_any = True
+            except Exception:
+                return False
+
+    if item_path:
+        if not os.path.isfile(item_path):
+            return False
+        try:
+            with open(item_path, encoding="utf-8") as f:
+                raw = json.load(f)
+        except Exception:
+            return False
+        item = raw.get("data") if isinstance(raw, dict) and isinstance(raw.get("data"), dict) else raw
+        if not isinstance(item, dict) or not _item_matches_reply_token(item, src_ts, tok_rid, tok_reply):
+            return False
+        checked_any = True
+    return checked_any or not item_path
 
 
 def _snapshot_candidates_locked(
@@ -1339,6 +1865,7 @@ def _verify_pr_merge_candidate(
     remote_sha_fetcher: RemoteShaFetcher,
     pr_meta_fetcher: PrMetaFetcher,
     repo_dir: str,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None,
 ) -> bool:
     if not pr_reqs:
         return True
@@ -1381,6 +1908,19 @@ def _verify_pr_merge_candidate(
             continue
         if remote_sha == rec_sha:
             return True
+        if pr_diff_equiv_checker is not None and _call_diff_equiv_checker(
+            pr_diff_equiv_checker,
+            owner_p,
+            repo_p,
+            num_p,
+            cur_base,
+            rec_sha,
+            remote_sha,
+            str(rec.get("diffSha256") or ""),
+            deadline,
+            base_sha=str(meta.get("baseSha") or ""),
+        ):
+            return True
     return False
 
 
@@ -1391,6 +1931,7 @@ def _select_verified_paths(
     wanted_pr_merges: List[Tuple[str, str]],
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None,
     repo_dir: str = "",
     deadline: Optional[float] = None,
 ) -> List[str]:
@@ -1422,6 +1963,7 @@ def _select_verified_paths(
             remote_sha_fetcher,
             pr_meta_fetcher,
             repo_dir,
+            pr_diff_equiv_checker=pr_diff_equiv_checker,
         ):
             verified.append(path)
     return verified
@@ -1434,8 +1976,12 @@ def reserve_record_with_meta(
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
     invocation_id: str = "",
     releasable: bool = True,
+    pretool_reserved: bool = False,
+    tool_use_id: str = "",
+    transcript_path: str = "",
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None,
     repo_dir: str = "",
     deadline: Optional[float] = None,
 ) -> Optional[Dict[str, object]]:
@@ -1455,13 +2001,17 @@ def reserve_record_with_meta(
         wanted_pr_merges,
         remote_sha_fetcher=remote_sha_fetcher,
         pr_meta_fetcher=pr_meta_fetcher,
+        pr_diff_equiv_checker=pr_diff_equiv_checker,
         repo_dir=repo_dir,
         deadline=eff_deadline,
     )
     if not verified_paths or time.monotonic() >= eff_deadline:
         return None
 
-    eff_lease = max(MIN_LEASE_SECONDS, int(lease_seconds or DEFAULT_LEASE_SECONDS))
+    if pretool_reserved:
+        eff_lease = max(1, int(lease_seconds or DEFAULT_PRETOOL_LEASE_SECONDS))
+    else:
+        eff_lease = max(MIN_LEASE_SECONDS, int(lease_seconds or DEFAULT_LEASE_SECONDS))
     try:
         with _approval_lock(adir, deadline=eff_deadline):
             if time.monotonic() >= eff_deadline:
@@ -1489,6 +2039,12 @@ def reserve_record_with_meta(
                 chosen_rec["leaseUntil"] = now_ts + eff_lease
                 chosen_rec["invocationId"] = inv_id
                 chosen_rec["releasable"] = bool(releasable)
+                if pretool_reserved:
+                    chosen_rec["pretoolReserved"] = True
+                    if tool_use_id.strip():
+                        chosen_rec["reservedToolUseId"] = tool_use_id.strip()
+                    if transcript_path.strip():
+                        chosen_rec["reservedTranscriptPath"] = transcript_path.strip()
                 try:
                     _write_json_atomic(chosen_path, chosen_rec)
                 except OSError:
@@ -1518,6 +2074,7 @@ def reserve_record(
     releasable: bool = True,
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None,
     repo_dir: str = "",
     deadline: Optional[float] = None,
 ) -> Optional[str]:
@@ -1530,6 +2087,7 @@ def reserve_record(
         releasable=releasable,
         remote_sha_fetcher=remote_sha_fetcher,
         pr_meta_fetcher=pr_meta_fetcher,
+        pr_diff_equiv_checker=pr_diff_equiv_checker,
         repo_dir=repo_dir,
         deadline=deadline,
     )
@@ -1554,7 +2112,7 @@ def commit_reserved(
             if deadline is not None and time.monotonic() >= deadline:
                 return 0
             now_ts = time.time()
-            _purge_locked(adir, now_ts)
+            # 実行後消費は _purge_locked より先に該当予約レコードを削除し、長時間実行後のリース満了と競合させない
             for fn in sorted(os.listdir(adir)):
                 if not fn.endswith(".json"):
                     continue
@@ -1568,14 +2126,16 @@ def commit_reserved(
                     continue
                 rid = str(rec.get("id") or os.path.splitext(fn)[0])
                 rinv = str(rec.get("invocationId") or "")
+                rtu = str(rec.get("reservedToolUseId") or "")
                 id_ok = (not tids) or (rid in tids)
-                inv_ok = (not inv) or (rinv == inv)
+                inv_ok = (not inv) or (rinv == inv) or (inv.startswith("tu:") and rtu and inv[3:] == rtu)
                 if id_ok and inv_ok:
                     try:
                         os.unlink(p)
                         committed += 1
                     except OSError:
                         pass
+            _purge_locked(adir, now_ts)
     except TimeoutError:
         return 0
     return committed
@@ -1633,10 +2193,16 @@ def release_reserved(
                         pass
                     continue
                 rec["state"] = STATE_AVAILABLE
-                rec.pop("reservedAt", None)
-                rec.pop("leaseUntil", None)
-                rec.pop("invocationId", None)
-                rec.pop("releasable", None)
+                for k_rel in (
+                    "reservedAt",
+                    "leaseUntil",
+                    "invocationId",
+                    "releasable",
+                    "pretoolReserved",
+                    "reservedToolUseId",
+                    "reservedTranscriptPath",
+                ):
+                    rec.pop(k_rel, None)
                 try:
                     _write_json_atomic(p, rec)
                     released += 1
@@ -1701,7 +2267,10 @@ def revoke_records(
                         rec = json.load(f)
                 except Exception:
                     continue
-                if not isinstance(rec, dict) or (rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
+                cur_st = rec.get("state") or STATE_AVAILABLE
+                if not isinstance(rec, dict) or cur_st not in (STATE_AVAILABLE, STATE_RESERVED):
+                    continue
+                if cur_st == STATE_RESERVED and rec.get("pretoolReserved") is not True:
                     continue
                 rid = str(rec.get("id") or os.path.splitext(fn)[0])
                 matched = rid in tids
@@ -1730,11 +2299,18 @@ def revoke_records(
                             else:
                                 matched = src_ts <= cut_ts
                 if matched:
-                    try:
-                        os.unlink(p)
-                        revoked += 1
-                    except OSError:
-                        pass
+                    if cur_st == STATE_RESERVED:
+                        rec["revokedAfterReserve"] = True
+                        try:
+                            _write_json_atomic(p, rec)
+                        except OSError:
+                            pass
+                    else:
+                        try:
+                            os.unlink(p)
+                            revoked += 1
+                        except OSError:
+                            pass
     except TimeoutError:
         return 0
     return revoked
@@ -1746,6 +2322,7 @@ def consume_record(
     head_sha: str = "",
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None,
     repo_dir: str = "",
     deadline: Optional[float] = None,
     emit_stdout: bool = False,
@@ -1766,6 +2343,7 @@ def consume_record(
         wanted_pr_merges,
         remote_sha_fetcher=remote_sha_fetcher,
         pr_meta_fetcher=pr_meta_fetcher,
+        pr_diff_equiv_checker=pr_diff_equiv_checker,
         repo_dir=repo_dir,
         deadline=eff_deadline,
     )
@@ -1808,6 +2386,7 @@ def cmd_consume(
     args: argparse.Namespace,
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None,
 ) -> int:
     return consume_record(
         args.action,
@@ -1815,6 +2394,7 @@ def cmd_consume(
         head_sha=args.head_sha or "",
         remote_sha_fetcher=remote_sha_fetcher,
         pr_meta_fetcher=pr_meta_fetcher,
+        pr_diff_equiv_checker=pr_diff_equiv_checker,
         repo_dir=getattr(args, "repo_dir", "") or "",
         emit_stdout=True,
     )
@@ -1824,6 +2404,7 @@ def main(
     argv: Optional[List[str]] = None,
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None,
 ) -> int:
     p = argparse.ArgumentParser(description="Manage one-time stop-rule approval records")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1866,7 +2447,12 @@ def main(
 
     args = p.parse_args(argv)
     if args.cmd == "grant":
-        return cmd_grant(args, remote_sha_fetcher=remote_sha_fetcher, pr_meta_fetcher=pr_meta_fetcher)
+        return cmd_grant(
+            args,
+            remote_sha_fetcher=remote_sha_fetcher,
+            pr_meta_fetcher=pr_meta_fetcher,
+            pr_diff_equiv_checker=pr_diff_equiv_checker,
+        )
     if args.cmd == "revoke":
         n = revoke_records(doc_ids=list(args.doc_id or []), token_ids=list(args.token_id or []))
         print(json.dumps({"revoked": n}, ensure_ascii=False))
@@ -1880,6 +2466,7 @@ def main(
             invocation_id=args.invocation_id or "",
             remote_sha_fetcher=remote_sha_fetcher,
             pr_meta_fetcher=pr_meta_fetcher,
+            pr_diff_equiv_checker=pr_diff_equiv_checker,
             repo_dir=args.repo_dir or "",
         )
         if not tid:
@@ -1898,6 +2485,7 @@ def main(
         args,
         remote_sha_fetcher=remote_sha_fetcher,
         pr_meta_fetcher=pr_meta_fetcher,
+        pr_diff_equiv_checker=pr_diff_equiv_checker,
     )
 
 

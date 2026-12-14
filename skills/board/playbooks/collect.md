@@ -69,7 +69,7 @@
 WAITING の項目は、作ったのがだれかにかかわらず、毎回すべて読み直す。一覧は `python3 -B <プラグインのルート>/scripts/yt.py board waiting --board <書き出したフォルダ>` で出す（状況を聞かれたときも、これを使う）。
 
 - `waitFor`（何が起きたら動かすか）と、元の置き場（`url`、`links`、作業のセッション）を読み、起きていれば、TODO か DONE に移す（連絡ツールのリンクを開く前にも現在の `profile.md` の読む範囲を当て、範囲外にした対象は開かずに今の状態を保つ）
-- `python3 -B <プラグインのルート>/scripts/yt.py check woken --board <書き出したフォルダ>` を回す。待つ対象（`url` と `waitFor`、どちらも無ければ `links` と `detail`）に書いた PR に、項目の `updatedAt` より後に人（bot でも自分でもない人）のレビューかコメントが付いた項目が挙がる。`waitFor` に書いたことにかかわらず、挙がった項目は TODO に移し、だれが何をしたか（approve、コメント）を `ask` に書く。あわせて、ボードを更新する回で `packs.github` が有効かつ `subscribe_pr_activity` が使える窓口では、[SKILL.md](../SKILL.md) の「待ちを見張る」に従って、人の動きを待つ WAITING の PR のうちこの窓口でまだ購読していないものを購読する（ほかのセッションが購読中と出たものはそのまま任せる）
+- `python3 -B <プラグインのルート>/scripts/yt.py check woken --board <書き出したフォルダ>` を回す。待つ対象（`url` と `waitFor`、どちらも無ければ `links` と `detail`）に書いた PR（および ON HOLD 項目の対象 PR・GitHub Issue）に、項目の `updatedAt`（ON HOLD は保留時刻以降）より後に人（bot でも自分でもない人）のレビューかコメントが付いた項目が挙がる。`waitFor` や `hold` にかかわらず、挙がった項目は `hold: false` にして TODO に移し、だれが何をしたか（approve、コメント）を `ask` に書く。あわせて、ボードを更新する回で `packs.github` が有効かつ `subscribe_pr_activity` が使える窓口では、[SKILL.md](../SKILL.md) の「待ちを見張る」に従って、人の動きを待つ WAITING の PR のうちこの窓口でまだ購読していないものを購読する（ほかのセッションが購読中と出たものはそのまま任せる）
 - `python3 -B <プラグインのルート>/scripts/yt.py check done --board <書き出したフォルダ>` を回す。次の待ちの項目が挙がる
     - 待つ対象（`url` と `waitFor`）の PR がマージされたか、マージされずに閉じた（`links` と `detail` に参考に入れた PR は見ない）。マージされた項目は紐づく Issue の残作業を確かめて（[SKILL.md](../SKILL.md) の「項目の書き方」）残作業が無ければ DONE に移し、閉じた項目はほかの PR で続けるかを確かめてから DONE か TODO に移す
     - `waitFor` の日付を過ぎた（会議を待つ項目）。その会議の記録を読み、片付いていれば DONE に、残っていれば次の置き場（Issue、次の会議の日付）を `waitFor` に書き直すか、TODO に出して聞く
@@ -78,13 +78,14 @@ WAITING の項目は、作ったのがだれかにかかわらず、毎回すべ
     - CI 通過待ちの PR で全チェックが通過した。次の手順（マージ確認の TODO 化など）へ進める
     - `waitFor` に書いた別のボード項目 ID が DONE またはアーカイブ済みになっている。依存が解消していれば TODO か DONE に移す
     - セッション状態の確認が必要な待ち（`session_...` 等）。`list_sessions` / `get_session` で確かめ、稼働中（`working`）なら WAITING のまま保ち、完了・アーカイブ済み・エラー停止なら結果を確認して TODO か DONE に移す
+    - 見直しが必要な ON HOLD の項目（対象 PR・GitHub Issue のクローズ、既定 14 日以上の長期保留、紐づくセッション）。対象が閉じて残作業が無ければ DONE に移し、長期保留は `hold: false` で TODO に戻して再開か見送りかを聞き、紐づくセッションは稼働状態を確認する（ON HOLD 継続中のセッションは勝手にアーカイブしない）
 - `waitFor` の無い WAITING の項目には、元の置き場から読み取って書く。読み取れなければ、TODO に出して聞く
 - 元の置き場の最後の動きから 3 営業日たっていれば、止まっていることを書いて、TODO に出す（催促するか、やめるかを聞く）
 
 DONE の項目が画面に出るのは、DONE にした日のあいだだけである。前日以前の DONE の退避と、完了した子セッションの整理は、「今どうなってる？」のような状況確認だけの回では行わず、**「さあやるぞ」「更新して」「ボードを更新して」「整理して」と言われた回**（子セッションの整理は `answer.md` で完了にした直後も含む）で行う。
 
-- **前日以前の DONE 項目の退避**: 前の日までに DONE にした項目のうち、ID が今回集めた対象に無いものは、消す前に collection `archive` に同じ ID で `title`、`ask`、`detail`、`choices`、`reply`、`replyNote`、`repliedAt`、`replies`、`work`、`url`、`doneBy`、`updatedAt` を写してから `items` から消す。写すときは、`replies` が無く `repliedAt` だけある旧形式の項目は 1 件の履歴配列に変換し、すでに `archive` に同じ ID の文書があれば `repliedAt` で重複を除いて履歴を統合する（やり直しや再クローズで重複・上書き消失を起こさない）。ID が集めた対象にある項目（ユーザーが「やらない」と返事した、まだ開いている対象）は、同じものを載せ直さないために `items` に残す。収集を省いた「整理して」だけの回と、取得に失敗したソースの対象は、`doneBy` が `user` の項目を保持し、元の置き場で閉じたと個別に確かめられたものだけ退避する。
-- **完了した子セッションのアーカイブ**: Claude Code のデスクトップアプリで `archive_session` が使えるときは、この窓口（または前の窓口）が立てたリンク済みの作業セッションのうち、①対象のボード項目が DONE または対象 PR がマージ・クローズ済みであり、かつ ②`list_sessions`（と最後の報告）でそのセッション自身が作業中でも別の確認待ちでもなく残作業が無いと確かめたものだけを `archive_session` でアーカイブし、アーカイブしたセッション名を報告に書く。`archive_session` はサイドバーの Archived 一覧から戻せるため承認を待たずに行ってよいが、完全削除（`delete_session`）は行わない。同じ仕事をやり直すときは、戻さずに新しく立てる（[dispatch.md](dispatch.md) の「やり直すとき」）。
+- **前日以前の DONE 項目の退避**: 前の日までに DONE にした項目のうち、ID が今回集めた対象に無いものは、消す前に collection `archive` に同じ ID で `title`、`ask`、`detail`、`choices`、`links`、`reply`、`replyNote`、`repliedAt`、`replies`、`work`、`url`、`doneBy`、`updatedAt` を写してから `items` から消す。写すときは、`replies` が無く `repliedAt` だけある旧形式の項目は 1 件の履歴配列に変換し、すでに `archive` に同じ ID の文書があれば `repliedAt` で重複を除いて履歴を統合する（やり直しや再クローズで重複・上書き消失を起こさない）。ID が集めた対象にある項目（ユーザーが「やらない」と返事した、まだ開いている対象）は、同じものを載せ直さないために `items` に残す。収集を省いた「整理して」だけの回と、取得に失敗したソースの対象は、`doneBy` が `user` の項目を保持し、元の置き場で閉じたと個別に確かめられたものだけ退避する。
+- **完了した子セッションのアーカイブ**: Claude Code のデスクトップアプリで `archive_session` が使えるときは、この窓口（または前の窓口）が立てたリンク済みの作業セッションのうち、①対象のボード項目が ON HOLD ではなく DONE（または対象 PR・Issue がマージ・クローズ済みで残作業なし）であり、かつ ②`list_sessions`（と最後の報告）でそのセッション自身が作業中でも別の確認待ちでもなく残作業が無いと確かめたものだけを `archive_session` でアーカイブし、アーカイブしたセッション名を報告に書く。`archive_session` はサイドバーの Archived 一覧から戻せるため承認を待たずに行ってよいが、完全削除（`delete_session`）は行わない。同じ仕事をやり直すときは、戻さずに新しく立てる（[dispatch.md](dispatch.md) の「やり直すとき」）。
 
 ### TODO の順番
 
@@ -113,7 +114,7 @@ DONE の項目が画面に出るのは、DONE にした日のあいだだけで�
 ボードに載せないものと、この回で変わったことを、会話に出す。Artifact を使えない環境では、分類の表の内容も、同じ markdown に続けて出す。
 
 ```markdown
-ボード: <URL>（TODO N 件、WAITING N 件）
+ボード: <URL>（TODO N 件、ON HOLD N 件、WAITING N 件）
 
 ## 今
 <今日の予定（時刻順）、In Progress の Issue>

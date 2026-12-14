@@ -1,15 +1,7 @@
 #!/usr/bin/env python3
 """止まる 4 条件の決定論的ゲート（PreToolUse / PostToolUse / PostToolUseFailure）。
-
-設計原則:
-- 外部 CLI（kubectl / helm / aws / vercel / gh 全オプション等）や外部 MCP の詳細仕様を
-  your-turn 本体で自前パースしない。外部ツール固有の安全境界は使うリポジトリ側の
-  CI・Rulesets・Environments・権限で制御する。
-- 自動許可（permissionDecision: "allow"）は、メタ文字ゼロの単一標準コマンド 2 パターン
-  （`gh pr merge ... --match-head-commit <SHA>`、`git push --force-with-lease origin <branch>`）
-  かつボード由来トークン（--from-board, boardScoped=True）一致時のみに限定する。
-- それ以外の危険操作・複雑なコマンド・外部投稿・デプロイ・書き込み系 MCP は
-  深追いパースせず確認画面（ask / passthrough）へ倒す。
+自動 allow はメタ文字ゼロの単一標準形（`gh pr merge --match-head-commit` / `git push --force-with-lease origin <branch>`）
+かつボード由来トークン一致時のみとし、その他の危険操作は深追いパースせず ask / passthrough へ倒す。
 """
 import hashlib
 import json
@@ -22,18 +14,11 @@ import time
 from typing import Dict, List, Optional, Tuple
 
 from yt.approval import (
-    FULL_HEX_OID_RE,
-    SLUG_ONLY_RE,
-    PrMetaFetcher,
-    RemoteShaFetcher,
-    approval_dir,
-    commit_reserved,
-    encode_pr_merge_key,
-    parse_github_origin_slug,
-    release_token_ids,
-    reserve_record_with_meta,
+    FULL_HEX_OID_RE, SLUG_ONLY_RE, PrDiffEquivChecker, PrMetaFetcher, RemoteShaFetcher,
+    approval_dir, check_pr_merge_method_allowed, commit_reserved, encode_pr_merge_key,
+    parse_github_origin_slug, pretool_lease_seconds, release_token_ids, reserve_record_with_meta,
 )
-from yt.config import config_paths
+from yt.config import config_paths, personal_repos
 from yt.stop_check import record_commit_from_post
 
 # 単一コマンド判定: これらをクォート外に含む場合は自動 allow 対象外（複合・リダイレクト・展開あり）
@@ -48,7 +33,7 @@ _GIT_FORCE_PUSH_RE = re.compile(
     r"\bgit\b[^\n]*\bpush\b[^\n]*(?:--force(?:-with-lease|-if-includes)?\b|(?:^|\s)-[A-Za-z]*f[A-Za-z]*(?:\s|$)|\s\+[^\s]+)"
 )
 _GH_EXT_POST_RE = re.compile(
-    r"\bgh\b[^\n]*\b(?:pr\s+(?:comment|review|close)|pr\s+edit\b[^\n]*--add-reviewer\b|issue\s+(?:create|comment|close|delete))\b"
+    r"\bgh\b[^\n]*\b(?:pr\s+(?:comment|review|close)|pr\s+edit\b[^\n]*--add-reviewer\b|issue\s+(?:create|comment|edit|close|delete))\b"
 )
 _GH_API_WRITE_RE = re.compile(
     r"\bgh\s+api\b[^\n]*(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--method(?:=|\s+)(?:POST|PUT|PATCH|DELETE)|(?:\s|^)-[fF]\b|--(?:raw-)?field\b|--input\b)"
@@ -70,21 +55,17 @@ _DEPLOY_CMD_RE = re.compile(
 )
 _PR_REF_NUM_RE = re.compile(r"^\d+$")
 _PR_URL_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)(?:/.*)?$", re.I)
+_ISSUE_URL_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/\d+(?:/.*)?$", re.I)
 
 _MCP_READONLY_RE = re.compile(
     r"(?:^|__)(?:get|list|search|read|fetch|view|find|check|query|describe|show|inspect)_|(?:^|__)read_db$|(?:^|__)write_db$",
     re.I,
 )
 _MCP_DRAFT_SAFE_RE = re.compile(r"(?:(?:^|__)(?:create|save|update|make|new)_draft$|_send_message_draft$)", re.I)
-# Claude セッション間の内部連絡 MCP は外部投稿（人・外に出る操作）ではないため除外する
-_MCP_INTERNAL_SAFE_TOOLS = frozenset(
-    (
-        "mcp__claude-code-remote__send_message",
-        "mcp__claude_code_remote__send_message",
-    )
-)
+# Claude セッション間の内部オーケストレーション MCP（正式 2 表記の delete_session 以外）は外部投稿ではないため除外し、混在表記は未知サーバとして後段で ask する
+_MCP_REMOTE_SESSION_RE = re.compile(r"^mcp__(?:claude-code-remote|claude_code_remote)__([a-z0-9_]+)$")
 _MCP_EXT_WRITE_RE = re.compile(
-    r"(?:send|post|reply|comment|create_issue|delete_issue|create_pull_request_review|pull_request_review_write|forward_message|schedule_message)",
+    r"(?:send|post|reply|comment|create_issue|delete_issue|delete_session|create_pull_request_review|pull_request_review_write|forward_message|schedule_message)",
     re.I,
 )
 _LINEAR_TERMINAL_STATES = {"done", "canceled", "cancelled", "completed", "duplicate", "wontfix", "won't fix"}
@@ -185,11 +166,17 @@ def _parse_strict_gh_pr_merge(toks: List[str], cwd: str) -> Optional[Dict[str, o
     slug = ""
     num = ""
     sha = ""
+    merge_flag = ""
     has_auto = False
     i = 3
     while i < len(toks):
         t = toks[i]
-        if t in ("--squash", "--merge", "--rebase", "--delete-branch", "-d"):
+        if t in ("--squash", "--merge", "--rebase"):
+            if merge_flag and merge_flag != t:
+                return None
+            merge_flag = t
+            i += 1
+        elif t in ("--delete-branch", "-d"):
             i += 1
         elif t == "--auto":
             has_auto = True
@@ -252,6 +239,9 @@ def _parse_strict_gh_pr_merge(toks: List[str], cwd: str) -> Optional[Dict[str, o
         "label": f"gh pr merge {eff_slug}#{num}",
         "targets": [encode_pr_merge_key(eff_slug, num, sha)],
         "displayHint": f"{eff_slug}#{num}",
+        "prSlug": eff_slug,
+        "prNum": num,
+        "mergeFlag": merge_flag,
         "strictAllow": True,
     }
 
@@ -303,6 +293,35 @@ def _parse_strict_git_force_push(toks: List[str], cwd: str) -> Optional[Dict[str
     }
 
 
+def _norm_repo_arg(raw: str) -> str:
+    c = raw.strip().rstrip("/")
+    return c.lower() if SLUG_ONLY_RE.fullmatch(c) else parse_github_origin_slug(c)
+
+
+def _is_personal_issue_memo(cmd_toks: List[str]) -> bool:
+    """単一コマンド `gh issue create|comment|edit` で先頭に明示指定された宛先が personalRepos のみかを判定する。"""
+    sub = cmd_toks[2] if (len(cmd_toks) >= 4 and os.path.basename(cmd_toks[0]) == "gh" and cmd_toks[1] == "issue") else ""
+    p_repos = personal_repos() if sub in ("create", "comment", "edit") else set()
+    if not p_repos:
+        return False
+    ri = 4 if (sub in ("comment", "edit") and cmd_toks[3].isdigit() and len(cmd_toks) >= 5) else 3
+    rt = cmd_toks[ri]
+    if rt in ("-R", "--repo"):
+        slug, rem = (_norm_repo_arg(cmd_toks[ri + 1]), cmd_toks[ri + 2 :]) if ri + 1 < len(cmd_toks) else ("", [])
+    elif rt.startswith("--repo=") or (len(rt) > 2 and rt.startswith("-R") and not rt.startswith("--")):
+        slug, rem = _norm_repo_arg(rt.split("=", 1)[1] if rt.startswith("--repo=") else rt[2:]), cmd_toks[ri + 1 :]
+    elif ri == 3 and sub in ("comment", "edit") and _ISSUE_URL_RE.fullmatch(rt.strip()):
+        slug, rem = _ISSUE_URL_RE.fullmatch(rt.strip()).group(1).lower(), cmd_toks[4:]  # type: ignore[union-attr]
+    else:
+        return False
+    if not slug or slug not in p_repos:
+        return False
+    return not any(
+        t in ("-w", "--web", "-R", "--repo") or t.startswith(("--web=", "--repo=", "-R")) or bool(_ISSUE_URL_RE.fullmatch(t.strip()) and cmd_toks[ri + 1 + idx - 1] not in ("-b", "--body", "-t", "--title"))
+        for idx, t in enumerate(rem)
+    )
+
+
 def _detect_bash_hits(cmd: str, cwd: str, adir: str) -> List[Dict[str, object]]:
     if not cmd or not cmd.strip():
         return []
@@ -340,6 +359,8 @@ def _detect_bash_hits(cmd: str, cwd: str, adir: str) -> List[Dict[str, object]]:
                 if prog == "gh" and len(cmd_toks) >= 3 and cmd_toks[1] in ("pr", "issue") and cmd_toks[2] in ("view", "list", "status", "diff", "checks"):
                     return []
                 if not has_env_prefix:
+                    if not chained and _is_personal_issue_memo(cmd_toks):
+                        return []
                     m_hit = _parse_strict_gh_pr_merge(cmd_toks, cwd)
                     if m_hit is not None:
                         m_hit["chainedGrant"] = chained
@@ -422,12 +443,15 @@ def _extract_mcp_targets(tool_name: str, tool_input: dict) -> List[str]:
 
 
 def _detect_mcp_hits(tool_name: str, tool_input: object) -> List[Dict[str, object]]:
+    m_rem = _MCP_REMOTE_SESSION_RE.fullmatch(tool_name)
+    if m_rem:
+        if m_rem.group(1) == "delete_session":
+            return [{"action": "deploy", "label": tool_name, "targets": [tool_name], "strictAllow": False}]
+        return []
     tl = tool_name.lower()
     if _MCP_READONLY_RE.search(tl):
         return []
     if _MCP_DRAFT_SAFE_RE.search(tl):
-        return []
-    if tool_name in _MCP_INTERNAL_SAFE_TOOLS:
         return []
     if not isinstance(tool_input, dict):
         return [{"action": "external_post", "label": tool_name, "targets": [tool_name], "strictAllow": False}]
@@ -493,9 +517,15 @@ def _invocation_key(payload: dict, fallback_cwd: str = "") -> str:
     return f"fb:{digest}"
 
 
+def _emit_decision(decision: str, reason: str) -> None:
+    out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}}
+    print(json.dumps(out, ensure_ascii=False))
+
+
 def _run(
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None,
 ) -> int:
     cfg_file = config_paths()[0]
     if not os.path.isfile(cfg_file):
@@ -530,6 +560,9 @@ def _run(
 
     deadline = time.monotonic() + 7.0
     inv_id = _invocation_key(payload, cwd)
+    tu_id = str(payload.get("tool_use_id") or "").strip()
+    tp_path = str(payload.get("transcript_path") or "").strip()
+    pt_lease = pretool_lease_seconds()
     reserved_token_ids: List[str] = []
     reserved_metas: List[Dict[str, object]] = []
     blocked: List[str] = []
@@ -547,15 +580,20 @@ def _run(
                 blocked.append(f"- `{h['label']}` ({h['action']}): 安全境界を満たさないため実行できません（PR マージは 40 桁 SHA 指定必須・`--auto` 不可）。")
                 must_deny = True
                 continue
+            m_err = check_pr_merge_method_allowed(
+                str(h.get("prSlug") or ""), str(h.get("prNum") or ""), str(h.get("mergeFlag") or ""),
+                pr_meta_fetcher, deadline=deadline,
+            )
+            if m_err:
+                blocked.append(f"- `{h['label']}` ({h['action']}): {m_err}")
+                must_deny = True
+                continue
             res_meta = reserve_record_with_meta(
-                str(h["action"]),
-                [str(t) for t in (h.get("targets") or [])],
-                invocation_id=inv_id,
-                releasable=False,
-                remote_sha_fetcher=remote_sha_fetcher,
-                pr_meta_fetcher=pr_meta_fetcher,
-                repo_dir=cwd,
-                deadline=deadline,
+                str(h["action"]), [str(t) for t in (h.get("targets") or [])],
+                lease_seconds=pt_lease, invocation_id=inv_id, releasable=False, pretool_reserved=True,
+                tool_use_id=tu_id, transcript_path=tp_path, remote_sha_fetcher=remote_sha_fetcher,
+                pr_meta_fetcher=pr_meta_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker,
+                repo_dir=cwd, deadline=deadline,
             )
             if res_meta:
                 reserved_token_ids.append(str(res_meta["id"]))
@@ -575,24 +613,10 @@ def _run(
     if not blocked:
         # 自動 allow はメタ文字ゼロの単一標準コマンド 2 パターン（strictAllow=True）かつボード由来トークン一致時のみ
         if (
-            len(hits) == 1
-            and len(reserved_metas) == 1
-            and hits[0].get("strictAllow") is True
-            and reserved_metas[0].get("isBoardOrigin")
-            and reserved_metas[0].get("boardScoped")
+            len(hits) == 1 and len(reserved_metas) == 1 and hits[0].get("strictAllow") is True
+            and reserved_metas[0].get("isBoardOrigin") and reserved_metas[0].get("boardScoped")
         ):
-            print(
-                json.dumps(
-                    {
-                        "hookSpecificOutput": {
-                            "hookEventName": "PreToolUse",
-                            "permissionDecision": "allow",
-                            "permissionDecisionReason": "ボードで承認済みの標準操作（一回限り承認レコード確認済み）のため自動許可しました。",
-                        }
-                    },
-                    ensure_ascii=False,
-                )
-            )
+            _emit_decision("allow", "ボードで承認済みの標準操作（一回限り承認レコード確認済み）のため自動許可しました。")
         return 0
 
     if reserved_token_ids:
@@ -608,18 +632,7 @@ def _run(
         + "\n".join(blocked)
         + f"\nユーザーが画面で許可すれば実行できます。ボードの返事で承認を得ているときは、`python3 -B \"{yt_entry}\" approval grant` で対象の一回限り承認レコードを発行してから実行してください。"
     )
-    print(
-        json.dumps(
-            {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny" if must_deny else "ask",
-                    "permissionDecisionReason": reason,
-                }
-            },
-            ensure_ascii=False,
-        )
-    )
+    _emit_decision("deny" if must_deny else "ask", reason)
     return 0
 
 
@@ -656,9 +669,8 @@ def main_failure() -> int:
         payload = _read_hook_payload()
         if not payload:
             return 0
-        tu = str(payload.get("tool_use_id") or "").strip()
-        if tu:
-            commit_reserved(invocation_id=f"tu:{tu}", deadline=time.monotonic() + 5.0)
+        inv_id = _invocation_key(payload, os.getcwd())
+        commit_reserved(invocation_id=inv_id, deadline=time.monotonic() + 5.0)
         record_commit_from_post(payload, require_recent_ref=True)
     except Exception:
         pass
@@ -668,11 +680,13 @@ def main_failure() -> int:
 def main(
     remote_sha_fetcher: RemoteShaFetcher = None,
     pr_meta_fetcher: PrMetaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None,
 ) -> int:
     try:
         return _run(
             remote_sha_fetcher=remote_sha_fetcher,
             pr_meta_fetcher=pr_meta_fetcher,
+            pr_diff_equiv_checker=pr_diff_equiv_checker,
         )
     except Exception as e:
         sys.stderr.write(f"stop-gate internal error: {e}\n")

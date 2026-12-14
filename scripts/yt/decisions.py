@@ -10,7 +10,7 @@ import sys
 import tempfile
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from yt.config import config_paths, state_dir
+from yt.config import config_paths, is_pure_evidence_note, state_dir
 from yt.retro_collect import (
     EXCLUDED_REPLIES,
     coalesce_replies,
@@ -99,17 +99,18 @@ def classify_stop_reason(row: Dict[str, Any]) -> str:
 
 def classify_outcome(row: Dict[str, Any]) -> str:
     reply = str(row.get("reply") or "").strip()
-    note = str(row.get("replyNote") or "").strip()
+    raw_note = str(row.get("replyNote") or "").strip()
+    note = "" if (raw_note and is_pure_evidence_note(raw_note)) else raw_note
     rec = str(row.get("recommended") or "").strip()
     adopted = bool(row.get("adopted")) or (bool(rec) and reply == rec)
     choices = row.get("choices") if isinstance(row.get("choices"), list) else []
     rec_status = str(row.get("recommendedStatus") or "").strip()
     # 選択肢を選ばずに自由入力欄（replyNote）だけを返した場合は、見送り語なら deferred、それ以外は freeform（相談・結果貼り付け・補足）
     if not reply:
-        if note and DEFERRED_RE.match(note):
+        if raw_note and DEFERRED_RE.match(raw_note):
             return "deferred"
         return "freeform"
-    # AI 自身が見送りを推奨しユーザーがそのまま同意した場合は「採用」として扱う
+    # AI 自身が見送りを推奨しユーザーがそのまま同意した場合は「採用」として扱う（証跡 URL のみの replyNote は無修正採用として扱う）
     if rec and adopted:
         return "adopted_modified" if note else "adopted_clean"
     if DEFERRED_RE.match(reply):
@@ -1010,6 +1011,8 @@ def build_insights(
     rows: List[Dict[str, Any]],
     days: int = 7,
     now_dt: Optional[datetime.datetime] = None,
+    trend_rows: Optional[List[Dict[str, Any]]] = None,
+    min_trend_sample: int = 3,
 ) -> Dict[str, Any]:
     """判断履歴から 4 象限アウトカム・委譲マップ・仕組み化候補・ノイズ発生源・期間トレンド・計器健全性を集計する。"""
     if now_dt is None:
@@ -1033,6 +1036,16 @@ def build_insights(
     recent_counts = {k: 0 for k in counts}
     prev_counts = {k: 0 for k in counts}
 
+    for tr_row in (trend_rows if trend_rows is not None else rows):
+        dt = _parse_iso_utc(str(tr_row.get("repliedAt") or ""))
+        if dt is None:
+            continue
+        tr_out = classify_outcome(tr_row)
+        if recent_cut <= dt <= now_dt:
+            recent_counts[tr_out] = recent_counts.get(tr_out, 0) + 1
+        elif prev_cut <= dt < recent_cut:
+            prev_counts[tr_out] = prev_counts.get(tr_out, 0) + 1
+
     for r in rows:
         out = classify_outcome(r)
         dom = classify_domain(r)
@@ -1046,13 +1059,6 @@ def build_insights(
         ss["total"] += 1
         if out == "deferred":
             ss["deferred"] += 1
-
-        dt = _parse_iso_utc(str(r.get("repliedAt") or ""))
-        if dt is not None:
-            if recent_cut <= dt <= now_dt:
-                recent_counts[out] += 1
-            elif prev_cut <= dt < recent_cut:
-                prev_counts[out] += 1
 
         cell = matrix.setdefault(
             (dom, sr),
@@ -1083,7 +1089,8 @@ def build_insights(
         if out in ("adopted_clean", "adopted_modified", "rejected", "deferred") and sr == "routine" and r.get("stopReasonExplicit") is True:
             cell["explicit_routine"] += 1
 
-        note = str(r.get("replyNote") or "").strip()
+        raw_note = str(r.get("replyNote") or "").strip()
+        note = "" if (raw_note and is_pure_evidence_note(raw_note)) else raw_note
         if out in ("adopted_modified", "rejected") or note:
             if out not in ("adopted_modified", "rejected"):
                 steering_other_note += 1
@@ -1192,6 +1199,8 @@ def build_insights(
             "deferredPct": round(cdict["deferred"] * 100.0 / eval_n, 1) if eval_n > 0 else None,
         }
 
+    rec_pct_map = _pct_map(recent_counts)
+    prv_pct_map = _pct_map(prev_counts)
     return {
         "total": total,
         "structured": structured_denom,
@@ -1206,8 +1215,10 @@ def build_insights(
         "overall": _pct_map(counts),
         "trend": {
             "windowDays": days,
-            "recent": _pct_map(recent_counts),
-            "previous": _pct_map(prev_counts),
+            "minSample": min_trend_sample,
+            "sufficientSample": (rec_pct_map["evaluated"] >= min_trend_sample and prv_pct_map["evaluated"] >= min_trend_sample),
+            "recent": rec_pct_map,
+            "previous": prv_pct_map,
         },
         "delegationMap": {
             "delegateCandidates": delegate_candidates,
@@ -1257,7 +1268,7 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         since_iso = f"{args.since}T00:00:00Z"
         rows = [r for r in as_of_rows if _ts_ge(str(r.get("repliedAt") or ""), since_iso)]
 
-    res = build_insights(rows, days=args.days, now_dt=now_dt)
+    res = build_insights(rows, days=args.days, now_dt=now_dt, trend_rows=as_of_rows)
     sdir = _resolve_state_dir(args.state_dir or None)
     state = load_retro_state(out_dir=sdir)
     raw_watches = state.get("watches") if isinstance(state.get("watches"), list) else []
@@ -1303,12 +1314,25 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             f"- 未解決選択肢 (`unresolved_choice`): {c['unresolved_choice']} 件 / 推奨なし・報告 (`no_recommendation`): {c.get('no_recommendation', 0)} 件 / 自由相談 (`freeform`): {c['freeform']} 件"
         )
         rec_p, prv_p = tr["recent"], tr["previous"]
-        if rec_p["structured"] > 0 and prv_p["structured"] > 0:
+        if rec_p["evaluated"] > 0 and prv_p["evaluated"] > 0:
             dc = round((rec_p["cleanPct"] or 0.0) - (prv_p["cleanPct"] or 0.0), 1)
             sign = "+" if dc >= 0 else ""
-            lines.append(f"- 期間トレンド（直近 {tr['windowDays']} 日 vs 前 {tr['windowDays']} 日）: 無修正採用 {rec_p['cleanPct']}%（{sign}{dc}pt）")
+            sample_warn = "" if tr.get("sufficientSample") else f" ※標本不足（N<{tr.get('minSample', 3)} のため参考値）"
+            lines.append(
+                f"- 期間トレンド（直近 {tr['windowDays']} 日 N={rec_p['evaluated']} vs 前 {tr['windowDays']} 日 N={prv_p['evaluated']}）: "
+                f"無修正採用 {rec_p['cleanPct']}%（{sign}{dc}pt）{sample_warn}"
+            )
         else:
-            lines.append(f"- 期間トレンド（直近 {tr['windowDays']} 日 vs 前 {tr['windowDays']} 日）: 比較対象の前期間データなし")
+            if rec_p["evaluated"] == 0 and prv_p["evaluated"] > 0:
+                missing_lbl = "直近期間の評価対象データなし"
+            elif rec_p["evaluated"] > 0 and prv_p["evaluated"] == 0:
+                missing_lbl = "比較対象の前期間データなし"
+            else:
+                missing_lbl = "直近・前期間ともに評価対象データなし"
+            lines.append(
+                f"- 期間トレンド（直近 {tr['windowDays']} 日 N={rec_p['evaluated']} vs 前 {tr['windowDays']} 日 N={prv_p['evaluated']}）: "
+                f"{missing_lbl}"
+            )
         lines.append("")
         lines.append("## 2. 委譲マップ（domain × stopReason / 責任軸は排他 3 分類・漏れなし）")
         dm = res["delegationMap"]

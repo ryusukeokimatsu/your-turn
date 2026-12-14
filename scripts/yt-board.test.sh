@@ -770,4 +770,68 @@ s2_stdin_r="$(printf '%s\n' '[{"name":"github","status":"ok","found":1,"placed":
 check "Step2: board writes --changes - と board receipt --sources - が標準入力から JSON を受け取る" \
   "${s2_stdin_w}|${s2_stdin_r}" "issue-STDIN-1|_receipt" yes
 
+# --- v3.4.0: choiceBindings/pair 削除 tombstone、PR番号相乗り阻止、外部投稿全文必須、ON HOLD セッション集約、80回応答で誤交代しない、board.html links 保存 ---
+mkdir -p "$WORK/v340-board/items"
+cat >"$WORK/v340-board/items/pr-acme-app-10.json" <<'EOF'
+{"column":"you","title":"PR 10","url":"https://github.com/acme/app/pull/10","ask":"進める？","choices":["旧選択肢","やらない"],"choiceBindings":{"旧選択肢":{"action":"merge","target":"acme/app#10"}},"pair":{"peer":"Codex","verdict":"指摘なし","unreached":"Gemini"},"detail":"おすすめ: 旧選択肢\n根拠: `a.py:1`\n読んだもの: a.py\n残す先: Issue","handledAt":""}
+EOF
+cat >"$WORK/v340-board/items/issue-hold-1.json" <<'EOF'
+{"column":"you","hold":true,"holdAt":"2026-12-01T00:00:00Z","session":"session_hold_abc","title":"保留中案件","updatedAt":"2026-12-01T00:00:00Z"}
+EOF
+v340_upd="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF'
+{"pr-acme-app-10": {"choices": ["新選択肢", "やらない"], "choiceBindings": {"新選択肢": {"action": "merge", "target": "acme/app#10"}}, "pair": {"exempt": "事実を確かめる Issue"}, "detail": "おすすめ: 新選択肢\n根拠: `a.py:2`\n読んだもの: a.py\n残す先: Issue"}}
+EOF
+)"
+check "v3.4.0: board writes(update) が消えた choiceBindings キーと pair キーに {\"__delete__\": true} を補完する" \
+  "$(jq -r '.[0].data | [.choiceBindings["旧選択肢"].__delete__, .choiceBindings["新選択肢"].action, .pair.peer.__delete__, .pair.unreached.__delete__, .pair.exempt] | join("|")' <<<"$v340_upd")" \
+  "true|merge|true|true|事実を確かめる Issue" yes
+
+v340_set="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF'
+{"pr-acme-app-11": {"column": "you", "url": "https://github.com/acme/app/pull/11", "title": "PR 11", "ask": "マージ？", "choices": ["マージする", "やらない"], "choiceBindings": {"マージする": {"action": "merge", "target": "acme/app#11"}}, "detail": "おすすめ: マージする\n根拠: `a.py:1`\n読んだもの: a.py"}}
+EOF
+)"
+check "v3.4.0: board writes(set) の新規作成には __delete__ を混入させない" \
+  "$(jq -r '.[0] | "\(.op)|\(tostring | contains("__delete__"))"' <<<"$v340_set")" \
+  "set|false" yes
+
+v340_piggy="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF' 2>&1; echo "exit=$?"
+{"pr-acme-app-10": {"choices": ["#99をマージ", "やらない"], "choiceBindings": {"#99をマージ": {"action": "merge", "target": "acme/app#99"}}, "detail": "おすすめ: #99をマージ\n根拠: `a.py:1`\n読んだもの: a.py\n残す先: Issue"}}
+EOF
+)"
+check "v3.4.0: 別 PR 番号への merge choiceBindings 相乗りを board writes が上流で拒否する" "$v340_piggy" "exit=1" yes
+
+v340_ext_nodraft="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF' 2>&1; echo "exit=$?"
+{"pr-acme-app-12": {"column": "you", "url": "https://github.com/acme/app/pull/12", "title": "PR 12", "ask": "どう進める？", "choices": ["コメントする", "やらない"], "choiceBindings": {"コメントする": {"action": "external_post", "target": "acme/app#12"}}, "detail": "/tmp/draft.md"}}
+EOF
+)"
+check "v3.4.0: ask に投稿語が無くても external_post choiceBindings で detail がパスのみなら board writes が拒否する" "$v340_ext_nodraft" "exit=1" yes
+
+python3 -c '
+import json, sys
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    for i in range(100):
+        f.write(json.dumps({"type": "assistant", "message": {"id": f"msg_{i}", "content": []}}) + "\n")
+' "$WORK/v340-100turns.jsonl"
+v340_plan="$(python3 -B "$YT" board pending --board "$WORK/v340-board" --plan --session-log "$WORK/v340-100turns.jsonl")"
+check "v3.4.0: 応答 100 回でもコンパクション 0 回なら rotateRecommended=false になり、ON HOLD 件数・セッション一覧を返す" \
+  "$(jq -r '[.sessionHealth.turns, .sessionHealth.compactions, .sessionHealth.rotateRecommended, .onHoldCount, .onHoldSessions[0].session] | join("|")' <<<"$v340_plan")" \
+  "100|0|false|1|session_hold_abc" yes
+
+if command -v node >/dev/null 2>&1; then
+  html_links_chk="$(node -e '
+const fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const hasLinksInSave = /var entry = \{[\s\S]*?links:\s*Array\.isArray\(cur\.links\)\s*\?\s*cur\.links\s*:\s*\[\]/.test(html);
+const m = html.match(/function formatPair\(p\)\{[\s\S]*?\n  \}/);
+const formatPair = new Function(m[0] + "\nreturn formatPair;")();
+console.log([
+  hasLinksInSave,
+  formatPair({__delete__: true}),
+  formatPair({exempt: "事実確認", peer: {__delete__: true}}),
+].join("|"));
+' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
+  check "v3.4.0: board.html の saveReply が replies[] に links を保存し formatPair が __delete__ を無視する" \
+    "$html_links_chk" "true||Pair (exempt): 事実確認" yes
+fi
+
 exit "$FAILED"

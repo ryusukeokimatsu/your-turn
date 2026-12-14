@@ -111,10 +111,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         gh_on = pack_enabled("github", default=True)
         fetcher = github_pack.fetch_pr_head_sha if gh_on else None
         meta_fetcher = github_pack.fetch_pr_meta if gh_on else None
+        diff_checker = github_pack.verify_pr_diff_unchanged if gh_on else None
         return approval.main(
             rest,
             remote_sha_fetcher=fetcher,
             pr_meta_fetcher=meta_fetcher,
+            pr_diff_equiv_checker=diff_checker,
         )
     if group == "watch-pr":
         return _watch_pr_main(rest)
@@ -219,9 +221,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             gh_on = pack_enabled("github", default=True)
             fetcher = github_pack.fetch_pr_head_sha if gh_on else None
             meta_fetcher = github_pack.fetch_pr_meta if gh_on else None
+            diff_checker = github_pack.verify_pr_diff_unchanged if gh_on else None
             return stop_gate.main(
                 remote_sha_fetcher=fetcher,
                 pr_meta_fetcher=meta_fetcher,
+                pr_diff_equiv_checker=diff_checker,
             )
         if hc == "stop-gate-post":
             from yt import stop_gate

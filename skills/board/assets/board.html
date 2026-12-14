@@ -392,11 +392,13 @@ body.dragging .drop.over{border-color:var(--you)}
   }
 
   function formatPair(p){
-    if(!p || typeof p !== "object") return "";
-    if(p.exempt) return "Pair (exempt): " + String(p.exempt);
-    if(p.peer || p.verdict){
-      var s = "Pair: " + String(p.peer || "") + " / " + String(p.verdict || "");
-      if(p.unreached) s += " (unreached: " + String(p.unreached) + ")";
+    if(!p || typeof p !== "object" || p.__delete__) return "";
+    if(typeof p.exempt === "string" && p.exempt) return "Pair (exempt): " + p.exempt;
+    var peer = typeof p.peer === "string" ? p.peer : "";
+    var verdict = typeof p.verdict === "string" ? p.verdict : "";
+    if(peer || verdict){
+      var s = "Pair: " + peer + " / " + verdict;
+      if(typeof p.unreached === "string" && p.unreached) s += " (unreached: " + p.unreached + ")";
       return s;
     }
     return "";
@@ -700,14 +702,15 @@ body.dragging .drop.over{border-color:var(--you)}
     var rid = makeReplyId();
     if(w){ reply = w; note = ""; }
     var entry = {replyId: rid, askVersion: cur.askVersion || "", repliedAt: at, reply: reply, replyNote: note,
-      state: cur.state || "", detail: cur.detail || "",
+      state: cur.state || "", diffSha256: cur.diffSha256 || "", detail: cur.detail || "",
       choices: Array.isArray(cur.choices) ? cur.choices : [],
+      links: Array.isArray(cur.links) ? cur.links : [],
       recommendedChoice: cur.recommendedChoice || "",
       stopReason: cur.stopReason || ""};
     var patch = {reply: reply, replyNote: note, repliedAt: at, replyId: rid,
       replies: history(cur).concat([entry])};
     if(w){
-      patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false;
+      patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false; patch.holdAt = "";
       patch.doneUndo = {replyId: rid, repliedAt: at, prevHandledAt: cur.handledAt || ""};
     }
     delete drafts[id];
@@ -732,13 +735,13 @@ body.dragging .drop.over{border-color:var(--you)}
     todoOrder.forEach(function(k){ if(k !== id && manual(items[k]) && items[k].userAfter === id) writes[k] = {userAfter: above}; });
     return writes;
   }
-  // 保留の出し入れ。並び順を動かさないため、updatedAt は変えない。
+  // 保留の出し入れ。並び順を動かさないため updatedAt は変えず、保留した時刻 holdAt のみを記録する。
   function setHold(btn, id, hold){
     if(!col) return;
     if(btn) btn.disabled = true;
     var writes = hold ? unanchor(id, {}) : {};
     Object.keys(writes).forEach(function(k){ col.doc(k).update(writes[k]); });
-    col.doc(id).update({hold: hold}).then(function(){ say(hold ? "Put on hold." : "Moved back to TODO."); }, function(err){
+    col.doc(id).update({hold: hold, holdAt: hold ? new Date().toISOString() : ""}).then(function(){ say(hold ? "Put on hold." : "Moved back to TODO."); }, function(err){
       if(btn) btn.disabled = false;
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
     });
@@ -784,7 +787,7 @@ body.dragging .drop.over{border-color:var(--you)}
       if(!id || !items[id]) return;
       // 保留との間を移すときは、保留を切り替える。保留から TODO の行の上か下に落としたときは、その位置に戻す。TODO の中で落としたときは、並べ替える。
       if(!!items[id].hold !== hold){
-        if(hold || !reorder(id, target, {hold: false})) setHold(null, id, hold);
+        if(hold || !reorder(id, target, {hold: false, holdAt: ""})) setHold(null, id, hold);
         return;
       }
       if(!hold) reorder(id, target);

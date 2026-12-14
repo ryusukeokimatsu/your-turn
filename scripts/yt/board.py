@@ -39,6 +39,7 @@ import glob
 import json
 import math
 import os
+import re
 import sys
 import time
 from typing import Optional
@@ -47,8 +48,9 @@ _SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from yt.board_guard import _parse_iso_epoch, iso_ge, iso_gt, validate_write_docs
-from yt.config import config_paths
+from yt.approval import strip_tombstones_dict, validate_item_choice_bindings_scope
+from yt.board_guard import _parse_iso_epoch, iso_ge, iso_gt, save_board_snapshot_for_guard, validate_write_docs
+from yt.config import config_paths, resolve_board_id
 from yt.decisions import sync_board_decisions
 from yt.retro_collect import compute_ask_version
 from yt.pr_checklist import (
@@ -60,7 +62,7 @@ from yt.pr_checklist import (
     unchecked_digest,
 )
 
-CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "doneBy": "",
+CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "holdAt": "", "doneBy": "",
          "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [], "doneUndo": None,
          "rank": None, "rankReason": "", "pair": None,
          "stopReason": "", "choiceBindings": None, "recommendedChoice": "", "askVersion": ""}
@@ -128,6 +130,10 @@ def _load_board_with_paths(folder):
         item_id = os.path.splitext(os.path.basename(path))[0]
         items[item_id] = item
         paths[item_id] = os.path.abspath(path)
+    if os.path.isfile(config_paths()[0]) or os.environ.get("BOARD_GUARD_BOARD_ID") or os.environ.get("BOARD_GUARD_STATE_DIR"):
+        bid = resolve_board_id()
+        if bid:
+            save_board_snapshot_for_guard(items, bid)
     return items, paths
 
 
@@ -208,8 +214,8 @@ def _is_forwarded(item, pending_replies):
     return bool(latest_at) and iso_ge(fwd, latest_at)
 
 
-def _inspect_session_health(session_log: str = "", turns_threshold: int = 80):
-    """現在の窓口セッション記録（--session-log / CLAUDE_TRANSCRIPT_PATH / CLAUDE_SESSION_ID）から応答数・コンパクション回数を軽量計測する。"""
+def _inspect_session_health(session_log: str = ""):
+    """現在の窓口セッション記録（--session-log / CLAUDE_TRANSCRIPT_PATH / CLAUDE_SESSION_ID）から応答数・コンパクション発生を軽量計測する。"""
     target = os.path.expanduser(session_log) if session_log else ""
     if not target:
         env_tp = os.environ.get("CLAUDE_TRANSCRIPT_PATH", "").strip()
@@ -227,6 +233,7 @@ def _inspect_session_health(session_log: str = "", turns_threshold: int = 80):
     seen_turns = set()
     anon_turns = 0
     compactions = 0
+    compact_summaries = 0
     try:
         with open(target, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -243,21 +250,27 @@ def _inspect_session_health(session_log: str = "", turns_threshold: int = 80):
                         seen_turns.add(turn_key)
                     else:
                         anon_turns += 1
-                elif '"compact_boundary"' in line:
+                elif '"compact_boundary"' in line or '"isCompactSummary"' in line:
                     try:
                         d = json.loads(line)
                     except ValueError:
                         continue
-                    if isinstance(d, dict) and d.get("type") == "system" and d.get("subtype") == "compact_boundary":
+                    if not isinstance(d, dict):
+                        continue
+                    if d.get("type") == "system" and d.get("subtype") == "compact_boundary":
                         compactions += 1
+                    elif d.get("isCompactSummary") is True and not d.get("isSidechain"):
+                        compact_summaries += 1
     except OSError:
         return None
+    if compactions == 0 and compact_summaries > 0:
+        compactions = compact_summaries
     turns = len(seen_turns) + anon_turns
-    rotate = (turns >= turns_threshold) or (compactions >= 1)
+    rotate = compactions >= 1
     res = {"turns": turns, "compactions": compactions, "rotateRecommended": rotate}
     if rotate:
         res["message"] = (
-            f"この窓口セッションは長大化しています（応答 {turns} 回・コンパクション {compactions} 回）。"
+            f"この窓口セッションでコンパクション（{compactions} 回）が発生しています。"
             "このラウンドのボード反映完了後に switch.md に従って新しいセッションへ窓口を引き継いでください（`窓口を引き継いで <このセッションID>`）。"
         )
     return res
@@ -271,11 +284,27 @@ def pending(args):
         include_forwarded = getattr(args, "include_forwarded", False)
         plan_items = []
         already_forwarded = []
+        on_hold_count = 0
+        on_hold_sessions = []
         summary = {"forward_session": 0, "close_only": 0, "hold": 0, "handle_in_hub": 0}
         for item_id, item in items_map.items():
             if item_id.startswith("_"):
                 continue
             uh = unhandled(item)
+            if (item.get("column") or "you") == "you" and bool(item.get("hold")) and not uh:
+                on_hold_count += 1
+                h_sids = set(re.findall(r"session_[A-Za-z0-9_-]+", str(item.get("waitFor") or "")))
+                hold_sess = str(item.get("session") or "").strip()
+                if hold_sess:
+                    h_sids.add(hold_sess)
+                for hs in sorted(h_sids):
+                    on_hold_sessions.append({
+                        "id": item_id,
+                        "session": hs,
+                        "title": str(item.get("title") or ""),
+                        "holdAt": str(item.get("holdAt") or ""),
+                        "updatedAt": str(item.get("updatedAt") or ""),
+                    })
             if not uh:
                 continue
             route = _classify_route(item, uh)
@@ -331,10 +360,13 @@ def pending(args):
         for entry in plan_items:
             entry.pop("firstRepliedAt", None)
         already_forwarded.sort(key=lambda x: (_iso_sort_key(x["repliedAt"]), x["id"]))
+        on_hold_sessions.sort(key=lambda x: (_iso_sort_key(x.get("holdAt") or x.get("updatedAt") or ""), x["id"]))
         manifest = {
             "count": len(plan_items),
             "alreadyForwardedCount": len(already_forwarded),
             "alreadyForwarded": already_forwarded,
+            "onHoldCount": on_hold_count,
+            "onHoldSessions": on_hold_sessions,
             "summary": summary,
             "items": plan_items,
         }
@@ -476,12 +508,22 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             old_replied = str(old.get("repliedAt") or "")
             old_handled = str(old.get("handledAt") or "")
             has_unhandled = bool(old_replied) and (not old_handled or iso_gt(old_replied, old_handled))
-            changed_q_or_col = any(k in change and change[k] != old.get(k) for k in ("column", "ask", "choices"))
+            old_cb_raw = old.get("choiceBindings")
+            old_has_ext_post = isinstance(old_cb_raw, dict) and any(
+                isinstance(v, dict) and v.get("action") == "external_post" for v in old_cb_raw.values()
+            )
+            guarded_keys = ("column", "ask", "choices", "choiceBindings", "detail") if old_has_ext_post else (
+                "column", "ask", "choices", "choiceBindings"
+            )
+            changed_q_or_col = any(
+                k in change and change[k] != old.get(k)
+                for k in guarded_keys
+            )
             handled_val = change.get("handled")
             has_valid_handled = (handled_val is True) or (isinstance(handled_val, str) and bool(handled_val.strip()))
             if has_unhandled and changed_q_or_col and not has_valid_handled:
                 sys.exit(
-                    f"{item_id}: 未処理の返事（repliedAt: {old_replied}）が残っている項目の column/ask/choices は handled 無しで変えられません。"
+                    f"{item_id}: 未処理の返事（repliedAt: {old_replied}）が残っている項目の {'/'.join(guarded_keys)} は handled 無しで変えられません。"
                     f'この返事を踏まえた更新・聞き直しなら "handled": "{old_replied}"（または "handled": true）を指定してください'
                 )
         moved = old is not None and any(k in change and change[k] != old.get(k) for k in ("column", "ask"))
@@ -508,10 +550,20 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 sys.exit(f"{item_id}: stopReason は irreversible / external / policy / routine（または空文字）で書く（{sr_val!r}）")
         eff_cb = cleaned["choiceBindings"] if "choiceBindings" in cleaned else (None if moved else (old or {}).get("choiceBindings"))
         eff_choices = cleaned.get("choices") if "choices" in cleaned else (None if moved else (old or {}).get("choices"))
-        if eff_cb is not None and ("choiceBindings" in cleaned or "choices" in cleaned):
-            from yt.approval import validate_choice_bindings
-
-            cb_err = validate_choice_bindings(eff_cb, choices=eff_choices, require_choices=True)
+        if eff_cb is not None and ("choiceBindings" in cleaned or "choices" in cleaned or "url" in cleaned or "repo" in cleaned):
+            preview_item = dict(old or {})
+            if moved:
+                for ck, cv in CLEAR.items():
+                    preview_item[ck] = cv
+            preview_item.update(cleaned)
+            cb_err = validate_item_choice_bindings_scope(
+                item_id,
+                preview_item,
+                eff_cb,
+                choices=eff_choices,
+                require_choices=True,
+                scope_known=True,
+            )
             if cb_err:
                 sys.exit(f"{item_id}: {cb_err}")
         if "recommendedChoice" in cleaned and cleaned["recommendedChoice"] is not None:
@@ -546,6 +598,20 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         data = dict(CLEAR) if moved else {}
         data.update(cleaned)
         old = old or {}
+        if change.get("hold") is True and not old.get("hold") and "holdAt" not in cleaned:
+            data["holdAt"] = now
+        elif change.get("hold") is False and "holdAt" not in cleaned:
+            data["holdAt"] = ""
+        if item_id in board:
+            for nested_k in ("choiceBindings", "pair"):
+                old_nested = old.get(nested_k)
+                new_nested = data.get(nested_k)
+                if isinstance(old_nested, dict) and isinstance(new_nested, dict):
+                    patched_nested = dict(new_nested)
+                    for old_subk in old_nested:
+                        if old_subk not in patched_nested:
+                            patched_nested[old_subk] = {"__delete__": True}
+                    data[nested_k] = patched_nested
         # 列を変えない書き込みでは、waitFor を空にしない。列は書き込まない（書き出しのあとにユーザーが変えた列を戻さないため）。
         # 新規作成（set）で column が省略されたときは、空でない waitFor があれば waiting、無ければ you を補い空の waitFor は落とす。
         if "column" not in change:
@@ -610,8 +676,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             ):
                 eff_detail = data["detail"] if "detail" in data else old.get("detail", "")
                 eff_choices = data["choices"] if "choices" in data else old.get("choices", [])
-                eff_cb = data["choiceBindings"] if "choiceBindings" in data else old.get("choiceBindings")
-                data["askVersion"] = compute_ask_version(eff_detail, eff_choices, eff_cb)
+                eff_cb_raw = data["choiceBindings"] if "choiceBindings" in data else old.get("choiceBindings")
+                eff_cb_clean = strip_tombstones_dict(eff_cb_raw) if isinstance(eff_cb_raw, dict) else eff_cb_raw
+                data["askVersion"] = compute_ask_version(eff_detail, eff_choices, eff_cb_clean)
         op = "update" if item_id in board else "set"
         out.append({"op": op, "collection": "items", "doc_id": item_id, "data": data})
     if out:

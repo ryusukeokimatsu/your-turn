@@ -113,6 +113,7 @@ def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, L
     deny_roots = (
         ("your-turn approvals", os.path.realpath(os.path.expanduser(approval_dir()))),
         ("your-turn stop-check", os.path.realpath(os.path.join(sdir_real, "stop-check"))),
+        ("your-turn board-snapshots", os.path.realpath(os.path.join(sdir_real, "board-snapshots"))),
         ("board-guard state", os.path.realpath(os.path.expanduser(board_guard_state_dir()))),
     )
     cfg_file, cfg_dir, profile_file = config_paths()

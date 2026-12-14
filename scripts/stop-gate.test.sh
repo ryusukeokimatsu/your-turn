@@ -21,6 +21,7 @@ git -C "$WORK/repo" -c commit.gpgsign=false commit -q -m "init"
 
 SHA_42="1111111111111111111111111111111111111111"
 SHA_42_NEW="2222222222222222222222222222222222222222"
+BASE_42="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 cat >"$WORK/gh-pr-heads.json" <<EOF
 {
@@ -28,21 +29,58 @@ cat >"$WORK/gh-pr-heads.json" <<EOF
 }
 EOF
 
-# gh スタブ（PR head / meta の照会のみ応答）
+# gh スタブ（PR head / meta / repo merge 設定 / compare diff の照会のみ応答）
+cat >"$WORK/gh-repo-settings.json" <<'EOF'
+{"acme/app": {"allowMerge": true, "allowSquash": true, "allowRebase": true}}
+EOF
+cat >"$WORK/gh-compares.json" <<'EOF'
+{}
+EOF
 cat >"$WORK/bin/gh" <<EOF
 #!/bin/bash
 if [ "\$1" = "api" ]; then
-  ep="\$2"
+  ep=""
+  accept_diff=0
+  for arg in "\${@:2}"; do
+    case "\$arg" in
+      Accept:*diff*) accept_diff=1 ;;
+      -*) ;;
+      repos/*) [ -z "\$ep" ] && ep="\$arg" ;;
+    esac
+  done
+  [ -z "\$ep" ] && ep="\$2"
   if [[ "\$ep" =~ ^repos/([^/]+/[^/]+)/pulls/([0-9]+)\$ ]]; then
     key="\${BASH_REMATCH[1]}#\${BASH_REMATCH[2]}"
     sha="\$(jq -r --arg k "\$key" '.[\$k] // empty' "$WORK/gh-pr-heads.json")"
     [ -z "\$sha" ] && exit 1
     if [[ "\$*" == *"baseRef"* ]]; then
-      printf '{"headSha":"%s","baseRef":"main","baseSha":"%s","baseRepo":"%s"}\n' "\$sha" "\$sha" "\${BASH_REMATCH[1]}"
+      printf '{"headSha":"%s","baseRef":"main","baseSha":"%s","baseRepo":"%s"}\n' "\$sha" "$BASE_42" "\${BASH_REMATCH[1]}"
     else
       printf '%s\n' "\$sha"
     fi
     exit 0
+  fi
+  if [[ "\$ep" =~ ^repos/([^/]+/[^/]+)\$ ]]; then
+    rkey="\${BASH_REMATCH[1]}"
+    rjson="\$(jq -c --arg k "\$rkey" '.[\$k] // empty' "$WORK/gh-repo-settings.json")"
+    [ -z "\$rjson" ] && exit 1
+    printf '%s\n' "\$rjson"
+    exit 0
+  fi
+  if [[ "\$ep" =~ ^repos/([^/]+/[^/]+)/compare/(.+)\$ ]]; then
+    ckey="\${BASH_REMATCH[1]}:\${BASH_REMATCH[2]}"
+    if [ "\$accept_diff" = "1" ]; then
+      dtxt="\$(jq -r --arg k "\$ckey" '.[\$k].diff // empty' "$WORK/gh-compares.json")"
+      [ -z "\$dtxt" ] && exit 1
+      printf '%s\n' "\$dtxt"
+      exit 0
+    else
+      behind="\$(jq -r --arg k "\$ckey" 'if (.[\$k] | has("behind_by")) then (.[\$k].behind_by | tostring) else "" end' "$WORK/gh-compares.json")"
+      [ -z "\$behind" ] && exit 1
+      st="\$(jq -r --arg k "\$ckey" '.[\$k].status // "ahead"' "$WORK/gh-compares.json")"
+      printf '{"status":"%s","behind":%s}\n' "\$st" "\$behind"
+      exit 0
+    fi
   fi
 fi
 exit 1
@@ -321,5 +359,176 @@ check "環境変数プレフィックス付き FOO=bar gh pr merge / git push --
   "$(run_bash_gate 'FOO=bar gh pr merge 42 -R acme/app --squash')-$(run_bash_gate 'GIT_SSH=x git push --force origin feat/x')" "deny-ask"
 check "gh pr edit --add-reviewer は read-only 短絡せず ask する" \
   "$(run_bash_gate 'gh pr edit 42 -R acme/app --add-reviewer someone')" "ask"
+
+# 12. v3.4.0: claude-code-remote 内部ツール許可と delete_session 停止・personalRepos メモ許可・PreToolUse 未実行回復・update-branch 差分不変継続・マージ方式不一致事前 deny・証跡 URL replyNote
+check "claude-code-remote の内部操作（send_later/archive_session/watch_url 等）は passthrough し delete_session（混在区切り含む）は ask する" \
+  "$(run_mcp_gate "mcp__claude-code-remote__send_later" '{"session_id":"s1","message":"hi"}')-$(run_mcp_gate "mcp__claude-code-remote__archive_session" '{"session_id":"s1"}')-$(run_mcp_gate "mcp__claude_code_remote__watch_url" '{"url":"https://github.com/acme/app/pull/42"}')-$(run_mcp_gate "mcp__claude-code-remote__delete_session" '{"session_id":"s1"}')-$(run_mcp_gate "mcp__claude_code-remote__delete_session" '{"session_id":"s1"}')" \
+  "passthrough-passthrough-passthrough-ask-ask"
+
+cat >"$YOUR_TURN_CONFIG" <<'EOF'
+{
+  "boardUrl": "https://example.com/artifacts/b-sg",
+  "personalRepos": ["me/private-notes"],
+  "approvalEvidenceUrlPrefixes": ["https://chat.example.com/archives/C01/p"]
+}
+EOF
+check "personalRepos 明示指定の単発 gh issue create/comment/edit のみ止めず、引数偽装（--title -R）・他リポ issue edit・宛先省略・PR コメント・複合コマンドは ask する" \
+  "$(run_bash_gate 'gh issue comment 23 -R me/private-notes --body "memo https://github.com/acme/app/issues/1"')-$(run_bash_gate 'gh issue create --repo https://github.com/ME/Private-Notes -t "todo" -b "body"')-$(run_bash_gate 'gh issue edit https://github.com/me/private-notes/issues/5 --body "upd"')-$(run_bash_gate 'gh issue create --title -R --body me/private-notes')-$(run_bash_gate 'gh issue edit 23 -R acme/app --body "ext"')-$(run_bash_gate 'gh issue edit 23 --body "no-repo"')-$(run_bash_gate 'gh pr comment 1 -R me/private-notes --body "pr"')-$(run_bash_gate 'gh issue comment 23 -R me/private-notes --body "a" && gh pr merge 42 -R acme/app --squash')" \
+  "passthrough-passthrough-passthrough-ask-ask-ask-ask-ask"
+
+# 証跡 URL のみの replyNote は choiceBindings からの自動発行を通し、条件文混在・非 ASCII 連接・別ホスト前方一致は拒否する
+rm -f "$WORK/approvals/"*.json
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": "$SHA_42"
+}
+EOF
+cat >"$WORK/gh-repo-settings.json" <<'EOF'
+{
+  "acme/app": {"allowMerge": false, "allowSquash": true, "allowRebase": false}
+}
+EOF
+cat >"$WORK/item-ev-ok.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"${SHA_42}:main:ready","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#42"}},"reply":"マージする","replyNote":"https://chat.example.com/archives/C01/p1797247847662489","repliedAt":"2026-12-14T10:00:01Z"}
+EOF
+cat >"$WORK/item-ev-mixed.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"${SHA_42}:main:ready","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#42"}},"reply":"マージする","replyNote":"https://chat.example.com/archives/C01/p1797247847662489 ただし1行直して","repliedAt":"2026-12-14T10:00:02Z"}
+EOF
+cat >"$WORK/item-ev-glued.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"${SHA_42}:main:ready","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#42"}},"reply":"マージする","replyNote":"https://chat.example.com/archives/C01/p1797247847662489ただし直して","repliedAt":"2026-12-14T10:00:03Z"}
+EOF
+ev_mixed_rc="$(run_rc python3 -B "$YT" approval grant --action merge --target acme/app#42 --from-board "$WORK/item-ev-mixed.json")"
+ev_glued_rc="$(run_rc python3 -B "$YT" approval grant --action merge --target acme/app#42 --from-board "$WORK/item-ev-glued.json")"
+ev_grant_out="$(python3 -B "$YT" approval grant --action merge --target acme/app#42 --from-board "$WORK/item-ev-ok.json")"
+check "証跡 URL のみの replyNote は発行を通し allowedMergeFlags/recommendedCommand を返し、条件混在・非 ASCII 連接は拒否する" \
+  "${ev_mixed_rc}|${ev_glued_rc}|$(jq -r '[(.allowedMergeFlags|join(",")), (.recommendedCommand|contains("--squash"))] | join("|")' <<<"$ev_grant_out")" \
+  "1|1|--squash|true"
+
+# リポジトリで禁止された --merge および設定取得失敗時はトークンを消費せず事前 deny し、続く --squash が allow になる
+cat >"$WORK/gh-repo-settings.json" <<'EOF'
+{}
+EOF
+deny_fetch_fail="$(run_bash_gate "gh pr merge 42 -R acme/app --merge --match-head-commit $SHA_42")"
+cat >"$WORK/gh-repo-settings.json" <<'EOF'
+{
+  "acme/app": {"allowMerge": false, "allowSquash": true, "allowRebase": false}
+}
+EOF
+deny_disallowed="$(run_bash_gate "gh pr merge 42 -R acme/app --merge --match-head-commit $SHA_42")"
+check "リポジトリ設定取得失敗時・不許可マージ方式指定時はいずれもトークン未消費のまま事前 deny する" \
+  "${deny_fetch_fail}|${deny_disallowed}|$(find "$WORK/approvals" -name '*.json' | wc -l | tr -d ' ')" "deny|deny|1"
+
+# 別 PreToolUse フックが実行前に deny したケース（transcript_path に PreToolUse hook error が記録される）ではトークンが即時回復し、
+# 手動 approval release は拒否・消費され、hook stop-gate-post 消費後はファイル削除され ask に戻る
+TP_PRE="$WORK/pretool-deny-transcript.jsonl"
+: >"$TP_PRE"
+pre_p1="$(jq -nc --arg cmd "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" --arg cwd "$WORK/repo" --arg tp "$TP_PRE" \
+  '{tool_name:"Bash", tool_use_id:"toolu_pre_1", transcript_path:$tp, tool_input:{command:$cmd}, cwd:$cwd}')"
+d_try1="$(run_gate_payload "$pre_p1")"
+cat >>"$TP_PRE" <<'EOF'
+{"type":"user","toolUseResult":"Error: PreToolUse:Bash hook error: blocked by downstream release guard","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_pre_1","is_error":true,"content":"PreToolUse:Bash hook error: blocked by downstream release guard"}]}}
+EOF
+pre_p2="$(jq -nc --arg cmd "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" --arg cwd "$WORK/repo" --arg tp "$TP_PRE" \
+  '{tool_name:"Bash", tool_use_id:"toolu_pre_2", transcript_path:$tp, tool_input:{command:$cmd}, cwd:$cwd}')"
+d_try2="$(run_gate_payload "$pre_p2")"
+python3 -B "$YT" hook stop-gate-post <<<"$pre_p2" >/dev/null
+cnt_after_post="$(find "$WORK/approvals" -name '*.json' | wc -l | tr -d ' ')"
+d_try3="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")"
+
+cat >"$WORK/item-rel-block.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"${SHA_42}:main:ready","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#42"}},"reply":"マージする","repliedAt":"2026-12-14T10:00:04Z"}
+EOF
+python3 -B "$YT" approval grant --action merge --target acme/app#42 --from-board "$WORK/item-rel-block.json" >/dev/null
+rel_p="$(jq -nc --arg cmd "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" --arg cwd "$WORK/repo" \
+  '{tool_name:"Bash", tool_use_id:"toolu_rel_1", tool_input:{command:$cmd}, cwd:$cwd}')"
+rel_d1="$(run_gate_payload "$rel_p")"
+rel_rc="$(run_rc python3 -B "$YT" approval release --invocation-id "tu:toolu_rel_1")"
+rel_d2="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")"
+check "真の PreToolUse 拒否時は回復し hook stop-gate-post で完全削除され、手動 approval release は fail-closed で拒否される" \
+  "${d_try1}-${d_try2}-${cnt_after_post}-${d_try3}-${rel_d1}-${rel_rc}-${rel_d2}" "allow-allow-0-ask-allow-1-ask"
+
+# PostToolUseFailure（コマンド起動後の失敗）は hook stop-gate-failure で fail-closed 恒久削除される
+cat >"$WORK/item-postfail.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"${SHA_42}:main:ready","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#42"}},"reply":"マージする","repliedAt":"2026-12-14T10:00:05Z"}
+EOF
+python3 -B "$YT" approval grant --action merge --target acme/app#42 --from-board "$WORK/item-postfail.json" >/dev/null
+pf_payload="$(jq -nc --arg cmd "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" --arg cwd "$WORK/repo" \
+  '{tool_name:"Bash", tool_use_id:"toolu_pf_1", tool_input:{command:$cmd}, cwd:$cwd}')"
+pf_d1="$(run_gate_payload "$pf_payload")"
+python3 -B "$YT" hook stop-gate-failure <<<"$pf_payload" >/dev/null
+cnt_after_fail="$(find "$WORK/approvals" -name '*.json' | wc -l | tr -d ' ')"
+pf_d2="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")"
+check "PostToolUseFailure（hook stop-gate-failure）時は承認トークンを完全削除し再実行を ask で止める" \
+  "${pf_d1}-${cnt_after_fail}-${pf_d2}" "allow-0-ask"
+
+# PreToolUse 予約中に別ディレクトリ書き出しの board pending が Undo を観測した場合、PreToolUse 拒否後でも復活しない
+mkdir -p "$WORK/b-exp1/items" "$WORK/b-exp2/items"
+cat >"$WORK/b-exp1/items/pr-acme-app-42.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"${SHA_42}:main:ready","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#42"}},"reply":"マージする","replyId":"rid_undo_1","repliedAt":"2026-12-14T10:00:08Z"}
+EOF
+python3 -B "$YT" approval grant --action merge --target acme/app#42 --from-board "$WORK/b-exp1/items/pr-acme-app-42.json" >/dev/null
+undo_p1="$(jq -nc --arg cmd "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42" --arg cwd "$WORK/repo" --arg tp "$TP_PRE" \
+  '{tool_name:"Bash", tool_use_id:"toolu_undo_1", transcript_path:$tp, tool_input:{command:$cmd}, cwd:$cwd}')"
+undo_d1="$(run_gate_payload "$undo_p1")"
+cat >"$WORK/b-exp2/items/pr-acme-app-42.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"${SHA_42}:main:ready","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#42"}},"reply":"","replyId":"","repliedAt":""}
+EOF
+python3 -B "$YT" board pending --board "$WORK/b-exp2" >/dev/null
+cat >>"$TP_PRE" <<'EOF'
+{"type":"user","toolUseResult":"Error: PreToolUse:Bash hook error: downstream guard","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_undo_1","is_error":true,"content":"PreToolUse:Bash hook error: downstream guard"}]}}
+EOF
+undo_d2="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")"
+# 同様に Undo を board pending が先に観測したあとで古い書き出しファイルから grant しようとしても拒否される
+cat >"$WORK/b-exp1/items/pr-acme-app-42.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"${SHA_42}:main:ready","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#42"}},"reply":"マージする","replyId":"rid_undo_2","repliedAt":"2026-12-14T10:00:08.500Z"}
+EOF
+touch -t 202612141000 "$WORK/b-exp1/items/pr-acme-app-42.json"
+python3 -B "$YT" board pending --board "$WORK/b-exp2" >/dev/null
+undo_pregrant_rc="$(run_rc python3 -B "$YT" approval grant --action merge --target acme/app#42 --from-board "$WORK/b-exp1/items/pr-acme-app-42.json")"
+check "別書き出しの board pending で Undo された承認は予約後の復活も古い書き出しからの新規 grant も拒否される" \
+  "${undo_d1}-${undo_d2}-${undo_pregrant_rc}" "allow-ask-1"
+
+# 回答時の askVersion から detail / choiceBindings が書き換わっていたら approval grant を拒否する
+cat >"$WORK/item-ver-mismatch.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"${SHA_42}:main:ready","askVersion":"deadbeef1234","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"acme/app#42"}},"detail":"承認後に差し替えられた別本文","reply":"投稿する","replyId":"r_ver_1","repliedAt":"2026-12-14T10:00:09Z","replies":[{"replyId":"r_ver_1","askVersion":"001122334455","repliedAt":"2026-12-14T10:00:09Z","reply":"投稿する","state":"${SHA_42}:main:ready"}]}
+EOF
+ver_mis_rc="$(run_rc python3 -B "$YT" approval grant --action external_post --target acme/app#42 --from-board "$WORK/item-ver-mismatch.json")"
+check "回答時点の askVersion と現在の内容が食い違う項目からの approval grant を拒否する" "$ver_mis_rc" "1"
+
+# update-branch で headRefOid が進んでも同一 base 上で 3-dot unified diff が不変かつ base 取り込み済みなら承認が継続し、diff が変われば止める
+SHA_42_UPD="3333333333333333333333333333333333333333"
+SHA_42_DIFF="4444444444444444444444444444444444444444"
+cat >"$WORK/gh-compares.json" <<EOF
+{
+  "acme/app:${SHA_42}...${SHA_42_UPD}": {"behind_by": 0},
+  "acme/app:${BASE_42}...${SHA_42}": {"behind_by": 0, "diff": "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-hi\n+hello"},
+  "acme/app:${BASE_42}...${SHA_42_UPD}": {"behind_by": 0, "diff": "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-hi\n+hello"},
+  "acme/app:${SHA_42}...${SHA_42_DIFF}": {"behind_by": 0},
+  "acme/app:${BASE_42}...${SHA_42_DIFF}": {"behind_by": 0, "diff": "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-hi\n+tampered"}
+}
+EOF
+cat >"$WORK/item-upd.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"${SHA_42}:main:ready","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#42"}},"reply":"マージする","repliedAt":"2026-12-14T10:00:10Z"}
+EOF
+python3 -B "$YT" approval grant --action merge --target acme/app#42 --from-board "$WORK/item-upd.json" >/dev/null
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": "$SHA_42_DIFF"
+}
+EOF
+upd_tampered="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42_DIFF")"
+cat >"$WORK/gh-pr-heads.json" <<EOF
+{
+  "acme/app#42": "$SHA_42_UPD"
+}
+EOF
+upd_same_diff="$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42_UPD")"
+# base 未記録（生 SHA のみ）の旧項目で承認後に head が変わった場合は grant が fail-closed で拒否する
+cat >"$WORK/item-no-base.json" <<EOF
+{"id":"pr-acme-app-42","url":"https://github.com/acme/app/pull/42","state":"$SHA_42","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#42"}},"reply":"マージする","repliedAt":"2026-12-14T10:00:12Z"}
+EOF
+nobase_rc="$(run_rc python3 -B "$YT" approval grant --action merge --target acme/app#42 --from-board "$WORK/item-no-base.json")"
+check "update-branch 後に diff 変化または承認時 base 不明なら止め、同一 base 取り込み済みかつ生 diff 不変なら allow で通す" \
+  "${upd_tampered}-${upd_same_diff}-${nobase_rc}" "ask-allow-1"
 
 exit "$FAILED"

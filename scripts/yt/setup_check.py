@@ -627,13 +627,38 @@ def main(argv: Optional[List[str]] = None) -> int:
                     for k, v in pk.items():
                         if not isinstance(v, bool):
                             bad_packs_parts.append(f"{k}(boolean以外)")
+            bad_personal_repos = False
+            if "personalRepos" in cfg_data:
+                pr_cfg = cfg_data["personalRepos"]
+                if not isinstance(pr_cfg, list) or any(
+                    not isinstance(el, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", el.strip())
+                    for el in pr_cfg
+                ):
+                    bad_personal_repos = True
+            bad_evidence_prefixes = False
+            if "approvalEvidenceUrlPrefixes" in cfg_data:
+                from yt.config import is_valid_evidence_url_prefix
+
+                ev_cfg = cfg_data["approvalEvidenceUrlPrefixes"]
+                if not isinstance(ev_cfg, list) or any(not is_valid_evidence_url_prefix(el) for el in ev_cfg):
+                    bad_evidence_prefixes = True
+            cfg_has_err = False
             if bad_url_type:
                 ng(f"config.json の boardUrl は文字列で指定してください（現在: {bad_url_type}）")
-            elif bad_req_parts:
+                cfg_has_err = True
+            if bad_req_parts:
                 ng(f"config.json の requiredSkills が不正です: {' '.join(bad_req_parts)}（指定できるカテゴリは principles・pair の文字列配列のみ）")
-            elif bad_packs_parts:
+                cfg_has_err = True
+            if bad_packs_parts:
                 ng(f"config.json の packs が不正です: {' '.join(bad_packs_parts)}（各パックの値は true/false のみ）")
-            else:
+                cfg_has_err = True
+            if bad_personal_repos:
+                ng("config.json の personalRepos は 'owner/repo' 形式の文字列配列で指定してください")
+                cfg_has_err = True
+            if bad_evidence_prefixes:
+                ng("config.json の approvalEvidenceUrlPrefixes は 'https://' で始まる URL 接頭辞の文字列配列で指定してください")
+                cfg_has_err = True
+            if not cfg_has_err:
                 cfg_valid = True
                 board_url = cfg_data.get("boardUrl") or ""
                 ok(f"設定ファイル（フック用）: {cfg_file}")

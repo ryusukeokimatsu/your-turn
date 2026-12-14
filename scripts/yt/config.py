@@ -2,7 +2,8 @@
 import json
 import os
 import re
-from typing import Any, Dict, Optional, Tuple
+import urllib.parse
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 
 def plugin_root() -> str:
@@ -80,6 +81,102 @@ def decide_pair_mode(config_file: Optional[str] = None) -> str:
     if isinstance(val, str) and val.strip().lower() in ("all", "off"):
         return val.strip().lower()
     return "all"
+
+
+_PERSONAL_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def personal_repos(config_file: Optional[str] = None) -> Set[str]:
+    """config.json の personalRepos（自分専用の非公開メモ用 owner/repo 配列）を小文字集合で返す。"""
+    cfg = load_config(config_file)
+    if not cfg:
+        return set()
+    raw = cfg.get("personalRepos")
+    if not isinstance(raw, list):
+        return set()
+    out: Set[str] = set()
+    for el in raw:
+        if isinstance(el, str):
+            s = el.strip().rstrip("/")
+            if _PERSONAL_REPO_SLUG_RE.fullmatch(s):
+                out.add(s.lower())
+    return out
+
+
+_STRICT_HTTPS_URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(?::\d+)?/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+$")
+_STRICT_HTTPS_PREFIX_RE = re.compile(r"^https://[A-Za-z0-9.-]+(?::\d+)?(?:/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?$")
+
+
+def is_valid_evidence_url_prefix(val: object) -> bool:
+    if not isinstance(val, str):
+        return False
+    s = val.strip()
+    if not _STRICT_HTTPS_PREFIX_RE.fullmatch(s):
+        return False
+    pu = urllib.parse.urlsplit(s)
+    return pu.scheme == "https" and bool(pu.hostname) and not pu.username and not pu.password
+
+
+def approval_evidence_url_prefixes(config_file: Optional[str] = None) -> Tuple[str, ...]:
+    """config.json の approvalEvidenceUrlPrefixes（承認前提の完了証跡として認める https:// URL 接頭辞配列）を返す。"""
+    cfg = load_config(config_file)
+    if not cfg:
+        return ()
+    raw = cfg.get("approvalEvidenceUrlPrefixes")
+    if not isinstance(raw, list):
+        return ()
+    out: List[str] = []
+    for el in raw:
+        if is_valid_evidence_url_prefix(el):
+            out.append(str(el).strip())
+    return tuple(out)
+
+
+def _matches_evidence_prefix(tok: str, pfx: str) -> bool:
+    if "\\" in tok or re.search(r"%(?:2[ef]|5c)", tok, re.I):
+        return False
+    tu = urllib.parse.urlsplit(tok)
+    pu = urllib.parse.urlsplit(pfx)
+    if tu.scheme != "https" or pu.scheme != "https" or not tu.hostname or not pu.hostname:
+        return False
+    if tu.username or tu.password or tu.netloc.lower() != pu.netloc.lower():
+        return False
+    if any(seg in (".", "..") for seg in tu.path.split("/")):
+        return False
+    norm_pfx = pfx if pu.path else (pfx + "/")
+    eff_pu_path = re.sub(r"/+", "/", pu.path or "/")
+    norm_tu_path = re.sub(r"/+", "/", tu.path or "/")
+    return (
+        tok.startswith(norm_pfx)
+        and len(tok) > len(norm_pfx)
+        and (tu.path or "/").startswith(pu.path or "/")
+        and norm_tu_path.startswith(eff_pu_path)
+    )
+
+
+def is_pure_evidence_note(note: str, config_file: Optional[str] = None) -> bool:
+    """replyNote が設定済み証跡 URL 接頭辞に厳密一致する RFC 3986 ASCII URL のみで構成され、条件・追加指示を含まないかを判定する。"""
+    s = (note or "").strip()
+    if not s:
+        return False
+    prefixes = approval_evidence_url_prefixes(config_file=config_file)
+    if not prefixes:
+        return False
+    tokens = s.split()
+    if not tokens:
+        return False
+    return all(
+        bool(_STRICT_HTTPS_URL_RE.fullmatch(tok))
+        and any(_matches_evidence_prefix(tok, pfx) for pfx in prefixes)
+        for tok in tokens
+    )
+
+
+def board_items_cache_path(board_id: str = "") -> str:
+    bid = (board_id or resolve_board_id() or "default").strip()
+    safe_bid = re.sub(r"[^A-Za-z0-9_.-]+", "_", bid)[:64] or "default"
+    base_dir = os.environ.get("BOARD_GUARD_STATE_DIR") or os.path.join(state_dir(), "board-snapshots")
+    return os.path.join(base_dir, f"board-snapshot-{safe_bid}.json")
 
 
 def _board_id_from_url(url: str) -> str:
