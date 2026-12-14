@@ -2,6 +2,25 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.4.0] - 2026-12-15
+
+### 追加・改善
+- **上流スキーマ・`board-guard` の整合強制と古いネストキー自動削除**（`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`scripts/yt/approval.py`）:
+  - `yt.py board writes` の `update` 生成時に、`choiceBindings` と `pair` から削除されたキーへ `{"__delete__": true}` を自動補完し、`op=set` ではリテラルの削除マーカー混入を上流で拒否するようにしました。
+  - 項目の主対象番号と `choiceBindings[*].target` の番号不一致（参考 `links` 経由の別 PR 相乗りを含む）、`choices` キー不一致、`external_post` `choiceBindings` の全文欠落、未処理返事がある項目の `choiceBindings` / 投稿本文の無断変更、および既存項目への直接 `op=set` 上書きを上流で阻止するようにしました。
+  - `approval grant` で回答保存時点の `askVersion` と現在の `choiceBindings`・外部投稿本文の整合を検証するようにしました。
+- **承認トークンの実行前拒否回復・`update-branch` 差分不変継続・マージ方式事前検証**（`scripts/yt/approval.py`・`scripts/yt/stop_gate.py`・`scripts/yt/packs/github.py`）:
+  - 別 `PreToolUse` フックが実行前に拒否した場合（トランスクリプト上の `PreToolUse` フック拒否証跡が確認でき、ボード返事が有効なままの場合）のみ未実行の承認トークンを `AVAILABLE` へ回復し、ツール起動後の `PostToolUse` / `PostToolUseFailure` では fail-closed で恒久消費するようにしました。
+  - 承認時点の `base` ブランチが記録されており、現在の `base` を取り込み済み（`behind_by == 0`）かつ生の 3-dot unified diff バイト列（SHA-256）が不変の `update-branch` 後は再質問なしで承認を継続するようにしました。
+  - 明示されたマージ方式フラグ（`--merge` / `--squash` / `--rebase`）がリポジトリ設定で許可と確認できない場合はトークン予約前に `deny` し、`approval grant` 出力に `allowedMergeFlags` と `recommendedCommand` を追加しました。
+- **ON HOLD 項目の死角解消・内部ノイズ削減・交代判定改善**（`skills/board/assets/board.html`・`scripts/yt/board_check.py`・`scripts/yt/board.py`・`scripts/yt/stop_gate.py`・`scripts/yt/config.py`・`scripts/yt/setup_check.py`・`docs/configuration.md`）:
+  - `board.html` の保留操作で `holdAt` を記録し、`check woken`・`check done`・`board pending --plan` で ON HOLD 項目の対象 PR/GitHub Issue クローズ・人の動き・14 日以上の長期保留・紐づくセッションを検出するようにしました。
+  - `sessionHealth.rotateRecommended` を応答数ではなく実コンパクション発生時（`compactions >= 1`）のみ `true` に変更しました。
+  - 正式 2 表記の `claude-code-remote` 内部操作（`delete_session` を除く）と、`config.json` の `personalRepos` に明示指定された単発 `gh issue create` / `comment` / `edit` を `stop-gate` の停止対象から除外し、非個人リポの `gh issue edit` や混在サーバ名の `delete_session` は `ask` で停止するようにしました。
+- **計器（`decisions` / `retro`）の `links` 保全・証跡 URL 判定・期間トレンド精度改善**（`skills/board/assets/board.html`・`skills/board/playbooks/collect.md`・`scripts/yt/decisions.py`・`scripts/yt/retro_reversals.py`）:
+  - `board.html` の `saveReply`（`replies[]`）と `collect.md` の `archive` で `links` を保全し、`config.json` の `approvalEvidenceUrlPrefixes` に厳密一致する証跡 URL のみの `replyNote` を `choiceBindings` 自動発行および `adopted_clean` として扱うようにしました。
+  - `retro insights --since` の期間トレンドを `--since` 絞り込み前の `as_of_rows` から算出し標本数 `N`・標本不足注記・欠損期間別ラベルを明示、`retro reversals` に適用 `since` を出力するようにしました。
+
 ## [3.3.23] - 2026-12-14
 
 ### 検証・テスト修正
