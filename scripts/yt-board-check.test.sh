@@ -327,4 +327,28 @@ python3 -B "$YT" retro summary --state-dir "$YOUR_TURN_STATE_DIR" --measured-ite
 out145_after="$(python3 -B "$YT" check missing --board "$WORK/board145" --issues "$WORK/empty-issues.txt" --today 2099-12-31)"
 check "Issue#145: yt retro summary --measured-item で記録後は個別計測未了が解消される" "$out145_after" "wait-watch-1" no
 
+# Issue #176: ON HOLD 項目の対象クローズ・人の動き・長期保留（>=14日）・紐づくセッション検知
+mkdir -p "$WORK/board176/items"
+cat >"$WORK/board176/items/pr-o-r-176.json" <<'EOF'
+{"column":"you","hold":true,"holdAt":"2026-12-01T00:00:00Z","url":"https://github.com/o/r/pull/176","session":"session_hold_176","updatedAt":"2026-12-01T00:00:00Z"}
+EOF
+cat >"$WORK/board176/items/issue-o-r-177.json" <<'EOF'
+{"column":"you","hold":true,"holdAt":"2026-12-10T00:00:00Z","url":"https://github.com/o/r/issues/177","updatedAt":"2026-12-10T00:00:00Z"}
+EOF
+echo '{"state":"closed","merged_at":"2026-12-05T00:00:00Z","requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_176.json"
+echo '{"state":"closed","closed_at":"2026-12-11T00:00:00Z"}' >"$WORK/fx/repos_o_r_issues_177.json"
+for f in pulls_176_reviews pulls_176_comments issues_176_comments; do echo '[]' >"$WORK/fx/repos_o_r_$f.json"; done
+echo '[{"user":{"login":"dana","type":"User"},"created_at":"2026-12-11T01:00:00Z","html_url":"https://h/ic177"}]' >"$WORK/fx/repos_o_r_issues_177_comments.json"
+
+out176_w="$(python3 -B "$YT" check woken --board "$WORK/board176")"
+check "Issue#176: ON HOLD の GitHub Issue に保留時刻より後の人のコメントがあれば check woken が挙げる" \
+  "$out176_w" "issue-o-r-177: https://github.com/o/r/issues/177 issue-comment dana" yes
+
+out176_d="$(python3 -B "$YT" check done --board "$WORK/board176" --today 2026-12-15)"
+check "Issue#176: ON HOLD のマージ済み PR を check done が挙げる" "$out176_d" "pr-o-r-176: https://github.com/o/r/pull/176 merged" yes
+check "Issue#176: ON HOLD のクローズ済み GitHub Issue を check done が挙げる" "$out176_d" "issue-o-r-177: https://github.com/o/r/issues/177 closed" yes
+check "Issue#176: 14 日以上動きのない ON HOLD 項目を長期保留として挙げる" "$out176_d" "pr-o-r-176: 2026-12-01 から 14 日経過" yes
+check "Issue#176: 14 日未満の ON HOLD 項目は長期保留に挙げない" "$out176_d" "issue-o-r-177: 2026-12-10 から" no
+check "Issue#176: ON HOLD に紐づくセッション ID を確認対象として挙げる" "$out176_d" "pr-o-r-176: session_hold_176" yes
+
 exit "$FAILED"

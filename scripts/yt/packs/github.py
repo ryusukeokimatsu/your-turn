@@ -60,6 +60,15 @@ def gh(args: List[str], timeout: float = 120.0) -> Optional[str]:
     return r.stdout if r.returncode == 0 else None
 
 
+def gh_bytes(args: List[str], timeout: float = 120.0) -> Optional[bytes]:
+    """gh を実行して生の標準出力バイト列を返す（改行正規化なし）。失敗時は None。"""
+    try:
+        r = subprocess.run(["gh"] + args, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
 def fetch_pr_head_sha(owner: str, repo: str, num: str, timeout: float = DEFAULT_GH_META_TIMEOUT) -> str:
     """GitHub 上の現在の PR head SHA（40〜64 桁 16 進）を返す。取得不可なら空文字。"""
     out = gh(["api", f"repos/{owner}/{repo}/pulls/{num}", "--jq", ".head.sha"], timeout=timeout)
@@ -68,9 +77,10 @@ def fetch_pr_head_sha(owner: str, repo: str, num: str, timeout: float = DEFAULT_
 
 
 def fetch_pr_meta(owner: str, repo: str, num: str, timeout: float = DEFAULT_GH_META_TIMEOUT) -> Dict[str, str]:
-    """PR の現在 headSha / baseRef / baseSha / baseRepo を単一 API 呼び出しで返す。取得不可項目は空文字。"""
+    """PR の現在 headSha / baseRef / baseSha / baseRepo（および可能な場合はリポジトリの許可マージ方式）を返す。取得不可項目は空文字。"""
     if timeout <= 0.05:
         return {}
+    t0 = time.monotonic()
     jq_expr = '{headSha: (.head.sha // ""), baseRef: (.base.ref // ""), baseSha: (.base.sha // ""), baseRepo: (.base.repo.full_name // "")} | tojson'
     raw = gh(["api", f"repos/{owner}/{repo}/pulls/{num}", "--jq", jq_expr], timeout=timeout)
     if not raw:
@@ -92,7 +102,103 @@ def fetch_pr_meta(owner: str, repo: str, num: str, timeout: float = DEFAULT_GH_M
         val = str(data.get(k) or "").strip()
         if val:
             out[k] = val.lower() if k in ("baseSha", "baseRepo") else val
+    rem = timeout - (time.monotonic() - t0)
+    if rem > 0.25:
+        repo_jq = '{allowMerge: .allow_merge_commit, allowSquash: .allow_squash_merge, allowRebase: .allow_rebase_merge} | tojson'
+        repo_raw = gh(["api", f"repos/{owner}/{repo}", "--jq", repo_jq], timeout=min(1.5, rem))
+        if repo_raw:
+            try:
+                rdata = json.loads(repo_raw.strip())
+                if isinstance(rdata, dict):
+                    for rk in ("allowMerge", "allowSquash", "allowRebase"):
+                        rv = rdata.get(rk)
+                        if isinstance(rv, bool):
+                            out[rk] = "true" if rv else "false"
+            except ValueError:
+                pass
     return out
+
+
+def _check_compare_caught_up(owner: str, repo: str, left_ref: str, right_ref: str, timeout: float) -> bool:
+    if timeout <= 0.05:
+        return False
+    cmp_jq = '{status: (.status // ""), behind: (.behind_by // -1)} | tojson'
+    cmp_raw = gh(["api", f"repos/{owner}/{repo}/compare/{left_ref}...{right_ref}", "--jq", cmp_jq], timeout=timeout)
+    if not cmp_raw:
+        return False
+    try:
+        cmp_obj = json.loads(cmp_raw.strip())
+    except ValueError:
+        return False
+    if not isinstance(cmp_obj, dict):
+        return False
+    try:
+        behind_val = int(cmp_obj.get("behind", -1))
+    except (TypeError, ValueError):
+        return False
+    return str(cmp_obj.get("status") or "") in ("ahead", "identical") and behind_val == 0
+
+
+def verify_pr_diff_unchanged(
+    owner: str,
+    repo: str,
+    num: str,
+    base_ref: str,
+    approved_sha: str,
+    current_sha: str,
+    expected_diff_sha256: str = "",
+    timeout: float = 6.0,
+    base_sha: str = "",
+) -> bool:
+    """承認済み head SHA から現在 head SHA への変化が、現在の base を取り込んだ上で生 unified diff バイト列（SHA-256）不変かを検証する（失敗時は fail-closed で False）。"""
+    _ = num
+    app = (approved_sha or "").strip().lower()
+    cur = (current_sha or "").strip().lower()
+    bref = (base_ref or "").strip()
+    bsha = (base_sha or "").strip().lower()
+    if not app or not cur or not bref or timeout <= 0.1:
+        return False
+    pin_base = (
+        bsha
+        if (FULL_HEX_OID_RE.fullmatch(bsha) and set(bsha) != {"0"} and bsha not in (app, cur))
+        else bref
+    )
+    t0 = time.monotonic()
+    if not _check_compare_caught_up(owner, repo, app, cur, min(2.0, timeout)):
+        return False
+
+    rem0 = timeout - (time.monotonic() - t0)
+    if rem0 <= 0.1 or not _check_compare_caught_up(owner, repo, pin_base, cur, min(2.0, rem0)):
+        return False
+
+    rem1 = timeout - (time.monotonic() - t0)
+    if rem1 <= 0.1:
+        return False
+    diff_old = gh_bytes(
+        ["api", "-H", "Accept: application/vnd.github.v3.diff", f"repos/{owner}/{repo}/compare/{pin_base}...{app}"],
+        timeout=min(2.5, rem1),
+    )
+    if not diff_old or not diff_old.strip():
+        return False
+
+    rem2 = timeout - (time.monotonic() - t0)
+    if rem2 <= 0.1:
+        return False
+    diff_new = gh_bytes(
+        ["api", "-H", "Accept: application/vnd.github.v3.diff", f"repos/{owner}/{repo}/compare/{pin_base}...{cur}"],
+        timeout=min(2.5, rem2),
+    )
+    if not diff_new or not diff_new.strip():
+        return False
+
+    h_old = hashlib.sha256(diff_old).hexdigest()
+    h_new = hashlib.sha256(diff_new).hexdigest()
+    if h_old != h_new:
+        return False
+    exp = (expected_diff_sha256 or "").strip().lower()
+    if exp and len(exp) == 64 and h_new != exp:
+        return False
+    return True
 
 
 class GitHubBoardProvider:
@@ -144,6 +250,38 @@ class GitHubBoardProvider:
         except ValueError:
             return None
         return data if isinstance(data, dict) else None
+
+    def issue_status(self, owner: str, repo: str, num: str) -> Optional[Dict[str, Any]]:
+        jq = '{state, closed_at} | tojson'
+        out = gh(["api", f"repos/{owner}/{repo}/issues/{num}", "--jq", jq])
+        if not out:
+            return None
+        try:
+            data = json.loads(out)
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def issue_human_activity(self, owner: str, repo: str, num: str, me: str) -> Optional[List[Dict[str, Any]]]:
+        jq = '.[] | {login: (.user.login // ""), type: (.user.type // ""), at: .created_at, url: .html_url} | tojson'
+        out = gh(["api", f"repos/{owner}/{repo}/issues/{num}/comments?per_page=100", "--paginate", "--jq", jq])
+        if out is None:
+            return None
+        events: List[Dict[str, Any]] = []
+        for line in out.splitlines():
+            if not line.strip():
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            login = e.get("login") or ""
+            if e.get("type") == "Bot" or login == me or login.endswith("[bot]") or not e.get("at"):
+                continue
+            e["login"] = login or "ghost"
+            e["kind"] = "issue-comment"
+            events.append(e)
+        return events
 
     def pull_checks_passed(self, owner: str, repo: str, num: str) -> Optional[bool]:
         """PR の CI チェックが 1 件以上あり、すべて成功（pass/skipping）なら True。取得不可なら None。"""

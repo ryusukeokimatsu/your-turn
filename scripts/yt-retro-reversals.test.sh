@@ -247,5 +247,8 @@ dpr_md="$(PATH="$MOCK_BIN:$PATH" python3 -B "$YT" retro reversals --replies "$WO
 check "v3.3.20: detail/links 内の一意 PR URL を解決して earlyObservable に計上し、PR URL 不在件数は unverifiedNoPrRef に明示する" \
   "$(jq -r '[.earlyObservable, .unverifiedNoPrRef] | join("|")' "$WORK/dpr.json")|$(grep -c 'PR URL 未紐付けのため検証対象外のコード採用: 1 件' <<<"$dpr_md")" \
   "2|1|1"
+check "v3.4.0 (#169): retro reversals が JSON の since と Markdown 見出しの開始日を明示する" \
+  "$(jq -r '.since' "$WORK/dpr.json")|$(grep -c '開始日: 2026-12-06' <<<"$dpr_md")" \
+  "2026-12-06|1"
 
 exit "$FAILED"

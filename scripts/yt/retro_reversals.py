@@ -831,6 +831,7 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
 
     payload = {
         "today": today.isoformat(),
+        "since": args.since or None,
         "windowDays": window_days,
         "reversalVerified": has_reversal_source,
         "autoResolvedRepos": auto_resolved_repos,
@@ -873,7 +874,8 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
     ov = payload["overall"]
     ar = f"{ov['adoptionRate']:.1%}" if ov["adoptionRate"] is not None else "-"  # type: ignore[index]
     dr = f"{ov['deferredRate']:.1%}" if ov["deferredRate"] is not None else "-"  # type: ignore[index]
-    print(f"# 採用率・撤回率の集計（基準日: {today.isoformat()}、判定ウィンドウ: {window_days} 日）\n")
+    since_hdr = f"、開始日: {args.since}" if args.since else ""
+    print(f"# 採用率・撤回率の集計（基準日: {today.isoformat()}{since_hdr}、判定ウィンドウ: {window_days} 日）\n")
     if not health_ok:
         legacy_s = f"（うち旧スキーマ＝スナップショット導入前の履歴が {legacy_unresolved} 件）" if legacy_unresolved else ""
         print(

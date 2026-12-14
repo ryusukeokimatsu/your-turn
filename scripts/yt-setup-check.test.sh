@@ -468,4 +468,28 @@ out_no_onf="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/bad-onfailure
 check "Issue#144: hooks.json の PreToolUse で onFailure: block が欠落していれば NG・rc=1 にする" \
   "$(grep -c '^\[NG\].*hooks.json' <<<"$out_no_onf")-$(tail -n 1 <<<"$out_no_onf")" "1-rc=1"
 
+# v3.4.0: personalRepos / approvalEvidenceUrlPrefixes のスキーマ検証
+mkdir -p "$WORK/v340-good-cfg" "$WORK/v340-bad-cfg"
+cp "$WORK/good-cfg/profile.md" "$WORK/v340-good-cfg/profile.md"
+cp "$WORK/good-cfg/profile.md" "$WORK/v340-bad-cfg/profile.md"
+cat >"$WORK/v340-good-cfg/config.json" <<'EOF'
+{
+  "boardUrl": "https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001",
+  "personalRepos": ["me/private-notes"],
+  "approvalEvidenceUrlPrefixes": ["https://chat.example.com/archives/C01/p"]
+}
+EOF
+cat >"$WORK/v340-bad-cfg/config.json" <<'EOF'
+{
+  "boardUrl": "https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001",
+  "personalRepos": ["not-a-slug"],
+  "approvalEvidenceUrlPrefixes": ["http://insecure.example.com/"]
+}
+EOF
+out_v340_good="$(run_check "$WORK/v340-good-cfg" "$WORK/plain-repo" "$ROOT")"
+out_v340_bad="$(run_check "$WORK/v340-bad-cfg" "$WORK/plain-repo" "$ROOT")"
+check "v3.4.0: personalRepos と approvalEvidenceUrlPrefixes の正常設定は rc=0、形式不正は NG・rc=1 になる" \
+  "$(tail -n 1 <<<"$out_v340_good")|$(grep -c '^\[NG\].*personalRepos' <<<"$out_v340_bad")|$(grep -c '^\[NG\].*approvalEvidenceUrlPrefixes' <<<"$out_v340_bad")|$(tail -n 1 <<<"$out_v340_bad")" \
+  "rc=0|1|1|rc=1"
+
 exit "$FAILED"

@@ -5,10 +5,17 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from typing import Any, Dict, List, Optional
 
-from yt.config import board_guard_state_dir, decide_pair_mode, resolve_board_id
+from yt.approval import (
+    is_delete_tombstone,
+    is_literal_delete_marker,
+    strip_tombstones_dict,
+    validate_item_choice_bindings_scope,
+)
+from yt.config import board_guard_state_dir, board_items_cache_path, decide_pair_mode, resolve_board_id
 
 SKEW_SECONDS = 120
 FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "replyId", "userAfter", "userMovedAt")
@@ -84,7 +91,7 @@ POST_ASK_RE = re.compile(
 )
 BOT_REPLY_ASK_RE = re.compile(r"bot[の\s]*(?:コメント|指摘).*対応")
 PATH_ONLY_DETAIL_RE = re.compile(
-    r"^(?:[^\n]{0,24}[:：][ \t]*)?(?:~|\./|/[A-Za-z0-9._-]+/)[ A-Za-z0-9._/-]*$"
+    r"^(?:[^\n]{0,24}[:：][ \t]*)?(?:(?:~|\./|\.\./|/[A-Za-z0-9._-]+/)[ A-Za-z0-9._/-]*|[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+\.(?:md|txt|json|ya?ml|html))$"
 )
 FRAC_SEC_RE = re.compile(r"\.([0-9]+)")
 NAIVE_ISO_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?$")
@@ -254,6 +261,95 @@ def _pair_reported(detail: str) -> bool:
     return False
 
 
+def _has_delete_tombstone_recursive(val: Any) -> bool:
+    if is_literal_delete_marker(val):
+        return True
+    if isinstance(val, dict):
+        return any(_has_delete_tombstone_recursive(v) for v in val.values())
+    if isinstance(val, list):
+        return any(_has_delete_tombstone_recursive(x) for x in val)
+    return False
+
+
+def apply_update_patch(old_item: Optional[Dict[str, Any]], patch: Dict[str, Any]) -> Dict[str, Any]:
+    """Artifact write_db(op=update) の再帰的辞書マージと {"__delete__": true} キー削除を再現する。"""
+    out: Dict[str, Any] = dict(old_item) if isinstance(old_item, dict) else {}
+    for k, v in patch.items():
+        if is_literal_delete_marker(v):
+            out.pop(k, None)
+        elif isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = apply_update_patch(out[k], v)
+        elif isinstance(v, dict):
+            out[k] = apply_update_patch({}, v)
+        else:
+            out[k] = v
+    return out
+
+
+def save_board_snapshot_for_guard(items_map: Dict[str, Any], board_id: str = "") -> None:
+    """read_db 書き出しを読んだ時点のボード項目スナップショットを保存し、直 write_db(update) の不整合検知に使う。"""
+    bid = (board_id or resolve_board_id()).strip()
+    if not bid or not isinstance(items_map, dict):
+        return
+    snap_path = board_items_cache_path(bid)
+    clean = {
+        str(k): v
+        for k, v in items_map.items()
+        if isinstance(k, str) and k and not k.startswith("_") and isinstance(v, dict)
+    }
+    parent = os.path.dirname(snap_path)
+    try:
+        os.makedirs(parent, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".board-snap.", suffix=".tmp", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(clean, f, ensure_ascii=False)
+            os.replace(tmp, snap_path)
+        except Exception:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+    except OSError:
+        pass
+
+
+def load_board_snapshot_for_guard(board_id: str = "") -> Optional[Dict[str, Dict[str, Any]]]:
+    bid = (board_id or resolve_board_id()).strip()
+    if not bid:
+        return None
+    snap_path = board_items_cache_path(bid)
+    if not os.path.isfile(snap_path):
+        return None
+    try:
+        with open(snap_path, encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            return {str(k): v for k, v in raw.items() if isinstance(k, str) and isinstance(v, dict)}
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = "") -> None:
+    bid = (board_id or resolve_board_id()).strip()
+    if not bid:
+        return
+    cur = load_board_snapshot_for_guard(bid)
+    if cur is None:
+        return
+    for entry in docs:
+        doc_id = str(entry.get("doc_id") or "").strip()
+        if not doc_id or doc_id.startswith("_"):
+            continue
+        d = entry.get("data")
+        if not isinstance(d, dict):
+            continue
+        if entry.get("op") == "set":
+            cur[doc_id] = dict(d)
+        elif entry.get("op") == "update":
+            cur[doc_id] = apply_update_patch(cur.get(doc_id), d)
+    save_board_snapshot_for_guard(cur, bid)
+
+
 def validate_write_docs(
     docs: List[Dict[str, Any]],
     now_epoch: Optional[float] = None,
@@ -274,12 +370,25 @@ def validate_write_docs(
     limit = int(time.time() if now_epoch is None else now_epoch) + SKEW_SECONDS
     hard_problems: List[str] = []
     batch_ts: Dict[str, Dict[str, str]] = {}
+    working_existing: Optional[Dict[str, Dict[str, Any]]] = (
+        dict(existing_items) if existing_items is not None else None
+    )
     for entry in docs:
         doc_id = entry["doc_id"]
+        d = entry["data"]
+        if entry["op"] == "set" and _has_delete_tombstone_recursive(d):
+            hard_problems.append(
+                f"- {doc_id}: op=set の書き込みには削除指定 {{\"__delete__\": true}} を使えません（Artifact write_db が拒否するため、不要なキーは最初から省いて書いてください）"
+            )
         if doc_id == "_receipt":
             continue
-        d = entry["data"]
-        for k in ("updatedAt", "handledAt", "forwardedAt"):
+        if entry["op"] == "set" and isinstance(working_existing, dict) and doc_id in working_existing:
+            hard_problems.append(
+                f"- {doc_id}: 既存のボード項目に対して op=set（全置換）を使うと保存済みの返事履歴や手並べ位置が消えます。op=update（scripts/yt.py board writes）で書き換えてください"
+            )
+        if "detail" in d and d["detail"] is not None and not isinstance(d["detail"], str):
+            hard_problems.append(f"- {doc_id}: detail は文字列で書いてください")
+        for k in ("updatedAt", "handledAt", "forwardedAt", "holdAt"):
             ep = _parse_iso_epoch(d.get(k))
             if ep is not None and ep > limit:
                 hard_problems.append(
@@ -308,7 +417,36 @@ def validate_write_docs(
                 hard_problems.append(
                     f"- {doc_id}: detail におすすめがあるのに、原典（読んだもの / Sources / links）と具体的な根拠（ファイル:行・PR/Issue番号・コマンド出力・根拠: …）の両方が揃っていない。links に URL を置くだけでも通らないため、detail に確認した原典と具体的根拠を書く"
                 )
-        old_item = existing_items.get(doc_id) if (existing_items is not None and entry["op"] == "update") else None
+        old_item = working_existing.get(doc_id) if (working_existing is not None and entry["op"] == "update") else None
+        if isinstance(old_item, dict):
+            old_rep_s = str(old_item.get("repliedAt") or "").strip()
+            old_hnd_s = str(old_item.get("handledAt") or "").strip()
+            if old_rep_s and (not old_hnd_s or iso_gt(old_rep_s, old_hnd_s)):
+                old_cb_d = old_item.get("choiceBindings")
+                old_ask_s = old_item.get("ask")
+                old_is_ext_post = (
+                    isinstance(old_cb_d, dict)
+                    and any(isinstance(v, dict) and v.get("action") == "external_post" for v in old_cb_d.values())
+                ) or (
+                    isinstance(old_ask_s, str)
+                    and bool(POST_ASK_RE.search(old_ask_s))
+                    and not bool(BOT_REPLY_ASK_RE.search(old_ask_s))
+                )
+                g_keys = ("column", "ask", "choices", "choiceBindings", "detail") if old_is_ext_post else (
+                    "column", "ask", "choices", "choiceBindings"
+                )
+                changed_protected_q = any(k in d and d[k] != old_item.get(k) for k in g_keys)
+                new_hnd_s = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
+                must_full_handle = old_is_ext_post or ("choiceBindings" in d and d["choiceBindings"] != old_item.get("choiceBindings"))
+                if must_full_handle:
+                    hnd_ok = bool(new_hnd_s) and iso_ge(new_hnd_s, old_rep_s)
+                else:
+                    hnd_ok = bool(new_hnd_s) and (not old_hnd_s or iso_gt(new_hnd_s, old_hnd_s))
+                if changed_protected_q and not hnd_ok:
+                    hard_problems.append(
+                        f"- {doc_id}: 未処理の返事（repliedAt: {old_rep_s}）が残っている項目の {'・'.join(g_keys)} を handledAt の進行なしで書き換えると、古い返事が新しい内容への承認に誤用されます。handledAt に進めた返事の repliedAt を指定してください"
+                    )
+        eff_item = apply_update_patch(old_item, d) if entry["op"] == "update" else dict(d)
         choices_known = ("choices" in d) or isinstance(old_item, dict) or (entry["op"] == "set")
         eff_choices_raw = d["choices"] if "choices" in d else (old_item.get("choices") if isinstance(old_item, dict) else None)
         valid_ch = [str(c) for c in (eff_choices_raw or []) if isinstance(c, str) and c] if isinstance(eff_choices_raw, list) else []
@@ -326,6 +464,42 @@ def validate_write_docs(
                 hard_problems.append(
                     f"- {doc_id}: recommendedChoice（{eff_rec_choice!r}）が choices に含まれていません。choices のいずれかの文字列をそのまま指定してください"
                 )
+        had_cb_tombstones = (
+            entry["op"] == "update"
+            and isinstance(d.get("choiceBindings"), dict)
+            and bool(d["choiceBindings"])
+            and any(is_delete_tombstone(v) for v in d["choiceBindings"].values())
+        )
+        if "choiceBindings" in d and d["choiceBindings"] is not None:
+            if not isinstance(d["choiceBindings"], dict) or not d["choiceBindings"]:
+                hard_problems.append(f"- {doc_id}: choiceBindings は空でないオブジェクト（または null）で指定してください")
+        eff_cb = eff_item.get("choiceBindings")
+        if (
+            eff_cb is not None
+            and not ("choiceBindings" in d and (not isinstance(d["choiceBindings"], dict) or not d["choiceBindings"]))
+            and (entry["op"] == "set" or any(k in d for k in ("choiceBindings", "choices", "url", "repo", "links", "work")))
+        ):
+            if not choices_known and strip_tombstones_dict(eff_cb):
+                hard_problems.append(
+                    f"- {doc_id}: choiceBindings を更新するときは、整合検証と古いキー残存防止のため choices も同じ書き込みに含めるか scripts/yt.py board writes を使ってください"
+                )
+            else:
+                scope_known = (
+                    entry["op"] == "set"
+                    or isinstance(old_item, dict)
+                    or any(k in d for k in ("url", "repo", "links", "work"))
+                )
+                cb_err = validate_item_choice_bindings_scope(
+                    doc_id,
+                    eff_item,
+                    eff_cb,
+                    choices=eff_choices_raw,
+                    require_choices=True,
+                    allow_all_deleted=had_cb_tombstones,
+                    scope_known=scope_known,
+                )
+                if cb_err:
+                    hard_problems.append(f"- {doc_id}: {cb_err}")
         rec_col = d["column"] if "column" in d else (old_item.get("column") if isinstance(old_item, dict) else ("you" if entry["op"] == "set" else None))
         rec_detail = d["detail"] if "detail" in d else (old_item.get("detail") if isinstance(old_item, dict) else None)
         rec_wait = d["waitFor"] if "waitFor" in d else (old_item.get("waitFor") if isinstance(old_item, dict) else "")
@@ -349,10 +523,22 @@ def validate_write_docs(
                 hard_problems.append(
                     f"- {doc_id}: detail におすすめがあるのに choices のどれとも一意に一致せず、recommendedChoice も未指定です。recommendedChoice に choices のいずれかの文字列をそのまま指定してください"
                 )
-        if "pair" in d and d["pair"] is not None and not is_valid_pair_obj(d["pair"]):
-            hard_problems.append(
-                f"- {doc_id}: pair 欄の形式が不正です。{{\"peer\": \"<当てた相手>\", \"verdict\": \"<採否・指摘なし>\"}}（必要時 \"unreached\" を追加）または {{\"exempt\": \"<対象外理由>\"}}（消すときは null）で書いてください"
-            )
+        had_pair_tombstones = (
+            entry["op"] == "update"
+            and isinstance(d.get("pair"), dict)
+            and bool(d["pair"])
+            and any(is_delete_tombstone(v) for v in d["pair"].values())
+        )
+        eff_pair_val = eff_item.get("pair") if entry["op"] == "update" else d.get("pair")
+        if "pair" in d and d["pair"] is not None:
+            if not isinstance(d["pair"], dict) or not d["pair"]:
+                hard_problems.append(
+                    f"- {doc_id}: pair 欄の形式が不正です。{{\"peer\": \"<当てた相手>\", \"verdict\": \"<採否・指摘なし>\"}}（必要時 \"unreached\" を追加）または {{\"exempt\": \"<対象外理由>\"}}（消すときは null）で書いてください"
+                )
+            elif not (had_pair_tombstones and eff_pair_val == {}) and not is_valid_pair_obj(eff_pair_val):
+                hard_problems.append(
+                    f"- {doc_id}: pair 欄の形式が不正です。{{\"peer\": \"<当てた相手>\", \"verdict\": \"<採否・指摘なし>\"}}（必要時 \"unreached\" を追加）または {{\"exempt\": \"<対象外理由>\"}}（消すときは null）で書いてください"
+                )
         # decide のペアの欄は、TODO に出ると分かる書き込み（column に you を書いたか、列を書かずに新しく作る set）なら、
         # waitFor が残っていても見る。列を書かない update は、今の列が WAITING かもしれないので見ない。
         # existing_items が渡された事前検査では、detail / pair / column / ask のいずれかを触る update について
@@ -360,13 +546,13 @@ def validate_write_docs(
         # ボード（board.html の colOf）は、waiting・done 以外の列（null や知らない値を含む）を TODO に出す。
         if isinstance(old_item, dict):
             touches_decide = any(k in d for k in ("detail", "pair", "column", "ask"))
-            eff_col = d["column"] if "column" in d else old_item.get("column")
-            eff_detail = d["detail"] if "detail" in d else old_item.get("detail")
-            eff_pair = d["pair"] if "pair" in d else old_item.get("pair")
+            eff_col = eff_item.get("column")
+            eff_detail = eff_item.get("detail")
+            eff_pair = None if eff_pair_val == {} else eff_pair_val
             decide_todo = touches_decide and (eff_col not in ("waiting", "done"))
         else:
             eff_detail = detail
-            eff_pair = d.get("pair")
+            eff_pair = None if eff_pair_val == {} else eff_pair_val
             if "column" in d:
                 decide_todo = d.get("column") not in ("waiting", "done")
             else:
@@ -377,19 +563,42 @@ def validate_write_docs(
                 hard_problems.append(
                     f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、pair 欄（または従来の「ペア:」1 行）が無い。pair 欄に {{\"peer\": \"<当てた相手>\", \"verdict\": \"<指摘ごとの採否か『指摘なし』>\"}}（呼べなかった相手があれば \"unreached\" を追加、事実確認のみなら {{\"exempt\": \"事実を確かめる Issue\"}}）を書いてください（work の playbooks/decide.md 手順 3・4）"
                 )
-        ask = d.get("ask")
-        if (
-            col == "you"
-            and "ask" in d
-            and isinstance(ask, str)
-            and POST_ASK_RE.search(ask)
-            and not BOT_REPLY_ASK_RE.search(ask)
-        ):
-            body = str(d.get("detail") or "").strip() if d.get("detail") is not None else ""
-            if ("detail" not in d) or len(body) == 0 or bool(PATH_ONLY_DETAIL_RE.match(body)):
-                hard_problems.append(
-                    f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（board の「項目の書き方」）"
-                )
+        eff_cb_clean = strip_tombstones_dict(eff_cb) if isinstance(eff_cb, dict) else {}
+        has_ext_post_cb = any(isinstance(v, dict) and v.get("action") == "external_post" for v in eff_cb_clean.values())
+        if isinstance(old_item, dict):
+            eff_col_post = eff_item.get("column") if eff_item.get("column") is not None else "you"
+            eff_ask_post = eff_item.get("ask")
+            is_post_ask = (
+                isinstance(eff_ask_post, str)
+                and bool(POST_ASK_RE.search(eff_ask_post))
+                and not bool(BOT_REPLY_ASK_RE.search(eff_ask_post))
+            )
+            touches_post = any(k in d for k in ("ask", "detail", "choiceBindings", "column"))
+            if touches_post and eff_col_post not in ("waiting", "done") and (is_post_ask or has_ext_post_cb):
+                raw_ed = eff_item.get("detail")
+                eff_body = raw_ed.strip() if isinstance(raw_ed, str) else ""
+                if len(eff_body) == 0 or bool(PATH_ONLY_DETAIL_RE.match(eff_body)):
+                    hard_problems.append(
+                        f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（board の「項目の書き方」）"
+                    )
+        else:
+            ask = d.get("ask")
+            is_post_ask = (
+                "ask" in d
+                and isinstance(ask, str)
+                and bool(POST_ASK_RE.search(ask))
+                and not bool(BOT_REPLY_ASK_RE.search(ask))
+            )
+            implied_waiting_update = entry["op"] == "update" and ("column" not in d) and len(wait_for_str) > 0
+            if col not in ("waiting", "done") and not implied_waiting_update and (is_post_ask or ("choiceBindings" in d and has_ext_post_cb)):
+                raw_dd = d.get("detail")
+                body = raw_dd.strip() if isinstance(raw_dd, str) else ""
+                if ("detail" not in d) or len(body) == 0 or bool(PATH_ONLY_DETAIL_RE.match(body)):
+                    hard_problems.append(
+                        f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（board の「項目の書き方」）"
+                    )
+        if working_existing is not None:
+            working_existing[doc_id] = eff_item
 
     if hard_problems:
         return [], hard_problems, []
@@ -403,9 +612,9 @@ def validate_write_docs(
             if "sources" not in d or not isinstance(d.get("sources"), list):
                 problems.append("- _receipt: sources 配列が無い（scripts/yt.py board receipt で生成する）")
         else:
-            if any(k in d for k in ("ask", "column", "choices")) and "handledAt" not in d:
+            if any(k in d for k in ("ask", "column", "choices", "choiceBindings")) and "handledAt" not in d:
                 problems.append(
-                    f"- {doc_id}: ask・column・choices を書き換えるのに handledAt が無い。項目を読み直し、進めた返事があればその repliedAt を、無ければ読んだ handledAt（無ければ \"\"）を入れる"
+                    f"- {doc_id}: ask・column・choices・choiceBindings を書き換えるのに handledAt が無い。項目を読み直し、進めた返事があればその repliedAt を、無ければ読んだ handledAt（無ければ \"\"）を入れる"
                 )
             col_val = d.get("column") if d.get("column") is not None else ""
             is_waiting = (col_val == "waiting") or ("column" not in d and "waitFor" in d)
@@ -434,7 +643,7 @@ def _revoke_stale_approvals(docs: List[Dict[str, Any]]) -> None:
         d = entry.get("data")
         if not isinstance(d, dict):
             continue
-        has_struct = any(k in d for k in ("column", "ask", "choices"))
+        has_struct = any(k in d for k in ("column", "ask", "choices", "choiceBindings"))
         handled_s = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
         fwd_s = str(d.get("forwardedAt") or "").strip() if isinstance(d.get("forwardedAt"), str) else ""
         if fwd_s and not handled_s and not has_struct:
@@ -475,7 +684,8 @@ def run() -> int:
     if not docs:
         return 0
 
-    reply_lines, hard_problems, problems = validate_write_docs(docs)
+    existing_items = load_board_snapshot_for_guard(board_id)
+    reply_lines, hard_problems, problems = validate_write_docs(docs, existing_items=existing_items)
     if reply_lines:
         _deny(
             "YOUR TURN!!! への書き込みを止めました（board の「項目の書き方」）。\n"

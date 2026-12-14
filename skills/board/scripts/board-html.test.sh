@@ -407,7 +407,7 @@ ta.trigger("input");
 __buttons(todoRow, "Save reply")[0].trigger("click");
 var p1 = __PATCHES[__PATCHES.length - 1];
 __assert("購読・更新対象のコレクションが items である", __COLLECTIONS.join(","), "items");
-__assert("Save reply が選択肢・補足・当時の state/detail/choices 履歴を保存し updatedAt を変えない",
+__assert("Save reply が選択肢・補足・当時の state/detail/choices/links 履歴を保存し updatedAt を変えない",
   [
     p1.id,
     p1.patch.reply,
@@ -416,15 +416,16 @@ __assert("Save reply が選択肢・補足・当時の state/detail/choices 履�
     p1.patch.replies[0].state === origTodoState,
     p1.patch.replies[0].detail === origTodoDetail,
     p1.patch.replies[0].choices.join("/"),
+    Array.isArray(p1.patch.replies[0].links) && p1.patch.replies[0].links[1].url === "https://example.com/spec",
     p1.patch.updatedAt === undefined
   ].join("|"),
-  "todo-1|マージする|よろしく|1|true|true|マージする/待つ|true");
+  "todo-1|マージする|よろしく|1|true|true|マージする/待つ|true|true");
 __assert("返信保存後は REPLIED に移り TODO 件数が 0 になる", __BY_ID["n-you"].textContent, "0");
 
 var holdRow = __BY_ID["col-hold"].children[0];
 __buttons(holdRow, "Back to TODO")[0].trigger("click");
 var pHold = __PATCHES[__PATCHES.length - 1];
-__assert("保留解除で hold=false のみを書き込む", pHold.id + ":" + pHold.patch.hold + ":" + Object.keys(pHold.patch).join(","), "hold-1:false:hold");
+__assert("保留解除で updatedAt を変えず hold=false と holdAt クリアのみを書き込む", pHold.id + ":" + pHold.patch.hold + ":" + pHold.patch.holdAt + ":" + Object.keys(pHold.patch).join(","), "hold-1:false::hold,holdAt");
 
 var unheldRow = __BY_ID["col-you"].children[0];
 __buttons(unheldRow, "Won't do")[0].trigger("click");
@@ -584,8 +585,8 @@ __assert("ほかの行を通ってから自分の行に戻して落とすと、�
 before = __PATCHES.length;
 __buttons(__todoRow("A"), "Put on hold")[0].trigger("click");
 var pa = __PATCHES.slice(before);
-__assert("保留にすると、その項目をすぐ上に置いていた項目に、保留にした項目のすぐ上を書く",
-  pa.map(function(x){ return x.id + ":" + JSON.stringify(x.patch); }).join(","), 's-c:{"userAfter":""},s-a:{"hold":true}');
+__assert("保留にすると、その項目をすぐ上に置いていた項目に保留にした項目のすぐ上を書き、本体には updatedAt を変えず hold=true と holdAt 時刻を書く",
+  pa.map(function(x){ return x.id + ":" + (x.id === "s-a" ? (x.patch.hold + ":" + (/^\d{4}-\d{2}-\d{2}T/.test(x.patch.holdAt || "")) + ":" + Object.keys(x.patch).join(",")) : JSON.stringify(x.patch)); }).join(","), 's-c:{"userAfter":""},s-a:true:true:hold,holdAt');
 __assert("保留にしたあとの並びで、すぐ後ろに置いていた項目は元の位置に残る", __todoTitles().join(","), "C,B,D");
 __buttons(__BY_ID["col-hold"].children.filter(function(li){ return /\bitem\b/.test(li.className); })[0], "Back to TODO")[0].trigger("click");
 __assert("保留を外しても、すぐ後ろに置いていた項目は付いてこない", __todoTitles().join(","), "C,A,B,D");

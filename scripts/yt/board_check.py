@@ -40,10 +40,14 @@ import os
 import re
 import sys
 
+from yt.board_guard import apply_update_patch
 from yt.decisions import load_retro_state
 from yt.pr_checklist import extract_item_pr_refs, extract_unchecked_items, unchecked_digest
 
 PR_URL = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/pull/(\d+)")
+GH_ISSUE_URL = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/issues/(\d+)")
+UNAMBIG_PR_DOC_ID = re.compile(r"^pr-([A-Za-z0-9_.]+)-([A-Za-z0-9_.]+)-(\d+)$")
+UNAMBIG_ISSUE_DOC_ID = re.compile(r"^issue-([A-Za-z0-9_.]+)-([A-Za-z0-9_.]+)-(\d+)$")
 DATE = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
 REVIEW_WAIT = re.compile(r"レビュー|review|approve|承認", re.I)
 HUMAN_REVIEW = re.compile(r"人の\s*(?:レビュー|承認)|human\s*(?:review|approval)", re.I)
@@ -207,9 +211,9 @@ def _overlay_changes(board, changes_path):
                     if keep_wait_for and ck == "waitFor":
                         continue
                     cur[ck] = cv
-            cur.update(cleaned)
+            cur = apply_update_patch(cur, cleaned)
         else:
-            cur = dict(cleaned)
+            cur = apply_update_patch({}, cleaned)
         merged[item_id] = (cur, json.dumps(cur, ensure_ascii=False))
     return merged
 
@@ -415,24 +419,79 @@ def waiting_prs(item, waited_only=False):
     return sorted(found)
 
 
+def _primary_hold_prs(item_id, item):
+    found = {m.groups() for m in PR_URL.finditer(str(item.get("url") or ""))}
+    if not found:
+        m = UNAMBIG_PR_DOC_ID.match(item_id)
+        if m:
+            found.add(m.groups())
+    return sorted(found)
+
+
+def _primary_hold_issues(item_id, item):
+    found = {m.groups() for m in GH_ISSUE_URL.finditer(str(item.get("url") or ""))}
+    if not found:
+        m = UNAMBIG_ISSUE_DOC_ID.match(item_id)
+        if m:
+            found.add(m.groups())
+    return sorted(found)
+
+
+def _latest_hold_touch(item):
+    best = None
+    for k in ("holdAt", "updatedAt", "repliedAt", "handledAt"):
+        dt = parse_time(item.get(k, ""))
+        if dt is not None and (best is None or dt > best):
+            best = dt
+    return best
+
+
+def _hold_start_for_stale(item):
+    """ON HOLD 長期保留の起点時刻。holdAt があれば優先し、未記録の旧項目のみ最終更新にフォールバックする。"""
+    dt_hold = parse_time(item.get("holdAt", ""))
+    return dt_hold if dt_hold is not None else _latest_hold_touch(item)
+
+
+def _hold_since_for_woken(item):
+    """ON HOLD 起床判定の基準時刻。holdAt があれば非回答メタ更新（updatedAt）で前倒しして人の動きを取りこぼさないよう max(holdAt, repliedAt, handledAt) を使う。"""
+    dt_hold = parse_time(item.get("holdAt", ""))
+    if dt_hold is None:
+        return _latest_hold_touch(item)
+    best = dt_hold
+    for k in ("repliedAt", "handledAt"):
+        dt = parse_time(item.get(k, ""))
+        if dt is not None and dt > best:
+            best = dt
+    return best
+
+
 def woken(args, github_provider=None):
     if github_provider is None:
         print("## 人の動きがあった待ちの項目")
+        print("なし")
+        print("\n## 人の動きがあった ON HOLD の項目")
         print("なし")
         print("\n## 取得できなかったもの")
         print("なし")
         return
     board = load_board(args.board)
     me = github_provider.current_login()
-    found, failed, cache = [], [], {}
+    found, hold_found, failed, cache, issue_cache = [], [], [], {}, {}
     for item_id, (item, _) in sorted(board.items()):
-        if item.get("column") != "waiting":
+        col = item.get("column") or "you"
+        is_waiting = col == "waiting"
+        is_hold = col == "you" and bool(item.get("hold"))
+        if not is_waiting and not is_hold:
             continue
-        since = parse_time(item.get("updatedAt", ""))
+        since = parse_time(item.get("updatedAt", "")) if is_waiting else _hold_since_for_woken(item)
         if since is None:
             failed.append(f"{item_id}（updatedAt を読めない）")
             continue
-        prs = waiting_prs(item, waited_only=True) or waiting_prs(item, waited_only=False)
+        target_out = found if is_waiting else hold_found
+        hold_issues = _primary_hold_issues(item_id, item) if is_hold else []
+        prs = (waiting_prs(item, waited_only=True) or waiting_prs(item, waited_only=False)) if is_waiting else (
+            _primary_hold_prs(item_id, item) or ([] if hold_issues else waiting_prs(item, waited_only=False))
+        )
         for owner, repo, num in prs:
             key = (owner, repo, num)
             if key not in cache:
@@ -446,10 +505,26 @@ def woken(args, github_provider=None):
                 at = parse_time(e["at"])
                 if at and at > since:
                     state = f" {e['state']}" if e["kind"] == "review" else ""
-                    found.append(f"- {item_id}: {url} {e['kind']} {e['login']}{state} {e['at']} {e['url']}")
+                    target_out.append(f"- {item_id}: {url} {e['kind']} {e['login']}{state} {e['at']} {e['url']}")
+        if is_hold and hasattr(github_provider, "issue_human_activity"):
+            for owner, repo, num in _primary_hold_issues(item_id, item):
+                ikey = (owner, repo, num)
+                if ikey not in issue_cache:
+                    issue_cache[ikey] = github_provider.issue_human_activity(owner, repo, num, me) if me else None
+                ievents = issue_cache[ikey]
+                iurl = f"https://github.com/{owner}/{repo}/issues/{num}"
+                if ievents is None:
+                    failed.append(f"{item_id} の {iurl}")
+                    continue
+                for e in sorted(ievents, key=lambda e: e["at"]):
+                    at = parse_time(e["at"])
+                    if at and at > since:
+                        target_out.append(f"- {item_id}: {iurl} {e['kind']} {e['login']} {e['at']} {e['url']}")
 
     print("## 人の動きがあった待ちの項目")
     print("\n".join(found) if found else "なし")
+    print("\n## 人の動きがあった ON HOLD の項目")
+    print("\n".join(hold_found) if hold_found else "なし")
     print("\n## 取得できなかったもの")
     if not me:
         failed.insert(0, "GitHub のログイン名（gh api user）")
@@ -459,8 +534,14 @@ def woken(args, github_provider=None):
 def done(args, github_provider=None):
     board = load_board(args.board)
     today = args.today or datetime.date.today().isoformat()
+    try:
+        today_date = datetime.date.fromisoformat(today)
+    except ValueError:
+        today_date = datetime.date.today()
+    hold_stale_days = int(getattr(args, "hold_stale_days", 14) or 14)
     found, dated, unassigned, ci_passed, item_done, session_check, done_unchecked, failed = [], [], [], [], [], [], [], []
-    cache, ci_cache = {}, {}
+    hold_closed, hold_stale, hold_sessions = [], [], []
+    cache, ci_cache, issue_cache = {}, {}, {}
     for item_id, (item, _) in sorted(board.items()):
         col = item.get("column") or "you"
         if col == "done":
@@ -490,6 +571,45 @@ def done(args, github_provider=None):
                     continue
                 for url, u_items in pr_hits:
                     done_unchecked.append(f"- {item_id}: {url} に未チェック項目が {len(u_items)} 件残っている（例: {u_items[0]}）")
+            continue
+        if col == "you" and bool(item.get("hold")):
+            last_dt = _hold_start_for_stale(item)
+            if last_dt is not None and hold_stale_days > 0:
+                age_days = (today_date - last_dt.date()).days
+                if age_days >= hold_stale_days:
+                    hold_stale.append(f"- {item_id}: {last_dt.date().isoformat()} から {age_days} 日経過")
+            h_sids = set(SESSION_ID_RE.findall(str(item.get("waitFor") or "")))
+            raw_hs = str(item.get("session") or "").strip()
+            if raw_hs:
+                h_sids.add(raw_hs)
+            if h_sids:
+                hold_sessions.append(f"- {item_id}: {', '.join(sorted(h_sids))}")
+            if github_provider is not None:
+                for owner, repo, num in _primary_hold_prs(item_id, item):
+                    key = (owner, repo, num)
+                    if key not in cache:
+                        cache[key] = github_provider.pull_status(owner, repo, num)
+                    pr = cache[key]
+                    url = f"https://github.com/{owner}/{repo}/pull/{num}"
+                    if pr is None:
+                        failed.append(f"{item_id} の {url}")
+                    elif pr.get("merged_at"):
+                        hold_closed.append(f"- {item_id}: {url} merged {pr['merged_at']}")
+                    elif pr.get("state") == "closed":
+                        hold_closed.append(f"- {item_id}: {url} closed")
+                if hasattr(github_provider, "issue_status"):
+                    for owner, repo, num in _primary_hold_issues(item_id, item):
+                        ikey = (owner, repo, num)
+                        if ikey not in issue_cache:
+                            issue_cache[ikey] = github_provider.issue_status(owner, repo, num)
+                        iss = issue_cache[ikey]
+                        iurl = f"https://github.com/{owner}/{repo}/issues/{num}"
+                        if iss is None:
+                            failed.append(f"{item_id} の {iurl}")
+                        elif iss.get("state") == "closed":
+                            closed_at = str(iss.get("closed_at") or "").strip()
+                            suffix = f" closed {closed_at}" if closed_at else " closed"
+                            hold_closed.append(f"- {item_id}: {iurl}{suffix}")
             continue
         if col != "waiting":
             continue
@@ -550,6 +670,12 @@ def done(args, github_provider=None):
     print("\n".join(session_check) if session_check else "なし")
     print("\n## PR 本文に未チェックの確認項目が残る DONE 項目")
     print("\n".join(done_unchecked) if done_unchecked else "なし")
+    print("\n## 対象が閉じた ON HOLD の項目")
+    print("\n".join(hold_closed) if hold_closed else "なし")
+    print("\n## 長期保留（見直し対象）の ON HOLD の項目")
+    print("\n".join(hold_stale) if hold_stale else "なし")
+    print("\n## セッション状態の確認が必要な ON HOLD の項目")
+    print("\n".join(hold_sessions) if hold_sessions else "なし")
     print("\n## 取得できなかったもの")
     print("\n".join(f"- {x}" for x in failed) if failed else "なし")
 
@@ -574,6 +700,7 @@ def main(argv=None, github_provider=None) -> int:
     d = sub.add_parser("done")
     d.add_argument("--board", required=True)
     d.add_argument("--today", default="")
+    d.add_argument("--hold-stale-days", type=int, default=14)
     args = p.parse_args(argv)
     if not os.path.isdir(args.board):
         sys.exit(f"ボードのフォルダが無い: {args.board}")

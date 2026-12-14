@@ -264,4 +264,71 @@ else
   FAILED=1
 fi
 
+# AC 4-3: フックテスト空振り防止の自動故障注入（正常対照での全通過確認後に、フック個別で exit 1 空出力・不正 JSON・PostToolUse 無消費を注入し確実に fail すること）
+mut_work="$(mktemp -d)" || exit 1
+[ -n "$mut_work" ] && [ -d "$mut_work" ] || exit 1
+mkdir -p "$mut_work/scripts" || exit 1
+ln -s "$ROOT/skills" "$mut_work/skills" || exit 1
+ln -s "$ROOT/hooks" "$mut_work/hooks" || exit 1
+ln -s "$ROOT/.claude-plugin" "$mut_work/.claude-plugin" || exit 1
+ln -s "$ROOT/scripts/yt" "$mut_work/scripts/yt" || exit 1
+cp "$ROOT/scripts/yt.py" "$mut_work/scripts/yt.py" || exit 1
+chmod +x "$mut_work/scripts/yt.py" || exit 1
+for tname in stop-gate.test.sh yt-board-guard.test.sh yt-path-guard.test.sh yt-stop-check.test.sh; do
+  cp "$ROOT/scripts/$tname" "$mut_work/scripts/$tname" || exit 1
+done
+
+mut_errs=""
+# 1. 複製環境での正常対照（未改変 yt.py で 4 本すべて通過することを先に証明し、環境不備による偽合格を排除する）
+for tname in stop-gate.test.sh yt-board-guard.test.sh yt-path-guard.test.sh yt-stop-check.test.sh; do
+  if ! "${TEST_BASH:-/bin/bash}" "$mut_work/scripts/$tname" >/dev/null 2>&1; then
+    mut_errs="${mut_errs} ${tname}(control:unexpected-fail)"
+  fi
+done
+
+# 2. フック個別（target_hc ごと）に故障注入して、対象テストスイートが必ず非ゼロ終了することを確認する
+if [ -z "$mut_errs" ]; then
+  for pair_spec in \
+    "stop-gate:stop-gate.test.sh:exit1" \
+    "stop-gate:stop-gate.test.sh:badjson" \
+    "stop-gate-post:stop-gate.test.sh:noop" \
+    "stop-gate-failure:stop-gate.test.sh:noop" \
+    "board-guard:yt-board-guard.test.sh:exit1" \
+    "board-guard:yt-board-guard.test.sh:badjson" \
+    "path-guard:yt-path-guard.test.sh:exit1" \
+    "path-guard:yt-path-guard.test.sh:badjson" \
+    "stop-check:yt-stop-check.test.sh:exit1" \
+    "stop-check:yt-stop-check.test.sh:badjson"; do
+    target_hc="${pair_spec%%:*}"
+    rest_spec="${pair_spec#*:}"
+    tname="${rest_spec%%:*}"
+    mode="${rest_spec#*:}"
+    cat >"$mut_work/scripts/yt.py" <<EOF
+#!/usr/bin/env python3
+import os, sys
+if len(sys.argv) >= 3 and sys.argv[1] == "hook" and sys.argv[2] == "$target_hc":
+    if "$mode" == "exit1":
+        sys.exit(1)
+    if "$mode" == "noop":
+        sys.exit(0)
+    sys.stdout.write("{broken\n")
+    sys.exit(0)
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from yt.cli import main
+sys.exit(main())
+EOF
+    chmod +x "$mut_work/scripts/yt.py" || exit 1
+    if "${TEST_BASH:-/bin/bash}" "$mut_work/scripts/$tname" >/dev/null 2>&1; then
+      mut_errs="${mut_errs} ${tname}(${target_hc}:${mode}:unexpected-pass)"
+    fi
+  done
+fi
+rm -rf "$mut_work"
+if [ -z "$mut_errs" ]; then
+  echo "ok   AC4-3: 複製対照確認のうえ全フック個別（stop-gate/post/failure/board-guard/path-guard/stop-check）故障注入時に確実に失敗する"
+else
+  echo "FAIL AC4-3: 故障注入検査に失敗したフックテストがある:$mut_errs"
+  FAILED=1
+fi
+
 exit "$FAILED"
