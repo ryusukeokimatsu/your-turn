@@ -2,6 +2,12 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.22] - 2026-12-14
+
+### 修正
+- **`stop-gate` で `claude-code-remote` のセッション間 `send_message` が外部投稿扱いになる誤判定を修正**（`scripts/yt/stop_gate.py`）:
+  - `mcp__claude-code-remote__send_message` と `mcp__claude_code_remote__send_message` の 2 完全名のみを外部投稿対象から除外し（自動 `allow` なし・パススルーのみ）、別サーバ名・表記揺れ・大小文字違いは引き続き `ask` で停止するようにしました。
+
 ## [3.3.21] - 2026-12-13
 
 ### セキュリティ・修正
