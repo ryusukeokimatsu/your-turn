@@ -26,6 +26,45 @@ check() {
   fi
 }
 
+run_stop_hook() {
+  local sub="$1" sid="$2" cwd="$3" cmd="$4"
+  local payload rc=0
+  payload="$(jq -nc --arg s "$sid" --arg cw "$cwd" --arg c "$cmd" '{session_id:$s, tool_name:"Bash", cwd:$cw, tool_input:{command:$c}}')" || {
+    printf 'FAIL 前段入力生成 (%s %s)\n' "$sub" "$sid"
+    FAILED=1
+    return 0
+  }
+  python3 -B "$YT" hook "$sub" <<<"$payload" >/dev/null || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'FAIL 前段フック異常終了 (%s %s): exit %s\n' "$sub" "$sid" "$rc"
+    FAILED=1
+  fi
+}
+
+run_stop_check() {
+  local sid="$1" active="$2" cwd="$3"
+  local payload out rc=0 d
+  payload="$(jq -nc --arg s "$sid" --argjson a "$active" --arg cw "$cwd" '{session_id:$s, stop_hook_active:$a, cwd:$cw}')" || { echo "bad-input"; return 0; }
+  out="$(python3 -B "$YT" hook stop-check <<<"$payload")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "exit:$rc"
+    return 0
+  fi
+  if [ -z "$out" ]; then
+    echo "allow"
+    return 0
+  fi
+  if ! jq -se 'length == 1 and (.[0] | type == "object")' >/dev/null 2>&1 <<<"$out"; then
+    echo "bad-json:$out"
+    return 0
+  fi
+  if ! d="$(jq -r '.decision // "allow"' 2>/dev/null <<<"$out")"; then
+    echo "bad-json:$out"
+    return 0
+  fi
+  echo "${d:-allow}"
+}
+
 git init --bare -q --template="" "$WORK/remote.git"
 git clone -q "$WORK/remote.git" "$WORK/repo"
 git -C "$WORK/repo" config user.name "Test"
@@ -49,15 +88,11 @@ git -C "$WORK/local-only" add x.txt && git -C "$WORK/local-only" commit -q -m "l
 printf 'pre\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "pre unpushed"
 
-jq -nc --arg cw "$WORK/repo" '{session_id:"s-echo", tool_name:"Bash", cwd:$cw, tool_input:{command:"echo \"git commit -m fake\""}}' |
-  python3 -B "$YT" hook stop-gate-post >/dev/null
-res_echo="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-echo", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "未 push コミット存在下でも echo 内の文字列 git commit は記録しない" "${res_echo:-allow}" "allow"
+run_stop_hook stop-gate-post "s-echo" "$WORK/repo" 'echo "git commit -m fake"'
+check "未 push コミット存在下でも echo 内の文字列 git commit は記録しない" "$(run_stop_check "s-echo" false "$WORK/repo")" "allow"
 
-jq -nc --arg cw "$WORK/repo" '{session_id:"s-dry", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit --dry-run -m test"}}' |
-  python3 -B "$YT" hook stop-gate-post >/dev/null
-res_dry="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-dry", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "未 push コミット存在下でも git commit --dry-run は記録しない" "${res_dry:-allow}" "allow"
+run_stop_hook stop-gate-post "s-dry" "$WORK/repo" 'git commit --dry-run -m test'
+check "未 push コミット存在下でも git commit --dry-run は記録しない" "$(run_stop_check "s-dry" false "$WORK/repo")" "allow"
 
 # 空行を含む複数行（git status\n\ngit commit）と --status / -m "--dry-run" 検出 + 別ブランチ切替後もコミット元ブランチを追跡（main 側は push 済み 0 件）
 git -C "$WORK/repo" push -q origin main
@@ -65,56 +100,42 @@ git -C "$WORK/repo" checkout -q -b feat/x
 git -C "$WORK/repo" push -q -u origin feat/x
 printf 'feat-change\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -a --status -m "--dry-run"
-jq -nc --arg cw "$WORK/repo" '{session_id:"s-multi", tool_name:"Bash", cwd:$cw, tool_input:{command:"git status\n\ngit commit --status -m \"--dry-run\" && git checkout main"}}' |
-  python3 -B "$YT" hook stop-gate-post >/dev/null
+run_stop_hook stop-gate-post "s-multi" "$WORK/repo" $'git status\n\ngit commit --status -m "--dry-run" && git checkout main'
 git -C "$WORK/repo" checkout -q main
-res_branch_sw="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-multi", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "空行含む複数行・--status・-m \"--dry-run\" と別ブランチ切替後の未 push 検出" "$res_branch_sw" "block"
+check "空行含む複数行・--status・-m \"--dry-run\" と別ブランチ切替後の未 push 検出" "$(run_stop_check "s-multi" false "$WORK/repo")" "block"
 git -C "$WORK/repo" push -q origin feat/x
-res_after_feat_push="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-multi", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "コミット元ブランチ feat/x の push 後は main 在席のまま allow する" "${res_after_feat_push:-allow}" "allow"
+check "コミット元ブランチ feat/x の push 後は main 在席のまま allow する" "$(run_stop_check "s-multi" false "$WORK/repo")" "allow"
 
 # 本番ルート s1: 未 push コミットを作る + PostToolUse 記録
 printf 'change1\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "unpushed 1"
-jq -nc --arg cw "$WORK/repo" '{session_id:"s1", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"unpushed 1\""}}' |
-  python3 -B "$YT" hook stop-gate-post >/dev/null
-jq -nc --arg cw "$WORK/local-only" '{session_id:"s1", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"loc\""}}' |
-  python3 -B "$YT" hook stop-gate-post >/dev/null
+run_stop_hook stop-gate-post "s1" "$WORK/repo" 'git commit -am "unpushed 1"'
+run_stop_hook stop-gate-post "s1" "$WORK/local-only" 'git commit -am "loc"'
 
-res_block="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s1", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "上流追跡付きリポの未 push コミットがあれば block する" "$res_block" "block"
+check "上流追跡付きリポの未 push コミットがあれば block する" "$(run_stop_check "s1" false "$WORK/repo")" "block"
 
-res_asked="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s1", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "同じ状態の 2 回目 Stop はループ防止のため allow する" "${res_asked:-allow}" "allow"
+check "同じ状態の 2 回目 Stop はループ防止のため allow する" "$(run_stop_check "s1" false "$WORK/repo")" "allow"
 
 # 新しいコミットが増えたら再度 block し、stop_hook_active:true なら必ず allow する
 printf 'change2\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "unpushed 2"
-res_active="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s1", stop_hook_active:true, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "stop_hook_active=true のときは必ず allow する" "${res_active:-allow}" "allow"
+check "stop_hook_active=true のときは必ず allow する" "$(run_stop_check "s1" true "$WORK/repo")" "allow"
 
-res_reblock="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s1", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "追加コミットで HEAD が進んだら再び block する" "$res_reblock" "block"
+check "追加コミットで HEAD が進んだら再び block する" "$(run_stop_check "s1" false "$WORK/repo")" "block"
 
 # push 完了後は allow
 git -C "$WORK/repo" push -q origin main
-res_pushed="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s1", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "push 後は上流なしローカル専用リポがあっても allow する" "${res_pushed:-allow}" "allow"
+check "push 後は上流なしローカル専用リポがあっても allow する" "$(run_stop_check "s1" false "$WORK/repo")" "allow"
 
 # M4: -o --dry-run / --long --dry-run は非記録、-am "--dry-run" は記録、別 worktree ブランチを混同しない
 git -C "$WORK/repo" push -q origin main
 printf 'm4a\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "unpushed-o-check"
-jq -nc --arg cw "$WORK/repo" '{session_id:"s-o", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -o a.txt --dry-run; git commit --long --dry-run"}}' |
-  python3 -B "$YT" hook stop-gate-post >/dev/null
-res_o_dry="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-o", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "M4: git commit -o --dry-run / --long --dry-run は非コミット扱い" "${res_o_dry:-allow}" "allow"
+run_stop_hook stop-gate-post "s-o" "$WORK/repo" 'git commit -o a.txt --dry-run; git commit --long --dry-run'
+check "M4: git commit -o --dry-run / --long --dry-run は非コミット扱い" "$(run_stop_check "s-o" false "$WORK/repo")" "allow"
 
-jq -nc --arg cw "$WORK/repo" '{session_id:"s-am", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"--dry-run\""}}' |
-  python3 -B "$YT" hook stop-gate-post >/dev/null
-res_am_drymsg="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-am", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "M4: 連結短オプション -am \"--dry-run\" の引数を --dry-run と誤認せず記録・block する" "$res_am_drymsg" "block"
+run_stop_hook stop-gate-post "s-am" "$WORK/repo" 'git commit -am "--dry-run"'
+check "M4: 連結短オプション -am \"--dry-run\" の引数を --dry-run と誤認せず記録・block する" "$(run_stop_check "s-am" false "$WORK/repo")" "block"
 git -C "$WORK/repo" push -q origin main
 
 # 別 worktree に未 push コミットがあっても現 worktree (HEAD) のみにスコープする
@@ -128,17 +149,13 @@ git -C "$WORK/wt-other" commit -q -am "wt unpushed 2"
 
 printf 'm4b\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "main commit"
-jq -nc --arg cw "$WORK/repo" '{session_id:"s-wt", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"main commit\""}}' |
-  python3 -B "$YT" hook stop-gate-post >/dev/null
+run_stop_hook stop-gate-post "s-wt" "$WORK/repo" 'git commit -am "main commit"'
 git -C "$WORK/repo" push -q origin main
-res_wt_iso="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-wt", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "M4: 別 worktree の未 push コミットは現 worktree の HEAD 追跡に含めない" "${res_wt_iso:-allow}" "allow"
+check "M4: 別 worktree の未 push コミットは現 worktree の HEAD 追跡に含めない" "$(run_stop_check "s-wt" false "$WORK/repo")" "allow"
 
 # R5: -u --dry-run / --long 単独は非記録 + checkout 後でも %gd(unix reflog 時刻)で古い main に惑わされず block する
-jq -nc --arg cw "$WORK/repo" '{session_id:"s-u-dry", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -u --dry-run; git commit --long"}}' |
-  python3 -B "$YT" hook stop-gate-post >/dev/null
-res_u_dry="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-u-dry", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "R5: git commit -u --dry-run と --long 単独は非記録で allow する" "${res_u_dry:-allow}" "allow"
+run_stop_hook stop-gate-post "s-u-dry" "$WORK/repo" 'git commit -u --dry-run; git commit --long'
+check "R5: git commit -u --dry-run と --long 単独は非記録で allow する" "$(run_stop_check "s-u-dry" false "$WORK/repo")" "allow"
 
 git -C "$WORK/repo" checkout -q --orphan old-main
 git -C "$WORK/repo" rm -rfq . >/dev/null 2>&1 || true
@@ -151,23 +168,17 @@ git -C "$WORK/repo" push -q -u origin feat/old-main-check
 printf 'feat-old-check\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "feat commit before checkout old-main"
 git -C "$WORK/repo" checkout -q old-main
-jq -nc --arg cw "$WORK/repo" '{session_id:"s-reflog-gd", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"feat\" && git checkout old-main"}}' |
-  python3 -B "$YT" hook stop-gate-post >/dev/null
-res_old_co="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-reflog-gd", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "R5: feat コミット直後に2020年の古い別ブランチへ checkout してから Post フックが走っても未 push を block する" "$res_old_co" "block"
+run_stop_hook stop-gate-post "s-reflog-gd" "$WORK/repo" 'git commit -am "feat" && git checkout old-main'
+check "R5: feat コミット直後に2020年の古い別ブランチへ checkout してから Post フックが走っても未 push を block する" "$(run_stop_check "s-reflog-gd" false "$WORK/repo")" "block"
 
 git -C "$WORK/repo" checkout -q main
 printf 'fail-chain\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "commit before failed cmd"
-jq -nc --arg cw "$WORK/repo" '{session_id:"s-fail-post", tool_name:"Bash", cwd:$cw, tool_input:{command:"git commit -am \"commit before failed cmd\" && false"}}' |
-  python3 -B "$YT" hook stop-gate-failure >/dev/null
-res_fail_post="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-fail-post", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "PostToolUseFailure 経由の git commit && false でも未 push コミットを検出し block する" "$res_fail_post" "block"
+run_stop_hook stop-gate-failure "s-fail-post" "$WORK/repo" 'git commit -am "commit before failed cmd" && false'
+check "PostToolUseFailure 経由の git commit && false でも未 push コミットを検出し block する" "$(run_stop_check "s-fail-post" false "$WORK/repo")" "block"
 git -C "$WORK/repo" reflog expire --expire=now --all
-jq -nc --arg cw "$WORK/repo" '{session_id:"s-fail-never", tool_name:"Bash", cwd:$cw, tool_input:{command:"false && git commit -am \"never committed\""}}' |
-  python3 -B "$YT" hook stop-gate-failure >/dev/null
-res_fail_never="$(jq -nc --arg cw "$WORK/repo" '{session_id:"s-fail-never", stop_hook_active:false, cwd:$cw}' | python3 -B "$YT" hook stop-check | jq -r '.decision // "allow"')"
-check "PostToolUseFailure で git commit 未実行（直近 reflog 無し）なら既存未 push があっても誤記録しない" "${res_fail_never:-allow}" "allow"
+run_stop_hook stop-gate-failure "s-fail-never" "$WORK/repo" 'false && git commit -am "never committed"'
+check "PostToolUseFailure で git commit 未実行（直近 reflog 無し）なら既存未 push があっても誤記録しない" "$(run_stop_check "s-fail-never" false "$WORK/repo")" "allow"
 git -C "$WORK/repo" push -q origin main
 
 exit "$FAILED"

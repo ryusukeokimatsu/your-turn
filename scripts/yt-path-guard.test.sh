@@ -28,9 +28,25 @@ check() {
 }
 
 run_pg() {
-  local tool="$1" inp="$2" d
-  d="$(jq -nc --arg t "$tool" --arg cw "$WORK/proj" --argjson i "$inp" '{tool_name:$t, cwd:$cw, tool_input:$i}' |
-    python3 -B "$YT" hook path-guard | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+  local tool="$1" inp="$2" payload out rc=0 d
+  payload="$(jq -nc --arg t "$tool" --arg cw "$WORK/proj" --argjson i "$inp" '{tool_name:$t, cwd:$cw, tool_input:$i}')" || { echo "bad-input"; return 0; }
+  out="$(python3 -B "$YT" hook path-guard <<<"$payload")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "exit:$rc"
+    return 0
+  fi
+  if [ -z "$out" ]; then
+    echo "allow"
+    return 0
+  fi
+  if ! jq -se 'length == 1 and (.[0] | type == "object")' >/dev/null 2>&1 <<<"$out"; then
+    echo "bad-json:$out"
+    return 0
+  fi
+  if ! d="$(jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null <<<"$out")"; then
+    echo "bad-json:$out"
+    return 0
+  fi
   echo "${d:-allow}"
 }
 

@@ -63,36 +63,51 @@ check() {
   fi
 }
 
+run_rc() {
+  local rc=0
+  "$@" >/dev/null 2>&1 || rc=$?
+  echo "$rc"
+}
+
+run_gate_payload() {
+  local payload="$1"
+  local out rc=0 d
+  out="$(python3 -B "$YT" hook stop-gate <<<"$payload")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "exit:$rc"
+    return 0
+  fi
+  if [ -z "$out" ]; then
+    echo "passthrough"
+    return 0
+  fi
+  if ! jq -se 'length == 1 and (.[0] | type == "object")' >/dev/null 2>&1 <<<"$out"; then
+    echo "bad-json:$out"
+    return 0
+  fi
+  if ! d="$(jq -r '.hookSpecificOutput.permissionDecision // "passthrough"' 2>/dev/null <<<"$out")"; then
+    echo "bad-json:$out"
+    return 0
+  fi
+  echo "${d:-passthrough}"
+}
+
 run_bash_gate() {
   local cmd="$1"
   local cwd="${2:-$WORK/repo}"
-  local out
-  out="$(python3 -B - "$cmd" "$cwd" <<'PY' | python3 -B "$YT" hook stop-gate
-import json, sys
-print(json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))
-PY
-)"
-  if [ -z "$out" ]; then
-    echo "passthrough"
-  else
-    jq -r '.hookSpecificOutput.permissionDecision // "passthrough"' <<<"$out"
-  fi
+  local payload
+  payload="$(jq -nc --arg cmd "$cmd" --arg cwd "$cwd" \
+    '{tool_name:"Bash", tool_input:{command:$cmd}, cwd:$cwd}')" || { echo "bad-input"; return 0; }
+  run_gate_payload "$payload"
 }
 
 run_mcp_gate() {
   local tname="$1"
   local tinput="$2"
-  local out
-  out="$(python3 -B - "$tname" "$tinput" <<'PY' | python3 -B "$YT" hook stop-gate
-import json, sys
-print(json.dumps({"tool_name": sys.argv[1], "tool_input": json.loads(sys.argv[2]), "cwd": "/tmp"}))
-PY
-)"
-  if [ -z "$out" ]; then
-    echo "passthrough"
-  else
-    jq -r '.hookSpecificOutput.permissionDecision // "passthrough"' <<<"$out"
-  fi
+  local payload
+  payload="$(jq -nc --arg tn "$tname" --argjson ti "$tinput" \
+    '{tool_name:$tn, tool_input:$ti, cwd:"/tmp"}')" || { echo "bad-input"; return 0; }
+  run_gate_payload "$payload"
 }
 
 # 1. 未キッティング（config.json 無し）では動作しない
@@ -102,8 +117,8 @@ check "未キッティング（config.json 無し）ではゲートは動作し�
 echo '{"boardUrl":"https://example.com"}' >"$YOUR_TURN_CONFIG"
 
 # 2. 不正 JSON・空入力は fail-closed（exit 1）
-bad_rc="$(printf '' | python3 -B "$YT" hook stop-gate >/dev/null 2>&1; echo "$?")"
-bad_json_rc="$(printf '{broken' | python3 -B "$YT" hook stop-gate >/dev/null 2>&1; echo "$?")"
+bad_rc="$(rc=0; python3 -B "$YT" hook stop-gate </dev/null >/dev/null 2>&1 || rc=$?; echo "$rc")"
+bad_json_rc="$(rc=0; python3 -B "$YT" hook stop-gate <<<'{broken' >/dev/null 2>&1 || rc=$?; echo "$rc")"
 check "空入力・不正 JSON は fail-closed（exit 1）で止まる" "${bad_rc}|${bad_json_rc}" "1|1"
 
 # 3. 安全な通常操作は止めない
@@ -148,7 +163,7 @@ check "予約消費後の 2 回目の gh pr merge は再び ask になる" \
   "$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" "ask"
 
 # 同じボード返事からの二重発行（リプレイ）拒否
-replay_rc="$(python3 -B "$YT" approval grant --action merge --target "acme/app#42" --from-board "$WORK/pr-acme-app-42.json" >/dev/null 2>&1; echo "$?")"
+replay_rc="$(run_rc python3 -B "$YT" approval grant --action merge --target "acme/app#42" --from-board "$WORK/pr-acme-app-42.json")"
 check "同じボード返事からの二重発行（リプレイ）は拒否する" "$replay_rc" "1"
 
 # PR head が変わったら厳密 SHA 不一致で ask（pure_base_merge 自動通過なし）
@@ -215,25 +230,25 @@ cat >"$WORK/p3-nonapprove.json" <<'EOF'
 {"id":"pr-acme-app-80","url":"https://github.com/acme/app/pull/80","choices":["マージする","修正を頼む"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#80"}},"reply":"修正を頼む","repliedAt":"2026-12-12T01:00:01Z"}
 EOF
 check "choiceBindings 未登録の非承認選択肢からは発行を拒否する" \
-  "$(python3 -B "$YT" approval grant --action merge --target "acme/app#80" --from-board "$WORK/p3-nonapprove.json" >/dev/null 2>&1; echo "$?")" "1"
+  "$(run_rc python3 -B "$YT" approval grant --action merge --target "acme/app#80" --from-board "$WORK/p3-nonapprove.json")" "1"
 
 cat >"$WORK/p3-with-note.json" <<'EOF'
 {"id":"pr-acme-app-81","url":"https://github.com/acme/app/pull/81","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"acme/app#81"}},"reply":"投稿する","replyNote":"ただし1行目だけ直して","repliedAt":"2026-12-12T01:00:02Z"}
 EOF
 check "replyNote 付きの条件回答は choiceBindings からの自動発行を拒否する" \
-  "$(python3 -B "$YT" approval grant --action external_post --target "acme/app#81" --from-board "$WORK/p3-with-note.json" >/dev/null 2>&1; echo "$?")" "1"
+  "$(run_rc python3 -B "$YT" approval grant --action external_post --target "acme/app#81" --from-board "$WORK/p3-with-note.json")" "1"
 
 cat >"$WORK/p3-bundle-tgt.json" <<'EOF'
 {"id":"pr-acme-app-85","url":"https://github.com/acme/app/pull/85","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"https://github.com/acme/app/pull/85"}},"reply":"投稿する","repliedAt":"2026-12-12T01:00:10Z"}
 EOF
 check "choiceBindings にない未承認ターゲット抱き合わせは拒否し、PR URL ↔ owner/repo#番号 相互照合は通る" \
-  "$(python3 -B "$YT" approval grant --action external_post --target "acme/app#85,acme/app#999" --from-board "$WORK/p3-bundle-tgt.json" >/dev/null 2>&1; echo "$?")|$(python3 -B "$YT" approval grant --action external_post --target "acme/app#85" --from-board "$WORK/p3-bundle-tgt.json" >/dev/null 2>&1; echo "$?")" "1|0"
+  "$(run_rc python3 -B "$YT" approval grant --action external_post --target "acme/app#85,acme/app#999" --from-board "$WORK/p3-bundle-tgt.json")|$(run_rc python3 -B "$YT" approval grant --action external_post --target "acme/app#85" --from-board "$WORK/p3-bundle-tgt.json")" "1|0"
 
 cat >"$WORK/p3-empty-cb.json" <<'EOF'
 {"id":"pr-acme-app-89","url":"https://github.com/acme/app/pull/89","choices":["投稿する","やらない"],"choiceBindings":{},"reply":"投稿する","repliedAt":"2026-12-12T01:00:15Z"}
 EOF
 check "空の choiceBindings {} からは発行を拒否する" \
-  "$(python3 -B "$YT" approval grant --action external_post --target "acme/app#89" --from-board "$WORK/p3-empty-cb.json" >/dev/null 2>&1; echo "$?")" "1"
+  "$(run_rc python3 -B "$YT" approval grant --action external_post --target "acme/app#89" --from-board "$WORK/p3-empty-cb.json")" "1"
 
 # Undo 失効（board pending 経由 + stop-gate リアルタイム直接検証）
 rm -f "$WORK/approvals/"*.json
