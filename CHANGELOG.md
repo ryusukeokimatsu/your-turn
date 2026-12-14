@@ -2,6 +2,12 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.3.23] - 2026-12-14
+
+### 検証・テスト修正
+- **フックテスト 5 本の非 0 終了・壊れた出力による空振り合格を修正**（`scripts/stop-gate.test.sh`・`scripts/yt-board-guard.test.sh`・`scripts/yt-path-guard.test.sh`・`scripts/yt-stop-check.test.sh`・`scripts/plugin.test.sh`）:
+  - `stop-gate`・`board-guard`・`path-guard`・`stop-check`・`session-start` の各テストでフックの終了コード・単一 JSON オブジェクト出力・前段フック成否を明示的に検証するようにし、異常終了や壊れた出力が素通り扱い（`passthrough` / `none` / `allow` / `empty`）で合格する不具合を解消しました。
+
 ## [3.3.22] - 2026-12-14
 
 ### 修正
