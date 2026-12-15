@@ -158,7 +158,7 @@ def check(body: str, paths: List[str]) -> List[str]:
 CAP_FILE = "scripts/check-approval-complexity.py"
 CAP_LABEL = r"(?:上限の変更|(?i:cap change))"
 CAP_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+[^\n]*" + CAP_LABEL + r"[^\n]*$", re.M)
-CAP_LINE_RE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]{0,2}" + CAP_LABEL + r"[*_]{0,2}[ \t]*[:：][*_]{0,2}[ \t]*\S", re.M)
+CAP_LINE_RE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]{0,2}" + CAP_LABEL + r"[*_]{0,2}[ \t]*[:：][*_]{0,2}[ \t]*[^\s*_]", re.M)
 
 
 def check_cap(body: str, paths: List[str]) -> List[str]:

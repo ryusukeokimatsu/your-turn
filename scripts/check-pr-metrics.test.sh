@@ -105,6 +105,8 @@ check "「上限の変更:」の行に理由があれば通す" "$(run "$na
 check "「上限の変更」の見出しの下に理由があれば通す" "$(run "$na
 ## 上限の変更
 下げるだけ" "scripts/check-approval-complexity.py")" "0"
+check "「上限の変更:」が強調記号だけで中身が無ければ止める" "$(run "$na
+**上限の変更:**" "scripts/check-approval-complexity.py")" "1"
 check "上限のファイルを変えない PR では「上限の変更」を求めない" "$(run "$na" "scripts/yt/stop_gate.py")" "0"
 
 exit "$FAILED"
