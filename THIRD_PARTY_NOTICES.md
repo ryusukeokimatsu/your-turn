@@ -10,7 +10,7 @@ This repository includes content adapted from the following third-party project:
 - **Applicable files:** (each file states its source in its `出典:` line)
   - `scripts/yt/retro_reversals.py`
   - `scripts/yt/setup_migrate.py`
-  - `skills/board/SKILL.md`
+  - `skills/board/references/items.md`
   - `skills/board/references/stop-rules.md`
   - `skills/board/worker.md`
   - `skills/help/SKILL.md`

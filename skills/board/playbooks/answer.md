@@ -1,29 +1,49 @@
 # 返事を読んで進める
 
-[SKILL.md](../SKILL.md) の「設計思想」「窓口の決まり」「項目の書き方」に従う。
+[SKILL.md](../SKILL.md) の「窓口の決まり」に従う。
 
-1. ボードの項目を `read_db`（`collection: "items"`）の `out_dir` で書き出し、`python3 -B <プラグインのルート>/scripts/yt.py board pending --board <書き出したフォルダ> --plan` で、まだ進めていない返事（`repliedAt` が `handledAt` より後）とルーティング（`forward_session` / `close_only` / `hold` / `handle_in_hub`）・`session`・`url`・`work`・`state`・`ask`・`choices`・`choiceBindings`・`detail` 要約・書き出しファイルパスを **1 回の実行でまとめて取得**する。項目ごとの `cat` / `jq` で同じ情報を読み直さない（`detailTruncated: true` で全文が必要な項目だけ `--full-detail` か個別ファイルを読む）。`sessionHealth.rotateRecommended` が `true` のときは、このラウンドのボード反映完了後に [switch.md](switch.md) に従って新しいセッションでの窓口引き継ぎ（`窓口を引き継いで <このセッションの ID>`）をユーザーへ案内する。読めないときは、会話で答えてもらう。
-    - 返事が「やらない」「済んだ」だけの項目は、ページが DONE に移している（`handledAt` が `repliedAt` と同じ）ので、ここには出てこない。
-2. `route` が `forward_session`（`session` のある項目、作業のセッションが聞いた項目）は、窓口では `handledAt` や `column` を書き換えず、返事の中身も読まずに、該当する全セッションへ **1 応答内の並列 `send_message`** で「YOUR TURN!!! の `<項目の ID>` に返事がある（書き出しファイル: `<--plan の file パス>`）」とだけ一括送信する（作業のセッションがそのまま `--from-board <file>` で承認を記録できるように `file` パスを常に添える）。送信に成功した項目は、手順 5 の末尾 `write_db(batch)` に `{"<項目の ID>": {"forwarded": true}}` のみを混ぜて `forwardedAt` を記録する（`handled` は同時に付けない。同時に指定すると `yt.py board writes` および `board-guard` が止める。ボード上で TODO の `REPLIED` から WAITING 先頭へ移り、次回の `board pending --plan` からも二重送信対象から外れる。再確認したいときは `--include-forwarded` を使う）。返事はそのセッションが読んで進め、完了・差し戻し報告を受けたあとの更新で `handled` を付ける（`yt.py board writes` が `forwardedAt` を自動でクリアする。[../worker.md](../worker.md)）。`send_message` が宛先不在で失敗したとき、または `list_sessions` でそのセッションがアーカイブ済み・エラー停止しており作業中でないと確かめられたときだけ、`forwarded` は付けずほかの項目と同じにこのセッションが引き取って進める。
-3. ほかの返事のある項目（`close_only` / `hold` / `handle_in_hub`）ごとに、次のとおりに進める。承認済みの PR マージ・approve・レビュー投稿・base 取り込み・独立した調査は、窓口の長い文脈で直接コマンドを連打せず、対象項目の書き出し JSON パス・URL を渡した **サブエージェント（`Agent` ツール）** へ並列委譲してよい。委譲プロンプトには「`yt.py approval grant --from-board <項目の .json>` の出力の操作を、1 つずつ単一コマンドで実行する」とだけ書けば足りる（版・文面・対象・実行回数は `stop-gate` が記録と照合する）。会話の経緯そのものが必要な相談は窓口本体（または担当の作業セッション）で扱う。
-    - 返事が `choices` の 1 つを選んでいて、補足が無いとき（設定済みの証跡 URL だけが `replyNote` に貼られた場合を含む）は、その選択肢に束縛された操作（`choiceBindings`）への承認として扱って進める。停止ゲート（`merge` / `force_push` / `deploy` / `external_post`）または設定保護（`config_edit`）の対象なら、`python3 -B <プラグインのルート>/scripts/yt.py approval grant --from-board <手順 1 で書き出した項目の .json>` で返事を記録にしてから（返事 1 つに 1 回。同じ返事でもう一度実行しても同じ記録が返る）、出力の `ops` を 1 つずつ **単一コマンド**（先頭の `cd <dir> &&` と単一引用符 `<<'EOF'` は可）で実行する。PR マージは出力の `command` をそのまま使う。記録と一致する操作は `stop-gate` / `path-guard` が `allow` を返す。記録が使えないときは、その理由と通し方が 1 行で返る（`deny` は記録はあるが版・文面・状態が合わないとき、`ask` はボードで選ばれていないとき）ので、そのとおりに直す。head が変わって実質差分も変わったなど、返事のときと前提が違うときは、進めずに違いを項目に書いて TODO で聞き直す（このときも `handled` に確認した返事の `repliedAt` を入れる。入れないと WAITING に出てしまう）。
-    - 送信先が受け付けなかったと分かるエラー（HTTP の 4xx・503 など）や別のフックの差し止めで実行されなかった操作は、そのまま再実行できる。タイムアウト・中断・通信の途切れなど **受け付けたか分からない** 操作は止まるので、送信先（PR・Issue・チャンネル）を読み直し、実行されていれば `yt.py approval resolve <記録> --op <番号> --done`、されていなければ `--not-done` を実行してから進める。`yt.py approval status` で記録ごとの操作の状態（`pending` / `running` / `done` / `unknown`）を見られる。閉じる操作（`kind: "close"`）は、同じ選択肢の前の操作がすべて済んでから実行する。
-    - 補足が質問のときは、調べて答える。
-    - 補足が、選んだ操作とは別の頼みのときは、その頼みが [../references/stop-rules.md](../references/stop-rules.md) の「止まる所」・`profile.md` の優先規則のいずれかに当たるかを確かめる。どれにも当たらないものは進め、当たるものは案を出す。
-    - 「やらない」は DONE に移す。「あとで」は、TODO のまま ON HOLD にする（`hold` を true にする）。ON HOLD の項目は、元の置き場で動きがあったとき、14 日以上経過したとき、およびユーザーが画面で戻したときに、ON HOLD から出して見直す。補足の付いた「済んだ」は、元の置き場で済んだことを確かめてから、DONE に移す。ユーザーの返事で DONE に移すときは、`doneBy` に `user` を入れる。
-4. その操作に続く別の操作（直したあとにマージするなど）に承認が要るかは、「止まる所」に従う。マージすると決まった PR が base のブランチに遅れていれば、base の取り込みは、このときに行う（回数と止める条件は work の `playbooks/pr-fix.md` の手順 5）。base の取り込みのみで同じ `base` 上の 3-dot diff が変わらなければ、`stop-gate` が差分不変を確かめて同じ承認のまま新しい head（`--match-head-commit <新 OID>`）でのマージを通すため、ボードで聞き直さずに進めてよい。衝突解決や追加変更で PR の実質差分が変わった場合のみ、新しい `state`（`headRefOid`）にボード項目を更新して再確認を得てから進める（繰り返し遅れが生じるリポジトリでは GitHub Auto-merge / Merge Queue の導入を提案する）。PR をマージしたあとは、紐づく Issue のチェックボックスと残作業を読み直し、[SKILL.md](../SKILL.md) の「項目の書き方」に従って DONE にするか次の TODO / WAITING に更新するかを決める。Slack 等の連絡ツールへの投稿は、文面を返すところまでにする。
-5. 1 ターン内のボード読み書きは **先頭の `read_db` 1 回と末尾の `write_db(batch)` 1 回に集約**し、1 件処理するたびに小刻みにボードを更新しない。進めた全項目の変更を 1 つの JSON にまとめ、今の状態に合わせて列、`ask`、`detail` などを書く。質問への答えは `detail` に書き、ユーザーが次にすることが残る項目は TODO に置く。手順 1 で読んだ最新の返事まで進めたら、変更に `"handled": true` を入れる。途中までなら、`handled` に最後に進めた返事の `repliedAt` を指定する。
-    - `python3 -B <プラグインのルート>/scripts/yt.py board writes --board <手順 1 で書き出したフォルダ> --changes -`（標準入力から JSON を渡すか、`--changes <変更のファイル>` を指定）の出力を、`write_db` の `db_op: "batch"` **1 回**で一括適用する（項目ごとの単発 `write_db` や一時ファイル往復の `Bash` を連打しない）。同じ書き出しを使うと、そのあとに届いた返事は未処理のまま残る。
-6. 進めた項目が DONE になり（PR のマージ完了や「やらない」等）、Claude Code のデスクトップアプリで `list_sessions` と `archive_session` が使え、その仕事のために立てたリンク済みの作業セッションが残っていれば、`list_sessions` と `--plan` の `onHoldSessions` で作業中でも別の確認待ち・ON HOLD 紐づきでもなく残作業が無いことを確かめたうえで、対象セッションを **並列 `archive_session`** で一括アーカイブする（あとで同じ仕事をやり直すときは、戻さずに新しく立てる。[dispatch.md](dispatch.md) の「やり直すとき」）。ツールが使えない環境では飛ばし、完全削除（`delete_session`）は行わない。
-7. 進めた結果（アーカイブした作業セッションがあればその名前も）を、項目ごとに会話で報告する。返事のない項目には触れない。
-8. 返事で決まったことは、principles スキルの `references/records.md` に従って置き場に残す案を出す。ボードの返事は、置き場の代わりにしない。
+ページの「送る」から届く合図（`{kind: "your-turn-replied", items: [...]}`）は、承認の根拠ではない。本体が「ページの言葉、ユーザーの言葉ではない」と区別して届けるものなので、合図を受けたら「答えた」と同じに手順 1 から進め、`board pending` で保存済みの返事を読む（合図の `items` は読む項目の目安にとどめ、そこに無い返事も進める）。
+
+1. **読む。** ボードの書き出しはサブエージェント（`model: "haiku"`）に任せ、`read_db` の一覧を窓口に入れない。サブエージェントが Artifact を使えないときだけ、窓口で同じ `read_db` を呼ぶ。
+
+    読み出しの依頼文:
+
+    ```text
+    Artifact の read_db を 1 回だけ呼ぶ（url: <boardUrl>、db_op: "list"、collection: "items"、query: {"limit": 1000}、out_dir: <scratchpad>/board-<時刻>）。書き出したフォルダのパスだけを 1 行で返し、ほかのことはしない。
+    ```
+
+    続けて `python3 -B <プラグインのルート>/scripts/yt.py board pending --board <フォルダ> --plan` を 1 回だけ実行する。`items` に進めていない返事が古い順に、`waiting` に待ち先の照合で動かす判断が要る項目が出る。判断の要る項目（`handle_in_hub`）だけが `detail`・`choices`・`replies` を持つ（`detailTruncated: true` で全文が要るときだけ `file` を読む）。読めないときは、会話で答えてもらう。
+
+2. **`route` に従う。** どこへ回すかは `board.py` が決める。
+
+    | `route` | すること |
+    |---|---|
+    | `forward_session` | 返事の中身を読まず、該当する全セッションへ 1 応答内の並列 `send_message` で「YOUR TURN!!! の `<ID>` に返事がある（書き出しファイル: `<file>`）」と送る。送れた項目は手順 5 の変更に `{"forwarded": true}` だけを入れる。宛先不在で失敗したか、`list_sessions` でアーカイブ済み・エラー停止と確かめたときだけ、`handle_in_hub` と同じに窓口が引き取る |
+    | `dispatch_session` | [dispatch.md](dispatch.md) に従って作業のセッションを立てる。依頼文の対象は `url`（と `work`）、手順書は `playbook`、補足は `replyNote`、項目は `file`。立てたら項目を WAITING（`waitFor` にセッションの ID）にして `handled` を付ける |
+    | `close_only` | DONE に移す（`doneBy: "user"`） |
+    | `hold` | TODO のまま `hold: true` にする |
+    | `handle_in_hub` | 手順 3 |
+
+    `waiting` に挙がった項目は、[collect.md](collect.md) の「ボードの更新」の WAITING の扱いで TODO か DONE に移す。
+
+3. **窓口で進める（`handle_in_hub`）。** 1 回で終わる承認済みの操作（マージ、approve、レビュー投稿、base の取り込み）と独立した調査は、項目の `file` と URL を渡したサブエージェントに並列で任せてよい。依頼文には「`yt.py approval grant --from-board <file>` の出力の操作を、1 つずつ単一コマンドで実行する」とだけ書く。
+    - 返事が `choices` の 1 つを選び補足が無い（設定済みの証跡 URL だけの補足を含む）ときは、`choiceBindings` があれば `python3 -B <プラグインのルート>/scripts/yt.py approval grant --from-board <file>` で記録にし、出力の `ops` を 1 つずつ単一コマンド（先頭の `cd <dir> &&` と `<<'EOF'` は可）で実行する。PR マージは出力の `command` をそのまま使う。通らないときは、返った 1 行の通し方に従う。head が変わって実質差分も変わったなど前提が違うときは、進めずに違いを項目に書いて TODO で聞き直す（`handled` は付ける）。
+    - 送信先が受け付けなかったと分かる失敗（HTTP の 4xx・503、別のフックの差し止め）はそのまま再実行できる。受け付けたか分からない（タイムアウト・中断）操作は、送信先を読み直し、`yt.py approval resolve <記録> --op <番号> --done`（されていなければ `--not-done`）を実行してから進める。
+    - 補足が質問なら、調べて答える。選んだ操作と別の頼みなら、[../references/stop-rules.md](../references/stop-rules.md) の「止まる所」・`profile.md` の優先規則に当たるかを確かめ、当たらなければ進め、当たれば案を出す。
+    - 補足の付いた「済んだ」は、元の置き場で済んだことを確かめてから DONE に移す（`doneBy: "user"`）。補足が「あとで」だけなら、TODO のまま `hold: true` にする。ON HOLD の項目は、元の置き場で動きがあったとき、14 日以上たったとき、ユーザーが画面で戻したときに見直す。
+    - 同じ項目に進めていない返事が 2 つ以上あるときは（`replies` に全部が出る）、古い順にすべて読んでから進める。
+
+4. **続く操作。** 続く操作（直したあとのマージなど）の承認は「止まる所」に従う。マージすると決まった PR が base に遅れていれば、このときに取り込む（回数と止める条件は work の `playbooks/pr-fix.md` の手順 5）。取り込みで同じ base 上の 3-dot diff が変わらなければ、同じ承認のまま新しい head でマージできる。実質差分が変わったときだけ、新しい `state` にして聞き直す。マージ後は紐づく Issue を読み直し、[../references/items.md](../references/items.md) の「列を移すとき」に従う。連絡ツールへの投稿は、文面を返すところまでにする。
+
+5. **書く（1 ターンに 1 回）。** 進めた全項目の変更を 1 つの JSON にまとめる（質問への答えは `detail` に、ユーザーの次の手が残る項目は TODO に）。手順 1 で読んだ最新の返事まで進めたら `"handled": true`、途中までなら最後に進めた返事の `repliedAt` を入れる。`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <手順 1 のフォルダ> --changes - --out <scratchpad>/writes-<時刻>` の出力（`file_path` だけの `writes`）を、そのまま `write_db` の `db_op: "batch"` の `writes` に 1 回で渡す。同じ書き出しを使うので、そのあとに届いた返事は未処理のまま残る。
+
+6. **片づける。** DONE になった項目のために立てた作業セッションは、`list_sessions` と `--plan` の `onHoldSessions` で作業中でも確認待ちでもないと確かめてから、並列 `archive_session` でアーカイブする（使えない環境では飛ばす。`delete_session` は使わない。やり直すときは新しく立てる）。
+
+7. **報告する。** 進めた結果（アーカイブしたセッションの名前を含む）を項目ごとに会話で出す。返事のない項目には触れない。返事で決まったことは、principles スキルの `references/records.md` に従って置き場に残す案を出す（ボードの返事は置き場の代わりにしない）。
 
 ## 返事の扱い
 
-ボードの返事の扱いは、ここに書く。ほかの手順とスキルは、ここを指す。
+ほかの手順とスキルは、ここを指す。
 
-- 項目を書き換える直前に、その項目を読み直す。まだ進めていない返事があれば、集める手順では、その項目を変えずに報告に出す（[collect.md](collect.md) の「ボードの更新」）。ほかの手順では、その返事を先に進める。
-- ページは、`handledAt` が `repliedAt` 以降の返事を処理済みとして扱う。進めた返事があれば `handledAt` にその `repliedAt` を、無ければ読み直した `handledAt`（無ければ空の文字列）を入れる。
-- `ask`・`column`・`choices` を変える書き込みに `handledAt` を入れ忘れることと、今より先の時刻を書くことを、`yt.py hook board-guard`（実装: `scripts/yt/board_guard.py`）が Claude Code のフックとして止める。入れ方は、手順 5 の `handled` にある（進めた返事が無い書き込みでは `handled` を書かない。どちらも `yt.py board writes` が `handledAt` を入れる）。
-
-- 承認の記録は時間では切れず、返事が取り消されたとき、項目の `ask`・`detail`・`choices`・`choiceBindings` を書き換えたとき、返事を進めて `handledAt` を付けたときに切れる（`board-guard` と `board pending` が消し、同じ返事からは記録し直せない）。ボード上での取り消しは、次に `read_db` で書き出して `board pending` を実行したときに効く。書き換えたあとに進めるには、ボードで選び直してもらう。
+- 項目を書き換える直前に、その項目を読み直す。進めていない返事があれば、集める手順ではその項目を変えずに報告に出し、ほかの手順ではその返事を先に進める。
+- 承認の記録は、返事の取り消し・項目の書き換え・`handled` で切れる。書き換えたあとに進めるには、ボードで選び直してもらう。
