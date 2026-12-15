@@ -2,6 +2,18 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.4.2] - 2026-12-15
+
+### 追加・改善
+- **承認の一発伝播とシステム確認ダイアログ（`permissionDecision: "ask"`）の完全撤廃**（`scripts/yt/stop_gate.py`・`scripts/yt/path_guard.py`・`scripts/yt/approval.py`・`skills/board/playbooks/{answer,dispatch,collect,switch}.md`・`skills/board/worker.md`・`skills/setup/SKILL.md`）:
+  - ボード承認（`--from-board`、外部投稿は操作種別 `close`/`approve`/`request_changes`/`post`/`reviewer` 分離とメタ行除外下書き段落・件名一致を検証）および `CLAUDE_TRANSCRIPT_PATH` の現ターン人間発言（`origin.kind == "human"`・非サブセッション・同一ターン相乗り防止・リプレイ防止）を検証した `--chat-approved` トークン／短命リース（`config_edit` を追加）に一致し、単一実行エンベロープ（先頭 `cd <dir> &&` と非展開単一引用 `<<'EOF'` のみ許容）を満たす操作では、`merge`・`force_push`・`external_post`・`deploy`・`config_edit` の全 5 種別で二重確認なしに一発 `allow` を返すようにしました。
+  - 未承認・未検証トークン・複合コマンド抱き合わせ・混在 `MultiEdit` の停止対象操作は、`stop-gate`・`path-guard` とも `ask` を一切出さずトークン未予約のまま `deny` に統一し、作業セッションからは窓口への `send_message` 経由でボード（`TODO`）へ集約するようにしました。
+- **誤爆ゼロのクォート・リダイレクト・ヒアドキュメント境界分離＋先頭 `argv[0]` 検知**（`scripts/yt/stop_gate.py`・`scripts/yt-arch.test.sh`）:
+  - コマンド全文の生正規表現走査を廃止し、クォート・リダイレクト・ヒアドキュメント／here-string 境界を分離したセグメント先頭 `argv[0]`・位置サブコマンド判定に刷新しました（非シェルコマンドの単一引用 heredoc 本文や `kubectl get pod apply` 等での誤検知を解消しつつ、制御予約語・引用リダイレクト内 `$()`・シェルへの `<<<`・`bash ./deploy.sh` を検知）。あわせて実 Python 3.9 ランタイムでの `py_compile` 検査を追加しました。
+- **窓口コンテキスト圧縮（疎ランク安定化・No-Op 除去・全件ページングのサブエージェント分離）**（`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`skills/board/playbooks/{collect,switch}.md`・`skills/board/SKILL.md`）:
+  - `yt.py board writes` で未変更項目アンカー統合 LIS＋2 進分数中間値により前後関係が変わらない既存 TODO 項目の `rank` を維持し、実効差分のない欄・項目を出力から除外するようにしました（`forwarded: true` や旧項目 `ORDER_ONLY` 更新を含め `updatedAt`・`userMovedAt` を保全、全体再採番時の同時更新欄保持、旧項目の `recommendedChoice`・`askVersion` バックフィル対応）。
+  - `collect.md`・`switch.md` で全件ページング `list_sessions`（`has_more == false`）を `haiku` サブエージェントへ、GitHub・WAITING・メモ走査を `sonnet` サブエージェントへ分離し、定常収集での `archive` 全件 `read_db` を廃止して完全性と計器価値を維持したまま窓口セッションの `Messages` 消費を削減しました。
+
 ## [3.4.1] - 2026-12-15
 
 ### 修正・整合
