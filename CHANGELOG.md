@@ -2,6 +2,15 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.4.1] - 2026-12-15
+
+### 修正・整合
+- **`decide` ペアレビューの既定値を外部モデル（`pair`）有効状態と連動する `"auto"` に整合**（`scripts/yt/config.py`・`scripts/yt/setup_check.py`・`skills/work/playbooks/decide.md`・`skills/setup/SKILL.md`・`docs/configuration.md`・`evals/decide-pair-review/README.md`）:
+  - 同一社サブエージェントによるペア段の盲検 A/B 評価結果（発見率の差なしで費用のみ約 2.15 倍、#81 / #103）に合わせ、`decidePairReview` 未指定時の既定を `"auto"`（外部モデル連携が有効な環境でのみ必須、外部モデル無効の公開既定環境では強制しない。`"all"` / `"off"` で明示上書き可）に変更しました。
+  - `profile.md` の `外部モデル（pair）` 有効判定を `setup check` と `board-guard` で単一化しました。
+- **手順書・参照文書の `v3.4.0` 仕様同期**（`skills/board/playbooks/switch.md`・`skills/board/playbooks/answer.md`・`skills/board/worker.md`・`docs/internals.md`・`docs/lifecycle.md`・`docs/uninstall.md`・`scripts/yt/board.py`）:
+  - `switch.md` および `board.py --session-log` ヘルプに残っていた旧交代条件記述をコンパクション発生基準へ統一し、`answer.md`・`worker.md`・`internals.md`・`lifecycle.md`・`uninstall.md` の承認トークン回復・差分不変 `update-branch` 継続・ON HOLD 確認・`board-snapshots` 削除手順を現行実装に同期しました。
+
 ## [3.4.0] - 2026-12-15
 
 ### 追加・改善
