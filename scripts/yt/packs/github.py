@@ -284,29 +284,33 @@ class GitHubBoardProvider:
         return events
 
     def pull_checks_passed(self, owner: str, repo: str, num: str) -> Optional[bool]:
-        """PR の CI チェックが 1 件以上あり、すべて成功（pass/skipping）なら True。取得不可なら None。"""
-        out = gh(["pr", "checks", str(num), "-R", f"{owner}/{repo}", "--json", "bucket,state"])
-        if not out:
-            return None
-        try:
-            rows = json.loads(out)
-        except ValueError:
-            return None
-        if not isinstance(rows, list) or not rows:
+        return pr_checks_green(owner, repo, num)
+
+
+def pr_checks_green(owner: str, repo: str, num: str, timeout: float = 120.0) -> Optional[bool]:
+    """PR の CI チェックが 1 件以上あり、すべて成功（pass/skipping）なら True。取得不可なら None。"""
+    out = gh(["pr", "checks", str(num), "-R", f"{owner}/{repo}", "--json", "bucket,state"], timeout=timeout)
+    if not out:
+        return None
+    try:
+        rows = json.loads(out)
+    except ValueError:
+        return None
+    if not isinstance(rows, list) or not rows:
+        return False
+    ok_buckets = {"pass", "skipping"}
+    ok_states = {"SUCCESS", "SKIPPED", "NEUTRAL"}
+    for r in rows:
+        if not isinstance(r, dict):
             return False
-        ok_buckets = {"pass", "skipping"}
-        ok_states = {"SUCCESS", "SKIPPED", "NEUTRAL"}
-        for r in rows:
-            if not isinstance(r, dict):
+        b = str(r.get("bucket") or "").lower()
+        s = str(r.get("state") or "").upper()
+        if b:
+            if b not in ok_buckets:
                 return False
-            b = str(r.get("bucket") or "").lower()
-            s = str(r.get("state") or "").upper()
-            if b:
-                if b not in ok_buckets:
-                    return False
-            elif s not in ok_states:
-                return False
-        return True
+        elif s not in ok_states:
+            return False
+    return True
 
 
 def _decode_json_stream(text: str) -> List[Dict[str, Any]]:

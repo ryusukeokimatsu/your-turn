@@ -7,7 +7,7 @@
 ### 前提環境
 
 - **Claude Code**: 別セッション起動と Artifact ツールを使うためデスクトップアプリを推奨。Artifact 非対応環境では会話への Markdown 出力で動作する
-- **必須ツール**: `python3`, および `gh auth login` で認証済みの `gh`（config.json で packs.github を false にした場合は不要）
+- **必須ツール**: `python3`, および `gh auth login` で認証済みの `gh` と `git`（config.json で packs.github を false にした場合は `gh`・`git` とも不要）
 - **使う連携ごとの前提**: `profile.md` で有効にした連携についてのみ必要となり、使わない連携は不要
   - **MCP 連携**: `Linear`, `Jira`, `Notion`, `Slack`, `Chatwork`, `Discord`, `Teams`, `Google Calendar`, `Outlook` のうち使うものの MCP サーバー接続と本人ログイン
   - **外部モデル CLI**: config.json の packs.pair を true にした場合（未指定時は `profile.md` の `外部モデル（pair）` を `使う` にした場合）のみ `codex` または `agy` と本人ログインが必要。既定では無効（packs.pair を false にした場合は profile.md に残っていても無効）であり、`~/.claude/settings.json` の `permissions.deny` でも遮断できる
@@ -73,6 +73,41 @@
 - 優先する規則: `~/.claude/CLAUDE.md` の「範囲と承認」を `stop-rules.md` に重ねる
 - スキルの拡張・差し替え: `principles` で `~/dotfiles/principles/` もあわせて読む
 - 外部モデル（pair）: 使わない
+```
+
+### 確認を減らす `permissions.allow` の例
+
+停止ゲートは、ボードに無い停止対象の操作だけをその場の確認（`ask`）で止め、それ以外は何も返しません。何も返さない操作には Claude Code 標準の権限確認が出るため、窓口で毎回使う読み取りとセッション操作は `~/.claude/settings.json` の `permissions.allow` に入れておくと確認が減ります。停止対象の操作（`gh pr merge`、`git push --force`、外部への投稿など）は入れません。
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Read(~/.config/your-turn/**)",
+      "mcp__claude-code-remote__send_message",
+      "mcp__claude-code-remote__create_session",
+      "mcp__claude-code-remote__list_sessions",
+      "mcp__claude-code-remote__get_session",
+      "mcp__claude-code-remote__archive_session",
+      "mcp__claude-code-remote__subscribe_pr_activity",
+      "mcp__claude-code-remote__watch_url"
+    ]
+  }
+}
+```
+
+### 版を固定して入れる
+
+`claude plugin marketplace add ryusukeokimatsu/your-turn` は既定ブランチを追います。リリースの版に固定するときは、`~/.claude/settings.json` の `extraKnownMarketplaces` に `ref`（タグ）を書き、版を上げるときはこの `ref` を書き換えてから `claude plugin update your-turn@your-turn` を実行します。
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "your-turn": {
+      "source": { "source": "github", "repo": "ryusukeokimatsu/your-turn", "ref": "vX.Y.Z" }
+    }
+  }
+}
 ```
 
 ## 別形態での導入と旧版からの移行

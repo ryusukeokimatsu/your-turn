@@ -21,7 +21,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-インストール後は Claude Code のデスクトップアプリで `/your-turn:setup` を実行します。
+インストール後は Claude Code のデスクトップアプリで `/your-turn:setup` を実行します。setup が `~/.config/your-turn/config.json` を作るまで、マージや外部投稿を止める停止ゲートは働きません。版を固定して入れるときは [docs/configuration.md](docs/configuration.md) の「版を固定して入れる」を参照してください。
 
 判断待ちのボードと並列の作業セッションは、デスクトップアプリのセッションで動きます。
 

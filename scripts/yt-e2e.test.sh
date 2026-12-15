@@ -378,17 +378,15 @@ check "E2E Step4: pending --plan が forward_session を返し、send_message �
 
 # Step 5: マージ直前に base が進んで update-branch（head が SHA_INIT → SHA_UPDATED、同一 base 上で 3-dot diff は不変）
 jq --arg h "$SHA_UPDATED" '.head = $h' "$WORK/gh-state.json" >"$WORK/gh-state.tmp" && mv "$WORK/gh-state.tmp" "$WORK/gh-state.json"
-grant_json="$(python3 -B "$YT" approval grant --action merge --target acme/service#10 --from-board "$WORK/board/items/pr-acme-service-10.json")"
-rec_cmd="$(jq -r '.recommendedCommand' <<<"$grant_json")"
-check "E2E Step5: update-branch 後も 3-dot diff 不変なら再質問なしで approval grant が通り squash 推奨コマンドを返す" \
-  "$(jq -r '[.granted != "", .headSha, (.allowedMergeFlags|join(","))] | join("|")' <<<"$grant_json")" \
-  "true|${SHA_UPDATED}|--squash"
+grant_json="$(python3 -B "$YT" approval grant --from-board "$WORK/board/items/pr-acme-service-10.json")"
+rec_cmd="$(jq -r '.ops[0].command' <<<"$grant_json")"
+check "E2E Step5: 証跡 URL だけの補足つき返事から approval grant が通り、差分不変で進んだ現在の head の squash コマンドを返す" \
+  "$(jq -r '[.granted != "", (.ops[0].command | endswith("--squash --match-head-commit '"$SHA_UPDATED"'"))] | join("|")' <<<"$grant_json")" \
+  "true|true"
 
-# Step 6: 禁止された --merge は事前 deny（トークン未消費）、別 PreToolUse フック deny でもトークン回復、recommendedCommand で allow → PostToolUse 消費 → 再送は ask
+# Step 6: update-branch 後の head（3-dot diff 不変）で allow、別 PreToolUse フックの deny では未実行に戻って再実行でき、PostToolUse で実行済みになり再送は止まる
 TP="$WORK/worker-transcript.jsonl"
 : >"$TP"
-bad_flag_dec="$(run_stop_gate "$(jq -nc --arg cwd "$WORK/repo" --arg tp "$TP" --arg cmd "gh pr merge 10 -R acme/service --merge --match-head-commit $SHA_UPDATED" \
-  '{tool_name:"Bash",tool_use_id:"toolu_e2e_badflag",transcript_path:$tp,cwd:$cwd,tool_input:{command:$cmd}}')")"
 p_pre_deny="$(jq -nc --arg cwd "$WORK/repo" --arg tp "$TP" --arg cmd "$rec_cmd" \
   '{tool_name:"Bash",tool_use_id:"toolu_e2e_predeny",transcript_path:$tp,cwd:$cwd,tool_input:{command:$cmd}}')"
 first_allow_dec="$(run_stop_gate "$p_pre_deny")"
@@ -399,11 +397,11 @@ p_exec="$(jq -nc --arg cwd "$WORK/repo" --arg tp "$TP" --arg cmd "$rec_cmd" \
   '{tool_name:"Bash",tool_use_id:"toolu_e2e_ok",transcript_path:$tp,cwd:$cwd,tool_input:{command:$cmd}}')"
 retry_allow_dec="$(run_stop_gate "$p_exec")"
 python3 -B "$YT" hook stop-gate-post <<<"$p_exec" >/dev/null
-rem_tokens="$(find "$YOUR_TURN_APPROVAL_DIR" -name '*.json' | wc -l | tr -d ' ')"
-replay_dec="$(run_stop_gate "$p_exec")"
-check "E2E Step6: 不許可フラグ事前 deny・別 PreToolUse deny 回復・本番 allow・hook stop-gate-post 恒久削除・再送 deny が成立する" \
-  "${bad_flag_dec}|${first_allow_dec}|${retry_allow_dec}|${rem_tokens}|${replay_dec}" \
-  "deny|allow|allow|0|deny"
+op_state="$(jq -r '.ops[0].state' "$YOUR_TURN_APPROVAL_DIR"/*.json)"
+replay_dec="$(run_stop_gate "$(jq -c '.tool_use_id = "toolu_e2e_replay"' <<<"$p_exec")")"
+check "E2E Step6: diff 不変の新 head で allow・別 PreToolUse deny 後の再実行 allow・hook stop-gate-post で実行済み・再送 deny が成立する" \
+  "${first_allow_dec}|${retry_allow_dec}|${op_state}|${replay_dec}" \
+  "allow|allow|done|deny"
 
 # Step 7: 完了後に handled: true & column: done を反映し、DB 状態と decisions-*.jsonl / retro insights --strict / retro reversals の計器精度を検証
 w3="$(python3 -B "$YT" board writes --board "$WORK/board" --now "2026-12-14T10:10:00Z" --changes - <<'EOF'
