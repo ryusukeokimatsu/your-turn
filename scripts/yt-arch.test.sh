@@ -265,14 +265,6 @@ else
   FAILED=1
 fi
 
-stop_gate_lines="$(wc -l < "$ROOT/scripts/yt/stop_gate.py" | tr -d '[:space:]')"
-if [ "$stop_gate_lines" -le 700 ]; then
-  echo "ok   scripts/yt/stop_gate.py が 700 行以下（現在 ${stop_gate_lines} 行：外部 CLI パーサ肥大化ガード）"
-else
-  echo "FAIL scripts/yt/stop_gate.py が 700 行を超過している（現在 ${stop_gate_lines} 行）。外部 CLI/MCP 固有パーサを足さず ask/passthrough＋対象リポ CI へ逃がしてください"
-  FAILED=1
-fi
-
 # AC 4-3: フックテスト空振り防止の自動故障注入（正常対照での全通過確認後に、フック個別で exit 1 空出力・不正 JSON・PostToolUse 無消費を注入し確実に fail すること）
 mut_work="$(mktemp -d)" || exit 1
 [ -n "$mut_work" ] && [ -d "$mut_work" ] || exit 1

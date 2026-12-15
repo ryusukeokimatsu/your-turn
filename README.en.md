@@ -35,6 +35,7 @@ To also operate it from your phone, see [Operating from Your Phone](docs/daily-g
 - [docs/uninstall.md](docs/uninstall.md) — Reference Guide: Update, export & uninstall (Japanese)
 - [docs/faq.md](docs/faq.md) — Reference Guide: FAQ (Japanese)
 - [docs/internals.md](docs/internals.md) — Detail Guide: Internals (Japanese)
+- [docs/threat-model.md](docs/threat-model.md) — Detail Guide: Approval Threat Model (Japanese)
 - [docs/output-usage.md](docs/output-usage.md) — Detail Guide: Outputs & How to Use Your Data (Japanese)
 - [docs/lifecycle.md](docs/lifecycle.md) — Detail Guide: Item lifecycle (Japanese)
 - [docs/skills.md](docs/skills.md) — Skills: Bundled skills & roles (Japanese)
