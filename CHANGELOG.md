@@ -20,6 +20,11 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
   - 夜間の委任: ボードで選んだ PR とその head SHA を、CI が緑になったら 1 回だけマージできます。見張りで起きたターンでも使えます。
 - **止める対象の追加**（[#196](https://github.com/ryusukeokimatsu/your-turn/pull/196)）: GitHub MCP の Issue の作成・クローズ（`issue_write`）と自動マージの設定（`set_auto_merge`）を承認の対象にしました。
 - **初回設定のつまずきの解消**（[#196](https://github.com/ryusukeokimatsu/your-turn/pull/196)）: 設定ファイルの新規作成・編集は確認ダイアログで進められるようにし、`packs.github` が有効なときは `setup check` が `git` の有無を確かめます。
+- **窓口が読む量を減らし、「送る」ボタンと作業セッションへの振り分けを足しました**（[#198](https://github.com/ryusukeokimatsu/your-turn/pull/198)・`scripts/yt/board.py`・`skills/board/`）:
+  - 窓口が 1 回に読む文字数を、「答えた」で 42,384 → 15,006、「更新して」で 59,474 → 30,596 に減らしました（`scripts/measure-hub-reads.py` で計測）。`board pending --plan` は判断が要る項目だけを返し、WAITING の点検結果も同じ出力に含めます。`board writes` は同じ変更を 1 回だけ出します。
+  - `skills/board/SKILL.md` を道案内と索引だけにし、コードが守っている決まりを手順書の文から外しました。
+  - ボードの `REPLIED` に「送る（N 件）」ボタンを置きました。押すと、保存した返事を読むよう窓口に合図します（合図は承認の根拠にはなりません）。使うにはボードの capabilities に `room` が要ります。送れない環境ではボタンを出さず、今までどおり「答えた」と送ります。
+  - push のあとにやり取りが続く作業（Issue の着手、PR への push、PR の作成）は、作業セッションに回すよう `board pending --plan` が判定します。
 - **選択肢 1 つに複数の操作・ラベル付与の判定の統一・作業セッションからのボード承認・bot だけのスレッドへの返信**（[#195](https://github.com/ryusukeokimatsu/your-turn/pull/195)）。
 
 ## [3.5.0] - 2026-12-15
