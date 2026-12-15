@@ -6,37 +6,45 @@ license: MIT
 
 # board（YOUR TURN!!!）
 
-複数の案件を並べて進めるときに、ユーザーが見る場所を 1 つにするためのスキル。ユーザーは、ボードの「TODO」を見て、答える。
+複数の案件を並べて進めるときに、ユーザーが見る場所を 1 つにするためのスキル。ユーザーは、ボードの「TODO」を見て、答える。このファイルは振り分けと索引だけを持つ。手順は、行う手順のファイルを、その回に 1 つだけ読む。
 
-始める前に、未読なら `~/.config/your-turn/profile.md` があれば読み、使うツール・読む範囲・個人運用の指定に従う。`~/.config/your-turn/config.json` と `profile.md` のどちらかでもまだ無ければ、「今どうなってる？」のように状況確認だけを頼まれたときは何も書き換えずに未設定であることと `/your-turn:setup` を案内して終え、それ以外のときは先に `setup` スキルで初回キッティング（または不足分の補完）を行う（既存の `~/.claude/CLAUDE.md` や `config.json` に設定があれば `setup` が確認のうえ引き継ぐ）。
-
-聞く場所は、次のとおりに分ける。
-
-- ボードの TODO に載せて聞く: 承認（[references/stop-rules.md](references/stop-rules.md) の「止まる所」の 4 つおよび `profile.md` の優先規則のいずれかに当たるもの）、選択肢と根拠を並べて決めるもの、あとで答えてよいもの。ボード（Artifact）を使える環境では、会話の中で出たものも原則ボードに載せる（ユーザーがその場の会話での確認・即実行を求めたときを除く）。
-- 会話で聞く: いまの会話の続きで、すぐ答えが返り、その場で次の作業が決まるもの（言葉の意味の確かめ、会話に出した文面の直し）。停止対象操作の承認は会話では記録されない（ボードの返事だけが承認の根拠になる）ため、Artifact を使えない環境やその場での即実行を求められたときは、操作をそのまま実行し、停止ゲートの確認でユーザーに Yes を選んでもらう。
-
-承認が要る操作と、承認を待たずに行える操作の区別は、[references/stop-rules.md](references/stop-rules.md) を下限とし、`profile.md` の優先規則を重ねて判断する。
-
-## ボード
-
-- `~/.config/your-turn/config.json` の `boardUrl`（空なら `profile.md` の記載）があれば、そのボードを使う。
-- 無ければ、`setup` スキルの手順で [assets/board.html](assets/board.html) を capabilities `{"db": {}, "user": {}}` 付きで自分だけが見られる Artifact として公開し、`~/.config/your-turn/config.json` の `boardUrl` に保存する。
-- Artifact を使えない環境では、ボードの代わりに、同じ分け方で会話に出す。
-- 項目は collection `items` に、対象 1 つにつき 1 文書を置き、Artifact ツールの `read_db` と `write_db` で読み書きする。欄の形は、board.html のスクリプトの冒頭にある。いつ、何を、どう書くかの決まりは、このスキルにだけ書く。
+始める前に、未読なら `~/.config/your-turn/profile.md` を読み、使うツール・読む範囲・個人運用の指定に従う。`config.json` と `profile.md` のどちらかが無ければ、「今どうなってる？」のような状況確認だけの回は何も書き換えずに未設定であることと `/your-turn:setup` を案内して終え、それ以外は先に `setup` スキルで初回キッティング（または不足分の補完）を行う。
 
 ## 手順
 
-このスキルが持つ手順は 5 つである。行う手順のファイルを読んで、それに従う。
+| 言われたこと・届いたもの | 読むファイル |
+|---|---|
+| 「さあやるぞ」「更新して」「ボードを更新して」「整理して」「今どうなってる？」 | [playbooks/collect.md](playbooks/collect.md)、[references/items.md](references/items.md) |
+| 「答えた」、またはボードの「送る」から合図（`your-turn-replied`）が届いた | [playbooks/answer.md](playbooks/answer.md) |
+| 「始めて」、または `board pending --plan` の `route` が `dispatch_session` | [playbooks/dispatch.md](playbooks/dispatch.md) |
+| 「窓口を引き継いで」、または `sessionHealth.rotateRecommended: true` | [playbooks/switch.md](playbooks/switch.md) |
+| 作業のセッションが自分の仕事の項目を書き換える | 下の「自分の項目を書き換える」 |
 
-| 手順 | 行うとき | 読むファイル |
-|---|---|---|
-| 集めて載せる・整理する | 「さあやるぞ」「更新して」「ボードを更新して」「整理して」と言われたとき、または「今どうなってる？」と状況を聞かれたとき | [playbooks/collect.md](playbooks/collect.md) |
-| 返事を読んで進める | ユーザーが「答えた」と伝えたとき | [playbooks/answer.md](playbooks/answer.md) |
-| 作業のセッションを始める | YOUR TURN!!! を集めたセッションで、ユーザーが「始めて」と言ったとき、始められる仕事があるとき。ほかのセッションで Issue を始めるよう言われたときは、ボードを集めず、そのセッションで work スキルを使う | [playbooks/dispatch.md](playbooks/dispatch.md) |
-| 自分の項目を書き換える | 作業のセッションが進めている仕事の状態が変わったとき | 下の「自分の項目を書き換える」 |
-| 窓口を切り替える | ユーザーが「窓口を引き継いで」と言ったとき | [playbooks/switch.md](playbooks/switch.md) |
+ほかのセッションで Issue を始めるよう言われたときは、ボードを集めず、そのセッションで work スキルを使う。
 
-どの手順も、下の「設計思想」「窓口の決まり」「項目の書き方」に従う。
+## 索引（要るときだけ読む）
+
+- 項目の書き方（ID、`ask`・`detail`、`choices`・`choiceBindings`・`choiceWork`、`rank`、WAITING と DONE の決まり）: [references/items.md](references/items.md)
+- 止まる所（承認が要る操作の下限）: [references/stop-rules.md](references/stop-rules.md)。`profile.md` の優先規則を重ねる
+- 返事の扱い（`handled`、承認の記録、結果不明の操作）: [playbooks/answer.md](playbooks/answer.md)
+- 待ちを見張る（PR の購読、時刻での起動）: [references/watch.md](references/watch.md)
+- 作業のセッションの決まり: [worker.md](worker.md)
+- 欄の形: [assets/board.html](assets/board.html) のスクリプトの冒頭
+
+## ボード
+
+- `~/.config/your-turn/config.json` の `boardUrl`（空なら `profile.md` の記載）があれば、そのボードを使う。無ければ `setup` スキルの手順で [assets/board.html](assets/board.html) を capabilities `{"db": {}, "user": {}, "room": {}}` 付きで自分だけが見られる Artifact として公開し、`boardUrl` に保存する。Artifact を使えない環境では、同じ分け方で会話に出す。
+- 項目は collection `items` に、対象 1 つにつき 1 文書を置く。
+
+## 窓口の決まり
+
+窓口（YOUR TURN!!! を集めるセッション）は 1 日じゅう続き、返事のたびに呼ばれる。文脈は小さく保つ。
+
+- **聞く場所を分ける。** 承認（止まる所・優先規則に当たるもの）、選択肢と根拠を並べて決めるもの、あとで答えてよいものはボードの TODO に載せて聞く（会話で出たものも、ユーザーがその場の即実行を求めたときを除いてボードに載せる）。いまの会話の続きですぐ答えが返るもの（言葉の確かめ、会話に出した文面の直し）だけを会話で聞く。承認の根拠はボードに保存された返事だけで、会話の発言では通らない。Artifact を使えないときやその場の即実行を求められたときは、操作をそのまま実行し、停止ゲートの確認でユーザーに Yes を選んでもらう。
+- **生の出力を窓口に入れない。** 大きくなりうる出力（`gh` の一覧、Linear・Slack の検索、`list_sessions`、`read_db` の一覧）はファイルに書き出すか、サブエージェントに読ませ、窓口は要約と判断に要る項目だけを読む。
+- **ボードの定型処理は `scripts/yt.py board` に任せる。** 返事と待ち先は `pending --plan`、書き込みは `writes --out`。
+- **定型のサブエージェントには安いモデル**（`sonnet` か `haiku`）を指定する。判断を伴う裏取りには指定しない。
+- **窓口で仕組みを変えない。** 仕組み（規則、`profile.md`、スキル、フック、ボードのページ）を直す案は、メモの「次にすること」（`profile.md` に置き場の指定があるとき）かボードの TODO に 1 行で出し、別のセッションで直す（足すより先に、外せる仕組みを探す）。
 
 ## 設計思想（変更禁止）
 
@@ -45,51 +53,7 @@ license: MIT
 - 収集した事実と、分類を出す。TODO の項目には、事実から言えるおすすめも出す。優先順位と、流す量の最終判断は人間。
 - 取得に失敗したソースがあっても止まらず、「取得できなかったもの」として明示して続行する。
 
-## 窓口の決まり
-
-窓口（YOUR TURN!!! を集めるセッション）は、1 日じゅう続き、ユーザーの返事のたびに呼ばれる。窓口の文脈は、どの応答でも読み直されるので、小さく保つ。`yt.py board pending --plan` / `writes` でコンパクション発生が検知されたら、そのラウンドのボード反映完了後に [playbooks/switch.md](playbooks/switch.md) に従って新しいセッションへ窓口を引き継ぐ。
-
-- **生の出力を窓口に入れない。** 大きくなりうる出力（`gh` の一覧と PR・Issue の状態、ボードの全件、Linear の `list_issues`・`get_issue`・`list_comments`、Slack の検索）は、ファイルに書き出すか（`read_db` の `out_dir`、`gh` の出力を scratchpad のファイルへ）、サブエージェントに読ませる。窓口は、要約（件数、前の回から変わったもの、判断が要るもの）と、判断に要る項目の中身だけを読む。ファイルは、`jq` やスクリプトで要る欄だけを取り出して読む。
-- **ボードの定型処理には `scripts/yt.py board` を使う。** `pending` で進めていない返事を、`waiting` で WAITING の項目を一覧にする。`writes` で項目ごとの変更を `write_db` の batch に渡す JSON にする。
-- **定型のサブエージェントには安いモデルを使う。** 集める、中継する、定型の確かめ（一覧の要約、`yt.py check` の結果の読み取り）のサブエージェントには、`model` に `sonnet` か `haiku` を指定する。おすすめの根拠を読む裏取りのように、判断を伴うものには指定しない。
-- **窓口で仕組みを変えない。** 窓口で、仕組み（規則ファイル、`profile.md`、スキル、フック、ボードのページ）を直す案が出たら、その場では直さず、`profile.md` にメモの置き場の指定があればメモの「次にすること」に起きたこと・訂正の中身・案を 1 行で足し、指定が無いか `なし`（`none`）ならボードの TODO（ボードを使えない環境では会話の報告）に出してユーザーに伝える。直すのは、別のセッション・別の作業ツリーで、まとめて行う（足すより先に、外せる仕組みが無いかを見る）。
-
-## 待ちを見張る
-
-WAITING に置いた PR の動き（人のレビューとコメント、CI の失敗）は、気づくのが遅れやすい。窓口は、次のとおりに見張る。
-
-- `packs.github` が有効（既定 `true`）で `subscribe_pr_activity` を使える窓口は、WAITING に置いた PR のうち、人のレビュー・コメント・マージの判断を待つものを購読する（`packs.github` が `false` のときは購読せず、既存項目の状態を保つ）。PR の動きは、会話に届く。人のレビューかコメント、CI の失敗が届いたら、その PR の項目を TODO に移し、だれが何をしたかを `ask` に書く。bot の動きでは項目を動かさない（作業のセッションの work（`playbooks/pr-fix.md`）が対応する）。PR が閉じたら、購読を外す。
-- 購読は、1 つの PR につき 1 つのセッションにしか届かない。作業のセッションが同じ PR を購読しているあいだは（結果に、ほかのセッションが見ていると出る）、作業のセッションの報告を待つ。
-- PR の外の待ちで、動かす時刻が決まっているもの（相手が返すと言った日、催促する日）は、`create_trigger` の `run_once_at`（`send_later` でもよい）で、その時刻に窓口に戻す。
-- 購読と起動が使えない環境と、取りこぼしに備えて、集める回の WAITING の読み直し（[playbooks/collect.md](playbooks/collect.md) の `yt.py check woken`・`done`）も続ける。
-- 初めて購読したときは、PR の動きが実際に届いたかを確かめる。届かなければ、ユーザーに伝え、集める回の読み直しに頼る。
-
-## 項目の書き方
-
-- ID は対象ごとに決める。PR は `pr-<owner>-<リポジトリ名>-<番号>`、Issue は `issue-<Issue の ID>`（GitHub Issues は `issue-<owner>-<リポジトリ名>-<番号>`）、Slack は `slack-<チャンネルの ID>-<問いかけの発言の ts の . を - に替えたもの>`、メモは `note-<文書の名前>-<項目の短い名前>`、元の置き場を持たず会話から直接載せた項目は `chat-<短い名前>` とする。
-- `title` には対象の名前を書く。ユーザーに見てほしい成果物（説明ページ、設計の文書など）がある項目は、`title` でその成果物を特定できるようにし（例: `移行手順の説明ページ`。PR などが対象なら、その名前に添える）、項目の `url` は PR などの対象を指したままにし、`links` に成果物の名前（`label`）とその URL（`url`）を入れる。`https://` で開けないローカルのファイルは、パスを `detail` に書く。
-- `ask` には、ユーザーが次にすることを 1 文で書く。WAITING の項目では、いまの状態を書く。`detail` には、何を、なぜ、どうすればよいかを書き、判断材料へのリンクを `links` に入れる。**項目の受け入れ基準は「この項目（会話出力時はその返信）を読むだけで、元のツールを開き直さずに決められること」** とする。確かめられなかった事実は推測で埋めず **`unknown`（未確認）** と書き、リスクが低い場合も省略せず **`リスク: 低（理由）`** のように明記する。投稿文全文を含まない通常の項目では `detail` を 200〜600 字（英語は 80〜250 語）を目安とし、**文字数に収めるために項目自体を削ったり必要な根拠・リスクを縮めて落としたりしない**。図を入れる場合は最大 6 箱・各ラベル 8 語（日本語 16 字）以内とし、図に書いた事実を本文で重複して繰り返さない。`detail` は、簡単なマークダウン（見出し、箇条書き、太字、リンク）で書ける。行の頭の「おすすめ:」「根拠:」「証明の階段:」「確認済み:」「リスク:」（英語の `Recommended:` / `Proof:` / `Cleared:` / `Risk:` 等も可）などは、ページが色を付けて出す（書ける形は [assets/board.html](assets/board.html) の欄の説明にある）。
-- **戻しにくい変更と「小さいが信用できない差分」の項目**では、「安全である理由の 1 事実」を **証明の階段**（`1`: 言っただけ / `2`: `file:line` を指した / `3`: 悪いケースが到達しない経路を追跡した / `4`: 実コードを呼ぶスクリプト・テストで示した / `5`: 動いているアプリ・実環境で再現した、証明できなければ `unproven`）のどこまで進んだかで `証明の階段: <1〜5 または unproven>` に示し、確認して晴れたリスクは `確認済み: `（`Cleared: `）に別に列挙する（通常の低リスク項目には適用しない）。
-- TODO の項目には、選べる答えを `choices` に入れる。おすすめは、選べる答えのうちの 1 つとし、`recommendedChoice`（`choices` 要素の完全一致）と `detail` 内の `おすすめ: `（英語の `Recommended: ` 等も可）に書き、根拠にした事実（CI、レビューの状態、差分の行数、Issue の状態など）と一緒に `detail` に書く。根拠を読んだ原典（ファイル:行、URL、コマンド）は、`links` に入れるか、`detail` に「読んだもの: 」（`Sources: ` 等も可）で書く。無ければ `yt.py hook board-guard` が止める。事実から言えない項目には、おすすめを付けず、足りない事実を書く。
-- TODO の項目には、止めた理由の区分として `stopReason`（`irreversible`［戻せない］ / `external`［人・外に出る］ / `policy`［方針決定］ / `routine`［定型確認・将来の委譲候補］）を明示する。停止ゲートまたは設定保護対象の操作（`merge` / `force_push` / `deploy` / `external_post` / `config_edit`）を実行する選択肢があるときは、`choiceBindings`（単一操作は `{"マージする": {"action": "merge", "target": "owner/repo#42"}}`、分割起票と元 Issue の完了など 1 選択肢に複数操作を束縛するときは `{"2 件起票して Done にする": [{"action": "external_post", "target": "linear-team:ENG", "count": 2}, {"action": "external_post", "target": "ENG-10", "kind": "close", "value": "Done"}]}`）を添える。ボードの返事を `yt.py approval grant` で記録にすると、選ばれた選択肢に束縛された操作だけが、返事・項目の版・文面・対象・順番に結び付いて 1 回ずつ通る。`external_post` は `kind`（`post`［既定］/ `approve` / `request_changes` / `close` / `label` / `reviewer`）で種類を決め、`label`・`reviewer` は `value` に名前（カンマ区切り）、`close` は `value` に移す状態（例 `"Done"`）を書く。夜間委任は、マージの束縛に `"when": "ci-green"` を付けた選択肢（例 `{"CI が通ったらマージする": {"action": "merge", "target": "owner/repo#42", "when": "ci-green"}}`）で、ボードで選んだ PR と `state` の head SHA だけを、CI がすべて通ったときに 1 回だけ通す。補足（`replyNote`）付きの返事は自動では通らない。
-- TODO の項目には、ページで上から並べる順番の `rank` と、その理由を 1 行で書いた `rankReason` を付ける。付け方は [playbooks/collect.md](playbooks/collect.md) の「TODO の順番」にある。集める手順のほかで TODO の項目の列か `ask` を変えるときも、`rank` と `rankReason` を書く（書かなければ `yt.py board writes` が空にし、その項目は次の集める回まで順番の無い項目の側に出る）。ユーザーが手で並べた位置（`userAfter`、`userMovedAt`）は書かない。
-- 投稿（PR のレビュー、PR や Issue へのコメント、起票、ラベル付与、Slack の文面）の承認を聞く項目は、投稿する文面（ラベル付与は付与ラベル名）そのものを `detail` に入れる（複数件の投稿・起票を 1 選択肢に束縛するときは、`--- 起票 1 ---` … `---` のようにラベル付き `---` 区切り行で各文面を囲む）。下書きのファイルのパスや要約だけにしない。ユーザーはボードだけを見て承認するため。
-- 項目の本題と別に決めてほしいことや、そのあとにする案（「あわせて」の案）は、`choices` か返事で答えが決まらないまま残らないようにする。本題の答えのあとに続けて行うことなら、WAITING に移すときの `waitFor` に次の一手として書く。ユーザーの判断が要ることなら、別の項目にする。
-- `choices` には、その項目に固有の答えだけを入れる。1 つの答えにつき決める方針は 1 つにし、分割起票と元 Issue の完了のように不可分な複数操作を 1 回の選択で行うときは `choiceBindings` の配列（または `count`）ですべての操作を束縛する。「やらない」「済んだ」は、ページのボタン（Won't do、Already done）で返す（補足が無ければ、ページが DONE に移し、窓口は呼ばれない）。「あとで」は、返事の欄に書くか、ページで保留にする。
-- 返事の欄（`reply`、`replyNote`、`repliedAt`、履歴の `replies`）と、TODO を手で並べた位置（`userAfter`、`userMovedAt`）は、ユーザーがページで保存する。AI の書き込みにこれらの欄があると、`yt.py hook board-guard` が再送時も止める。今ある項目は `update` で書く。`set` で文書を置き換えると、ページで保存された返事も消える。
-- ボードの返事の扱い（書き換える前の読み直し、`handledAt` の入れ方、フックが止めるもの）は、[playbooks/answer.md](playbooks/answer.md) の「返事の扱い」にある。
-- 項目を DONE に移す前（PR のマージ後を含む）に、紐づく **Issue と PR の本文**・チェックボックス・サブ Issue を読み直す。今回済んだことに当たるチェックボックスがあれば付け、根拠（PR、コミット、発言のリンク）を添える。**未完了のチェックボックスや残作業（マージ後の反映・確認・別 PR 分など）が残っているときは、そのまま DONE にせず**、まだ開いている Issue で続けて進める作業なら着手中（Linear の In Progress / GitHub Issues の open）のまま保ってボードを次の TODO または WAITING（前提待ちの確認は `waitFor` に残った確認内容と前提を書く）に更新し、すでに完了状態になっている Issue を戻すか残作業を別 Issue に切り出すかはボードの TODO に案を出して聞く（`yt.py board writes` も `url`/`links` の PR 本文に `- [ ]` が残る DONE 遷移を機械的に止める。テンプレートの選択外項目など意図的に残して完了する場合のみ `"doneReason"` に理由を明記する）。メモの項目（ID が `note-` で始まる）は、元のメモの「次にすること」のチェックボックスを付け、理由を添える（principles の `references/records.md`）。Issue の本文や状態を書き換えてよいかは、「止まる所」に従う。
-- 起票したことで項目を DONE に移すときは、同じ書き込みで、起票した Issue の項目を作る。始められる Issue（[playbooks/dispatch.md](playbooks/dispatch.md) の「準備のできた Issue」）は、TODO に、作業のセッションで始めるかを聞く項目にする。`blockedBy` が残る Issue は WAITING に置き、`waitFor` に `blockedBy` の Issue を書く。親とサブに分けて起票したときは、親の項目 1 件にまとめてよい。
-- 項目には今の状態だけを書く。済んだことと、確かめた経緯は書かない。
-- 列か `ask` を変えるときは、`title`、`ask`、`detail`、`choices`、`links` を今の状態に合わせる。`source`、`state`、`work`、`url`、`session` は今の値を引き継ぐ。`yt.py board writes` は既存の項目で、列か `ask` が変わるときは変更に書かなかった `choices`、`links`、`waitFor`、`detail`、`hold`、`holdAt`、`doneBy`、`doneReason`、`doneUncheckedDigest`、`donePrUrls`、`rank`、`rankReason`、`pair`、`recommendedChoice`、`stopReason`、`choiceBindings` を空にする（ただし DONE のまま `ask` のみ変えるときは `doneReason`・`doneUncheckedDigest`・`donePrUrls` を保つ）。列も `ask` も変わらなければ、書いた欄だけを書き換える（ユーザーが付けた `hold` などを残すため）。引き続き使う欄は変更に含める。
-- 作業のセッション（work）が作った自分の変更でマージ・取り込みを勧めるのは、書いていないエージェントの判定（work の `playbooks/build.md` の手順 9）が合格か注意つきの合格で、判定した差分の空でない `diffSha256`（および `patch-id`）が今の差分と一致するときだけにする（`packs.github` 有効時は `yt.py github inspect-pr <PR URL ...>` 1 回で版・CI・未チェック項目・`diffSha256`・`patchId` を一括取得、`packs.github: false` 時は作業側が記録したのと同じ `<base-sha>...HEAD` 範囲のローカル `git diff` を終了コード 0 まで検証したうえで SHA-256 と `git patch-id --stable` を取り比較。diff 取得失敗や空ハッシュは照合不可として扱う）。判定が無いか差分が変わっていれば作業のセッションに判定を取り直させ、それまでは WAITING に置く。判定対象範囲と `diffSha256`（または `patch-id`）は `detail` に書く。
-- 集める手順で作った項目には `source` に `board` を入れ、ほかの手順やセッションが作った項目（元の置き場を持たず会話から直接載せた `chat-*` の項目を含む）には `source` を入れない（次の集める回で対象不在として自動 DONE にされないようにするため）。作業のセッションが自分の仕事について聞く項目には、`session` にそのセッションの ID を、`state` に聞いたときの対象の版を入れる。その項目への返事は、作業のセッションが自分で読んで進める（[worker.md](worker.md)）。
-- WAITING に移すのは、ユーザーがする手順が残っていないときだけにする。ユーザーがすると言った操作（投稿など）は、済んだと返事が来るまで TODO に置く。ユーザー自身の判断・操作を待つ項目は TODO に置くか、WAITING に置くなら `waitFor` に対応する TODO の項目 ID（`pr-...`・`issue-...`・`note-...`・`chat-...` 等）を書く（`yt.py hook board-guard` が検査する）。
-- WAITING に置く項目には、`waitFor` に、待つ対象と、それに何が起きたら動かすか（bot のレビューの承認、作業のセッションの報告、相手の返事など）を書く。対象は、集める回が読み直せるもの（PR・Issue・文書の URL、Issue の ID か `owner/repo#番号`、作業のセッションの ID）で書く。会議のように読み直す置き場の無い待ちは、その日付（YYYY-MM-DD）を書く。無ければ `yt.py hook board-guard` が止める。`waitFor` を書くときは `column` も書く（`yt.py board writes` は、`column` も `waitFor` も書かない変更では、今の `waitFor` を残す）。人のレビューを待つときは、PR に依頼先が入っていることを確かめてから WAITING に置く。入っていなければ、だれに頼むかを TODO で聞く。bot が自動で始めるレビュー（CodeRabbit など）を待つときは、依頼先を確かめない（bot がその PR を自動でレビューするかは、work の `playbooks/pr-fix.md` の手順 1 のとおり、リポジトリの設定で確かめる）。
-
 ## 自分の項目を書き換える
 
-- 仕事の状態が変わったセッションは、その仕事の項目 1 件を書き換える。ユーザーの判断や操作が要るようになったときは TODO に、ほかの人や bot を待つようになったときは WAITING に置く。
+- 仕事の状態が変わったセッションは、その仕事の項目 1 件を書き換える。ユーザーの判断や操作が要るようになったときは TODO に、ほかの人や bot を待つようになったときは WAITING に置く（書き方は [references/items.md](references/items.md)）。
 - ボードを書く道具（Artifact）を持たないセッションは、自分を作ったセッションに知らせ、そのセッションが書き換える。
-
-出典: 「項目の書き方」の受け入れ基準・`unknown` 明記・文字数と図の制約は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/ketchup/SKILL.md` を、戻しにくい変更における「証明の階段」と `確認済み`（Cleared）の区分は同 `skills/blast-radius/SKILL.md` を参考に構成した。

@@ -32,6 +32,7 @@ section.you .fold>summary{color:var(--you)}
 ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .empty{font-size:12px;color:var(--sub);padding:6px 0}
 .sep{font-size:12px;font-weight:700;color:var(--sub);padding:14px 0 4px;border-bottom:1px solid var(--line)}
+.sep .send{margin-left:10px;font-weight:400}
 button{font:inherit;font-size:12px;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:0;padding:2px 10px;cursor:pointer;white-space:nowrap}
 button:hover{border-color:var(--ink)}
 button:focus-visible,a:focus-visible,summary:focus-visible,textarea:focus-visible{outline:2px solid var(--link);outline-offset:2px}
@@ -174,7 +175,9 @@ body.dragging .drop.over{border-color:var(--you)}
   // TODO のうち、hold が true の項目は、その下の「ON HOLD」に出し、TODO の件数に数えない。
   // DONE の項目のうち、画面に出すのは updatedAt が今日のものだけ。
   // 読むときは Artifact ツールの read_db（db_op: list、collection: items）、書くときは write_db（set か update。複数は batch）を使う。
-  // ページを公開し直すときは、capabilities に {"db": {}, "user": {}} を渡す前に、組み込みの artifact-capabilities スキルを読む。
+  // ページを公開し直すときは、capabilities に {"db": {}, "user": {}, "room": {}} を渡す前に、組み込みの artifact-capabilities スキルを読む。
+  // REPLIED の「送る（N 件）」は、room の sendToClaudeSession で窓口に {kind: "your-turn-replied", items: [項目の ID]} を送る。運ぶのは「返事を読んで」の合図だけで、
+  // 承認の根拠は db に保存した返事のまま（窓口は合図を受けたら board pending で保存済みの返事を読む）。送れない表示ではボタンを出さない（今までどおり「答えた」と打つ）。
   var COLS = ["you", "waiting", "done"];
   var statusEl = document.getElementById("status");
   var helpDrawer = document.getElementById("help-drawer");
@@ -213,6 +216,7 @@ body.dragging .drop.over{border-color:var(--you)}
   });
   var items = null;
   var col = null;
+  var room = null, roomCan = false; // 窓口へ合図を送る room（送れない表示では roomCan が false で「送る」を出さない）
   var opened = {}; // 開いている行。描き直しても開いたままにする。
   var drafts = {}; // 保存する前の返事。ほかの項目が変わって描き直しても、書きかけを残す。
   var pending = false; // 入力の途中に届いた更新。入力を終えたときに描き直す。
@@ -872,11 +876,25 @@ body.dragging .drop.over{border-color:var(--you)}
       list.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
       if(!list.length && !(c === "waiting" && dispatched.length)) ul.appendChild(text("li", c === "you" ? "Nothing for you right now." : "None", "empty"));
       if(answered.length){
-        var sep = document.createElement("li"); sep.className = "sep"; sep.appendChild(text("span", "REPLIED", "label")); sep.appendChild(document.createTextNode(String(answered.length))); ul.appendChild(sep);
+        var sep = document.createElement("li"); sep.className = "sep"; sep.appendChild(text("span", "REPLIED", "label")); sep.appendChild(document.createTextNode(String(answered.length)));
+        if(roomCan) sep.appendChild(sendButton(answered.map(function(p){ return p[0]; })));
+        ul.appendChild(sep);
         answered.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
       }
       document.getElementById("n-" + c).textContent = String(c === "waiting" ? list.length + dispatched.length : list.length);
     });
+  }
+
+  // REPLIED の返事を窓口に知らせる合図。窓口はこれを承認として扱わず、保存済みの返事を読み直す。
+  function sendButton(ids){
+    var b = text("button", "送る（" + ids.length + " 件）", "send");
+    b.type = "button";
+    b.addEventListener("click", function(){
+      b.disabled = true;
+      room.sendToClaudeSession({kind: "your-turn-replied", items: ids}, {deliver: "send", attachPresence: false})
+        .then(function(){ b.textContent = "送った"; }, function(err){ b.disabled = false; say("Could not send (" + ((err && (err.code || err.message)) || "unknown") + ")."); });
+    });
+    return b;
   }
 
   // 区分の開け閉めは、見ている人のブラウザにだけ覚える。
@@ -888,6 +906,18 @@ body.dragging .drop.over{border-color:var(--you)}
 
   var timer = setTimeout(function(){ if(!items) say("Could not connect to the data."); }, 10000);
   if(!window.claude || !window.claude.use){ clearTimeout(timer); say("This view cannot read the data."); return; }
+  // room は capabilities に無い・使えない表示では null か失敗になる。そのときは「送る」を出さない。
+  function when(v, ok){ return v && typeof v.then === "function" ? v.then(ok, function(){}) : ok(v); }
+  try {
+    when(window.claude.use("room"), function(r){
+      if(!r || typeof r.canSendToClaudeSession !== "function") return;
+      when(r.canSendToClaudeSession(), function(c){
+        room = r;
+        roomCan = c === "available" || c === "available_if_opened";
+        if(roomCan && items) refresh();
+      });
+    });
+  } catch(e){}
   window.claude.use("db").then(function(db){
     if(!db){ clearTimeout(timer); say("Data unavailable (sign-in required)."); return; }
     col = db.collection("items");
