@@ -12,7 +12,7 @@ import subprocess
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
-from yt.config import config_paths, pack_enabled, pack_explicit, plugin_root
+from yt.config import config_paths, pack_enabled, pack_explicit, parse_profile_external_pair, plugin_root
 from yt.markdown_util import iter_non_fenced_lines
 
 PREREQ_REQUIRED_CMDS = ("python3",)
@@ -206,8 +206,7 @@ def _check_connectors(
         raise RuntimeError("PREREQ_MCP_CONNECTORS and MCP_DEFS out of sync")
 
     selected_mcp: List[str] = []
-    pair_enabled = False
-    pair_raw = ""
+    pair_enabled, pair_raw = parse_profile_external_pair(profile_path)
     local_dirs: List[Tuple[str, str, str]] = []
 
     if profile_path and os.path.isfile(profile_path):
@@ -237,11 +236,7 @@ def _check_connectors(
                         if _ascii_has("outlook", val_head) and "Outlook" not in selected_mcp:
                             selected_mcp.append("Outlook")
                 elif "外部モデル" in key or "external model" in kl or kl == "pair":
-                    vl = val_head.strip().lower()
-                    if not _is_none_val(val_head) and not vl.startswith(("使わない", "無効", "disabled", "do not use", "off", "false", "no")):
-                        if ("使う" in val_head) or any(_ascii_has(w, val_head) for w in ("enabled", "use", "codex", "agy", "gemini")):
-                            pair_enabled = True
-                            pair_raw = val_head
+                    pass
                 elif key in ("メモの置き場",) or kl == "notes folder":
                     for p in _extract_local_paths(val):
                         local_dirs.append(("メモの置き場", p, "メモの「次にすること」をボードに集めるために必要です"))
@@ -642,6 +637,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 ev_cfg = cfg_data["approvalEvidenceUrlPrefixes"]
                 if not isinstance(ev_cfg, list) or any(not is_valid_evidence_url_prefix(el) for el in ev_cfg):
                     bad_evidence_prefixes = True
+            bad_decide_pair = False
+            if "decidePairReview" in cfg_data:
+                dpr = cfg_data["decidePairReview"]
+                if not isinstance(dpr, bool) and not (isinstance(dpr, str) and dpr.strip().lower() in ("auto", "all", "off")):
+                    bad_decide_pair = True
             cfg_has_err = False
             if bad_url_type:
                 ng(f"config.json の boardUrl は文字列で指定してください（現在: {bad_url_type}）")
@@ -657,6 +657,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 cfg_has_err = True
             if bad_evidence_prefixes:
                 ng("config.json の approvalEvidenceUrlPrefixes は 'https://' で始まる URL 接頭辞の文字列配列で指定してください")
+                cfg_has_err = True
+            if bad_decide_pair:
+                ng("config.json の decidePairReview は \"auto\"・\"all\"・\"off\" または true/false で指定してください")
                 cfg_has_err = True
             if not cfg_has_err:
                 cfg_valid = True

@@ -5,6 +5,8 @@ import re
 import urllib.parse
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from yt.markdown_util import iter_non_fenced_lines
+
 
 def plugin_root() -> str:
     env_root = os.environ.get("CLAUDE_PLUGIN_ROOT")
@@ -70,17 +72,72 @@ def pack_enabled(name: str, default: bool = True, config_file: Optional[str] = N
     return default if explicit is None else explicit
 
 
+def parse_profile_external_pair(profile_path: str) -> Tuple[bool, str]:
+    """profile.md から外部モデル（pair）の有効状態と最後の有効記述文字列 (enabled, raw_head) を返す。"""
+    if not profile_path or not os.path.isfile(profile_path):
+        return False, ""
+    enabled = False
+    pair_raw = ""
+    try:
+        with open(profile_path, encoding="utf-8", errors="ignore") as f:
+            for _, raw_ln in iter_non_fenced_lines(f):
+                s = raw_ln.rstrip("\r\n")
+                m = re.match(r"^[ \t]*-[ \t]*(?:\*\*)?([^:：*]+)(?:\*\*)?[ \t]*[:：][ \t]*(.*)$", s)
+                if not m:
+                    continue
+                key, val = m.group(1).strip(), m.group(2).strip()
+                kl = key.lower()
+                if "外部モデル" not in key and "external model" not in kl and kl != "pair":
+                    continue
+                prev = None
+                val_head = val
+                while prev != val_head:
+                    prev = val_head
+                    val_head = re.sub(r"（[^（）]*）|\([^()]*\)", "", val_head)
+                hs = val_head.strip()
+                if hs.startswith("<") and hs.endswith(">"):
+                    continue
+                vl = hs.lower()
+                if vl in ("", "なし", "無し", "none", "n/a", "-") or vl.startswith(
+                    ("使わない", "無効", "disabled", "do not use", "off", "false", "no")
+                ):
+                    enabled = False
+                    pair_raw = ""
+                elif ("使う" in val_head) or any(
+                    bool(re.search(rf"(?<![A-Za-z0-9_]){w}(?![A-Za-z0-9_])", val_head, re.I))
+                    for w in ("enabled", "use", "codex", "agy", "gemini")
+                ):
+                    enabled = True
+                    pair_raw = val_head
+    except OSError:
+        return False, ""
+    return enabled, pair_raw
+
+
+def external_pair_enabled(config_file: Optional[str] = None) -> bool:
+    """外部モデル（pair）が有効か返す（packs.pair 真偽値が最優先、未指定時は profile.md を参照、既定 False）。"""
+    explicit = pack_explicit("pair", config_file=config_file)
+    if explicit is not None:
+        return explicit
+    if config_file:
+        prof = os.path.join(os.path.dirname(config_file), "profile.md")
+    else:
+        prof = config_paths()[2]
+    return parse_profile_external_pair(prof)[0]
+
+
 def decide_pair_mode(config_file: Optional[str] = None) -> str:
-    """config.json の decidePairReview（"all" | "off" または真偽値）を読む。未指定・解釈不能時は "all" を返す。"""
+    """config.json の decidePairReview（"auto" | "all" | "off" または真偽値）から実効値（"all" | "off"）を返す。"""
     cfg = load_config(config_file)
-    if not cfg:
-        return "all"
-    val = cfg.get("decidePairReview")
-    if isinstance(val, bool):
-        return "all" if val else "off"
-    if isinstance(val, str) and val.strip().lower() in ("all", "off"):
-        return val.strip().lower()
-    return "all"
+    if cfg:
+        val = cfg.get("decidePairReview")
+        if isinstance(val, bool):
+            return "all" if val else "off"
+        if isinstance(val, str):
+            norm = val.strip().lower()
+            if norm in ("all", "off"):
+                return norm
+    return "all" if external_pair_enabled(config_file=config_file) else "off"
 
 
 _PERSONAL_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")

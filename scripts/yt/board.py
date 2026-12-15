@@ -751,7 +751,7 @@ def main(argv=None):
     pp.add_argument("--plan", action="store_true", help="項目ごとのルーティング・session・url・state・choices・detail・ファイルパスを含む JSON マニフェストを出力する")
     pp.add_argument("--include-forwarded", action="store_true", help="--plan 時に配送済み（forwardedAt >= repliedAt）の項目も items に含める")
     pp.add_argument("--full-detail", action="store_true", help="--plan 時に detail を省略せず全文出力する")
-    pp.add_argument("--session-log", default="", help="--plan 時に指定したセッション JSONL の応答数・コンパクション回数から交代推奨を判定する")
+    pp.add_argument("--session-log", default="", help="--plan 時に指定したセッション JSONL のコンパクション発生有無（応答数も集計）から交代推奨を判定する")
     sub.add_parser("waiting").add_argument("--board", required=True)
     w = sub.add_parser("writes")
     w.add_argument("--board", required=True)

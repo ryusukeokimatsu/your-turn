@@ -19,7 +19,7 @@ unset BOARD_GUARD_CLAUDE_MD
 export YOUR_TURN_CONFIG="$WORK/config.json"
 FAILED=0
 BOARD="https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"
-jq -nc --arg u "$BOARD" '{boardUrl: $u}' >"$YOUR_TURN_CONFIG"
+jq -nc --arg u "$BOARD" '{boardUrl: $u, packs: {pair: true}}' >"$YOUR_TURN_CONFIG"
 PAST="2020-01-01T00:00:00.000Z"
 FUTURE="2999-01-01T00:00:00Z"
 
@@ -372,11 +372,21 @@ check "Step1: recommendedChoice が choices に含まれなければ hard deny" 
 D_REC_EXPLICIT_NONE='{"column":"you","handledAt":"","choices":["案A","案B"],"detail":"おすすめ: なし\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
 check "Step1: おすすめ: なし は recommendedChoice 未指定でも通す" "$(decision "$(run "$(call s24 "$(one set "$D_REC_EXPLICIT_NONE")")")")" none
 
-# --- v3.3.19: config.json decidePairReview: "off" で decide ペア強制を外せる ---
-mkdir -p "$WORK/cfg-pair-off"
-jq -nc --arg u "$BOARD" '{boardUrl: $u, decidePairReview: "off"}' >"$WORK/cfg-pair-off/config.json"
+# --- v3.3.19 / v3.4.1: decidePairReview 既定 "auto"（外部モデル有効時のみ強制）と "all" / "off" 明示指定 ---
+mkdir -p "$WORK/cfg-default" "$WORK/cfg-prof-pair" "$WORK/cfg-pair-off" "$WORK/cfg-force-all"
+jq -nc --arg u "$BOARD" '{boardUrl: $u}' >"$WORK/cfg-default/config.json"
+jq -nc --arg u "$BOARD" '{boardUrl: $u}' >"$WORK/cfg-prof-pair/config.json"
+printf '# profile\n- 外部モデル（pair）: 使う\n' >"$WORK/cfg-prof-pair/profile.md"
+jq -nc --arg u "$BOARD" '{boardUrl: $u, packs: {pair: true}, decidePairReview: "off"}' >"$WORK/cfg-pair-off/config.json"
+jq -nc --arg u "$BOARD" '{boardUrl: $u, packs: {pair: false}, decidePairReview: "all"}' >"$WORK/cfg-force-all/config.json"
 D_DEC_NO_PAIR="$(jq -nc --arg det "$(printf '%b' "$DEC_BASE")" '{column:"you",handledAt:"",detail:$det}')"
-check "v3.3.19: config.json decidePairReview=off 時は pair 欠落の decide 項目を通す" \
+check "v3.4.1: 外部モデル無効の既定環境（decidePairReview 未指定=auto）では pair 欠落の decide 項目を通す" \
+  "$(decision "$(YOUR_TURN_CONFIG="$WORK/cfg-default/config.json" run "$(call s25a "$(one update "$D_DEC_NO_PAIR")")")")" none
+check "v3.4.1: profile.md で外部モデル（pair）が「使う」なら decidePairReview 未指定でも pair 欠落を止める" \
+  "$(decision "$(YOUR_TURN_CONFIG="$WORK/cfg-prof-pair/config.json" run "$(call s25b "$(one update "$D_DEC_NO_PAIR")")")")" deny
+check "v3.4.1: packs.pair=false でも decidePairReview=all 明示時は pair 欠落を止める" \
+  "$(decision "$(YOUR_TURN_CONFIG="$WORK/cfg-force-all/config.json" run "$(call s25c "$(one update "$D_DEC_NO_PAIR")")")")" deny
+check "v3.3.19: packs.pair=true でも decidePairReview=off 明示時は pair 欠落の decide 項目を通す" \
   "$(decision "$(YOUR_TURN_CONFIG="$WORK/cfg-pair-off/config.json" run "$(call s25 "$(one update "$D_DEC_NO_PAIR")")")")" none
 
 # --- v3.3.21: session_id 空・ドット入りでも hard deny を実行し、読取不可 file_path は fail-closed（exit 1） ---

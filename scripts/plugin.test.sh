@@ -530,6 +530,38 @@ check "CDPATH=. 環境での相対パス実行（check-skills.sh・check-third-p
 # --- スキル整合性検査
 check "check-skills.sh が通る" "$(bash "$ROOT/scripts/check-skills.sh" >/dev/null 2>&1 && echo ok || echo ng)" "ok"
 
+# --- v3.4.1: 廃止した旧交代条件（応答 80 回）の残存禁止と decidePairReview 既定値の契約検査
+doc_code_sync="$(python3 -B - "$ROOT" "$WORK" <<'PY'
+import glob, json, os, sys
+root, work = sys.argv[1], sys.argv[2]
+sys.path.insert(0, os.path.join(root, "scripts"))
+from yt.config import decide_pair_mode
+errs = []
+for base in ("skills", "docs"):
+    for dirpath, _, files in os.walk(os.path.join(root, base)):
+        for fn in files:
+            if fn.endswith(".md"):
+                p = os.path.join(dirpath, fn)
+                if "応答 80 回" in open(p, encoding="utf-8").read():
+                    errs.append("stale-80:" + os.path.relpath(p, root))
+cfg_md = open(os.path.join(root, "docs", "configuration.md"), encoding="utf-8").read()
+if "| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `\"auto\"` |" not in cfg_md:
+    errs.append("configuration.md:decidePairReview-default")
+d_off = os.path.join(work, "dpr-off")
+d_on = os.path.join(work, "dpr-on")
+os.makedirs(d_off, exist_ok=True)
+os.makedirs(d_on, exist_ok=True)
+open(os.path.join(d_off, "config.json"), "w", encoding="utf-8").write(json.dumps({"boardUrl": "https://claude.ai/code/artifact/1"}))
+open(os.path.join(d_on, "config.json"), "w", encoding="utf-8").write(json.dumps({"boardUrl": "https://claude.ai/code/artifact/1", "packs": {"pair": True}}))
+if decide_pair_mode(os.path.join(d_off, "config.json")) != "off":
+    errs.append("decide_pair_mode:default-not-off")
+if decide_pair_mode(os.path.join(d_on, "config.json")) != "all":
+    errs.append("decide_pair_mode:pair-true-not-all")
+print(",".join(errs) if errs else "ok")
+PY
+)"
+check "skills/・docs/ に旧交代条件が残らず decidePairReview 既定値が文書・実装で一致する" "$doc_code_sync" "ok"
+
 # --- Claude CLI が手元にあれば公式バリデータも通す
 CLAUDE_BIN=""
 if command -v claude >/dev/null 2>&1; then
