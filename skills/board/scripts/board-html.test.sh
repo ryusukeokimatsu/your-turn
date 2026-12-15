@@ -299,8 +299,13 @@ var __DB = {
     };
   }
 };
+var __ROOM_SENT = [];
+var __ROOM = {
+  canSendToClaudeSession: function(){ return new __SyncThen(typeof __ROOM_CAN !== "undefined" ? __ROOM_CAN : "available"); },
+  sendToClaudeSession: function(data, opts){ __ROOM_SENT.push({data: JSON.parse(JSON.stringify(data)), opts: JSON.parse(JSON.stringify(opts))}); return new __SyncThen(true); }
+};
 __GLOBAL.window = {
-  claude: { use: function(cap){ return new __SyncThen(cap === "db" ? __DB : null); } }
+  claude: { use: function(cap){ return new __SyncThen(cap === "db" ? __DB : (cap === "room" ? __ROOM : null)); } }
 };
 JS
 
@@ -421,6 +426,13 @@ __assert("Save reply が選択肢・補足・当時の state/detail/choices/link
   ].join("|"),
   "todo-1|マージする|よろしく|1|true|true|マージする/待つ|true|true");
 __assert("返信保存後は REPLIED に移り TODO 件数が 0 になる", __BY_ID["n-you"].textContent, "0");
+var sendBtns = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^送る（\d+ 件）$/.test(x.textContent); });
+__assert("room で送れる表示では REPLIED に「送る（N 件）」を出す", sendBtns.length, "1");
+sendBtns[0].trigger("click");
+var sent = __ROOM_SENT[__ROOM_SENT.length - 1] || {data: {}, opts: {}};
+__assert("「送る」は返事の中身を運ばず、項目 ID の一覧だけを deliver: send・attachPresence: false で送る",
+  [sent.data.kind, Array.isArray(sent.data.items) && sent.data.items.indexOf("todo-1") >= 0, Object.keys(sent.data).sort().join(","), sent.opts.deliver, sent.opts.attachPresence].join("|"),
+  "your-turn-replied|true|items,kind|send|false");
 
 var holdRow = __BY_ID["col-hold"].children[0];
 __buttons(holdRow, "Back to TODO")[0].trigger("click");
@@ -787,16 +799,31 @@ run_js_suite() {
   check "${label}: JS テストスイートが最後まで完走した" "$ran_done" "1"
 }
 
+# room で送れない表示（canSendToClaudeSession が available でない）では「送る」を出さない
+{ echo 'var __ROOM_CAN = "unavailable";'; cat "$WORK/harness.js" "$WORK/script.js"; cat <<'JS'
+__DOCS = {"r-1": {title: "返事済み", ask: "?", choices: ["A"], reply: "A", repliedAt: new Date(Date.now() - 1000).toISOString(), handledAt: "", updatedAt: new Date().toISOString()}};
+__emitSnap();
+var hiddenSend = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^送る/.test(x.textContent); }).length;
+var hiddenOut = "OK\troom で送れない表示では「送る」を出さない（今までどおり「答えた」と打つ）\t" + hiddenSend + "\t0";
+if(hiddenSend !== 0) hiddenOut = hiddenOut.replace(/^OK/, "NG");
+if(typeof process !== "undefined" && process.stdout){ process.stdout.write(hiddenOut + "\nDONE\tcompleted\tyes\tyes\n"); } else { hiddenOut + "\nDONE\tcompleted\tyes\tyes"; }
+JS
+} >"$WORK/runner-noroom.js"
+
 ran_any=0
 if command -v node >/dev/null 2>&1; then
   ran_any=1
   node_out="$(node "$WORK/runner.js")" || FAILED=1
   run_js_suite "node" "${node_out:-}"
+  noroom_out="$(node "$WORK/runner-noroom.js")" || FAILED=1
+  run_js_suite "node(room なし)" "${noroom_out:-}"
 fi
 if command -v osascript >/dev/null 2>&1; then
   ran_any=1
   jxa_out="$(osascript -l JavaScript "$WORK/runner.js")" || FAILED=1
   run_js_suite "osascript" "${jxa_out:-}"
+  jxa_noroom="$(osascript -l JavaScript "$WORK/runner-noroom.js")" || FAILED=1
+  run_js_suite "osascript(room なし)" "${jxa_noroom:-}"
 fi
 if [ "$ran_any" -eq 0 ]; then
   if [ "${CI:-}" = "true" ]; then

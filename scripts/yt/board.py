@@ -67,7 +67,10 @@ from yt.pr_checklist import (
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "holdAt": "", "doneBy": "",
          "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [], "doneUndo": None,
          "rank": None, "rankReason": "", "pair": None,
-         "stopReason": "", "choiceBindings": None, "recommendedChoice": "", "askVersion": ""}
+         "stopReason": "", "choiceBindings": None, "choiceWork": None, "recommendedChoice": "", "askVersion": ""}
+# choiceWork: 選ぶと作業のセッションで work スキルの手順書を進める選択肢（{"<選択肢>": "build" | "decide" | "pr-fix"}）。
+# push のあとにレビュー・CI の往復がある作業を、窓口やサブエージェントで途切れさせないため（pending --plan の dispatch_session）。
+WORK_PLAYBOOKS = ("build", "decide", "pr-fix")
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
 FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "askVersion", "userAfter", "userMovedAt"}
 VALID_STOP_REASONS = {"", "irreversible", "external", "policy", "routine"}
@@ -190,17 +193,49 @@ def _revoke_undone_approvals(board: dict, board_dir: str = "") -> None:
         pass
 
 
+def _dispatch_playbook(item, reply, reply_state=None):
+    """返事が choiceWork の選択肢で、承認の要る操作を束ねておらず、返事のときと対象の版が同じなら、その手順書。"""
+    cw = item.get("choiceWork")
+    pb = cw.get(reply) if isinstance(cw, dict) and reply else None
+    cb = item.get("choiceBindings")
+    if pb not in WORK_PLAYBOOKS or (isinstance(cb, dict) and reply in strip_tombstones_dict(cb)):
+        return ""
+    if reply_state is not None and str(reply_state) != str(item.get("state") or ""):
+        return ""
+    return pb
+
+
 def _classify_route(item, pending_replies):
     if str(item.get("session") or "").strip():
         return "forward_session"
     latest = pending_replies[-1] if pending_replies else {}
     rep = str(latest.get("reply") or "").strip()
     note = str(latest.get("replyNote") or "").strip()
+    if _dispatch_playbook(item, rep, latest.get("state") if "state" in latest else None):
+        return "dispatch_session"
     if rep == "やらない" and not note:
         return "close_only"
     if rep == "あとで" and not note:
         return "hold"
     return "handle_in_hub"
+
+
+def _validate_choice_work(item_id, cw, choices, bindings):
+    if cw is None:
+        return
+    if not isinstance(cw, dict) or not cw:
+        sys.exit(f"{item_id}: choiceWork は {{\"<選択肢>\": \"build\" | \"decide\" | \"pr-fix\"}} の形（消すときは null）で書く")
+    valid = {str(c) for c in (choices or []) if isinstance(c, str)}
+    bound = set(strip_tombstones_dict(bindings)) if isinstance(bindings, dict) else set()
+    for k, v in cw.items():
+        if isinstance(v, dict) and v.get("__delete__") is True:
+            continue
+        if v not in WORK_PLAYBOOKS:
+            sys.exit(f"{item_id}: choiceWork の {k!r} は build / decide / pr-fix のどれかで書く（{v!r}）")
+        if k not in valid:
+            sys.exit(f"{item_id}: choiceWork の {k!r} が choices に無い。choices の文字列をそのまま書く")
+        if k in bound:
+            sys.exit(f"{item_id}: {k!r} は choiceBindings と choiceWork の両方にある。承認が要る操作と作業のセッションへ回す選択肢は分ける")
 
 
 def _is_forwarded(item, pending_replies):
@@ -273,7 +308,33 @@ def _inspect_session_health(session_log: str = ""):
     return res
 
 
-def pending(args):
+def _waiting_findings(folder, github_provider=None):
+    """WAITING・ON HOLD の待ち先を照合し、動かす判断が要る項目だけを [{section, items}] で返す（check done・woken と同じ判定）。
+    返事の保存では updatedAt が進まず、外の変化もボードに出ないため、差分読みだけでは拾えない。"""
+    from yt import board_check
+
+    bc_board = board_check.load_board(folder)
+    sections = board_check.done_sections(bc_board, "", github_provider) + board_check.woken_sections(bc_board, github_provider)
+    out, failed = [], []
+    for title, lines in sections:
+        if title == "取得できなかったもの":
+            failed.extend(lines)
+        elif lines:
+            # 同じ項目のイベントが何件あっても 1 行にまとめる（判断する単位は項目）
+            per_item = {}
+            for line in lines:
+                key = line.split(":", 1)[0]
+                if key in per_item:
+                    per_item[key][1] += 1
+                else:
+                    per_item[key] = [line, 1]
+            out.append({"section": title, "items": [ln + (f"（ほか {n - 1} 件）" if n > 1 else "") for ln, n in per_item.values()]})
+    if failed:
+        out.append({"section": "取得できなかったもの", "items": failed})
+    return out
+
+
+def pending(args, github_provider=None):
     _best_effort_sync_decisions(args.board)
     items_map, paths_map = _load_board_with_paths(args.board)
     _revoke_undone_approvals(items_map, args.board)
@@ -283,7 +344,7 @@ def pending(args):
         already_forwarded = []
         on_hold_count = 0
         on_hold_sessions = []
-        summary = {"forward_session": 0, "close_only": 0, "hold": 0, "handle_in_hub": 0}
+        summary = {"forward_session": 0, "dispatch_session": 0, "close_only": 0, "hold": 0, "handle_in_hub": 0}
         for item_id, item in items_map.items():
             if item_id.startswith("_"):
                 continue
@@ -315,6 +376,20 @@ def pending(args):
                 })
                 continue
             summary[route] += 1
+            latest = uh[-1]
+            if route != "handle_in_hub" and len(uh) == 1:
+                # 判断の要らない項目は、次の一手に要る欄だけを返す（窓口の文脈を小さく保つ）
+                slim = {"id": item_id, "firstRepliedAt": str(uh[0].get("repliedAt") or ""), "route": route,
+                        "file": paths_map.get(item_id, "")}
+                if route == "forward_session":
+                    slim.update({"session": str(item.get("session") or ""), "forwarded": forwarded})
+                elif route == "dispatch_session":
+                    slim.update({"playbook": _dispatch_playbook(item, str(latest.get("reply") or "").strip(), latest.get("state") if "state" in latest else None),
+                                 "title": str(item.get("title") or ""), "url": str(item.get("url") or ""),
+                                 "work": str(item.get("work") or ""), "state": str(item.get("state") or ""),
+                                 "reply": str(latest.get("reply") or ""), "replyNote": str(latest.get("replyNote") or "")})
+                plan_items.append(slim)
+                continue
             detail_full = str(item.get("detail") or "")
             has_ext_post = choice_bindings_has_action(item.get("choiceBindings"), "external_post")
             full_detail = getattr(args, "full_detail", False) or has_ext_post
@@ -349,6 +424,8 @@ def pending(args):
                 plan_entry["choiceBindings"] = item["choiceBindings"]
             if not full_detail and len(detail_full) > detail_limit:
                 plan_entry["detailTruncated"] = True
+            if route == "dispatch_session":
+                plan_entry["playbook"] = _dispatch_playbook(item, str(latest.get("reply") or "").strip(), latest.get("state") if "state" in latest else None)
             plan_items.append(plan_entry)
         plan_items.sort(key=lambda x: (_iso_sort_key(x["firstRepliedAt"]), x["id"]))
         for entry in plan_items:
@@ -363,6 +440,7 @@ def pending(args):
             "onHoldSessions": on_hold_sessions,
             "summary": summary,
             "items": plan_items,
+            "waiting": _waiting_findings(args.board, github_provider),
         }
         sess_health = _inspect_session_health(getattr(args, "session_log", ""))
         if sess_health is not None:
@@ -663,6 +741,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             guarded_keys = ("column", "ask", "choices", "choiceBindings", "detail") if old_has_ext_post else (
                 "column", "ask", "choices", "choiceBindings"
             )
+            if old.get("choiceWork"):
+                # 作業のセッションへ回す返事は、返事のあとに対象・手順書を変えると別の作業への委任になる
+                guarded_keys = guarded_keys + ("choiceWork", "url", "work", "state")
             changed_q_or_col = any(
                 k in change and change[k] != old.get(k)
                 for k in guarded_keys
@@ -714,6 +795,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             )
             if cb_err:
                 sys.exit(f"{item_id}: {cb_err}")
+        if "choiceWork" in cleaned or (("choices" in cleaned or "choiceBindings" in cleaned) and (old or {}).get("choiceWork") and not moved):
+            eff_cw = cleaned["choiceWork"] if "choiceWork" in cleaned else (old or {}).get("choiceWork")
+            _validate_choice_work(item_id, eff_cw, eff_choices, eff_cb)
         if "recommendedChoice" in cleaned and cleaned["recommendedChoice"] is not None:
             if not isinstance(cleaned["recommendedChoice"], str):
                 sys.exit(f"{item_id}: recommendedChoice は文字列または null で書く")
@@ -752,7 +836,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         elif change.get("hold") is False and "holdAt" not in cleaned:
             data["holdAt"] = ""
         if item_id in board:
-            for nested_k in ("choiceBindings", "pair"):
+            for nested_k in ("choiceBindings", "pair", "choiceWork"):
                 old_nested = old.get(nested_k)
                 new_nested = data.get(nested_k)
                 if isinstance(old_nested, dict) and isinstance(new_nested, dict):
@@ -873,6 +957,21 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
     sess_health = _inspect_session_health()
     if sess_health and sess_health.get("rotateRecommended"):
         print(f"⚠️ {sess_health['message']}", file=sys.stderr)
+    out_dir = getattr(args, "out", "")
+    if out_dir:
+        # 中身はファイルに置き、write_db の batch には file_path だけを渡す（同じ変更を窓口の文脈に何度も流さないため）
+        os.makedirs(out_dir, exist_ok=True)
+        slim = []
+        for e in out:
+            if os.path.basename(e["doc_id"]) != e["doc_id"] or e["doc_id"].startswith("."):
+                sys.exit(f"{e['doc_id']}: ファイル名にできない項目の ID")
+            fp = os.path.abspath(os.path.join(out_dir, e["doc_id"] + ".json"))
+            with open(fp, "w", encoding="utf-8") as f:
+                json.dump(e["data"], f, ensure_ascii=False)
+            slim.append({"op": e["op"], "collection": e["collection"], "doc_id": e["doc_id"], "file_path": fp})
+        json.dump(slim, sys.stdout, ensure_ascii=False, separators=(",", ":"))
+        print()
+        return
     json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
     print()
 
@@ -915,7 +1014,7 @@ def receipt(args):
     print()
 
 
-def main(argv=None):
+def main(argv=None, github_provider=None):
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
     pp = sub.add_parser("pending")
@@ -930,12 +1029,16 @@ def main(argv=None):
     w.add_argument("--changes", required=True)
     w.add_argument("--now", default="")
     w.add_argument("--max-age-minutes", type=float, default=30.0)
+    w.add_argument("--out", default="", help="書き込む中身を <フォルダ>/<項目の ID>.json に置き、write_db の batch に渡す file_path だけの writes を出す")
     rc = sub.add_parser("receipt")
     rc.add_argument("--board", required=True)
     rc.add_argument("--sources", required=True)
     rc.add_argument("--now", default="")
     a = p.parse_args(argv)
-    {"pending": pending, "waiting": waiting, "writes": writes, "receipt": receipt}[a.cmd](a)
+    if a.cmd == "pending":
+        pending(a, github_provider=github_provider)
+        return
+    {"waiting": waiting, "writes": writes, "receipt": receipt}[a.cmd](a)
 
 
 if __name__ == "__main__":

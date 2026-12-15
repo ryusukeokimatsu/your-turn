@@ -44,8 +44,8 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
      - 手順 1 で確認した「いまの設定状況」（保護レベルと既存フック一覧・干渉候補の指摘・いまの設定値）と `yt.py setup migrate` のプレビュー結果（既存個人スキルがあり未提案なら散文棚卸し TODO 1 件の提案も）を示したうえで、既定値移行の反映およびほかに変えたい箇所があるかを 1 回で聞く（既存のボード URL を別所から引き継ぐ場合は取得元と URL を示して自分専用の個人ボードかを確認する）。
 
 3. **ボードを用意する。**
-   - 既存のボード URL が見つかった場合は、手順 2 で自分専用の個人ボードとして確認・承認されたものだけを `config.json` の `boardUrl` に引き継ぐ。`board.html` の画面更新が必要なときは、同じ `boardUrl` の Artifact に対して `board` スキルの `assets/board.html` で HTML 本体のみを上書き更新（in-place 更新）し、URL と保存済みアイテムを維持する。
-   - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}}` 付きで自分だけが見られる Artifact として公開する。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
+   - 既存のボード URL が見つかった場合は、手順 2 で自分専用の個人ボードとして確認・承認されたものだけを `config.json` の `boardUrl` に引き継ぐ。`board.html` の画面更新が必要なときは、同じ `boardUrl` の Artifact に対して `board` スキルの `assets/board.html` で HTML 本体のみを上書き更新（in-place 更新）し、URL と保存済みアイテムを維持する（capabilities に `room` が無い既存のボードは、同じ更新で `{"db": {}, "user": {}, "room": {}}` にする）。
+   - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}, "room": {}}` 付きで自分だけが見られる Artifact として公開する（`room` は、ページの「送る」ボタンが窓口へ合図を送るために使う）。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
 
 4. **設定を書き出し、自己点検を実行して完了を伝える。**
    - **既存の設定ファイルがある更新時の反映と保護**: `path-guard` は `~/.config/your-turn/` の設定ファイルの作成・編集をその場の確認（`ask`）で止める。手順 2 で利用者の合意を得た書き込みは、その確認で利用者に Yes を選んでもらって書く（ボードで選んだ `config_edit` の記録があれば確認なしで通る）。すでに `~/.config/your-turn/config.json` や `profile.md` が存在する場合は、下のテンプレートでファイルを丸ごと上書き（`Write`）しない。まず `yt.py setup migrate` に未反映の移行がある場合は `python3 -B <プラグインのルート>/scripts/yt.py setup migrate ~/.config/your-turn/profile.md --apply`（旧既定口調の選択を行った場合は `--tone gal` または `--tone standard` を付与）を実行して、置換・補完・保持された内容をそのまま報告し、続けて手順 2 で利用者が追加で変更すると合意した項目だけを差分編集（`Edit`）する。既存ファイルにある独自の見出し構造・スキル別の個人拡張・その他の個人運用ルールを勝手に削除・要約しない。

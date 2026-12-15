@@ -1,6 +1,6 @@
 # 作業のセッションを始める
 
-[SKILL.md](../SKILL.md) の「設計思想」「窓口の決まり」「項目の書き方」に従う。
+[SKILL.md](../SKILL.md) の「窓口の決まり」と [../references/items.md](../references/items.md)（項目の書き方）に従う。
 
 報告の「AI に任せられる作業」と、準備のできた Issue を、作業のセッションとして始められるようにする。同じ Issue の仕事は 1 つにまとめる。
 

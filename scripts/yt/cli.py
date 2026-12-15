@@ -93,7 +93,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     if group == "board":
         from yt import board
 
-        board.main(rest)
+        provider = None
+        if rest[:1] == ["pending"] and "--plan" in rest and pack_enabled("github", default=True):
+            from yt.packs import github as github_pack
+
+            provider = github_pack.GitHubBoardProvider()
+        board.main(rest, github_provider=provider)
         return 0
     if group == "check":
         from yt import board_check

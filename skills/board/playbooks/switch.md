@@ -1,6 +1,6 @@
 # 窓口を切り替える
 
-[SKILL.md](../SKILL.md) の「設計思想」「窓口の決まり」「項目の書き方」に従う。
+[SKILL.md](../SKILL.md) の「窓口の決まり」と [../references/items.md](../references/items.md)（項目の書き方）に従う。
 
 ユーザーが「窓口を引き継いで」と言ったとき、または `yt.py board pending --plan` / `writes` で窓口セッションのコンパクション発生（`sessionHealth.rotateRecommended: true`）による交代推奨が出たときに、新しいセッションに窓口を移す。仕事の状態は GitHub、Issue の置き場、ボードに置いてあるので、新しい窓口はそこから読み直せる。
 
@@ -15,7 +15,7 @@
 ## 新しい窓口がすること
 
 1. ユーザーが渡した古い窓口のセッションの ID で、`list_events` から古い窓口の最後の返答を読み、引き継ぐ一覧を得る。ID が無ければ、ユーザーに聞く。
-2. 一覧にある PR を `subscribe_pr_activity` で購読し、起動を、宛先をこのセッションにして置き直す（SKILL.md の「待ちを見張る」）。
+2. 一覧にある PR を `subscribe_pr_activity` で購読し、起動を、宛先をこのセッションにして置き直す（[../references/watch.md](../references/watch.md)）。
 3. 作業のセッションに、これからの報告の宛先がこのセッションであることを `send_message` で伝える。
 4. 集めて載せる手順（[collect.md](collect.md)）を 1 回行う。ボード、GitHub、Issue の置き場、メモから、仕事の状態を読み直す。購読と宛先を先に移してから読むので、引き継ぎのあいだの PR の動きと報告も、この読み直しで拾える。
 5. 古い窓口の一覧にある、まだ進めていない返事は、ユーザーがもう一度「答えた」と言うのを待たずに、返事を進める手順（[answer.md](answer.md)）で進める。項目の `detail` に「済ませたこと: 」があれば、そこに書かれた操作はしない。

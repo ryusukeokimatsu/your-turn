@@ -1029,4 +1029,73 @@ check "v3.4.2 Round3回帰: 全体再採番(need_respace)発生時も同一バ�
   "$(jq -r '[(.[] | select(.doc_id=="u1") | .data.rank), (.[] | select(.doc_id=="u1") | .data.title), (.[] | select(.doc_id=="u1") | .data.forwardedAt), (.[] | select(.doc_id=="mid") | .data.rank), (.[] | select(.doc_id=="u2") | .data.rank)] | join("|")' <<<"$respace_out")" \
   "1000|更新後件名|2026-12-15T01:00:00Z|2000|3000" yes
 
+# --- 窓口を軽くする: dispatch_session（#187）・判断の要る項目だけ詳しく返す・待ち先の照合・writes --out ---
+LT="$WORK/light-board"
+mkdir -p "$LT"
+cat >"$LT/issue-acme-20.json" <<'EOF'
+{"title":"Issue #20","column":"you","url":"https://github.com/acme/app/issues/20","work":"acme/app#20","ask":"作業のセッションで始めるか","choices":["始める","やらない"],"choiceWork":{"始める":"build"},"detail":"長い説明","reply":"始める","replyNote":"テストも足す","repliedAt":"2026-12-10T01:00:00Z","handledAt":""}
+EOF
+cat >"$LT/pr-acme-app-21.json" <<'EOF'
+{"title":"PR 21","column":"you","session":"session_w21","url":"https://github.com/acme/app/pull/21","ask":"どうする","choices":["直す"],"detail":"長い説明","reply":"直す","repliedAt":"2026-12-10T01:01:00Z","handledAt":""}
+EOF
+cat >"$LT/chat-done-dep.json" <<'EOF'
+{"title":"前提","column":"done","ask":"済み","handledAt":""}
+EOF
+cat >"$LT/chat-wait-dep.json" <<'EOF'
+{"title":"前提待ち","column":"waiting","ask":"前提を待つ","waitFor":"chat-done-dep が終わったら再開","handledAt":"","updatedAt":"2026-12-09T00:00:00Z"}
+EOF
+lt_plan="$(YOUR_TURN_STATE_DIR="$WORK/lt-state" python3 -B "$YT" board pending --board "$LT" --plan)"
+check "pending --plan が choiceWork の選択肢を選んだ返事を dispatch_session にし、手順書・対象・補足・項目ファイルを返す" \
+  "$(jq -r '.items[] | select(.id=="issue-acme-20") | [.route, .playbook, .url, .work, .replyNote, (.file | endswith("issue-acme-20.json")), has("detail")] | join("|")' <<<"$lt_plan")" \
+  "dispatch_session|build|https://github.com/acme/app/issues/20|acme/app#20|テストも足す|true|false" yes
+check "pending --plan は作業のセッションへ回すだけの項目に detail・choices を載せない" \
+  "$(jq -r '.items[] | select(.id=="pr-acme-app-21") | [.route, .session, has("detail"), has("choices")] | join("|")' <<<"$lt_plan")" \
+  "forward_session|session_w21|false|false" yes
+check "pending --plan が待ち先の照合で、参照先が DONE になった WAITING の項目を返す" \
+  "$(jq -r '.waiting[] | select(.section=="参照先の項目が終わった待ちの項目") | .items[0]' <<<"$lt_plan")" "chat-wait-dep: 参照先 chat-done-dep が DONE" yes
+
+echo '{"issue-acme-20": {"choices": ["始める", "やらない"], "choiceWork": {"始める": "deploy"}}}' >"$WORK/cw-bad.json"
+check "board writes が choiceWork に build / decide / pr-fix 以外を書くと止まる" \
+  "$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/cw-bad.json" --max-age-minutes 0 2>&1; echo "exit=$?")" "exit=1" yes
+echo '{"pr-acme-app-30": {"column": "you", "url": "https://github.com/acme/app/pull/30", "title": "PR 30", "ask": "?", "choices": ["マージする", "やらない"], "choiceBindings": {"マージする": {"action": "merge", "target": "acme/app#30"}}, "choiceWork": {"マージする": "pr-fix"}}}' >"$WORK/cw-both.json"
+check "board writes が同じ選択肢を choiceBindings と choiceWork の両方に書くと止まる" \
+  "$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/cw-both.json" 2>&1; echo "exit=$?")" "exit=1" yes
+
+echo '{"issue-acme-20": {"column": "waiting", "ask": "作業のセッションが進める", "waitFor": "session_w20 の報告", "detail": "", "handled": true}, "chat-new-1": {"title": "新規", "column": "you", "ask": "?"}}' >"$WORK/lt-changes.json"
+lt_full="$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/lt-changes.json" --now 2026-12-10T02:00:00Z --max-age-minutes 0)"
+lt_slim="$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/lt-changes.json" --now 2026-12-10T02:00:00Z --max-age-minutes 0 --out "$WORK/lt-out")"
+check "board writes --out は中身をファイルに置き、write_db に渡す writes には op・doc_id・file_path だけを出す" \
+  "$(jq -r '[length, (map(has("data")) | any), (map(.file_path | test("/lt-out/[^/]+[.]json$")) | all)] | map(tostring) | join("|")' <<<"$lt_slim")" \
+  "2|false|true" yes
+check "board writes --out のファイルの中身は、--out なしの出力の data と同じ" \
+  "$(jq -c --slurpfile f "$WORK/lt-out/issue-acme-20.json" '(.[] | select(.doc_id=="issue-acme-20") | .data) == $f[0]' <<<"$lt_full")" "true" yes
+lt_req="$(jq -nc --argjson w "$lt_slim" '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: $w}}')"
+lt_dec="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard-lt" python3 -B "$YT" hook board-guard <<<"$lt_req" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
+check "board-guard は writes --out の file_path を読んで検査し、正しい書き込みを止めない" "${lt_dec:-none}" "none" yes
+lt_bad_req="$(jq -nc --arg fp "$WORK/lt-out/chat-new-1.json" '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: [{op: "set", collection: "items", doc_id: "chat-new-1", file_path: $fp}]}}')"
+jq '. + {reply: "AI が書いた返事"}' "$WORK/lt-out/chat-new-1.json" >"$WORK/lt-out/tmp.json" && mv "$WORK/lt-out/tmp.json" "$WORK/lt-out/chat-new-1.json"
+lt_bad="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard-lt" python3 -B "$YT" hook board-guard <<<"$lt_bad_req" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
+check "board-guard は file_path の中身に返事の欄があれば止める（writes --out でも返事を守る）" "${lt_bad:-none}" "deny" yes
+
+# 返事のあとに対象・手順書を変えて、別の作業へ委任しない（レビュー指摘 1・2）
+echo '{"issue-acme-20": {"url": "https://github.com/acme/app/issues/99", "work": "acme/app#99"}}' >"$WORK/cw-retarget.json"
+check "board writes は作業のセッションへ回す返事が残る項目の対象（url・work）を handled なしで変えられない" \
+  "$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/cw-retarget.json" --max-age-minutes 0 2>&1; echo "exit=$?")" "exit=1" yes
+echo '{"issue-acme-20": {"choiceBindings": {"始める": {"action": "merge", "target": "acme/app#20"}}}}' >"$WORK/cw-addcb.json"
+check "board writes は choiceWork の選択肢に、あとから choiceBindings だけを足す更新も止める" \
+  "$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/cw-addcb.json" --max-age-minutes 0 2>&1; echo "exit=$?")" "exit=1" yes
+LT2="$WORK/light-board2"
+mkdir -p "$LT2"
+cat >"$LT2/issue-acme-40.json" <<'EOF'
+{"title":"Issue #40","column":"you","state":"v2","ask":"始めるか","choices":["始める","やらない"],"choiceWork":{"始める":"build"},"reply":"始める","repliedAt":"2026-12-10T01:00:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-10T01:00:00Z","reply":"始める","replyNote":"","state":"v1"}]}
+EOF
+cat >"$LT2/issue-acme-41.json" <<'EOF'
+{"title":"Issue #41","column":"you","state":"v1","ask":"どうする","choices":["A"],"reply":"あとで","repliedAt":"2026-12-10T01:02:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-10T01:01:00Z","reply":"","replyNote":"これは何？","state":"v1"},{"repliedAt":"2026-12-10T01:02:00Z","reply":"あとで","replyNote":"","state":"v1"}]}
+EOF
+lt2_plan="$(YOUR_TURN_STATE_DIR="$WORK/lt2-state" python3 -B "$YT" board pending --board "$LT2" --plan)"
+check "pending --plan は返事のあとに対象の版（state）が変わった choiceWork の返事を作業のセッションへ回さない" \
+  "$(jq -r '.items[] | select(.id=="issue-acme-40") | .route' <<<"$lt2_plan")" "handle_in_hub" yes
+check "pending --plan は進めていない返事が 2 つ以上ある項目では、振り分けにかかわらず全部の返事を返す" \
+  "$(jq -r '.items[] | select(.id=="issue-acme-41") | [.route, (.replies | length), .replies[0].replyNote] | join("|")' <<<"$lt2_plan")" "hold|2|これは何？" yes
+
 exit "$FAILED"

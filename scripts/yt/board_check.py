@@ -465,17 +465,24 @@ def _hold_since_for_woken(item):
     return best
 
 
+def _print_sections(sections, failed_title="取得できなかったもの"):
+    for i, (title, lines) in enumerate(sections):
+        print(("\n" if i else "") + f"## {title}")
+        if title == failed_title:
+            print("\n".join(f"- {x}" for x in lines) if lines else "なし")
+        else:
+            print("\n".join(lines) if lines else "なし")
+
+
 def woken(args, github_provider=None):
+    _print_sections(woken_sections(load_board(args.board), github_provider))
+
+
+def woken_sections(board, github_provider=None):
+    """[(見出し, 行の一覧)]。人の動きがあった待ち・ON HOLD の項目と、取得できなかったもの。"""
     if github_provider is None:
-        print("## 人の動きがあった待ちの項目")
-        print("なし")
-        print("\n## 人の動きがあった ON HOLD の項目")
-        print("なし")
-        print("\n## 取得できなかったもの")
-        print("なし")
-        return
-    board = load_board(args.board)
-    me = github_provider.current_login()
+        return [("人の動きがあった待ちの項目", []), ("人の動きがあった ON HOLD の項目", []), ("取得できなかったもの", [])]
+    me = None
     found, hold_found, failed, cache, issue_cache = [], [], [], {}, {}
     for item_id, (item, _) in sorted(board.items()):
         col = item.get("column") or "you"
@@ -494,6 +501,8 @@ def woken(args, github_provider=None):
         )
         for owner, repo, num in prs:
             key = (owner, repo, num)
+            if me is None:
+                me = github_provider.current_login()
             if key not in cache:
                 cache[key] = github_provider.human_activity(owner, repo, num, me) if me else None
             events = cache[key]
@@ -509,6 +518,8 @@ def woken(args, github_provider=None):
         if is_hold and hasattr(github_provider, "issue_human_activity"):
             for owner, repo, num in _primary_hold_issues(item_id, item):
                 ikey = (owner, repo, num)
+                if me is None:
+                    me = github_provider.current_login()
                 if ikey not in issue_cache:
                     issue_cache[ikey] = github_provider.issue_human_activity(owner, repo, num, me) if me else None
                 ievents = issue_cache[ikey]
@@ -521,24 +532,23 @@ def woken(args, github_provider=None):
                     if at and at > since:
                         target_out.append(f"- {item_id}: {iurl} {e['kind']} {e['login']} {e['at']} {e['url']}")
 
-    print("## 人の動きがあった待ちの項目")
-    print("\n".join(found) if found else "なし")
-    print("\n## 人の動きがあった ON HOLD の項目")
-    print("\n".join(hold_found) if hold_found else "なし")
-    print("\n## 取得できなかったもの")
-    if not me:
+    if me == "":
         failed.insert(0, "GitHub のログイン名（gh api user）")
-    print("\n".join(f"- {x}" for x in failed) if failed else "なし")
+    return [("人の動きがあった待ちの項目", found), ("人の動きがあった ON HOLD の項目", hold_found), ("取得できなかったもの", failed)]
 
 
 def done(args, github_provider=None):
-    board = load_board(args.board)
-    today = args.today or datetime.date.today().isoformat()
+    _print_sections(done_sections(load_board(args.board), args.today, github_provider, getattr(args, "hold_stale_days", 14)))
+
+
+def done_sections(board, today="", github_provider=None, hold_stale_days=14):
+    """[(見出し, 行の一覧)]。済んだ待ち・だれも動かない待ち・見直す ON HOLD と、取得できなかったもの。"""
+    today = today or datetime.date.today().isoformat()
     try:
         today_date = datetime.date.fromisoformat(today)
     except ValueError:
         today_date = datetime.date.today()
-    hold_stale_days = int(getattr(args, "hold_stale_days", 14) or 14)
+    hold_stale_days = int(hold_stale_days or 14)
     found, dated, unassigned, ci_passed, item_done, session_check, done_unchecked, failed = [], [], [], [], [], [], [], []
     hold_closed, hold_stale, hold_sessions = [], [], []
     cache, ci_cache, issue_cache = {}, {}, {}
@@ -656,28 +666,19 @@ def done(args, github_provider=None):
                     if ci_cache[key] is True:
                         ci_passed.append(f"- {item_id}: {url} の CI が通過（{wait_for}）")
 
-    print("## PR が閉じた待ちの項目")
-    print("\n".join(found) if found else "なし")
-    print("\n## 日付を過ぎた待ちの項目")
-    print("\n".join(dated) if dated else "なし")
-    print("\n## レビューの依頼先が無い待ちの項目")
-    print("\n".join(unassigned) if unassigned else "なし")
-    print("\n## CI が通った待ちの項目")
-    print("\n".join(ci_passed) if ci_passed else "なし")
-    print("\n## 参照先の項目が終わった待ちの項目")
-    print("\n".join(item_done) if item_done else "なし")
-    print("\n## セッション状態の確認が必要な待ちの項目")
-    print("\n".join(session_check) if session_check else "なし")
-    print("\n## PR 本文に未チェックの確認項目が残る DONE 項目")
-    print("\n".join(done_unchecked) if done_unchecked else "なし")
-    print("\n## 対象が閉じた ON HOLD の項目")
-    print("\n".join(hold_closed) if hold_closed else "なし")
-    print("\n## 長期保留（見直し対象）の ON HOLD の項目")
-    print("\n".join(hold_stale) if hold_stale else "なし")
-    print("\n## セッション状態の確認が必要な ON HOLD の項目")
-    print("\n".join(hold_sessions) if hold_sessions else "なし")
-    print("\n## 取得できなかったもの")
-    print("\n".join(f"- {x}" for x in failed) if failed else "なし")
+    return [
+        ("PR が閉じた待ちの項目", found),
+        ("日付を過ぎた待ちの項目", dated),
+        ("レビューの依頼先が無い待ちの項目", unassigned),
+        ("CI が通った待ちの項目", ci_passed),
+        ("参照先の項目が終わった待ちの項目", item_done),
+        ("セッション状態の確認が必要な待ちの項目", session_check),
+        ("PR 本文に未チェックの確認項目が残る DONE 項目", done_unchecked),
+        ("対象が閉じた ON HOLD の項目", hold_closed),
+        ("長期保留（見直し対象）の ON HOLD の項目", hold_stale),
+        ("セッション状態の確認が必要な ON HOLD の項目", hold_sessions),
+        ("取得できなかったもの", failed),
+    ]
 
 
 def main(argv=None, github_provider=None) -> int:
