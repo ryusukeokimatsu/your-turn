@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""承認まわり（approval.py・stop_gate.py）の行数と拒否理由の数が上限以下か検査する。"""
+"""承認まわり（approval.py・stop_gate.py）の文字数と拒否理由の数が上限以下か検査する。"""
 import os
 import re
 import sys
 
-MAX_APPROVAL_LINES = 2899
-MAX_STOP_GATE_LINES = 698
+MAX_APPROVAL_CHARS = 137626
+MAX_STOP_GATE_CHARS = 42188
 MAX_REJECTION_REASONS = 102
 
 REJECTION_RE = re.compile(
@@ -29,8 +29,8 @@ def main() -> int:
 
     reasons = len(REJECTION_RE.findall(app_src)) + len(REJECTION_RE.findall(sg_src))
     checks = [
-        ("scripts/yt/approval.py の行数", len(app_src.splitlines()), MAX_APPROVAL_LINES),
-        ("scripts/yt/stop_gate.py の行数", len(sg_src.splitlines()), MAX_STOP_GATE_LINES),
+        ("scripts/yt/approval.py の文字数", len(app_src), MAX_APPROVAL_CHARS),
+        ("scripts/yt/stop_gate.py の文字数", len(sg_src), MAX_STOP_GATE_CHARS),
         ("承認まわりの拒否理由の数", reasons, MAX_REJECTION_REASONS),
     ]
     errors = [f"NG {label}が上限を超えています（{cur} > {lim}）" for label, cur, lim in checks if cur > lim]
