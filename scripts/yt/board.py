@@ -50,7 +50,7 @@ _SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from yt.approval import strip_tombstones_dict, validate_item_choice_bindings_scope
+from yt.approval import choice_bindings_has_action, strip_tombstones_dict, validate_item_choice_bindings_scope
 from yt.board_guard import _parse_iso_epoch, iso_ge, iso_gt, save_board_snapshot_for_guard, validate_write_docs
 from yt.config import config_paths, resolve_board_id
 from yt.decisions import sync_board_decisions
@@ -321,10 +321,7 @@ def pending(args):
                 continue
             summary[route] += 1
             detail_full = str(item.get("detail") or "")
-            cb_raw = item.get("choiceBindings")
-            has_ext_post = isinstance(cb_raw, dict) and any(
-                isinstance(v, dict) and v.get("action") == "external_post" for v in cb_raw.values()
-            )
+            has_ext_post = choice_bindings_has_action(item.get("choiceBindings"), "external_post")
             full_detail = getattr(args, "full_detail", False) or has_ext_post
             detail_limit = 600
             detail_out = detail_full if (full_detail or len(detail_full) <= detail_limit) else (detail_full[:detail_limit] + "…")
@@ -667,10 +664,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             old_replied = str(old.get("repliedAt") or "")
             old_handled = str(old.get("handledAt") or "")
             has_unhandled = bool(old_replied) and (not old_handled or iso_gt(old_replied, old_handled))
-            old_cb_raw = old.get("choiceBindings")
-            old_has_ext_post = isinstance(old_cb_raw, dict) and any(
-                isinstance(v, dict) and v.get("action") == "external_post" for v in old_cb_raw.values()
-            )
+            old_has_ext_post = choice_bindings_has_action(old.get("choiceBindings"), "external_post")
             guarded_keys = ("column", "ask", "choices", "choiceBindings", "detail") if old_has_ext_post else (
                 "column", "ask", "choices", "choiceBindings"
             )
@@ -768,9 +762,15 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 new_nested = data.get(nested_k)
                 if isinstance(old_nested, dict) and isinstance(new_nested, dict):
                     patched_nested = dict(new_nested)
-                    for old_subk in old_nested:
+                    for old_subk, old_subv in old_nested.items():
                         if old_subk not in patched_nested:
                             patched_nested[old_subk] = {"__delete__": True}
+                        elif isinstance(old_subv, dict) and isinstance(patched_nested[old_subk], dict):
+                            inner_p = dict(patched_nested[old_subk])
+                            for ik in old_subv:
+                                if ik not in inner_p:
+                                    inner_p[ik] = {"__delete__": True}
+                            patched_nested[old_subk] = inner_p
                     data[nested_k] = patched_nested
         # 列を変えない書き込みでは、waitFor を空にしない。列は書き込まない（書き出しのあとにユーザーが変えた列を戻さないため）。
         # 新規作成（set）で column が省略されたときは、空でない waitFor があれば waiting、無ければ you を補い空の waitFor は落とす。

@@ -10,6 +10,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from yt.approval import (
+    choice_bindings_has_action,
     is_delete_tombstone,
     is_literal_delete_marker,
     strip_tombstones_dict,
@@ -426,10 +427,7 @@ def validate_write_docs(
             if old_rep_s and (not old_hnd_s or iso_gt(old_rep_s, old_hnd_s)):
                 old_cb_d = old_item.get("choiceBindings")
                 old_ask_s = old_item.get("ask")
-                old_is_ext_post = (
-                    isinstance(old_cb_d, dict)
-                    and any(isinstance(v, dict) and v.get("action") == "external_post" for v in old_cb_d.values())
-                ) or (
+                old_is_ext_post = choice_bindings_has_action(old_cb_d, "external_post") or (
                     isinstance(old_ask_s, str)
                     and bool(POST_ASK_RE.search(old_ask_s))
                     and not bool(BOT_REPLY_ASK_RE.search(old_ask_s))
@@ -565,8 +563,7 @@ def validate_write_docs(
                 hard_problems.append(
                     f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、pair 欄（または従来の「ペア:」1 行）が無い。pair 欄に {{\"peer\": \"<当てた相手>\", \"verdict\": \"<指摘ごとの採否か『指摘なし』>\"}}（呼べなかった相手があれば \"unreached\" を追加、事実確認のみなら {{\"exempt\": \"事実を確かめる Issue\"}}）を書いてください（work の playbooks/decide.md 手順 3・4）"
                 )
-        eff_cb_clean = strip_tombstones_dict(eff_cb) if isinstance(eff_cb, dict) else {}
-        has_ext_post_cb = any(isinstance(v, dict) and v.get("action") == "external_post" for v in eff_cb_clean.values())
+        has_ext_post_cb = choice_bindings_has_action(eff_cb, "external_post")
         if isinstance(old_item, dict):
             eff_col_post = eff_item.get("column") if eff_item.get("column") is not None else "you"
             eff_ask_post = eff_item.get("ask")

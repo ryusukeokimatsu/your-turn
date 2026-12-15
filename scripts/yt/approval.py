@@ -42,52 +42,63 @@ REJECT_OR_HOLD_RE = re.compile(
 
 
 def is_literal_delete_marker(val: object) -> bool:
-    """Artifact write_db のフィールド削除マーカー辞書（{"__delete__": ...}）か判定する（JSON null は含まない）。"""
     return isinstance(val, dict) and "__delete__" in val
 
 
 def is_delete_tombstone(val: object) -> bool:
-    """Artifact write_db(update) のフィールド削除マーカー {"__delete__": True} または None か判定する。"""
-    if val is None:
-        return True
-    return isinstance(val, dict) and len(val) == 1 and val.get("__delete__") is True
+    return val is None or (isinstance(val, dict) and len(val) == 1 and val.get("__delete__") is True)
+
+
+def _one_line(val: object) -> str:
+    return " ".join(str(val or "").splitlines()).strip()
 
 
 def strip_tombstones_dict(raw: object) -> Dict[str, object]:
-    """辞書から None および {"__delete__": True} の削除対象キーを取り除いた浅いコピーを返す。"""
     if not isinstance(raw, dict) or is_delete_tombstone(raw):
         return {}
-    return {str(k): v for k, v in raw.items() if not is_delete_tombstone(v)}
+    return {str(k): (strip_tombstones_dict(v) if isinstance(v, dict) else v) for k, v in raw.items() if not is_delete_tombstone(v)}
+
+
+def expand_choice_binding_ops(raw_b: object) -> Optional[List[Tuple[str, str]]]:
+    seq = [raw_b] if isinstance(raw_b, dict) else (raw_b if isinstance(raw_b, list) and raw_b else None)
+    if not seq:
+        return None
+    ops: List[Tuple[str, str]] = []
+    for el in seq:
+        if not isinstance(el, dict) or is_delete_tombstone(el):
+            return None
+        clean_el = strip_tombstones_dict(el)
+        act, tgt, cnt = clean_el.get("action"), clean_el.get("target"), clean_el.get("count", 1)
+        if not isinstance(act, str) or act not in VALID_ACTIONS or not isinstance(tgt, str) or not tgt.strip():
+            return None
+        if isinstance(cnt, bool) or not isinstance(cnt, int) or cnt < 1 or cnt > 50 or len(ops) + cnt > 50:
+            return None
+        ops.extend([(act, tgt.strip())] * cnt)
+    return ops
+
+
+def choice_bindings_has_action(cb_val: object, act: str) -> bool:
+    return any(a == act for v in strip_tombstones_dict(cb_val).values() for a, _ in (expand_choice_binding_ops(v) or []))
 
 
 def validate_choice_bindings(
-    cb_val: object,
-    choices: object = None,
-    require_choices: bool = False,
-    allow_all_deleted: bool = False,
+    cb_val: object, choices: object = None, require_choices: bool = False, allow_all_deleted: bool = False
 ) -> Optional[str]:
-    """choiceBindings のスキーマ・choices 整合を検証する（各選択肢は {action, target} の 1 操作）。"""
     if allow_all_deleted and is_delete_tombstone(cb_val):
         return None
     live_cb = strip_tombstones_dict(cb_val) if isinstance(cb_val, dict) else {}
     if not live_cb:
-        if isinstance(cb_val, dict) and cb_val and allow_all_deleted:
-            return None
-        return "choiceBindings は 1 件以上の {選択肢: {action, target}} を持つオブジェクトで書く"
-    valid_choices: Set[str] = set()
-    if isinstance(choices, list) and choices:
-        valid_choices = {str(c).strip() for c in choices if str(c).strip()}
+        return None if (isinstance(cb_val, dict) and cb_val and allow_all_deleted) else "choiceBindings は 1 件以上の {選択肢: {action, target[, count]} または配列} を持つオブジェクトで指定してください"
+    valid_choices = {str(c).strip() for c in choices if str(c).strip()} if (isinstance(choices, list) and choices) else set()
     if require_choices and not valid_choices:
-        return "choiceBindings を指定するときは非空の choices が必要"
+        return "choiceBindings を指定するときは choices に非空の選択肢配列を一緒に指定してください"
     for k_lbl, b_obj in live_cb.items():
-        if not isinstance(k_lbl, str) or not k_lbl.strip() or not isinstance(b_obj, dict):
-            return "choiceBindings の各項目は {action, target} のオブジェクトで書く"
+        if not isinstance(k_lbl, str) or not k_lbl.strip():
+            return "choiceBindings のキーには空でない選択肢文字列を指定してください"
         if valid_choices and k_lbl not in valid_choices:
-            return f"choiceBindings のキー {k_lbl!r} が choices に含まれていません"
-        act_v = b_obj.get("action")
-        tgt_v = b_obj.get("target")
-        if not isinstance(act_v, str) or act_v not in VALID_ACTIONS or not isinstance(tgt_v, str) or not tgt_v.strip():
-            return f"choiceBindings[{k_lbl!r}] には有効な action と非空文字列 target が必要"
+            return f"choiceBindings のキー {k_lbl!r} が choices に含まれていません（choices の文字列と一致させてください）"
+        if not expand_choice_binding_ops(b_obj):
+            return f"choiceBindings[{k_lbl!r}] には有効な action・非空 target（任意で 1〜50 の整数 count）のオブジェクトまたは非空配列を指定してください"
     return None
 
 
@@ -171,34 +182,28 @@ def parse_github_origin_slug(url_str: str) -> str:
     return f"{sm.group(1)}/{sm.group(2)}".lower() if sm else ""
 
 
-def git_repo_root(path_str: str) -> str:
-    """path_str が有効な Git 作業ツリーまたは .git ディレクトリ内の場合のみ正規化ルートを返し、Git 外なら空文字を返す。"""
+def _git_out(path_str: str, *git_args: str) -> Tuple[str, Optional[str]]:
     try:
         p = os.path.realpath(os.path.expanduser(path_str))
         if not os.path.isdir(p):
-            return ""
-        r = subprocess.run(["git", "-C", p, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=2)
-        top = (r.stdout or "").strip()
-        if r.returncode == 0 and top:
-            return os.path.realpath(top)
-        rb = subprocess.run(["git", "-C", p, "rev-parse", "--is-inside-git-dir"], capture_output=True, text=True, timeout=2)
-        if rb.returncode == 0 and (rb.stdout or "").strip() == "true":
-            return os.path.dirname(p) if os.path.basename(p) == ".git" else p
-        return ""
+            return "", None
+        r = subprocess.run(["git", "-C", p, *git_args], capture_output=True, text=True, timeout=2)
+        return p, ((r.stdout or "").strip() if r.returncode == 0 else None)
     except Exception:
-        return ""
+        return "", None
+
+
+def git_repo_root(path_str: str) -> str:
+    p, top = _git_out(path_str, "rev-parse", "--show-toplevel")
+    if top:
+        return os.path.realpath(top)
+    _, inside = _git_out(path_str, "rev-parse", "--is-inside-git-dir")
+    return (os.path.dirname(p) if os.path.basename(p) == ".git" else p) if (p and inside == "true") else ""
 
 
 def origin_slug_of_dir(path_str: str) -> str:
-    try:
-        p = os.path.realpath(os.path.expanduser(path_str))
-        if not os.path.isdir(p):
-            return ""
-        r = subprocess.run(["git", "-C", p, "config", "--get", "remote.origin.url"], capture_output=True, text=True, timeout=2)
-        u = (r.stdout or "").strip()
-    except Exception:
-        return ""
-    return parse_github_origin_slug(u)
+    _, u = _git_out(path_str, "config", "--get", "remote.origin.url")
+    return parse_github_origin_slug(u or "")
 
 
 def _normalize_push_url(raw_url: str, base_dir: str) -> str:
@@ -218,17 +223,11 @@ def _normalize_push_url(raw_url: str, base_dir: str) -> str:
 
 
 def origin_push_url_of_dir(path_str: str) -> str:
-    try:
-        p = os.path.realpath(os.path.expanduser(path_str))
-        if not os.path.isdir(p):
-            return ""
-        r = subprocess.run(["git", "-C", p, "remote", "get-url", "--push", "--all", "--", "origin"], capture_output=True, text=True, timeout=2)
-        if r.returncode != 0:
-            return ""
-        urls = list(dict.fromkeys(_normalize_push_url(ln, p) for ln in (r.stdout or "").splitlines() if ln.strip()))
-        return urls[0] if len(urls) == 1 else ""
-    except Exception:
+    p, out = _git_out(path_str, "remote", "get-url", "--push", "--all", "--", "origin")
+    if not out:
         return ""
+    urls = list(dict.fromkeys(_normalize_push_url(ln, p) for ln in out.splitlines() if ln.strip()))
+    return urls[0] if len(urls) == 1 else ""
 
 
 def origin_push_slug_of_dir(path_str: str) -> str:
@@ -311,7 +310,6 @@ def _call_diff_equiv_checker(
 
 
 def _extract_pr_state_sha(raw_state: str) -> str:
-    """ボード項目の state（生 SHA、'<7+桁SHA>:<base>:<draft|ready>'、または '<repo>#<num>@<7+桁SHA>'）から SHA 部分を抽出する。"""
     s = (raw_state or "").strip()
     if not s:
         return ""
@@ -321,20 +319,15 @@ def _extract_pr_state_sha(raw_state: str) -> str:
     if ":" in s and HEX_OID_RE.fullmatch(head_part):
         return head_part.lower()
     m_at = re.match(r"^[A-Za-z0-9_./-]+#\d+@([0-9a-fA-F]{7,40})(?:\s|$)", s)
-    if m_at:
-        return m_at.group(1).lower()
-    return ""
+    return m_at.group(1).lower() if m_at else ""
 
 
 def _extract_pr_state_base(raw_state: str) -> str:
-    """ボード項目の state（'<SHA>:<base>:<draft|ready>'）から base ブランチ名を抽出する。"""
     s = (raw_state or "").strip()
     if ":" not in s:
         return ""
     parts = s.split(":")
-    if len(parts) >= 2 and HEX_OID_RE.fullmatch(parts[0].strip()):
-        return parts[1].strip()
-    return ""
+    return parts[1].strip() if (len(parts) >= 2 and HEX_OID_RE.fullmatch(parts[0].strip())) else ""
 
 
 def _sha_compatible(a: str, b: str) -> bool:
@@ -350,17 +343,16 @@ def resolve_pr_merge_head_sha(
     remote_sha_fetcher: RemoteShaFetcher = None, pr_diff_equiv_checker: PrDiffEquivChecker = None,
     base_ref: str = "", expected_diff_sha256: str = "", deadline: Optional[float] = None, base_sha: str = "",
 ) -> str:
-    """PR merge トークン発行時に束縛する完全長 head SHA を検証・確定する。"""
     arg_clean = (arg_head_sha or "").strip().lower()
     if arg_head_sha and not FULL_HEX_OID_RE.fullmatch(arg_clean):
-        sys.exit(f"--head-sha の形式が不正です（40〜64 桁の 16 進コミット SHA を指定してください）: {arg_head_sha}")
+        sys.exit(f"--head-sha の形式が不正です（{_one_line(arg_head_sha)}）。40〜64 桁の 16 進コミット SHA を指定すると通ります。")
     if not board_sha and not arg_clean:
-        sys.exit("PR の merge 承認トークン発行には承認時点の期待 head SHA（ボード項目の state / headRefOid、または --head-sha <40桁SHA>）が必要です")
+        sys.exit(f"PR の merge 承認には期待 head SHA が必要です。会話で「{owner}/{repo}#{pr_num} をマージして」と答えて --head-sha <40桁SHA> を付けるか、state 付きのボード項目で承認すると通ります。")
     remote_sha = remote_sha_fetcher(owner, repo, pr_num) if remote_sha_fetcher else ""
     if not remote_sha:
-        sys.exit(f"GitHub API から {owner}/{repo}#{pr_num} の現在 head SHA を取得できないため merge 承認レコードを発行できません")
+        sys.exit(f"GitHub API から {owner}/{repo}#{pr_num} の現在 head SHA を取得できません。通信・権限を確認して再実行すると通ります。")
     if arg_clean and arg_clean != remote_sha:
-        sys.exit(f"指定された --head-sha ({arg_clean}) と現在の PR head SHA ({remote_sha}) が一致しません")
+        sys.exit(f"--head-sha ({arg_clean}) と現在の PR head SHA ({remote_sha}) が一致しません。最新差分を確認し会話で「{owner}/{repo}#{pr_num} をマージして」と承認し直して最新 SHA を指定すると通ります。")
     if board_sha and not _sha_compatible(board_sha, remote_sha):
         diff_unchanged = bool(
             pr_diff_equiv_checker is not None and base_ref
@@ -368,8 +360,8 @@ def resolve_pr_merge_head_sha(
         )
         if not diff_unchanged:
             if board_sha and arg_clean and not _sha_compatible(board_sha, arg_clean):
-                sys.exit(f"ボード項目の承認時点 state ({board_sha}) と --head-sha ({arg_clean}) が一致しません")
-            sys.exit(f"ボード承認時点の head SHA ({board_sha}) と現在の PR head SHA ({remote_sha}) が一致しません（承認後に実質差分が変わるコミットが追加されたか、差分不変を確認できませんでした）")
+                sys.exit(f"ボード承認時点の state ({board_sha}) と --head-sha ({arg_clean}) が一致しません。ボードで最新の PR 状態に承認選択肢を選び直すと通ります。")
+            sys.exit(f"ボード承認時点の head SHA ({board_sha}) から現在の PR ({remote_sha}) で差分が変わっています。ボードで最新の差分に承認選択肢を選び直すと通ります。")
     return remote_sha
 
 
@@ -406,7 +398,7 @@ def _parse_repo_ref_target(
             unique_pairs = {(m[1], m[2]) for m in matches}
             if len(unique_pairs) > 1:
                 if allow_ambiguous_check:
-                    sys.exit(f"{action_label} のパスとブランチの '@' 区切りが曖昧です: {raw}")
+                    sys.exit(f"{action_label} のパスとブランチの '@' 区切りが曖昧です（{_one_line(raw)}）。owner/repo@ブランチ 形式で指定すると通ります。")
                 return None
         if len(matches) >= 1:
             best_dir, best_canon, best_ref = matches[0]
@@ -431,6 +423,10 @@ def _norm_local_path(raw_p: str) -> str:
     return os.path.normcase(os.path.realpath(os.path.expanduser(raw_p)))
 
 
+def _is_plain_local_path(x: str) -> bool:
+    return bool((os.path.sep in x or "/" in x or x.startswith((".", "~"))) and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", x))
+
+
 def _canonical_target_key(raw_key: str) -> str:
     x = str(raw_key or "")
     if x.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")):
@@ -439,12 +435,8 @@ def _canonical_target_key(raw_key: str) -> str:
         tm = TOOL_PREFIX_RE.match(x)
         if tm:
             prefix, raw_p = tm.groups()
-            if raw_p.startswith(("/", ".", "~")):
-                return f"{prefix.lower()}:{os.path.normcase(raw_p)}"
-            return f"{prefix.lower()}:{raw_p.lower()}"
-        if (os.path.sep in x or "/" in x or x.startswith((".", "~"))) and not re.fullmatch(
-            r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", x
-        ):
+            return f"{prefix.lower()}:{os.path.normcase(raw_p) if raw_p.startswith(('/', '.', '~')) else raw_p.lower()}"
+        if _is_plain_local_path(x):
             return os.path.normcase(x)
     return x.lower()
 
@@ -453,43 +445,24 @@ def normalize_targets(raw: str) -> Set[str]:
     s = (raw or "").strip()
     if not s:
         return set()
-
-    # pr-merge-v1: / git-force-push-v1: 構造化キーは JSON タプルで一意表現し、
-    # パスや ref 内の '@' 衝突および他コマンド引数との交差を排除する
     if s.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")):
         return {s}
-
     tm_local = TOOL_PREFIX_RE.match(s) if not SCHEME_RE.match(s) else None
     is_tool_local = bool(tm_local and tm_local.group(2).startswith(("/", ".", "~")))
-    is_plain_local = bool(
-        not SCHEME_RE.match(s)
-        and not tm_local
-        and (os.path.sep in s or "/" in s or s.startswith((".", "~")))
-        and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", s)
-    )
+    is_plain_local = bool(not SCHEME_RE.match(s) and not tm_local and _is_plain_local_path(s))
     out: Set[str] = set() if (is_tool_local or is_plain_local) else {s.lower()}
     s_no_slash = s.rstrip("/")
-
-    for pm in PR_URL_RE.finditer(s_no_slash):
-        o, r, n = pm.groups()
-        out.add(f"https://github.com/{o}/{r}/pull/{n}".lower())
-        out.add(f"{o}/{r}#{n}".lower())
-    for im in ISSUE_URL_RE.finditer(s_no_slash):
-        o, r, n = im.groups()
-        out.add(f"https://github.com/{o}/{r}/issues/{n}".lower())
-        out.add(f"{o}/{r}#{n}".lower())
-
+    for rx, kind_u in ((PR_URL_RE, "pull"), (ISSUE_URL_RE, "issues")):
+        for m_u in rx.finditer(s_no_slash):
+            o, r, n = m_u.groups()
+            out.update((f"https://github.com/{o}/{r}/{kind_u}/{n}".lower(), f"{o}/{r}#{n}".lower()))
     sm = SLUG_NUM_RE.match(s)
     if sm:
         o, r, n = sm.groups()
-        out.add(f"{o}/{r}#{n}".lower())
-        out.add(f"https://github.com/{o}/{r}/pull/{n}".lower())
-        out.add(f"https://github.com/{o}/{r}/issues/{n}".lower())
-
+        out.update((f"{o}/{r}#{n}".lower(), f"https://github.com/{o}/{r}/pull/{n}".lower(), f"https://github.com/{o}/{r}/issues/{n}".lower()))
     if not SCHEME_RE.match(s):
-        tm = tm_local
-        if tm:
-            prefix, raw_p = tm.groups()
+        if tm_local:
+            prefix, raw_p = tm_local.groups()
             if raw_p.startswith(("/", ".", "~")):
                 out.add(f"{prefix.lower()}:{os.path.normcase(raw_p)}")
                 try:
@@ -498,13 +471,12 @@ def normalize_targets(raw: str) -> Set[str]:
                     pass
             else:
                 out.add(f"{prefix.lower()}:{raw_p.lower()}")
-        elif os.path.sep in s or "/" in s or s.startswith(".") or s.startswith("~"):
-            if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", s):
-                out.add(os.path.normcase(s))
-                try:
-                    out.add(_norm_local_path(s))
-                except OSError:
-                    pass
+        elif is_plain_local:
+            out.add(os.path.normcase(s))
+            try:
+                out.add(_norm_local_path(s))
+            except OSError:
+                pass
     return out
 
 
@@ -515,16 +487,35 @@ def _parse_valid_ts(val: object) -> Optional[float]:
         ts = float(val)  # type: ignore[arg-type]
     except (TypeError, ValueError, OverflowError):
         return None
-    if not math.isfinite(ts) or ts <= 0:
-        return None
-    return ts
+    return ts if (math.isfinite(ts) and ts > 0) else None
+
+
+def _msg_text(cnt: object) -> str:
+    if isinstance(cnt, str):
+        return cnt.strip()
+    if isinstance(cnt, list):
+        return "\n".join(str(b.get("text") or "") for b in cnt if isinstance(b, dict) and b.get("type") == "text").strip()
+    return ""
+
+
+def _iter_records(adir: str) -> Iterator[Tuple[str, str, Dict[str, object]]]:
+    if not os.path.isdir(adir):
+        return
+    for fn in sorted(os.listdir(adir)):
+        if not fn.endswith(".json"):
+            continue
+        p = os.path.join(adir, fn)
+        try:
+            with open(p, encoding="utf-8") as f:
+                rec = json.load(f)
+            if isinstance(rec, dict):
+                yield fn, p, rec
+        except Exception:
+            continue
 
 
 def _transcript_pretool_outcome(transcript_path: str, tool_use_id: str) -> str:
-    """transcript_path 全体を走査し、tool_use_id に実実行結果が 1 件でもあれば 'executed'、
-    Claude Code の PreToolUse フック拒否のみであれば 'pretool_blocked'、まだ記録が無ければ 'pending' を返す。"""
-    tu = (tool_use_id or "").strip()
-    tp = (transcript_path or "").strip()
+    tu, tp = (tool_use_id or "").strip(), (transcript_path or "").strip()
     if not tu or not tp or not os.path.isfile(tp):
         return "pending"
     saw_pretool_block = False
@@ -539,27 +530,14 @@ def _transcript_pretool_outcome(transcript_path: str, tool_use_id: str) -> str:
                     continue
                 if not isinstance(e, dict) or e.get("type") != "user" or e.get("isSidechain"):
                     continue
-                tur = e.get("toolUseResult")
-                msg = e.get("message")
+                tur, msg = e.get("toolUseResult"), e.get("message")
                 content = msg.get("content") if isinstance(msg, dict) else None
-                if not isinstance(content, list):
-                    continue
-                for blk in content:
-                    if not isinstance(blk, dict) or blk.get("type") != "tool_result":
-                        continue
-                    if str(blk.get("tool_use_id") or "").strip() != tu:
+                for blk in (content if isinstance(content, list) else []):
+                    if not isinstance(blk, dict) or blk.get("type") != "tool_result" or str(blk.get("tool_use_id") or "").strip() != tu:
                         continue
                     raw_c = blk.get("content")
-                    if isinstance(raw_c, str):
-                        txt = raw_c
-                    elif isinstance(raw_c, list):
-                        txt = "\n".join(
-                            str(x.get("text") or "") for x in raw_c if isinstance(x, dict)
-                        )
-                    else:
-                        txt = str(raw_c or "")
-                    is_pretool_tur = isinstance(tur, str) and tur.lstrip().startswith("Error: PreToolUse:")
-                    if bool(blk.get("is_error")) and is_pretool_tur and txt.lstrip().startswith("PreToolUse:"):
+                    txt = raw_c if isinstance(raw_c, str) else ("\n".join(str(x.get("text") or "") for x in raw_c if isinstance(x, dict)) if isinstance(raw_c, list) else str(raw_c or ""))
+                    if bool(blk.get("is_error")) and isinstance(tur, str) and tur.lstrip().startswith("Error: PreToolUse:") and txt.lstrip().startswith("PreToolUse:"):
                         saw_pretool_block = True
                     elif not bool(blk.get("is_error")):
                         return "executed"
@@ -576,152 +554,88 @@ def _restore_pretool_reserved(path: str, obj: Dict[str, object]) -> None:
 
 
 def _purge_locked(adir: str, now_ts: float) -> None:
-    if not os.path.isdir(adir):
-        return
-    for fn in os.listdir(adir):
-        if not fn.endswith(".json"):
-            continue
-        p = os.path.join(adir, fn)
+    for _fn, p, obj in _iter_records(adir):
         try:
-            with open(p, encoding="utf-8") as f:
-                obj = json.load(f)
-            if not isinstance(obj, dict):
-                continue
             exp_ts = _parse_valid_ts(obj.get("expiresAt"))
             if exp_ts is None or exp_ts <= now_ts:
-                os.unlink(p)
-                continue
+                os.unlink(p); continue
             if obj.get("state") == STATE_RESERVED:
                 lease_ts = _parse_valid_ts(obj.get("leaseUntil"))
                 if obj.get("pretoolReserved") is True:
-                    outcome = _transcript_pretool_outcome(
-                        str(obj.get("reservedTranscriptPath") or ""),
-                        str(obj.get("reservedToolUseId") or ""),
-                    )
+                    outcome = _transcript_pretool_outcome(str(obj.get("reservedTranscriptPath") or ""), str(obj.get("reservedToolUseId") or ""))
                     if outcome == "pretool_blocked":
-                        if not obj.get("revokedAfterReserve") and _is_board_reply_still_active(obj):
-                            _restore_pretool_reserved(p, obj)
-                        else:
-                            os.unlink(p)
-                        continue
-                    # Fail-closed: 実実行済み、または PreToolUse 拒否の証明がないままリース満了した予約は削除する（時間だけで復活させない）
-                    if outcome == "executed" or lease_ts is None or lease_ts <= now_ts:
+                        (_restore_pretool_reserved(p, obj) if (not obj.get("revokedAfterReserve") and _is_board_reply_still_active(obj)) else os.unlink(p))
+                    elif outcome == "executed" or lease_ts is None or lease_ts <= now_ts:
                         os.unlink(p)
-                        continue
-                else:
-                    # Fail-closed: non-pretool expired or malformed RESERVED leases are deleted.
-                    if lease_ts is None or lease_ts <= now_ts:
-                        os.unlink(p)
+                elif lease_ts is None or lease_ts <= now_ts:
+                    os.unlink(p)
         except Exception:
             pass
 
 
-def purge_expired(adir: str, now_ts: float) -> None:
-    _purge_locked(adir, now_ts)
-
-
 def extract_item_scopes(item: dict, doc_id: str) -> Tuple[Set[str], Set[str]]:
-    """(関連スコープ集合, merge 照合用の主対象 PR slug#N 集合) を返す。"""
-    scopes: Set[str] = set()
-    primary_pr_refs: Set[str] = set()
-
+    scopes, primary_pr_refs = set(), set()
     primary_url = str(item.get("url") or "").strip().rstrip("/")
     for pm in PR_URL_RE.finditer(primary_url):
         o, r, n = pm.groups()
         primary_pr_refs.add(f"{o}/{r}#{n}".lower())
     had_url_pr = bool(primary_pr_refs)
-
-    texts = [primary_url, str(item.get("work") or "")]
-    for lk in item.get("links") or []:
-        u = lk.get("url") if isinstance(lk, dict) else lk
-        if isinstance(u, str):
-            texts.append(u)
-
+    texts = [primary_url, str(item.get("work") or "")] + [
+        u for lk in (item.get("links") or []) for u in (lk.get("url") if isinstance(lk, dict) else lk,) if isinstance(u, str)
+    ]
     for raw in texts:
         t = raw.strip()
         if not t:
             continue
         scopes |= normalize_targets(t)
-        for pm in PR_URL_RE.finditer(t):
-            o, r, _n = pm.groups()
-            slug = f"{o}/{r}".lower()
-            scopes.add(slug)
-            scopes.add(f"gh-release:{slug}")
-        for im in ISSUE_URL_RE.finditer(t):
-            o, r, _n = im.groups()
-            slug = f"{o}/{r}".lower()
-            scopes.add(slug)
-            scopes.add(f"gh-release:{slug}")
+        for rx in (PR_URL_RE, ISSUE_URL_RE):
+            for m_g in rx.finditer(t):
+                slug = f"{m_g.group(1)}/{m_g.group(2)}".lower()
+                scopes.update((slug, f"gh-release:{slug}"))
         for gm in GH_REPO_URL_RE.finditer(t):
-            o, r = gm.groups()
-            r_clean = re.sub(r"\.git$", "", r)
-            slug = f"{o}/{r_clean}".lower()
-            scopes.add(slug)
-            scopes.add(f"gh-release:{slug}")
-        for sm in SLACK_URL_RE.finditer(t):
-            scopes.add(sm.group(1).lower())
-        for cm in CHATWORK_URL_RE.finditer(t):
-            scopes.add(cm.group(1).lower())
+            r_clean = re.sub(r"\.git$", "", gm.group(2))
+            slug = f"{gm.group(1)}/{r_clean}".lower()
+            scopes.update((slug, f"gh-release:{slug}"))
+        scopes.update(sm.group(1).lower() for sm in SLACK_URL_RE.finditer(t))
+        scopes.update(cm.group(1).lower() for cm in CHATWORK_URL_RE.finditer(t))
 
     explicit_repo = str(item.get("repo") or "").strip()
     if SLUG_ONLY_RE.fullmatch(explicit_repo):
         slug_exp = explicit_repo.lower()
-        scopes.add(slug_exp)
-        scopes.add(f"gh-release:{slug_exp}")
+        scopes.update((slug_exp, f"gh-release:{slug_exp}"))
         if doc_id.startswith("pr-") and not had_url_pr:
             tail_num = doc_id.rsplit("-", 1)[-1]
             if tail_num.isdigit():
                 primary_pr_refs.add(f"{slug_exp}#{tail_num}")
                 scopes |= normalize_targets(f"{slug_exp}#{tail_num}")
                 had_url_pr = True
-
     m_pr = UNAMBIGUOUS_BOARD_PR_ID_RE.match(doc_id)
     if m_pr:
-        o, r, n = m_pr.groups()
-        slug = f"{o}/{r}".lower()
+        slug, n = f"{m_pr.group(1)}/{m_pr.group(2)}".lower(), m_pr.group(3)
         if doc_id.startswith("pr-") and not had_url_pr:
             primary_pr_refs.add(f"{slug}#{n}")
         if not had_url_pr:
-            scopes |= normalize_targets(f"{slug}#{n}")
-            scopes.add(slug)
-            scopes.add(f"gh-release:{slug}")
-
+            scopes |= normalize_targets(f"{slug}#{n}") | {slug, f"gh-release:{slug}"}
     if doc_id.lower().startswith("issue-") and not m_pr and not AMBIGUOUS_BOARD_PR_ID_RE.match(doc_id):
         scopes.add(doc_id[6:].lower())
-
-    sm_doc = SLACK_DOC_RE.match(doc_id)
-    if sm_doc:
-        scopes.add(sm_doc.group(1).lower())
-
-    cm_doc = CHATWORK_DOC_RE.match(doc_id)
-    if cm_doc:
-        scopes.add(cm_doc.group(1).lower())
-
+    for rx_d in (SLACK_DOC_RE, CHATWORK_DOC_RE):
+        md = rx_d.match(doc_id)
+        if md:
+            scopes.add(md.group(1).lower())
     full_blob = " ".join(texts + [str(item.get("title") or ""), str(item.get("detail") or ""), doc_id])
-    for lid in LINEAR_ID_RE.findall(full_blob):
-        scopes.add(lid.lower())
-    for em in EMAIL_RE.findall(full_blob):
-        scopes.add(em.lower())
-
+    scopes.update(lid.lower() for lid in LINEAR_ID_RE.findall(full_blob))
+    scopes.update(em.lower() for em in EMAIL_RE.findall(full_blob))
     return scopes, primary_pr_refs
 
 
 def requested_scopes(raw_target: str, requested_norm: Set[str], action: str = "") -> Tuple[Set[str], Set[str], bool]:
-    """要求された --target から (照合用スコープ, slug#N 集合, ローカルディレクトリ指定か) を返す。"""
-    req_scopes = set(requested_norm)
-    req_numbered: Set[str] = set()
-    s = raw_target.strip().rstrip("/")
-    for pm in PR_URL_RE.finditer(s):
-        o, r, n = pm.groups()
-        req_numbered.add(f"{o}/{r}#{n}".lower())
-    for im in ISSUE_URL_RE.finditer(s):
-        o, r, n = im.groups()
-        req_numbered.add(f"{o}/{r}#{n}".lower())
+    req_scopes, req_numbered, s = set(requested_norm), set(), raw_target.strip().rstrip("/")
+    for rx in (PR_URL_RE, ISSUE_URL_RE):
+        for m_u in rx.finditer(s):
+            req_numbered.add(f"{m_u.group(1)}/{m_u.group(2)}#{m_u.group(3)}".lower())
     sm = SLUG_NUM_RE.match(s)
     if sm:
-        o, r, n = sm.groups()
-        req_numbered.add(f"{o}/{r}#{n}".lower())
-
+        req_numbered.add(f"{sm.group(1)}/{sm.group(2)}#{sm.group(3)}".lower())
     cand_dir = ""
     gm = parse_git_force_push_target(raw_target) if action == "force_push" else None
     if gm:
@@ -731,59 +645,42 @@ def requested_scopes(raw_target: str, requested_norm: Set[str], action: str = ""
             req_scopes.add(gm[1])
     elif not SCHEME_RE.match(s):
         tm = TOOL_PREFIX_RE.match(s)
-        if tm and tm.group(2).startswith(("/", ".", "~")):
-            cand_dir = tm.group(2)
-        elif os.path.sep in s or s.startswith(".") or s.startswith("~"):
-            if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", s):
-                cand_dir = s
-    is_local_dir = False
+        cand_dir = tm.group(2) if (tm and tm.group(2).startswith(("/", ".", "~"))) else (s if _is_plain_local_path(s) else "")
+    is_local_dir = bool(cand_dir and os.path.isdir(os.path.expanduser(cand_dir)))
     if cand_dir:
-        is_local_dir = os.path.isdir(os.path.expanduser(cand_dir))
-        if action == "force_push":
-            pslug = origin_push_slug_of_dir(cand_dir)
-            if pslug:
-                req_scopes.add(pslug)
-        else:
-            slug = origin_slug_of_dir(cand_dir)
-            if slug:
-                req_scopes.add(slug)
+        slug = origin_push_slug_of_dir(cand_dir) if action == "force_push" else origin_slug_of_dir(cand_dir)
+        if slug:
+            req_scopes.add(slug)
     return req_scopes, req_numbered, is_local_dir
 
 
 def validate_merge_target(raw_target: str) -> Set[str]:
-    """action == 'merge' の --target を検証し、発行トークンに格納する厳密な正規化集合を返す。"""
-    s = (raw_target or "").strip()
-    pm = PR_URL_RE.fullmatch(s.rstrip("/"))
-    if pm:
-        o, r, n = pm.groups()
-        return {f"{o}/{r}#{n}".lower(), f"https://github.com/{o}/{r}/pull/{n}".lower()}
-    sm = SLUG_NUM_RE.fullmatch(s)
-    if sm:
-        o, r, n = sm.groups()
-        return {f"{o}/{r}#{n}".lower(), f"https://github.com/{o}/{r}/pull/{n}".lower()}
-    sys.exit(f"merge の --target には PR（owner/repo#番号 または PR URL）を指定してください: {raw_target}")
+    pr = parse_pr_merge_target(raw_target)
+    if pr:
+        return {f"{pr[0]}/{pr[1]}#{pr[2]}".lower(), f"https://github.com/{pr[0]}/{pr[1]}/pull/{pr[2]}".lower()}
+    sys.exit(f"merge の --target が不正です（{_one_line(raw_target)}）。owner/repo#番号 または PR URL を指定すると通ります。")
 
 
 def validate_force_push_target(raw_target: str) -> Set[str]:
-    """action == 'force_push' の --target を検証し、発行トークンに格納する厳密な正規化集合を返す。"""
-    s = (raw_target or "").strip()
-    fp = parse_git_force_push_target(s, allow_ambiguous_check=True)
+    fp = parse_git_force_push_target((raw_target or "").strip(), allow_ambiguous_check=True)
     if fp:
         kind, repo_id, ref_id, raw_repo = fp
         push_url = ""
         if kind == "dir":
-            if not os.path.isdir(os.path.expanduser(raw_repo)):
-                sys.exit(f"force_push の対象ディレクトリが存在しません: {raw_repo}")
-            if not repo_id:
-                sys.exit(f"force_push の対象ディレクトリは Git リポジトリではありません: {raw_repo}")
+            if not os.path.isdir(os.path.expanduser(raw_repo)) or not repo_id:
+                sys.exit(f"force_push の対象ディレクトリが有効な Git リポジトリではありません（{_one_line(raw_repo)}）。Git リポジトリのパス@ブランチ または owner/repo@ブランチ を指定すると通ります。")
             push_url = origin_push_url_of_dir(repo_id)
             if not push_url:
-                sys.exit(f"force_push の対象リポジトリに単一の origin push URL が設定されていません: {raw_repo}")
+                sys.exit(f"force_push の対象リポジトリに単一の origin push URL がありません（{_one_line(raw_repo)}）。origin を設定するか owner/repo@ブランチ を指定すると通ります。")
         return {encode_git_force_push_key(kind, repo_id, ref_id, push_url)}
-    sys.exit(
-        "force_push の --target にはリポジトリ束縛付きの有効な宛先ブランチ/ref"
-        f"（owner/repo@ブランチ または /path/to/repo@ブランチ）を指定してください: {raw_target}"
-    )
+    sys.exit(f"force_push の --target が不正です（{_one_line(raw_target)}）。owner/repo@ブランチ または /path/to/repo@ブランチ を指定すると通ります。")
+
+
+def _item_head_repo_slug(item: Dict[str, object]) -> str:
+    raw_hr = item.get("headRepository") or item.get("headRepo") or ""
+    if isinstance(raw_hr, dict):
+        return str(raw_hr.get("nameWithOwner") or "").strip().lower()
+    return raw_hr.strip().lower() if (isinstance(raw_hr, str) and SLUG_ONLY_RE.fullmatch(raw_hr.strip())) else ""
 
 
 def _primary_github_numbered_refs(item: Dict[str, object], clean_id: str, item_pr_numbered: Set[str]) -> Set[str]:
@@ -801,125 +698,125 @@ def _primary_github_numbered_refs(item: Dict[str, object], clean_id: str, item_p
     return refs
 
 
-def validate_item_choice_bindings_scope(
-    doc_id: str,
-    item: Dict[str, object],
-    cb_val: object,
-    choices: object = None,
-    require_choices: bool = False,
-    allow_all_deleted: bool = False,
-    scope_known: bool = True,
+def _check_item_target_scope(
+    clean_id: str, item: Dict[str, object], act: str, raw_target: str, scope_known: bool = True, strict_grant: bool = False, label: str = ""
 ) -> Optional[str]:
-    """ボード項目の choiceBindings について、choices キー整合・target 構文・項目の PR 番号およびスコープ整合を一括検証する（SSOT）。"""
-    err = validate_choice_bindings(
-        cb_val,
-        choices=choices,
-        require_choices=require_choices,
-        allow_all_deleted=allow_all_deleted,
-    )
-    if err:
-        return err
-    live_cb = strip_tombstones_dict(cb_val)
-    if not live_cb:
-        return None
-
-    clean_id = (doc_id or "").strip()
     item_scopes, item_numbered = extract_item_scopes(item, clean_id)
     primary_gh_numbered = _primary_github_numbered_refs(item, clean_id, item_numbered)
     is_local_origin_doc = clean_id.startswith(("chat-", "note-"))
     doc_pr_m = re.match(r"^pr-.+-(\d+)$", clean_id)
     doc_pr_num = doc_pr_m.group(1) if doc_pr_m else ""
+    pfx = f"choiceBindings[{label!r}] の " if label else ""
     if AMBIGUOUS_BOARD_PR_ID_RE.match(clean_id) and scope_known and not primary_gh_numbered and not item_scopes:
-        return f"主 URL のないハイフン入りボード項目 ID からは owner/repo を一意に特定できません（url を指定してください）: {clean_id}"
+        return f"主 URL のないボード項目 ID（{clean_id}）からは対象を特定できません（項目に url を追加してボードで承認し直すと通ります）"
+    if act == "merge":
+        pr_p = parse_pr_merge_target(raw_target)
+        if not pr_p:
+            return f"{pfx}merge target には owner/repo#番号 または PR URL を指定してください: {_one_line(raw_target)}"
+        req_pr_ref, req_pr_num = f"{pr_p[0]}/{pr_p[1]}#{pr_p[2]}".lower(), pr_p[2]
+        if (item_numbered and req_pr_ref not in item_numbered) or (doc_pr_num and req_pr_num != doc_pr_num):
+            return f"{pfx}対象 PR（{req_pr_ref}）がボード項目（{clean_id}）と一致しません（{req_pr_ref} 用の項目または会話で承認を得ると通ります）"
+        if scope_known and item_scopes and not is_local_origin_doc:
+            norm_m = {req_pr_ref, f"https://github.com/{pr_p[0]}/{pr_p[1]}/pull/{pr_p[2]}".lower()}
+            req_sc, _, _ = requested_scopes(raw_target, norm_m, action="merge")
+            if not (item_scopes & req_sc):
+                return f"{pfx}対象 PR（{_one_line(raw_target)}）が項目のスコープと一致しません（対象 PR の url を持つ項目で承認を得ると通ります）"
+    elif act == "force_push":
+        fp = parse_git_force_push_target(raw_target)
+        if not fp:
+            return f"{pfx}force_push target には owner/repo@ブランチ または /path/to/repo@ブランチ を指定してください: {_one_line(raw_target)}"
+        item_branch = str(item.get("headRefName") or item.get("branch") or "").strip()
+        if item_branch and (not _valid_force_push_ref(item_branch) or canonical_force_push_ref(fp[2]) != canonical_force_push_ref(item_branch)):
+            return f"{pfx}ブランチ（{fp[2]}）とボード項目のブランチ（{item_branch}）が一致しません（{item_branch} を指定するか対象ブランチで承認を得ると通ります）"
+        hr_slug, primary_slugs = _item_head_repo_slug(item), {r.split("#", 1)[0] for r in item_numbered}
+        if not strict_grant:
+            if scope_known and fp[0] == "slug" and not is_local_origin_doc:
+                if (hr_slug and fp[1] != hr_slug) or (not hr_slug and item.get("isCrossRepository") is False and primary_slugs and fp[1] not in primary_slugs) or (item_scopes and fp[1] not in item_scopes):
+                    return f"{pfx}リポジトリ（{fp[1]}）が項目のスコープと一致しません（対象リポジトリの url を持つ項目で承認を得ると通ります）"
+            return None
+        target_slug = fp[1] if fp[0] == "slug" else origin_push_slug_of_dir(fp[3])
+        prompt_text = "\n".join(str(item.get(k) or "") for k in ("ask", "detail", "title"))
+        short_ref = fp[2][11:] if fp[2].startswith("refs/heads/") else fp[2]
+        toks = ([f"{target_slug}@{fp[2]}", f"{target_slug}@{short_ref}"] if target_slug else []) + (
+            [raw_target.strip(), f"{fp[1]}@{fp[2]}", f"{fp[1]}@{short_ref}"] if (is_local_origin_doc and fp[0] == "dir") else []
+        )
+        has_prompt_ref = (f"@{fp[2]}" in prompt_text or f"@{short_ref}" in prompt_text) and any(_exact_target_in_text(t, prompt_text) for t in toks if "@" in t)
+        if not item_branch and not has_prompt_ref:
+            return "force_push のボード項目にブランチ記載がありません（headRefName または本文に <owner/repo>@<ブランチ> を入れてボードで承認し直すと通ります）"
+        ho_raw = item.get("headRepositoryOwner")
+        h_owner = (str(ho_raw.get("login") or "") if isinstance(ho_raw, dict) else str(ho_raw or "")).strip().lower()
+        if hr_slug:
+            if target_slug != hr_slug:
+                return f"PR の head リポジトリ（{hr_slug}）と force_push 先（{target_slug or '不明'}）が一致しません（{hr_slug} 向けに発行すると通ります）"
+        elif bool(item.get("isCrossRepository")):
+            return "fork PR の force_push 承認には headRepository（nameWithOwner）を項目に記載してボードで承認し直すと通ります"
+        elif (h_owner and (not target_slug or target_slug.split("/", 1)[0] != h_owner)) or (
+            (item_numbered or clean_id.startswith("pr-")) and (
+                (item.get("isCrossRepository") is False and (not target_slug or (primary_slugs and target_slug not in primary_slugs)))
+                or (item.get("isCrossRepository") is not False and not has_prompt_ref)
+            )
+        ) or (item_scopes and not is_local_origin_doc and (not target_slug or target_slug not in item_scopes)):
+            return f"ボード項目のリポジトリスコープと force_push 先（{target_slug or '不明'}）が一致しません（対象リポジトリの項目で承認を得ると通ります）"
+    else:
+        norm_t = normalize_targets(raw_target)
+        if not norm_t:
+            return f"{pfx}target を正規化できません（{_one_line(raw_target)}）。owner/repo#番号・URL・linear-team:<KEY> 等で指定してください"
+        linear_grounded = False
+        if act == "external_post" and raw_target.strip().lower().startswith("linear-team:"):
+            lt_val = raw_target.split(":", 1)[1].strip()
+            if not lt_val or not re.fullmatch(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?", lt_val):
+                return f"{pfx}linear-team: キーが不正です（{_one_line(raw_target)}）。linear-team:<TEAM_KEY> 形式で指定してください"
+            if scope_known and not _is_linear_team_grounded(item, lt_val):
+                return f"{pfx}Linear チーム（{lt_val}）の根拠（Team URL または linear-team:{lt_val}）を項目に記載して承認を得ると通ります"
+            linear_grounded = True
+        req_sc, req_num_sc, _ = requested_scopes(raw_target, norm_t, action=act)
+        if req_num_sc and not is_local_origin_doc:
+            if (doc_pr_num and not any(r.endswith(f"#{doc_pr_num}") for r in req_num_sc)) or (
+                primary_gh_numbered and not (primary_gh_numbered & req_num_sc)
+            ):
+                return f"{pfx}対象番号（{sorted(req_num_sc)}）がボード項目（{clean_id}）の主対象と一致しません（対象ごとの項目で承認を得ると通ります）"
+        if scope_known and item_scopes and not is_local_origin_doc and not linear_grounded and not (item_scopes & req_sc):
+            return f"{pfx}target（{_one_line(raw_target)}）が項目のスコープと一致しません（対象の url や ID を持つ項目で承認を得ると通ります）"
+    return None
 
-    for k_lbl, b_obj in live_cb.items():
-        if not isinstance(b_obj, dict):
-            continue
-        act = str(b_obj.get("action") or "").strip()
-        raw_target = str(b_obj.get("target") or "").strip()
-        if act == "merge":
-            pr_p = parse_pr_merge_target(raw_target)
-            if not pr_p:
-                return f"choiceBindings[{k_lbl!r}] の merge target には PR（owner/repo#番号 または PR URL）を指定してください: {raw_target}"
-            req_pr_ref = f"{pr_p[0]}/{pr_p[1]}#{pr_p[2]}".lower()
-            req_pr_num = pr_p[2]
-            if item_numbered and req_pr_ref not in item_numbered:
-                return (
-                    f"choiceBindings[{k_lbl!r}] の対象 PR（{req_pr_ref}）が項目の対象 PR（{sorted(item_numbered)}）と一致しません"
-                    "（別 PR の判断は相乗りさせず新しい項目にしてください）"
-                )
-            if doc_pr_num and req_pr_num != doc_pr_num:
-                return (
-                    f"choiceBindings[{k_lbl!r}] の PR 番号（#{req_pr_num}）が項目 ID（{clean_id}）の PR 番号（#{doc_pr_num}）と一致しません"
-                    "（別 PR の判断は相乗りさせず新しい項目にしてください）"
-                )
-            if scope_known and item_scopes and not is_local_origin_doc:
-                norm_m = {req_pr_ref, f"https://github.com/{pr_p[0]}/{pr_p[1]}/pull/{pr_p[2]}".lower()}
-                req_sc, _, _ = requested_scopes(raw_target, norm_m, action="merge")
-                if not (item_scopes & req_sc):
-                    return f"choiceBindings[{k_lbl!r}] の対象 PR（{raw_target}）が項目のスコープ（{sorted(item_scopes)}）と一致しません"
-        elif act == "force_push":
-            fp = parse_git_force_push_target(raw_target)
-            if not fp:
-                return (
-                    f"choiceBindings[{k_lbl!r}] の force_push target にはリポジトリ束縛付きの宛先ブランチ/ref"
-                    f"（owner/repo@ブランチ または /path/to/repo@ブランチ）を指定してください: {raw_target}"
-                )
-            item_branch = str(item.get("headRefName") or item.get("branch") or "").strip()
-            if item_branch and (not _valid_force_push_ref(item_branch) or canonical_force_push_ref(fp[2]) != canonical_force_push_ref(item_branch)):
-                return f"choiceBindings[{k_lbl!r}] のブランチ（{fp[2]}）とボード項目のブランチ（{item_branch}）が一致しません"
-            if scope_known and fp[0] == "slug" and item_scopes and not is_local_origin_doc:
-                if fp[1] not in item_scopes:
-                    return f"choiceBindings[{k_lbl!r}] のリポジトリ（{fp[1]}）が項目のスコープ（{sorted(item_scopes)}）と一致しません"
-        else:
-            norm_t = normalize_targets(raw_target)
-            if not norm_t:
-                return f"choiceBindings[{k_lbl!r}] の target を正規化できません: {raw_target}"
-            linear_grounded = False
-            if act == "external_post" and raw_target.lower().startswith("linear-team:"):
-                lt_val = raw_target.split(":", 1)[1].strip()
-                if not lt_val or not re.fullmatch(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?", lt_val):
-                    return f"choiceBindings[{k_lbl!r}] の linear-team: キーが不正です: {raw_target}"
-                if scope_known and not _is_linear_team_grounded(item, lt_val):
-                    return f"choiceBindings[{k_lbl!r}] の Linear チーム（{lt_val}）の根拠（Linear Team URL または linear-team:{lt_val}）が項目にありません"
-                linear_grounded = True
-            req_sc, req_num_sc, _ = requested_scopes(raw_target, norm_t, action=act)
-            if req_num_sc and not is_local_origin_doc:
-                if doc_pr_num and not any(r.endswith(f"#{doc_pr_num}") for r in req_num_sc):
-                    return (
-                        f"choiceBindings[{k_lbl!r}] の対象番号（{sorted(req_num_sc)}）が項目 ID（{clean_id}）の PR 番号（#{doc_pr_num}）と一致しません"
-                        "（別 PR の判断は相乗りさせず新しい項目にしてください）"
-                    )
-                if primary_gh_numbered and not (primary_gh_numbered & req_num_sc):
-                    return (
-                        f"choiceBindings[{k_lbl!r}] の対象番号（{sorted(req_num_sc)}）が項目の主対象（{sorted(primary_gh_numbered)}）と一致しません"
-                        "（参考 links の別 PR/Issue は対象にできません）"
-                    )
-            if scope_known and item_scopes and not is_local_origin_doc and not linear_grounded:
-                if not (item_scopes & req_sc):
-                    return f"choiceBindings[{k_lbl!r}] の target（{raw_target}）が項目のスコープ（{sorted(item_scopes)}）と一致しません"
+
+def validate_item_choice_bindings_scope(
+    doc_id: str, item: Dict[str, object], cb_val: object, choices: object = None,
+    require_choices: bool = False, allow_all_deleted: bool = False, scope_known: bool = True,
+) -> Optional[str]:
+    err = validate_choice_bindings(cb_val, choices=choices, require_choices=require_choices, allow_all_deleted=allow_all_deleted)
+    if err:
+        return err
+    for k_lbl, b_obj in strip_tombstones_dict(cb_val).items():
+        for b_act, b_tgt in dict.fromkeys(expand_choice_binding_ops(b_obj) or []):
+            s_err = _check_item_target_scope((doc_id or "").strip(), item, b_act, b_tgt, scope_known=scope_known, strict_grant=False, label=k_lbl)
+            if s_err:
+                return s_err
     return None
 
 
 def _is_linear_team_grounded(item: Dict[str, object], lt_val: str) -> bool:
-    lt_low = lt_val.lower()
-    url_str = str(item.get("url") or "")
-    body_str = "\n".join(str(item.get(k) or "") for k in ("ask", "detail"))
-    url_teams = {
-        m.group(1).rstrip(".").lower()
-        for m in re.finditer(r"https?://linear\.app/[^/\s]+/team/([A-Za-z0-9_.-]+)(?:/|[\s)>\]\"']|$)", url_str, re.I)
-        if m.group(1).rstrip(".")
+    url_s, body_s = str(item.get("url") or ""), "\n".join(str(item.get(k) or "") for k in ("ask", "detail"))
+    teams = {m.group(1).rstrip(".").lower() for m in re.finditer(r"https?://linear\.app/[^/\s]+/team/([A-Za-z0-9_.-]+)(?:/|[\s)>\]\"']|$)", url_s, re.I)} | {
+        m.group(1).rstrip(".").lower() for m in re.finditer(r"(?<![A-Za-z0-9_./-])linear-team:([A-Za-z0-9_.-]+)(?![A-Za-z0-9_.-])", body_s, re.I)
     }
-    tag_teams = {
-        m.group(1).rstrip(".").lower()
-        for m in re.finditer(r"(?<![A-Za-z0-9_./-])linear-team:([A-Za-z0-9_.-]+)(?![A-Za-z0-9_.-])", body_str, re.I)
-        if m.group(1).rstrip(".")
-    }
-    return lt_low in (url_teams | tag_teams)
+    return lt_val.lower() in (teams - {""})
+
+
+def _iter_transcript_objs(tp: str) -> Iterator[Tuple[dict, str, dict]]:
+    with open(tp, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if '"type"' not in line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(obj, dict) and not obj.get("isSidechain") and not obj.get("isMeta") and not obj.get("sourceToolUseID"):
+                yield obj, str(obj.get("type") or ""), (obj.get("origin") if isinstance(obj.get("origin"), dict) else {})
 
 
 def is_subsession_transcript(transcript_path: str) -> bool:
-    """トランスクリプトから作業セッション（create_session 子セッション・サブエージェント・セッション間起動）か判定する。"""
     tp = (transcript_path or "").strip()
     if not tp:
         return False
@@ -927,44 +824,30 @@ def is_subsession_transcript(transcript_path: str) -> bool:
         return True
     if not os.path.isfile(tp):
         return False
-    first_checked = False
-    human_count = 0
-    saw_user_prompt = False
+    first_checked, human_count, saw_user_prompt = False, 0, False
     try:
-        with open(tp, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if '"type"' not in line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(obj, dict) or obj.get("isSidechain") or obj.get("isMeta") or obj.get("sourceToolUseID"):
-                    continue
-                tp_val = obj.get("type")
-                origin = obj.get("origin") if isinstance(obj.get("origin"), dict) else {}
-                if tp_val == "attachment":
-                    att = obj.get("attachment")
-                    att_orig = att.get("origin") if (isinstance(att, dict) and isinstance(att.get("origin"), dict)) else origin
-                    if isinstance(att, dict) and att.get("type") == "queued_command" and att_orig.get("kind") == "human":
-                        human_count += 1
-                    continue
-                if tp_val != "user" or "toolUseResult" in obj:
-                    continue
-                msg = obj.get("message")
-                content = msg.get("content") if isinstance(msg, dict) else None
-                if isinstance(content, list) and content and isinstance(content[0], dict) and content[0].get("type") == "tool_result":
-                    continue
-                saw_user_prompt = True
-                if not first_checked:
-                    first_checked = True
-                    cp = str(obj.get("clientPlatform") or "")
-                    if cp in ("claude_code_mcp_seed", "claude_code_mcp") or origin.get("kind") == "task-notification":
-                        return True
-                    if isinstance(content, str) and content.lstrip().startswith("<cross-session-message"):
-                        return True
-                if origin.get("kind") == "human":
+        for obj, tp_val, origin in _iter_transcript_objs(tp):
+            if tp_val == "attachment":
+                att = obj.get("attachment")
+                att_orig = att.get("origin") if (isinstance(att, dict) and isinstance(att.get("origin"), dict)) else origin
+                if isinstance(att, dict) and att.get("type") == "queued_command" and att_orig.get("kind") == "human":
                     human_count += 1
+                continue
+            if tp_val != "user" or "toolUseResult" in obj:
+                continue
+            msg = obj.get("message")
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if isinstance(content, list) and content and isinstance(content[0], dict) and content[0].get("type") == "tool_result":
+                continue
+            saw_user_prompt = True
+            if not first_checked:
+                first_checked = True
+                if str(obj.get("clientPlatform") or "") in ("claude_code_mcp_seed", "claude_code_mcp") or origin.get("kind") == "task-notification":
+                    return True
+                if isinstance(content, str) and content.lstrip().startswith("<cross-session-message"):
+                    return True
+            if origin.get("kind") == "human":
+                human_count += 1
     except OSError:
         return False
     return saw_user_prompt and human_count == 0
@@ -1008,22 +891,33 @@ def _norm_draft_ws(s: str) -> str:
     return re.sub(r"\s+", " ", str(s or "")).strip()
 
 
-def _extract_draft_blocks(detail: str) -> List[str]:
+def _extract_draft_sections(detail: str) -> Tuple[List[str], bool, List[str]]:
     kept = [ln for ln in str(detail or "").replace("\r\n", "\n").split("\n") if not _BOARD_META_LINE_RE.match(ln)]
     d_idx = [i for i, ln in enumerate(kept) if _DRAFT_DELIM_RE.match(ln)]
-    labeled_one = len(d_idx) == 1 and bool(re.match(r"^\s*-{3,}\s+\S", kept[d_idx[0]]))
+    lbl_idx = [i for i in d_idx if re.match(r"^\s*-{3,}\s+\S", kept[i])]
+    lbl_secs: List[str] = []
+    if len(lbl_idx) >= 2:
+        for pos, st_i in enumerate(lbl_idx):
+            nx_i = lbl_idx[pos + 1] if pos + 1 < len(lbl_idx) else len(kept)
+            in_d = [d for d in d_idx if st_i < d < nx_i]
+            lbl_secs.append("\n".join(kept[st_i + 1 : (in_d[-1] if in_d else nx_i)]).strip())
+        return lbl_secs, True, lbl_secs
+    if len(lbl_idx) == 1:
+        end_i = d_idx[-1] if d_idx[-1] > lbl_idx[0] else len(kept)
+        return ["\n".join(kept[lbl_idx[0] + 1 : end_i]).strip()], True, []
     if len(d_idx) >= 2:
-        secs = ["\n".join(kept[d_idx[0] + 1 : d_idx[-1]]).strip()]
-    elif labeled_one:
-        secs = ["\n".join(kept[d_idx[0] + 1 :]).strip()]
-    else:
-        secs = ["\n".join(kept).strip()]
+        return ["\n".join(kept[d_idx[0] + 1 : d_idx[-1]]).strip()], True, []
+    return ["\n".join(kept).strip()], False, []
+
+
+def _extract_draft_blocks(detail: str) -> List[str]:
+    secs, is_delim, _ = _extract_draft_sections(detail)
     blocks: List[str] = []
     for sec in secs:
         ns = _norm_draft_ws(sec)
         if ns and ns not in blocks:
             blocks.append(ns)
-        if len(d_idx) < 2 and not labeled_one:
+        if not is_delim:
             for para in re.split(r"\n\s*\n", sec):
                 np = _norm_draft_ws(para)
                 if np and np not in blocks:
@@ -1031,7 +925,18 @@ def _extract_draft_blocks(detail: str) -> List[str]:
     return blocks
 
 
-_CLOSE_VERB_RE = re.compile(r"\bclose\b|クローズ|閉じ", re.I)
+def _extract_title_body_pairs(detail: str) -> List[Tuple[str, str]]:
+    secs, _, _ = _extract_draft_sections(detail)
+    pairs: List[Tuple[str, str]] = []
+    for sec in secs:
+        sp = re.split(r"\n\s*\n", sec.strip(), maxsplit=1)
+        if len(sp) < 2 and "\n" in sec.strip():
+            sp = sec.strip().split("\n", 1)
+        if len(sp) == 2 and _norm_draft_ws(sp[0]) and _norm_draft_ws(sp[1]):
+            pairs.append((_norm_draft_ws(sp[0]), _norm_draft_ws(sp[1])))
+    return pairs
+
+
 _CHAT_CLOSE_RE = re.compile(
     r"(?<![A-Za-z])(?:close|closed|done|cancel(?:ed|led)?|completed|duplicate|wontfix)(?![A-Za-z])|won't\s+fix|クローズ|閉じ|キャンセル|取消|取り消",
     re.I,
@@ -1041,8 +946,10 @@ _CHAT_DONE_RE = re.compile(r"(?<![A-Za-z])(?:done|completed)(?![A-Za-z])|完了"
 _APPROVE_REVIEW_RE = re.compile(r"(?<![A-Za-z])(?:approve|lgtm)(?![A-Za-z])|(?:pr|プルリク|pull\s*request|レビュー)\s*を?\s*承認", re.I)
 _REQ_CHANGES_RE = re.compile(r"request[-_\s]*changes|変更を?要求|修正を?要求|差し戻", re.I)
 _REVIEWER_VERB_RE = re.compile(r"(?<![A-Za-z])reviewer(?![A-Za-z])|レビュ[アァ]ー?", re.I)
+_LABEL_VERB_RE = re.compile(r"(?<![A-Za-z])labels?(?![A-Za-z])|ラベル", re.I)
+_NONLABEL_POST_RE = re.compile(r"(?<![A-Za-z])(?:comment|create|edit|post|reply|send)(?![A-Za-z])|コメント|投稿|起票|作成|編集|更新|送信|返信", re.I)
 _OTHER_POST_VERB_RE = re.compile(
-    r"(?<![A-Za-z])(?:comment|create|edit|post|reply|send|reviewer)(?![A-Za-z])|コメント|投稿|起票|作成|編集|更新|送信|返信|レビュ[アァ]ー?",
+    r"(?<![A-Za-z])(?:comment|create|edit|post|reply|send|reviewer|labels?)(?![A-Za-z])|コメント|投稿|起票|作成|編集|更新|送信|返信|レビュ[アァ]ー?|ラベル",
     re.I,
 )
 _CHAT_MERGE_RE = re.compile(r"(?<![A-Za-z])merge(?![A-Za-z])|マージ", re.I)
@@ -1076,17 +983,55 @@ def _handles_in_text(body_vals: List[str], text: str) -> bool:
     return bool(hs) and all(re.search(rf"(?<![A-Za-z0-9_./:-])@?{re.escape(h)}(?![A-Za-z0-9_./#:-])", text, re.I) for h in hs)
 
 
+def _strip_list_head_and_targets(item_text: str, raw_target: str, norm_targets: List[str]) -> str:
+    s = re.sub(r"^\s*(?:[-*+]\s+)?(?:\[\d+\]|\d+[.)．])\s*", "", str(item_text or "").strip())
+    cands = sorted({raw_target.strip()} | {t.strip() for t in norm_targets if t and not t.startswith(("pr-merge-v1:", "git-force-push-v1:"))}, key=len, reverse=True)
+    m_v = re.match(r"^([^:：「『(\"'\n]{1,32}?)[:：]\s*", s)
+    had_pre = bool(m_v and not s.lstrip().startswith(("http://", "https://")) and not s.lstrip().lower().startswith("linear-team:") and not any(_exact_target_in_text(c, m_v.group(1)) for c in cands if c))
+    s = s[m_v.end() :] if (had_pre and m_v) else s
+    for cand in cands:
+        if cand:
+            s = re.sub(re.escape(cand), " ", s, count=1, flags=re.I)
+    if not had_pre and not s.lstrip().startswith((":", "：")):
+        s = re.sub(r"^\s*[にへをで]\s*[^:：「『(\"'\n]{1,24}?[:：]\s*", "", s)
+    return s.strip().lstrip(":：—–- \t").strip()
+
+
+def _labels_exact_match(body_vals: List[str], text: str, raw_target: str, norm_targets: List[str], mode: str) -> bool:
+    req = {_norm_draft_ws(x).lower() for p in body_vals for x in p.split(",") if _norm_draft_ws(x)}
+    if not req:
+        return False
+    cands: List[str] = []
+    if mode == "board":
+        secs, _, _ = _extract_draft_sections(text)
+        for ln in "\n".join(secs).splitlines():
+            m_kl = re.match(r"^\s*(?:[-*+・]\s*)?(?:付与)?(?:ラベル|labels?)\s*[:：]\s*(.+)$", ln, re.I)
+            cands.append(m_kl.group(1) if m_kl else ln)
+    elif mode == "list":
+        cands.append(_strip_list_head_and_targets(text, raw_target, norm_targets))
+    else:
+        st = _strip_list_head_and_targets(text, raw_target, norm_targets)
+        qs = [qm.group(1) or qm.group(2) or qm.group(3) or qm.group(4) or "" for qm in re.finditer(r"「([^」]+)」|『([^』]+)』|\"([^\"]+)\"|`([^`]+)`", st)]
+        if qs:
+            cands.extend(qs)
+        else:
+            m_cl = re.search(r"^([^\n「」『』\"'`()（）]+?)\s*(?:の)?(?:labels?|ラベル)", st, re.I)
+            if m_cl:
+                pre = re.sub(r"^(?:.*?(?:^|\s)[にへをで]\s+|.*[:：]\s*|\s*(?:add|apply|put|set|with)\s+)", "", m_cl.group(1), flags=re.I).strip()
+                if pre:
+                    cands.append(pre)
+    appr: Set[str] = set()
+    for c in cands:
+        qs_c = [qm.group(1) or qm.group(2) or qm.group(3) or qm.group(4) or "" for qm in re.finditer(r"「([^」]+)」|『([^』]+)』|\"([^\"]+)\"|`([^`]+)`", c)]
+        parts = [x for q in qs_c for x in re.split(r"[,、]", q)] if qs_c else re.split(r"[,、]", c)
+        appr.update(_norm_draft_ws(x).lower() for x in parts if _norm_draft_ws(x))
+    return bool(appr) and req == appr
+
+
 def _match_list_item_draft(
     item_text: str, raw_target: str, norm_targets: List[str], title_vals: List[str], body_vals: List[str], post_kind: str = ""
 ) -> bool:
-    s = re.sub(r"^\s*(?:[-*+]\s+)?(?:\[\d+\]|\d+[.)．])\s*", "", str(item_text or "").strip())
-    m_v = re.match(r"^([^「『(\"'\n]{1,32}?)[:：]\s*", s)
-    if m_v and not s.lstrip().startswith(("http://", "https://")) and not s.lstrip().lower().startswith("linear-team:"):
-        s = s[m_v.end() :]
-    for cand in sorted({raw_target.strip()} | {t.strip() for t in norm_targets if t and not t.startswith(("pr-merge-v1:", "git-force-push-v1:"))}, key=len, reverse=True):
-        if cand:
-            s = re.sub(re.escape(cand), " ", s, count=1, flags=re.I)
-    s = re.sub(r"^\s*(?:[にへをで]\s*)?[^「『(\"'\n]{1,24}?[:：]\s*", "", s).strip().lstrip(":：—–- \t").strip()
+    s = _strip_list_head_and_targets(item_text, raw_target, norm_targets)
     nt, nb = [_norm_draft_ws(x) for x in title_vals], [_norm_draft_ws(x) for x in body_vals]
     if not s:
         return post_kind in ("close", "approve") and not nt and not nb
@@ -1114,24 +1059,30 @@ def _matches_external_post_policy(rec: Dict[str, object], post_kind: str, post_p
     is_board_rec = rec.get("sourceKind") == "board" or str(rec.get("source") or "").startswith("board:")
     approved_list_text = str(pol.get("approvedListText") or "").strip()
     is_close_pol = bool(pol.get("isClose"))
+    allow_close_pol = is_close_pol or bool(pol.get("allowClose"))
     raw_parts = [p for p in (post_parts or []) if isinstance(p, str) and p.strip()]
     title_vals: List[str] = []
     body_vals: List[str] = []
     state_vals: List[str] = []
+    cid_vals: List[str] = []
     for p in raw_parts:
         if p.startswith("S:"):
-            if p[2:].strip():
-                state_vals.append(p[2:].strip().lower())
+            (state_vals.append(p[2:].strip().lower()) if p[2:].strip() else None)
+        elif p.startswith("C:"):
+            (cid_vals.append(p[2:].strip()) if p[2:].strip() else None)
         elif p.startswith("T:"):
-            if p[2:].strip():
-                title_vals.append(p[2:].strip())
+            (title_vals.append(p[2:].strip()) if p[2:].strip() else None)
         elif p.startswith("B:"):
-            if p[2:].strip():
-                body_vals.append(p[2:].strip())
+            (body_vals.append(p[2:].strip()) if p[2:].strip() else None)
         else:
             body_vals.append(p.strip())
+    if cid_vals:
+        c_src = approved_list_text or (str(rec.get("humanQuote") or "") if not is_board_rec else f"{pol.get('approvedDetail') or ''} {rec.get('rawTarget') or ''}")
+        appr_cids = set(re.findall(r"(?:comments/|discussion_r|#r)(\d+)", c_src, re.I))
+        if appr_cids and not (set(cid_vals) <= appr_cids):
+            return False
     if post_kind == "close":
-        if not is_close_pol:
+        if not allow_close_pol:
             return False
         cf = str(pol.get("closeFlavor") or "")
         if cf == "done" and any(sv not in ("done", "completed", "closed") for sv in state_vals):
@@ -1151,18 +1102,29 @@ def _matches_external_post_policy(rec: Dict[str, object], post_kind: str, post_p
         return False
     if post_kind == "request_changes" and not bool(pol.get("allowRequestChanges", not is_board_rec and not approved_list_text)):
         return False
+    raw_t_rec = str(rec.get("rawTarget") or "")
+    norm_t_rec = [str(x) for x in (rec.get("normalizedTargets") or []) if isinstance(x, str)]
+    if post_kind == "label":
+        if post_parts is None or title_vals or not body_vals:
+            return False
+        if approved_list_text:
+            return req_kind == "label" and _labels_exact_match(body_vals, approved_list_text, raw_t_rec, norm_t_rec, "list")
+        if not is_board_rec:
+            hq = str(rec.get("humanQuote") or "").strip()
+            return bool(_LABEL_VERB_RE.search(hq)) and _labels_exact_match(body_vals, hq, raw_t_rec, norm_t_rec, "chat")
+        return bool(pol.get("allowLabel")) and _labels_exact_match(body_vals, str(pol.get("approvedDetail") or ""), raw_t_rec, norm_t_rec, "board")
     if approved_list_text:
         if post_kind == "opaque" or post_parts is None:
             return False
         if post_kind == "reviewer":
             return _handles_in_text(body_vals, approved_list_text)
-        return _match_list_item_draft(
-            approved_list_text, str(rec.get("rawTarget") or ""),
-            [str(x) for x in (rec.get("normalizedTargets") or []) if isinstance(x, str)], title_vals, body_vals, post_kind,
-        )
+        return _match_list_item_draft(approved_list_text, raw_t_rec, norm_t_rec, title_vals, body_vals, post_kind)
     if post_kind in ("close", "approve") and not title_vals and not body_vals and post_parts is not None:
         return True
     if not is_board_rec:
+        if post_kind == "reviewer":
+            hq = str(rec.get("humanQuote") or "").strip()
+            return bool(_REVIEWER_VERB_RE.search(hq)) and _handles_in_text(body_vals, hq)
         return True
     approved_detail = str(pol.get("approvedDetail") or "").strip()
     if not approved_detail or post_kind == "opaque" or post_parts is None:
@@ -1175,12 +1137,14 @@ def _matches_external_post_policy(rec: Dict[str, object], post_kind: str, post_p
     if not draft_blocks:
         return False
     approved_title = _norm_draft_ws(str(pol.get("approvedTitle") or ""))
+    if len(title_vals) == 1 and len(body_vals) == 1:
+        tn, bn = _norm_draft_ws(title_vals[0]), _norm_draft_ws(body_vals[0])
+        return (tn, bn) in _extract_title_body_pairs(approved_detail) or (tn == approved_title and bn in draft_blocks)
     for b_part in body_vals:
         if _norm_draft_ws(b_part) not in draft_blocks:
             return False
     for t_part in title_vals:
-        tn = _norm_draft_ws(t_part)
-        if tn != approved_title and tn not in draft_blocks:
+        if _norm_draft_ws(t_part) not in draft_blocks:
             return False
     return True
 
@@ -1220,7 +1184,7 @@ def _classify_list_item(num: int, item_text: str) -> Optional[Dict[str, object]]
         if sum((is_cl, is_ap, is_rc)) > 1:
             return {"num": num, "action": "ambiguous", "text": item_text, "postPolicy": None}
         eff_close = is_cl and not is_po
-        req_k = "close" if eff_close else ("approve" if is_ap else ("request_changes" if is_rc else ("reviewer" if _REVIEWER_VERB_RE.search(probe) else "")))
+        req_k = "close" if eff_close else ("approve" if is_ap else ("request_changes" if is_rc else ("reviewer" if _REVIEWER_VERB_RE.search(probe) else ("label" if _LABEL_VERB_RE.search(probe) else ""))))
         return {
             "num": num, "action": "external_post", "text": item_text,
             "postPolicy": {
@@ -1333,98 +1297,66 @@ def _resolve_chat_replay_or_exit(chat_info: Dict[str, object], used_hashes: Set[
         for sc in slots:
             if isinstance(sc, dict) and str(sc.get("replayHash") or "") not in used_hashes:
                 return sc
-        sys.exit(f"直前の操作一覧に該当する未発行の承認項目がありません（一覧外・未選択・発行上限超過）: {action} {target_desc}")
+        sys.exit(f"直前の操作一覧に未発行の承認項目がありません（{action} {_one_line(target_desc)}）。番号付き一覧を出して「全部OK」または「<番号> OK」と答えてもらうと通ります。")
     r_hash = str(chat_info.get("replayHash") or "")
     if r_hash and r_hash in used_hashes:
-        sys.exit(f"この人間発言からは同じ対象の承認レコードをすでに発行済みです（再利用不可）: {action} {target_desc}")
+        sys.exit(f"この発言からは同じ対象の承認レコードを発行済みです（{action} {_one_line(target_desc)}）。会話で改めて「{_one_line(target_desc)} を進めて」と答えてもらうと通ります。")
     t_hash = str(chat_info.get("turnReplayHash") or "")
     if t_hash and t_hash in used_hashes and not chat_info.get("turnTargetsExplicit"):
-        sys.exit("1 回の人間発言から複数の停止対象操作へ承認レコードを発行するには、発言内に対象が明記されている必要があります")
+        sys.exit("1 回の発言から複数操作を承認するには、番号付き一覧を出して「全部OK」「1, 2 OK」と答えてもらうか、発言内に各対象名を明記してもらうと通ります。")
     return chat_info
 
 
 def verify_chat_transcript(
-    transcript_path: str,
-    adir: str,
-    action: str,
-    requested_norm: Set[str],
-    source_note: str = "",
-    max_age_seconds: int = 1800,
-    raw_target: str = "",
+    transcript_path: str, adir: str, action: str, requested_norm: Set[str], source_note: str = "", max_age_seconds: int = 1800, raw_target: str = ""
 ) -> Dict[str, object]:
-    """セッション自身のトランスクリプトから、直近の実人間発言（origin.kind == 'human'）と操作一覧への対応を検証する。"""
     tp = os.path.expanduser((transcript_path or "").strip())
     if not tp:
         return {"trustedOrigin": False, "replayKey": "", "replayHash": "", "logPath": ""}
     if is_subsession_transcript(tp):
-        sys.exit("作業セッション（子セッション・サブエージェント）からは --chat-approved を発行できません（ボード承認 --from-board を使ってください）")
+        sys.exit("作業セッションからは --chat-approved を発行できません。窓口へ send_message で依頼し、ボードで承認選択肢を選んで --from-board <項目> を使うと通ります。")
     if not os.path.isfile(tp):
-        sys.exit(f"--chat-approved 検証用のトランスクリプトが見つかりません: {tp}")
+        sys.exit(f"--chat-approved 検証用のトランスクリプトが見つかりません（{_one_line(tp)}）。メイン会話の CLAUDE_TRANSCRIPT_PATH を設定するか --from-board <項目> を使うと通ります。")
 
     human_uuid = human_ts_str = human_text = prior_assistant_text = ""
     cur_assistant_texts: List[str] = []
     try:
-        with open(tp, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if '"type"' not in line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(obj, dict) or obj.get("isSidechain") or obj.get("isMeta") or obj.get("sourceToolUseID"):
-                    continue
-                origin = obj.get("origin") if isinstance(obj.get("origin"), dict) else {}
-                tp_val = obj.get("type")
-                if tp_val == "assistant":
-                    msg_a = obj.get("message")
-                    cnt_a = msg_a.get("content") if isinstance(msg_a, dict) else None
-                    a_txt = (
-                        cnt_a.strip()
-                        if isinstance(cnt_a, str)
-                        else "\n".join(str(b.get("text") or "") for b in (cnt_a or []) if isinstance(b, dict) and b.get("type") == "text").strip()
-                    )
-                    if a_txt:
-                        cur_assistant_texts.append(a_txt)
-                    continue
-                if tp_val == "attachment":
-                    att = obj.get("attachment")
-                    att_orig = att.get("origin") if (isinstance(att, dict) and isinstance(att.get("origin"), dict)) else origin
-                    if isinstance(att, dict) and att.get("type") == "queued_command" and att_orig.get("kind") == "human":
-                        prior_assistant_text = "\n".join(cur_assistant_texts)
-                        cur_assistant_texts = []
-                        human_uuid = str(obj.get("uuid") or "").strip()
-                        human_ts_str = str(obj.get("timestamp") or "").strip()
-                        human_text = str(att.get("prompt") or att.get("content") or "").strip()
-                    continue
-                if tp_val != "user" or "toolUseResult" in obj:
-                    continue
-                msg = obj.get("message")
-                content = msg.get("content") if isinstance(msg, dict) else None
-                if isinstance(content, list) and content and isinstance(content[0], dict) and content[0].get("type") == "tool_result":
-                    continue
-                txt = (
-                    content.strip()
-                    if isinstance(content, str)
-                    else "\n".join(str(b.get("text") or "") for b in (content or []) if isinstance(b, dict) and b.get("type") == "text").strip()
-                )
-                if origin.get("kind") == "human" and not txt.startswith("<cross-session-message"):
-                    prior_assistant_text = "\n".join(cur_assistant_texts)
-                    cur_assistant_texts = []
-                    human_uuid = str(obj.get("uuid") or "").strip()
-                    human_ts_str = str(obj.get("timestamp") or "").strip()
-                    human_text = txt
+        for obj, tp_val, origin in _iter_transcript_objs(tp):
+            if tp_val == "assistant":
+                msg_a = obj.get("message")
+                a_txt = _msg_text(msg_a.get("content") if isinstance(msg_a, dict) else None)
+                if a_txt:
+                    cur_assistant_texts.append(a_txt)
+                continue
+            if tp_val == "attachment":
+                att = obj.get("attachment")
+                att_orig = att.get("origin") if (isinstance(att, dict) and isinstance(att.get("origin"), dict)) else origin
+                if isinstance(att, dict) and att.get("type") == "queued_command" and att_orig.get("kind") == "human":
+                    prior_assistant_text, cur_assistant_texts = "\n".join(cur_assistant_texts), []
+                    human_uuid, human_ts_str = str(obj.get("uuid") or "").strip(), str(obj.get("timestamp") or "").strip()
+                    human_text = str(att.get("prompt") or att.get("content") or "").strip()
+                continue
+            if tp_val != "user" or "toolUseResult" in obj:
+                continue
+            msg = obj.get("message")
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if isinstance(content, list) and content and isinstance(content[0], dict) and content[0].get("type") == "tool_result":
+                continue
+            txt = _msg_text(content)
+            if origin.get("kind") == "human" and not txt.startswith("<cross-session-message"):
+                prior_assistant_text, cur_assistant_texts = "\n".join(cur_assistant_texts), []
+                human_uuid, human_ts_str, human_text = str(obj.get("uuid") or "").strip(), str(obj.get("timestamp") or "").strip(), txt
     except OSError as e:
-        sys.exit(f"トランスクリプトを読めません: {e}")
+        sys.exit(f"トランスクリプトを読めません（{_one_line(e)}）。読み取り可能な CLAUDE_TRANSCRIPT_PATH を指定するか --from-board <項目> を使うと通ります。")
 
     if not human_uuid:
-        sys.exit("直近の人間ユーザーの発言（origin.kind=human）が確認できないため --chat-approved を発行できません（作業セッションではボード承認を使ってください）")
+        sys.exit("直近の人間発言が確認できません。会話で「全部OK」または「<対象> を進めて」と答えてもらうか、作業セッションでは --from-board <項目> を使うと通ります。")
     if human_text and REJECT_OR_HOLD_RE.search(human_text):
-        sys.exit(f"直近のユーザー発言が拒否・保留表現のため --chat-approved を発行できません: {human_text[:60]}")
+        sys.exit(f"直近の発言が拒否・保留表現です（{_one_line(human_text[:60])}）。実行する場合は「全部OK」「<番号> OK」または「<対象> を進めて」と答えてもらうと通ります。")
     if human_ts_str:
         dt = parse_iso_dt(human_ts_str)
         if dt is not None and (time.time() - dt.timestamp()) > max_age_seconds:
-            sys.exit(f"直近の人間発言から {max_age_seconds} 秒以上経過しているため --chat-approved を発行できません")
+            sys.exit(f"直近の発言から {max_age_seconds} 秒以上経過しています。会話で改めて「全部OK」または「<対象> を進めて」と答えてもらうと通ります。")
 
     real_tp = os.path.realpath(tp)
     eff_raw = (raw_target or next(iter(requested_norm), "")).strip()
@@ -1473,9 +1405,12 @@ def verify_chat_transcript(
 
     digest = hashlib.sha256(f"chat\0{real_tp}\0{human_uuid}\0{action}\0{norm_key}".encode("utf-8")).hexdigest()[:24]
     has_other_post = bool(_OTHER_POST_VERB_RE.search(human_text))
+    has_lbl_s, has_rev_s, has_nonlbl_s = bool(_LABEL_VERB_RE.search(human_text)), bool(_REVIEWER_VERB_RE.search(human_text)), bool(_NONLABEL_POST_RE.search(human_text))
+    has_apr_s, has_rc_s = bool(re.search(r"(?<![A-Za-z])approve(?![A-Za-z])|承認", human_text, re.I)), bool(_REQ_CHANGES_RE.search(human_text))
     is_single_close = bool(_CHAT_CLOSE_RE.search(human_text)) and not has_other_post
-    allow_single_approve = not is_single_close and (not has_other_post or bool(re.search(r"(?<![A-Za-z])approve(?![A-Za-z])|承認", human_text, re.I)))
-    post_pol = {"isClose": is_single_close, "closeFlavor": _close_flavor_of(human_text) if is_single_close else "", "allowApprove": allow_single_approve, "approvedDetail": "", "approvedTitle": ""}
+    allow_single_approve = not is_single_close and (not has_other_post or has_apr_s)
+    req_single = "label" if (has_lbl_s and not (has_nonlbl_s or has_rev_s or is_single_close or has_apr_s or has_rc_s)) else ("reviewer" if (has_rev_s and not (has_nonlbl_s or has_lbl_s or is_single_close or has_apr_s or has_rc_s)) else "")
+    post_pol = {"isClose": is_single_close, "closeFlavor": _close_flavor_of(human_text) if is_single_close else "", "allowApprove": allow_single_approve, "requireKind": req_single, "approvedDetail": "", "approvedTitle": ""}
     single_info: Dict[str, object] = {
         "trustedOrigin": True, "replayKey": f"chat:{human_uuid}:{action}#{digest}", "replayHash": digest,
         "turnReplayHash": turn_digest if action != "config_edit" else "", "turnTargetsExplicit": explicit_targets,
@@ -1487,107 +1422,212 @@ def verify_chat_transcript(
 
 
 def has_valid_config_edit_lease(resolved_paths: List[str]) -> bool:
-    """有効期限内かつ trustedOrigin=True の config_edit リーストークンが全対象パスを包含しているか判定する。"""
     if not resolved_paths:
         return False
     adir = approval_dir()
     if not os.path.isdir(adir):
         return False
-    now_ts = time.time()
-    norm_reqs = [os.path.normcase(os.path.realpath(p)) for p in resolved_paths]
-    covered: Set[str] = set()
+    now_ts, norm_reqs, covered = time.time(), [os.path.normcase(os.path.realpath(p)) for p in resolved_paths], set()
     try:
         with _approval_lock(adir, deadline=time.monotonic() + 3.0):
             _purge_locked(adir, now_ts)
-            for fn in sorted(os.listdir(adir)):
-                if not fn.endswith(".json"):
-                    continue
-                p = os.path.join(adir, fn)
-                try:
-                    with open(p, encoding="utf-8") as f:
-                        rec = json.load(f)
-                except Exception:
-                    continue
-                if not isinstance(rec, dict) or rec.get("action") != "config_edit":
-                    continue
-                if (rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
-                    continue
+            for _fn, p, rec in _iter_records(adir):
                 exp_ts = _parse_valid_ts(rec.get("expiresAt"))
-                if exp_ts is None or exp_ts <= now_ts:
-                    continue
-                if not rec.get("trustedOrigin"):
+                if rec.get("action") != "config_edit" or (rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE or exp_ts is None or exp_ts <= now_ts or not rec.get("trustedOrigin"):
                     continue
                 if not _is_board_reply_still_active(rec):
-                    try:
-                        os.unlink(p)
-                    except OSError:
-                        pass
+                    try: os.unlink(p)
+                    except OSError: pass
                     continue
                 nt = rec.get("normalizedTargets")
                 roots = [os.path.normcase(str(x)).rstrip(os.sep) for x in (nt if isinstance(nt, list) else []) if str(x)]
-                for req in norm_reqs:
-                    for rt in roots:
-                        if rt and (req == rt or req.startswith(rt + os.sep)):
-                            covered.add(req)
+                covered.update(req for req in norm_reqs for rt in roots if rt and (req == rt or req.startswith(rt + os.sep)))
     except TimeoutError:
         return False
     return len(covered) == len(set(norm_reqs))
 
 
-def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, requested_norm: Set[str]) -> Dict[str, object]:
-    loaded_from_snapshot = False
-    snap_doc_id = ""
-    if os.path.isfile(item_path):
-        try:
-            with open(item_path, encoding="utf-8") as f:
-                raw = json.load(f)
-        except (OSError, ValueError) as e:
-            sys.exit(f"ボード項目ファイルを読めません: {e}")
-    else:
-        cand_id = os.path.basename(item_path)
-        if cand_id.endswith(".json"):
-            cand_id = cand_id[:-5]
-        bid_fb = resolve_board_id()
-        snap_fb = board_items_cache_path(bid_fb) if bid_fb else ""
-        raw = None
-        if cand_id and snap_fb and os.path.isfile(snap_fb):
+def _binding_target_matches(action: str, b_target: str, raw_target: str, requested_norm: Set[str]) -> bool:
+    if action == "merge":
+        b_pr, r_pr = parse_pr_merge_target(b_target), parse_pr_merge_target(raw_target)
+        return bool(b_pr and r_pr and (b_pr[0].lower(), b_pr[1].lower(), b_pr[2]) == (r_pr[0].lower(), r_pr[1].lower(), r_pr[2]))
+    if action == "force_push":
+        b_fp, r_fp = parse_git_force_push_target(b_target), parse_git_force_push_target(raw_target)
+        return bool(b_fp and r_fp and b_fp[0] == r_fp[0] and b_fp[1] == r_fp[1] and canonical_force_push_ref(b_fp[2]) == canonical_force_push_ref(r_fp[2]))
+    b_norm = normalize_targets(b_target)
+    sm_req = SLUG_NUM_RE.fullmatch(raw_target.strip())
+    if sm_req:
+        return f"{sm_req.group(1)}/{sm_req.group(2)}#{sm_req.group(3)}".lower() in b_norm
+    return bool(b_norm and requested_norm and (requested_norm <= b_norm))
+
+
+def _item_has_unhandled_reply(item: Dict[str, object]) -> bool:
+    ra, ha = str(item.get("repliedAt") or "").strip(), str(item.get("handledAt") or "").strip()
+    if not ra:
+        return False
+    if not ha:
+        return True
+    r_dt, h_dt = parse_iso_dt(ra), parse_iso_dt(ha)
+    return (r_dt > h_dt) if (r_dt is not None and h_dt is not None) else (ra > ha)
+
+
+def _read_board_json(path: str) -> Dict[str, object]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"ボード項目ファイルを読めません（{_one_line(e)}）。有効な項目 JSON パスまたは項目 ID を --from-board に指定すると通ります。")
+    if not isinstance(raw, dict):
+        sys.exit("ボード項目ファイルの形式が不正です。read_db で書き出した項目 JSON または項目 ID を --from-board に指定すると通ります。")
+    return raw
+
+
+def _doc_id_of_raw(raw: Dict[str, object], path: str = "", fallback_id: str = "") -> str:
+    item = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+    exp = str((item.get("id") or item.get("doc_id") or "") if isinstance(item, dict) else "").strip()
+    return exp or fallback_id or str(raw.get("doc_id") or "").strip() or (os.path.splitext(os.path.basename(path))[0] if path else "")
+
+
+def _iter_board_dir_files(folder: str) -> List[str]:
+    seen: Set[str] = set()
+    out: List[str] = []
+    for sub_d in (os.path.join(folder, "items"), folder):
+        if not os.path.isdir(sub_d):
+            continue
+        for fn in sorted(os.listdir(sub_d)):
+            if not fn.endswith(".json") or fn.startswith("_"):
+                continue
+            p = os.path.realpath(os.path.join(sub_d, fn))
+            if os.path.isfile(p) and p not in seen:
+                seen.add(p)
+                out.append(p)
+    return out
+
+
+def _resolve_board_item_source(
+    from_board_arg: str, board_item_arg: str, action: str, raw_target: str, requested_norm: Set[str]
+) -> Tuple[Dict[str, object], str, str, bool]:
+    fb = os.path.expanduser((from_board_arg or "").strip())
+    bi = os.path.expanduser((board_item_arg or "").strip())
+    if not fb and bi:
+        fb, bi = bi, ""
+    if bi and os.path.isfile(bi):
+        raw_b = _read_board_json(bi)
+        did_b = _doc_id_of_raw(raw_b, bi)
+        if fb and os.path.isdir(fb) and not os.path.realpath(bi).startswith(os.path.realpath(fb) + os.sep):
+            sys.exit(f"--board-item（{_one_line(bi)}）が --from-board フォルダ外です。フォルダ内の項目ファイルまたは項目 ID を指定すると通ります。")
+        if fb and not os.path.isdir(fb) and os.path.splitext(os.path.basename(fb))[0] != did_b:
+            sys.exit(f"--from-board（{_one_line(fb)}）と --board-item（{did_b}）が一致しません。同じ項目を指定すると通ります。")
+        return raw_b, bi, "", False
+    cand_file = fb if os.path.isfile(fb) else (fb + ".json" if (fb and not os.path.isdir(fb) and not fb.endswith(".json") and os.path.isfile(fb + ".json")) else "")
+    if cand_file:
+        raw_f = _read_board_json(cand_file)
+        did_f = _doc_id_of_raw(raw_f, cand_file)
+        if bi and (bi[:-5] if bi.endswith(".json") else bi) != did_f:
+            sys.exit(f"項目ファイルの ID（{did_f}）と --board-item（{_one_line(bi)}）が一致しません。同じ項目を指定すると通ります。")
+        return raw_f, cand_file, "", False
+    if fb and os.path.isdir(fb):
+        if bi:
+            want_id = bi[:-5] if bi.endswith(".json") else bi
+            for p_cand in _iter_board_dir_files(fb):
+                try:
+                    with open(p_cand, encoding="utf-8") as cf:
+                        r_c = json.load(cf)
+                except Exception:
+                    continue
+                if isinstance(r_c, dict) and (_doc_id_of_raw(r_c, p_cand) == want_id or os.path.splitext(os.path.basename(p_cand))[0] == want_id):
+                    return r_c, p_cand, "", False
+            sys.exit(f"書き出しフォルダ内に項目 { _one_line(want_id) } が見つかりません。read_db で最新項目を書き出すか正しい項目 ID を指定すると通ります。")
+        matches: List[Tuple[Dict[str, object], str]] = []
+        for p_cand in _iter_board_dir_files(fb):
             try:
-                with open(snap_fb, encoding="utf-8") as sf_fb:
-                    snap_map = json.load(sf_fb)
-                if isinstance(snap_map, dict) and isinstance(snap_map.get(cand_id), dict):
-                    raw = snap_map[cand_id]
-                    loaded_from_snapshot = True
-                    snap_doc_id = cand_id
+                with open(p_cand, encoding="utf-8") as cf:
+                    r_c = json.load(cf)
             except Exception:
-                raw = None
-        if raw is None:
-            sys.exit(f"ボード項目ファイルが見つかりません: {item_path}")
+                continue
+            if not isinstance(r_c, dict):
+                continue
+            it_c = r_c.get("data") if isinstance(r_c.get("data"), dict) else r_c
+            if not isinstance(it_c, dict) or not _item_has_unhandled_reply(it_c):
+                continue
+            rep_c = str(it_c.get("reply") or "").strip()
+            if not rep_c or REJECT_OR_HOLD_RE.search(rep_c):
+                continue
+            did_c = _doc_id_of_raw(r_c, p_cand)
+            if _check_item_target_scope(did_c, it_c, action, raw_target, scope_known=True, strict_grant=True) is not None:
+                continue
+            cb_c = strip_tombstones_dict(it_c.get("choiceBindings"))
+            if cb_c:
+                if not any(a == action and _binding_target_matches(action, t, raw_target, requested_norm) for a, t in (expand_choice_binding_ops(cb_c.get(rep_c)) or [])):
+                    continue
+            else:
+                sc_c, _ = extract_item_scopes(it_c, did_c)
+                rq_c, _, _ = requested_scopes(raw_target, requested_norm, action=action)
+                lt_c = raw_target.strip().split(":", 1)[1].strip() if (action == "external_post" and raw_target.strip().lower().startswith("linear-team:")) else ""
+                if not ((lt_c and _is_linear_team_grounded(it_c, lt_c)) or (sc_c and (sc_c & rq_c))):
+                    continue
+            matches.append((r_c, p_cand))
+        if len(matches) == 1:
+            return matches[0][0], matches[0][1], "", False
+        if len(matches) > 1:
+            sys.exit(f"書き出しフォルダ内に {action} {_one_line(raw_target)} に一致する未処理項目が複数あります。--board-item <項目ID> または項目ファイルパスを指定すると通ります。")
+        sys.exit(f"書き出しフォルダ内に {action} {_one_line(raw_target)} の未処理承認項目がありません。ボードで承認選択肢を選んで read_db し直すか対象を確認すると通ります。")
+
+    cand_id = os.path.basename(bi or fb)
+    if cand_id.endswith(".json"):
+        cand_id = cand_id[:-5]
+    env_bdir = os.path.expanduser((os.environ.get("YOUR_TURN_BOARD_DIR") or "").strip())
+    if cand_id and not os.path.sep in (bi or fb) and env_bdir and os.path.isdir(env_bdir):
+        for p_cand in _iter_board_dir_files(env_bdir):
+            if os.path.splitext(os.path.basename(p_cand))[0] == cand_id:
+                return _read_board_json(p_cand), p_cand, "", False
+    bid_fb = resolve_board_id()
+    snap_fb = board_items_cache_path(bid_fb) if bid_fb else ""
+    if cand_id and snap_fb and os.path.isfile(snap_fb):
+        try:
+            with open(snap_fb, encoding="utf-8") as sf_fb:
+                snap_map = json.load(sf_fb)
+            if isinstance(snap_map, dict) and isinstance(snap_map.get(cand_id), dict):
+                return snap_map[cand_id], "", cand_id, True
+        except Exception:
+            pass
+    sys.exit(f"ボード項目が見つかりません（{_one_line(bi or fb)}）。ボードで承認選択肢を選んだ項目ファイル・書き出しフォルダ・項目 ID を --from-board に指定すると通ります。")
+
+
+def _resolve_board_replay_or_exit(board_info: Dict[str, object], used_hashes: Set[str]) -> Dict[str, object]:
+    slots = board_info.get("slotCandidates")
+    if isinstance(slots, list):
+        for sc in slots:
+            if isinstance(sc, dict) and not (set(sc.get("replayHashes") or []) & used_hashes):
+                return sc
+        sys.exit(f"このボード返事からは束縛された回数分の承認レコードを発行済みです（{board_info['source']}）。再実行する場合はボードで改めて承認選択肢を選び直してもらうと通ります。")
+    if set(board_info.get("replayHashes") or [board_info["replayHash"]]) & used_hashes:
+        sys.exit(f"このボード返事からはすでに承認レコードを発行済みです（{board_info['source']}）。再実行する場合はボードで改めて承認選択肢を選び直してもらうと通ります。")
+    return {}
+
+
+def verify_board_item(
+    item_path: str, adir: str, action: str, raw_target: str, requested_norm: Set[str], board_item: str = ""
+) -> Dict[str, object]:
+    raw, resolved_path, snap_doc_id, loaded_from_snapshot = _resolve_board_item_source(item_path, board_item, action, raw_target, requested_norm)
     item = raw.get("data") if isinstance(raw, dict) and isinstance(raw.get("data"), dict) else raw
     if not isinstance(item, dict):
-        sys.exit("ボード項目ファイルの形式が不正です")
+        sys.exit("ボード項目ファイルの形式が不正です。read_db で書き出した項目 JSON または項目 ID を --from-board に指定すると通ります。")
 
     replied_at = str(item.get("repliedAt") or "").strip()
-    handled_at = str(item.get("handledAt") or "").strip()
     reply = str(item.get("reply") or "").strip()
-    r_dt, h_dt = parse_iso_dt(replied_at), parse_iso_dt(handled_at) if handled_at else None
-    unpaid_ok = bool(replied_at) and (
-        not handled_at or (r_dt < h_dt if (r_dt is not None and h_dt is not None) else False) is False and (
-            r_dt > h_dt if (r_dt is not None and h_dt is not None) else replied_at > handled_at
-        )
-    )
-    if not unpaid_ok:
-        sys.exit("未処理のボード返事（repliedAt > handledAt）がありません")
+    if not _item_has_unhandled_reply(item):
+        sys.exit("未処理のボード返事（repliedAt > handledAt）がありません。ボードで承認選択肢を選んで保存してもらうと通ります。")
 
     if not reply or REJECT_OR_HOLD_RE.search(reply):
-        sys.exit(f"承認として扱えない返事です（選択肢未選択・拒否・保留）: {reply or '(選択肢なし)'}")
+        sys.exit(f"承認として扱えない返事です（{_one_line(reply) or '未選択'}）。ボードで承認用の選択肢を選び直して保存してもらうと通ります。")
 
     choices = item.get("choices")
     if isinstance(choices, list) and choices:
         valid_choices = [str(c).strip() for c in choices if str(c).strip()]
         if valid_choices and reply not in valid_choices:
-            sys.exit(f"返事が choices に含まれていません: {reply}")
+            sys.exit(f"返事「{_one_line(reply)}」が choices に含まれていません。ボードで choices 内の承認選択肢を選び直してもらうと通ります。")
 
-    # 選択肢に束縛された 1 操作（choiceBindings）がある場合は厳格一致＋replyNote 空（または設定済み証跡 URL のみ）を強制する
     reply_note = str(item.get("replyNote") or "").strip()
     evidence_only_note = bool(reply_note) and is_pure_evidence_note(reply_note)
     raw_cb = item.get("choiceBindings")
@@ -1598,151 +1638,34 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
             sys.exit(cb_err)
         live_cb = strip_tombstones_dict(raw_cb)
     has_choice_bindings = bool(live_cb)
+    bound_ops: List[Tuple[str, str]] = []
+    matched_slot_indices: List[int] = []
     if has_choice_bindings:
-        binding = live_cb.get(reply)
-        if not isinstance(binding, dict):
-            sys.exit(f"選択された返事「{reply}」は choiceBindings に登録されていない非承認選択肢のため発行できません")
+        raw_binding = live_cb.get(reply)
+        expanded = expand_choice_binding_ops(raw_binding)
+        if not expanded:
+            sys.exit(f"選択された返事「{_one_line(reply)}」は choiceBindings 未登録の非承認選択肢です。ボードで承認対象の選択肢を選び直してもらうと通ります。")
         if reply_note and not evidence_only_note:
-            sys.exit(f"条件・補足メモ（replyNote）付きの返事は白紙委任防止のため choiceBindings からの自動発行を拒否します: {reply_note[:60]}")
-        b_action = str(binding.get("action") or "").strip()
-        if b_action != action:
-            sys.exit(f"choiceBindings の action（{b_action}）と --action（{action}）が一致しません")
-        b_target = str(binding.get("target") or "").strip()
-        if not b_target:
-            sys.exit(f"choiceBindings[{reply!r}] に target がありません")
-        if action == "merge":
-            b_pr = parse_pr_merge_target(b_target)
-            r_pr = parse_pr_merge_target(raw_target)
-            if not b_pr or not r_pr or (b_pr[0].lower(), b_pr[1].lower(), b_pr[2]) != (r_pr[0].lower(), r_pr[1].lower(), r_pr[2]):
-                sys.exit(f"choiceBindings の merge target（{b_target}）と --target（{raw_target}）が一致しません")
-        elif action == "force_push":
-            b_fp = parse_git_force_push_target(b_target)
-            r_fp = parse_git_force_push_target(raw_target)
-            if not b_fp or not r_fp or b_fp[0] != r_fp[0] or b_fp[1] != r_fp[1] or canonical_force_push_ref(b_fp[2]) != canonical_force_push_ref(r_fp[2]):
-                sys.exit(f"choiceBindings の force_push target（{b_target}）と --target（{raw_target}）が一致しません")
-        else:
-            b_norm = normalize_targets(b_target)
-            sm_req = SLUG_NUM_RE.fullmatch(raw_target.strip())
-            if sm_req:
-                canonical_req = f"{sm_req.group(1)}/{sm_req.group(2)}#{sm_req.group(3)}".lower()
-                tgt_ok = canonical_req in b_norm
-            else:
-                tgt_ok = bool(b_norm and requested_norm and (requested_norm <= b_norm))
-            if not tgt_ok:
-                sys.exit(f"choiceBindings の target（{b_target}）と --target（{raw_target}）が一致しません")
+            sys.exit(f"補足メモ付きの返事は自動発行できません（{_one_line(reply_note[:60])}）。メモの内容を項目に反映しボードで補足なしに承認選択肢を選び直してもらうと通ります。")
+        bound_ops = expanded
+        matched_slot_indices = [idx for idx, (b_act, b_tgt) in enumerate(bound_ops) if b_act == action and _binding_target_matches(action, b_tgt, raw_target, requested_norm)]
+        if not matched_slot_indices:
+            if any(b_act == action for b_act, _ in bound_ops):
+                bound_tgts = ", ".join(dict.fromkeys(b_tgt for b_act, b_tgt in bound_ops if b_act == action))
+                sys.exit(f"choiceBindings の対象（{bound_tgts}）と --target（{_one_line(raw_target)}）が一致しません。束縛された対象を指定するか対象用の項目で承認を得ると通ります。")
+            bound_acts = ", ".join(dict.fromkeys(b_act for b_act, _ in bound_ops))
+            sys.exit(f"choiceBindings の action（{bound_acts}）と --action（{action}）が一致しません。{action} を束縛した項目または会話で承認を得ると通ります。")
 
+    doc_id = _doc_id_of_raw(raw, resolved_path, snap_doc_id)
     explicit_id = str(item.get("id") or item.get("doc_id") or "").strip()
-    doc_id = explicit_id or snap_doc_id or str(raw.get("doc_id") or "").strip() or os.path.splitext(os.path.basename(item_path))[0]
+    scope_err = _check_item_target_scope(doc_id, item, action, raw_target, scope_known=True, strict_grant=True)
+    if scope_err:
+        sys.exit(scope_err)
     item_scopes, item_numbered = extract_item_scopes(item, doc_id)
-    if AMBIGUOUS_BOARD_PR_ID_RE.match(doc_id) and not item_numbered and not item_scopes:
-        sys.exit(f"主 URL のないハイフン入りボード項目 ID からは owner/repo を一意に特定できません: {doc_id}")
     req_scopes, req_numbered, _is_local_dir = requested_scopes(raw_target, requested_norm, action=action)
     is_local_origin_doc = doc_id.startswith(("chat-", "note-"))
-
-    if action == "merge":
-        if req_numbered:
-            if item_numbered and not (item_numbered & req_numbered):
-                sys.exit(f"ボード項目の PR 番号と --target の PR 番号が一致しません: {sorted(item_numbered)} vs {sorted(req_numbered)}")
-            doc_pr_m = re.match(r"^pr-.+-(\d+)$", doc_id)
-            if doc_pr_m and not any(r.endswith(f"#{doc_pr_m.group(1)}") for r in req_numbered):
-                sys.exit(f"ボード項目 ID（{doc_id}）の PR 番号と --target の PR 番号が一致しません: #{doc_pr_m.group(1)} vs {sorted(req_numbered)}")
-        else:
-            sys.exit(f"PR の merge 承認では PR 番号を指定してください: {raw_target}")
-    elif action == "force_push":
-        fp = parse_git_force_push_target(raw_target)
-        if not fp:
-            sys.exit(f"force_push の承認ではリポジトリ束縛付きブランチを指定してください: {raw_target}")
-        target_slug = fp[1] if fp[0] == "slug" else origin_push_slug_of_dir(fp[3])
-        prompt_text = "\n".join([str(item.get("ask") or ""), str(item.get("detail") or ""), str(item.get("title") or "")])
-        short_fp_ref = fp[2][11:] if fp[2].startswith("refs/heads/") else fp[2]
-        explicit_tokens = []
-        if target_slug:
-            explicit_tokens.extend([f"{target_slug}@{fp[2]}", f"{target_slug}@{short_fp_ref}"])
-        if is_local_origin_doc and fp[0] == "dir":
-            explicit_tokens.extend([raw_target.strip(), f"{fp[1]}@{fp[2]}", f"{fp[1]}@{short_fp_ref}"])
-        has_prompt_repo_ref = any(
-            re.search(
-                r"(?<![A-Za-z0-9_./@-])" + re.escape(tok.split("@", 1)[0]) + r"@" + re.escape(tok.split("@", 1)[1]) + r"(?![A-Za-z0-9_./-])",
-                prompt_text,
-            )
-            or (
-                target_slug
-                and tok.split("@", 1)[0] == target_slug
-                and any(
-                    m.group(1).lower() == target_slug and m.group(2) == tok.split("@", 1)[1]
-                    for m in re.finditer(r"(?<![A-Za-z0-9_./@-])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([^\s\"'`<>()]+)", prompt_text)
-                )
-            )
-            for tok in explicit_tokens
-            if "@" in tok
-        )
-
-        item_branch = str(item.get("headRefName") or item.get("branch") or "").strip()
-        if item_branch:
-            if not _valid_force_push_ref(item_branch) or canonical_force_push_ref(fp[2]) != canonical_force_push_ref(item_branch):
-                sys.exit(f"ボード項目のブランチ（{item_branch}）と --target のブランチ（{fp[2]}）が一致しません")
-        elif not has_prompt_repo_ref:
-            sys.exit("force_push のボード項目からの発行には項目に headRefName / branch または本文内の <repo>@<branch> 明記が必要です")
-
-        raw_head_repo = item.get("headRepository") or item.get("headRepo") or ""
-        head_repo_slug = ""
-        if isinstance(raw_head_repo, dict):
-            head_repo_slug = str(raw_head_repo.get("nameWithOwner") or "").strip().lower()
-        elif isinstance(raw_head_repo, str) and SLUG_ONLY_RE.fullmatch(raw_head_repo.strip()):
-            head_repo_slug = raw_head_repo.strip().lower()
-        head_owner_raw = item.get("headRepositoryOwner")
-        head_owner = (
-            str(head_owner_raw.get("login") or "").strip().lower()
-            if isinstance(head_owner_raw, dict)
-            else str(head_owner_raw or "").strip().lower()
-        )
-        if head_repo_slug:
-            if not target_slug or target_slug != head_repo_slug:
-                sys.exit(f"PR の head リポジトリ（{head_repo_slug}）と force_push のリポジトリが一致しません: {target_slug or '(push origin なし)'}")
-            req_scopes.update(item_scopes)
-        elif bool(item.get("isCrossRepository")):
-            sys.exit("fork PR に対する force_push 承認には headRepository（nameWithOwner）の記載が必要です")
-        elif head_owner and (not target_slug or target_slug.split("/", 1)[0] != head_owner):
-            sys.exit(f"PR の head 所有者（{head_owner}）と force_push のリポジトリが一致しません: {target_slug or '(push origin なし)'}")
-        elif item_numbered or doc_id.startswith("pr-"):
-            primary_slugs = {r.split("#", 1)[0] for r in item_numbered}
-            if item.get("isCrossRepository") is False:
-                if not target_slug or (primary_slugs and target_slug not in primary_slugs):
-                    sys.exit(
-                        f"PR 項目の主対象リポジトリと force_push のリポジトリが一致しません: {sorted(primary_slugs)} vs {target_slug or '(push origin なし)'}"
-                    )
-            elif has_prompt_repo_ref:
-                if not target_slug or (item_scopes and target_slug not in item_scopes):
-                    sys.exit(f"ボード項目のスコープと force_push のリポジトリが一致しません: {sorted(item_scopes)} vs {target_slug or '(push origin なし)'}")
-            else:
-                sys.exit("PR 項目からの force_push 承認発行には headRepository・isCrossRepository=false・または本文内の <owner/repo>@<branch> 明記が必要です")
-        elif item_scopes and not is_local_origin_doc and (not target_slug or target_slug not in item_scopes):
-            sys.exit(f"ボード項目のスコープと force_push のリポジトリが一致しません: {sorted(item_scopes)} vs {target_slug or '(push origin なし)'}")
-
-    linear_team_req = ""
-    if action == "external_post":
-        raw_t = raw_target.strip()
-        if raw_t.lower().startswith("linear-team:"):
-            lt_val = raw_t.split(":", 1)[1].strip()
-            if not lt_val or not re.fullmatch(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?", lt_val):
-                sys.exit(f"linear-team: のチームキー/ID が不正です（英数字・_・.・- のみ、末尾ドット不可）: {raw_target}")
-            linear_team_req = lt_val
-    linear_team_grounded = False
-    if linear_team_req:
-        if _is_linear_team_grounded(item, linear_team_req):
-            linear_team_grounded = True
-        else:
-            sys.exit(f"ボード項目に Linear チーム（{linear_team_req}）の明示的根拠（Linear Team URL または linear-team:{linear_team_req}）がありません")
-
-    if item_scopes and not is_local_origin_doc and not (item_scopes & req_scopes) and not linear_team_grounded:
-        sys.exit(f"ボード項目のスコープと --target が一致しません: {sorted(item_scopes)} vs {sorted(req_scopes)}")
-    if action not in ("merge", "force_push") and req_numbered and not is_local_origin_doc:
-        primary_gh_numbered = _primary_github_numbered_refs(item, doc_id, item_numbered)
-        if primary_gh_numbered and not (primary_gh_numbered & req_numbered):
-            sys.exit(f"ボード項目の主対象番号と --target の番号が一致しません: {sorted(primary_gh_numbered)} vs {sorted(req_numbered)}")
-        doc_pr_m_ext = re.match(r"^pr-.+-(\d+)$", doc_id)
-        if doc_pr_m_ext and not any(r.endswith(f"#{doc_pr_m_ext.group(1)}") for r in req_numbered):
-            sys.exit(f"ボード項目 ID（{doc_id}）の PR 番号と --target の番号が一致しません: #{doc_pr_m_ext.group(1)} vs {sorted(req_numbered)}")
+    linear_team_req = raw_target.strip().split(":", 1)[1].strip() if (action == "external_post" and raw_target.strip().lower().startswith("linear-team:")) else ""
+    linear_team_grounded = bool(linear_team_req and _is_linear_team_grounded(item, linear_team_req))
 
     board_sha = ""
     board_base = ""
@@ -1770,45 +1693,35 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
                     board_diff_sha = raw_ds
                 break
     if matched_reply_entry is not None:
-        if action == "external_post" and "detail" in matched_reply_entry:
-            if str(item.get("detail") or "").strip() != str(matched_reply_entry.get("detail") or "").strip():
-                sys.exit("返事保存時点の投稿本文（detail）から項目が変更されているため、古い返事から承認レコードを発行できません")
-    if reply_ask_ver and matched_reply_entry is not None:
-        from yt.retro_collect import compute_ask_version
+        detail_mutated = (
+            action == "external_post"
+            and "detail" in matched_reply_entry
+            and str(item.get("detail") or "").strip() != str(matched_reply_entry.get("detail") or "").strip()
+        )
+        ver_mutated = False
+        if reply_ask_ver:
+            from yt.retro_collect import compute_ask_version
 
-        snap_detail = str(matched_reply_entry.get("detail") or "")
-        snap_choices = matched_reply_entry.get("choices") if isinstance(matched_reply_entry.get("choices"), list) else (
-            item.get("choices") if isinstance(item.get("choices"), list) else []
-        )
-        reconstructed_ver = compute_ask_version(
-            snap_detail,
-            snap_choices,
-            live_cb if has_choice_bindings else None,
-        )
-        cur_full_ver = compute_ask_version(
-            str(item.get("detail") or ""),
-            item.get("choices") if isinstance(item.get("choices"), list) else [],
-            live_cb if has_choice_bindings else None,
-        )
-        cur_item_ver = str(item.get("askVersion") or "").strip()
-        cb_mutated = bool(reconstructed_ver and reconstructed_ver != reply_ask_ver)
-        ext_body_mutated = action == "external_post" and (
-            (cur_item_ver and cur_item_ver != reply_ask_ver)
-            or (cur_full_ver and cur_full_ver != reply_ask_ver)
-        )
-        if cb_mutated or ext_body_mutated:
-            sys.exit(
-                f"返事時点の質問・操作内容（askVersion={reply_ask_ver}）から choiceBindings または投稿本文が変更されているため、"
-                "古い返事から承認レコードを発行できません（新しい内容で再回答を取得してください）"
+            snap_detail = str(matched_reply_entry.get("detail") or "")
+            snap_choices = matched_reply_entry.get("choices") if isinstance(matched_reply_entry.get("choices"), list) else (
+                item.get("choices") if isinstance(item.get("choices"), list) else []
             )
+            cb_arg = live_cb if has_choice_bindings else None
+            rec_ver = compute_ask_version(snap_detail, snap_choices, cb_arg)
+            cur_ver = compute_ask_version(str(item.get("detail") or ""), item.get("choices") if isinstance(item.get("choices"), list) else [], cb_arg)
+            cur_item_ver = str(item.get("askVersion") or "").strip()
+            ver_mutated = bool(rec_ver and rec_ver != reply_ask_ver) or (
+                action == "external_post" and ((cur_item_ver and cur_item_ver != reply_ask_ver) or (cur_ver and cur_ver != reply_ask_ver))
+            )
+        if detail_mutated or ver_mutated:
+            sys.exit("返事時点から質問・choiceBindings・投稿本文が変更されています。ボードで最新の内容に承認選択肢を選び直してもらうと通ります。")
 
-    # 渡された項目ファイルより新しいボードスナップショット（board pending 等）で既に Undo / 再回答されていれば発行を拒否する
     bid_grant = resolve_board_id()
-    if bid_grant and not loaded_from_snapshot:
+    if bid_grant and not loaded_from_snapshot and resolved_path:
         snap_p_grant = board_items_cache_path(bid_grant)
         if os.path.isfile(snap_p_grant):
             try:
-                item_mtime = os.path.getmtime(item_path)
+                item_mtime = os.path.getmtime(resolved_path)
                 if os.path.getmtime(snap_p_grant) > item_mtime:
                     with open(snap_p_grant, encoding="utf-8") as sf_g:
                         snap_g = json.load(sf_g)
@@ -1817,7 +1730,7 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
                         if not isinstance(s_item, dict) or not _item_matches_reply_token(
                             s_item, replied_at, cur_reply_id, reply
                         ):
-                            sys.exit("最新のボード状態で返事が取り消し（Undo）または更新されているため、古い書き出しから承認レコードを発行できません")
+                            sys.exit("最新のボード状態で返事が取り消しまたは更新されています。最新状態で承認選択肢を選び直してから発行すると通ります。")
             except SystemExit:
                 raise
             except Exception:
@@ -1848,40 +1761,32 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
     replay_hashes = {id_digest, doc_digest}
     replay_key = f"{doc_id}@{replied_at}#{id_digest}"
     extra_board_keys = [f"{doc_id}@{replied_at}#{doc_digest}"] if doc_digest != id_digest else []
+    board_slots: Optional[List[Dict[str, object]]] = None
     log_path = os.path.join(adir, "minted-replies.log")
-    if os.path.isfile(log_path):
-        with open(log_path, encoding="utf-8") as lf:
-            used_hashes = {ln.strip().split("#")[-1] for ln in lf if ln.strip()}
-        if replay_hashes & used_hashes:
-            sys.exit(f"この返事からはすでに承認レコードを発行済みです: {canonical_identity}@{replied_at}")
     if action == "merge":
         board_scoped = bool(has_choice_bindings or ((not is_local_origin_doc) and item_numbered and req_numbered and (item_numbered & req_numbered)))
     elif action == "force_push":
         fp_chk = parse_git_force_push_target(raw_target)
         fp_slug = (fp_chk[1] if fp_chk[0] == "slug" else origin_push_slug_of_dir(fp_chk[3])) if fp_chk else ""
-        fp_head_raw = item.get("headRepository") or item.get("headRepo") or ""
-        fp_head_slug = (
-            str(fp_head_raw.get("nameWithOwner") or "").strip().lower()
-            if isinstance(fp_head_raw, dict)
-            else (fp_head_raw.strip().lower() if isinstance(fp_head_raw, str) and SLUG_ONLY_RE.fullmatch(fp_head_raw.strip()) else "")
-        )
+        fp_head_slug = _item_head_repo_slug(item)
         board_scoped = bool(
-            has_choice_bindings
-            or (
-                (not is_local_origin_doc)
-                and fp_slug
-                and ((fp_head_slug and fp_slug == fp_head_slug) or (item_scopes and fp_slug in item_scopes))
-            )
+            has_choice_bindings or ((not is_local_origin_doc) and fp_slug and ((fp_head_slug and fp_slug == fp_head_slug) or (item_scopes and fp_slug in item_scopes)))
         )
     else:
-        # PR/Issue 番号付き項目からリポジトリ全体への external_post 昇格は boardScoped=False とする
+        is_linear_doc = bool(doc_id.lower().startswith("issue-") and LINEAR_ID_RE.fullmatch(doc_id[6:])) or bool(re.match(r"https?://linear\.app/", str(item.get("url") or ""), re.I))
         item_has_numbered_gh = bool(
             item_numbered
             or ISSUE_URL_RE.search(str(item.get("url") or ""))
-            or UNAMBIGUOUS_BOARD_PR_ID_RE.match(doc_id)
-            or AMBIGUOUS_BOARD_PR_ID_RE.match(doc_id)
+            or (not is_linear_doc and (UNAMBIGUOUS_BOARD_PR_ID_RE.match(doc_id) or AMBIGUOUS_BOARD_PR_ID_RE.match(doc_id)))
         )
-        repo_escalation = bool(action == "external_post" and item_has_numbered_gh and not req_numbered)
+        repo_escalation = bool(
+            action == "external_post"
+            and item_has_numbered_gh
+            and not req_numbered
+            and not linear_team_grounded
+            and not LINEAR_ID_RE.fullmatch(raw_target.strip())
+            and not (has_choice_bindings and len(bound_ops) > 1 and doc_id.lower().startswith("issue-"))
+        )
         if has_choice_bindings:
             board_scoped = not repo_escalation
         elif linear_team_req:
@@ -1895,27 +1800,66 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
     board_detail = str(item.get("detail") or "").strip()
     board_ask = str(item.get("ask") or "").strip()
     board_title = str(item.get("title") or "").strip()
+    reply_has_label = bool(_LABEL_VERB_RE.search(reply))
+    reply_has_rev = bool(_REVIEWER_VERB_RE.search(reply))
     reply_has_other = bool(_OTHER_POST_VERB_RE.search(reply))
-    reply_has_close = bool(_CLOSE_VERB_RE.search(reply))
+    reply_has_nonlbl = bool(_NONLABEL_POST_RE.search(reply))
+    reply_has_close = bool(_CHAT_CLOSE_RE.search(reply))
     reply_has_approve = bool(_APPROVE_REVIEW_RE.search(reply))
     reply_has_req_chg = bool(_REQ_CHANGES_RE.search(reply))
-    is_close_pol = reply_has_close or (
-        not reply_has_other and not reply_has_approve and not reply_has_req_chg and bool(_CLOSE_VERB_RE.search(board_ask)) and not bool(_OTHER_POST_VERB_RE.search(board_ask))
+    allow_close_pol = reply_has_close or (
+        not reply_has_other and not reply_has_approve and not reply_has_req_chg and bool(_CHAT_CLOSE_RE.search(board_ask)) and not bool(_OTHER_POST_VERB_RE.search(board_ask))
     )
+    is_close_pol = allow_close_pol and not (reply_has_other or reply_has_approve or reply_has_req_chg)
     allow_approve_pol = reply_has_approve or (
         not reply_has_other and not reply_has_close and not reply_has_req_chg and bool(_APPROVE_REVIEW_RE.search(board_ask))
     )
     allow_req_chg_pol = reply_has_req_chg or (
         not reply_has_other and not reply_has_close and not reply_has_approve and bool(_REQ_CHANGES_RE.search(board_ask))
     )
-    post_pol = {
+    allow_label_pol = reply_has_label or (
+        not reply_has_nonlbl and not reply_has_rev and not reply_has_close and not reply_has_approve and not reply_has_req_chg and bool(_LABEL_VERB_RE.search(board_ask))
+    )
+    req_kind_b = "label" if (allow_label_pol and not (reply_has_nonlbl or reply_has_rev or allow_close_pol or allow_approve_pol or allow_req_chg_pol)) else ""
+    post_pol: Dict[str, object] = {
         "isClose": is_close_pol,
+        "allowClose": allow_close_pol,
+        "closeFlavor": _close_flavor_of(reply if reply_has_close else board_ask) if allow_close_pol else "",
         "allowApprove": allow_approve_pol,
         "allowRequestChanges": allow_req_chg_pol,
+        "allowLabel": allow_label_pol,
+        "requireKind": req_kind_b,
         "approvedDetail": board_detail,
         "approvedTitle": board_title,
     }
-    return {
+    if len(bound_ops) > 1:
+        _, _, lbl_secs = _extract_draft_sections(board_detail)
+        ep_idx = [i for i, (ba, _) in enumerate(bound_ops) if ba == "external_post"]
+        cr_idx = [i for i in ep_idx if bound_ops[i][1].lower().startswith("linear-team:") or SLUG_ONLY_RE.fullmatch(bound_ops[i][1])]
+        board_slots = []
+        for j, s_idx in enumerate(matched_slot_indices):
+            s_id = hashlib.sha256(f"{canonical_identity}\0{replied_at}\0{s_idx}".encode("utf-8")).hexdigest()[:24]
+            s_doc = hashlib.sha256(f"{doc_id}\0{replied_at}\0{s_idx}".encode("utf-8")).hexdigest()[:24]
+            s_pol = dict(post_pol, approvedTitle="") if action == "external_post" else post_pol
+            if action == "external_post" and len(lbl_secs) >= 2:
+                if len(ep_idx) == len(lbl_secs) and s_idx in ep_idx:
+                    k_s = ep_idx.index(s_idx)
+                    s_pol = dict(s_pol, approvedDetail=f"--- {k_s} ---\n{lbl_secs[k_s]}\n---")
+                elif len(matched_slot_indices) == len(lbl_secs):
+                    s_pol = dict(s_pol, approvedDetail=f"--- {j} ---\n{lbl_secs[j]}\n---")
+                elif len(cr_idx) == len(lbl_secs):
+                    k_c = cr_idx.index(s_idx) if s_idx in cr_idx else -1
+                    s_pol = dict(s_pol, approvedDetail=(f"--- {k_c} ---\n{lbl_secs[k_c]}\n---" if k_c >= 0 else ""))
+            board_slots.append(
+                {
+                    "replayKey": f"{doc_id}@{replied_at}:{s_idx}#{s_id}",
+                    "replayHash": s_id,
+                    "replayHashes": sorted({s_id, s_doc, id_digest, doc_digest}),
+                    "extraReplayKeys": [f"{doc_id}@{replied_at}:{s_idx}#{s_doc}"] if s_doc != s_id else [],
+                    "postPolicy": s_pol,
+                }
+            )
+    res_info: Dict[str, object] = {
         "source": f"board:{doc_id}@{replied_at}",
         "replayKey": replay_key,
         "replayHash": id_digest,
@@ -1926,11 +1870,14 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         "boardBase": board_base,
         "boardDiffSha256": board_diff_sha,
         "boardScoped": board_scoped,
-        "replyId": str(item.get("replyId") or "").strip(),
+        "replyId": cur_reply_id,
         "boardReply": reply,
-        "boardItemPath": "" if loaded_from_snapshot else os.path.realpath(item_path),
+        "boardItemPath": "" if (loaded_from_snapshot or not resolved_path) else os.path.realpath(resolved_path),
         "postPolicy": post_pol,
     }
+    if board_slots is not None:
+        res_info["slotCandidates"] = board_slots
+    return res_info
 
 
 def _used_replay_hashes(log_path: str) -> Set[str]:
@@ -1962,18 +1909,10 @@ def pretool_lease_seconds() -> int:
 
 
 def check_pr_merge_method_allowed(
-    pr_slug: str,
-    pr_num: str,
-    merge_flag: str,
-    pr_meta_fetcher: PrMetaFetcher,
-    deadline: Optional[float] = None,
+    pr_slug: str, pr_num: str, merge_flag: str, pr_meta_fetcher: PrMetaFetcher, deadline: Optional[float] = None
 ) -> Optional[str]:
-    """明示されたマージ方式フラグ（--merge / --squash / --rebase）がリポジトリ設定で許可（true）と確認できない場合はエラー理由を返す（fail-closed）。"""
-    if not merge_flag or pr_meta_fetcher is None or "/" not in pr_slug:
-        return None
-    key_map = {"--merge": "allowMerge", "--squash": "allowSquash", "--rebase": "allowRebase"}
-    meta_key = key_map.get(merge_flag)
-    if not meta_key:
+    meta_key = {"--merge": "allowMerge", "--squash": "allowSquash", "--rebase": "allowRebase"}.get(merge_flag)
+    if not meta_key or pr_meta_fetcher is None or "/" not in pr_slug:
         return None
     owner, repo = pr_slug.split("/", 1)
     raw_meta = _call_pr_fetcher(pr_meta_fetcher, owner, repo, pr_num, deadline)
@@ -1982,24 +1921,21 @@ def check_pr_merge_method_allowed(
     if flag_state == "true":
         return None
     if flag_state == "false":
-        allowed = _allowed_merge_flags_from_meta(meta)
-        hint = " / ".join(allowed) if allowed else "リポジトリで許可されたマージ方式"
-        return f"リポジトリ {pr_slug} では `{merge_flag}` が許可されていません（許可: {hint}）。承認レコードは消費されていないため、許可された方式で再実行してください。"
-    return f"リポジトリ {pr_slug} の許可マージ方式（`{merge_flag}`）を確認できなかったため、承認レコードを消費せずに停止しました（再試行してください）。"
+        hint = " / ".join(_allowed_merge_flags_from_meta(meta)) or "リポジトリで許可されたマージ方式"
+        return f"リポジトリ {pr_slug} では `{merge_flag}` が許可されていません。許可方式（{hint}）に変えて再実行すると通ります（承認レコードは保持中）。"
+    return f"リポジトリ {pr_slug} の許可マージ方式（`{merge_flag}`）を確認できませんでした。通信回復後に同じコマンドを再実行すると通ります（承認レコードは保持中）。"
 
 
 def cmd_grant(
-    args: argparse.Namespace,
-    remote_sha_fetcher: RemoteShaFetcher = None,
-    pr_meta_fetcher: PrMetaFetcher = None,
-    pr_diff_equiv_checker: PrDiffEquivChecker = None,
+    args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_meta_fetcher: PrMetaFetcher = None, pr_diff_equiv_checker: PrDiffEquivChecker = None,
 ) -> int:
     if args.action not in VALID_ACTIONS:
-        sys.exit(f"不正な action: {args.action}")
+        sys.exit(f"不正な --action です（{_one_line(args.action)}）。{', '.join(VALID_ACTIONS)} のいずれかを指定すると通ります。")
     if not args.target.strip():
-        sys.exit("--target が空です")
+        sys.exit("--target が空です。操作対象（owner/repo#番号・URL・linear-team:<KEY> 等）を指定すると通ります。")
     if args.ttl <= 0 or args.ttl > 86400:
-        sys.exit("--ttl は 1〜86400 秒で指定してください")
+        sys.exit("--ttl が範囲外です。1〜86400 秒の整数を指定すると通ります。")
 
     adir = approval_dir()
     os.makedirs(adir, mode=0o700, exist_ok=True)
@@ -2011,114 +1947,96 @@ def cmd_grant(
     else:
         requested_norm = normalize_targets(args.target)
     if not requested_norm:
-        sys.exit("--target を正規化できません")
+        sys.exit(f"--target を正規化できません（{_one_line(args.target)}）。有効な対象名または URL を指定すると通ります。")
+
+    board_arg = (args.from_board or "").strip()
+    b_item_arg = (getattr(args, "board_item", "") or "").strip()
+    if args.chat_approved and (board_arg or b_item_arg):
+        sys.exit("--from-board（/--board-item）と --chat-approved は同時に指定できません。承認元に合わせて片方だけ指定すると通ります。")
 
     board_info: Optional[Dict[str, object]] = None
     chat_info: Optional[Dict[str, object]] = None
     board_sha = ""
     board_base = ""
     board_diff_sha = ""
-    if args.from_board:
-        board_info = verify_board_item(os.path.expanduser(args.from_board), adir, args.action, args.target, requested_norm)
+    if board_arg or b_item_arg:
+        board_info = verify_board_item(board_arg, adir, args.action, args.target, requested_norm, board_item=b_item_arg)
         source_str = str(board_info["source"])
         board_sha = str(board_info.get("boardSha") or "")
         board_base = str(board_info.get("boardBase") or "")
         board_diff_sha = str(board_info.get("boardDiffSha256") or "")
     elif args.chat_approved:
         if not args.source.strip():
-            sys.exit("--chat-approved には --source（会話での承認根拠）が必須です")
+            sys.exit("--chat-approved には --source が必須です。会話で「全部OK」等と承認された根拠を --source に添えると通ります。")
         tp_env = (os.environ.get("CLAUDE_TRANSCRIPT_PATH") or "").strip()
         chat_info = verify_chat_transcript(tp_env, adir, args.action, requested_norm, source_note=args.source.strip(), raw_target=args.target)
         source_str = f"chat:{args.source.strip()}"
     else:
-        sys.exit("--from-board または --chat-approved のいずれかを指定してください")
+        sys.exit("承認元が未指定です。会話で承認を得て --chat-approved --source <根拠> を付けるか、ボード承認の --from-board <項目> を指定すると通ります。")
 
     arg_base_ref = (getattr(args, "base_ref", "") or "").strip()
     if arg_base_ref and args.action != "merge":
-        sys.exit("--base-ref は --action merge でのみ指定できます")
+        sys.exit("--base-ref は --action merge 以外では指定できません。--base-ref を外して実行すると通ります。")
 
-    pr_ref = ""
-    head_sha = ""
+    pr_ref = head_sha = base_repo = diff_sha256 = recommended_cmd = ""
     base_ref = arg_base_ref
-    base_repo = ""
-    diff_sha256 = ""
     allowed_merge_flags: List[str] = []
-    recommended_cmd = ""
     if args.action == "merge":
-        pr_parsed = parse_pr_merge_target(args.target)
-        if pr_parsed:
-            o_pr, r_pr, n_pr = pr_parsed
-            pr_slug = f"{o_pr}/{r_pr}".lower()
-            pr_ref = f"{pr_slug}#{n_pr}"
-            if board_base and arg_base_ref and board_base != arg_base_ref:
-                sys.exit(f"ボード項目の base ブランチ ({board_base}) と --base-ref ({arg_base_ref}) が一致しません")
-            grant_deadline = time.monotonic() + 10.0
-            meta: Dict[str, str] = {}
-            if pr_meta_fetcher is not None:
-                raw_meta = _call_pr_fetcher(pr_meta_fetcher, o_pr, r_pr, n_pr, grant_deadline)
-                if isinstance(raw_meta, dict):
-                    meta = {str(k): str(v) for k, v in raw_meta.items() if v is not None}
-                meta_head = str(meta.get("headSha") or "").strip().lower()
-                meta_base_ref = str(meta.get("baseRef") or "").strip()
-                meta_base_repo = str(meta.get("baseRepo") or "").strip().lower()
-                if not FULL_HEX_OID_RE.fullmatch(meta_head) or not meta_base_ref or not meta_base_repo:
-                    sys.exit(f"PR {pr_ref} の必須メタデータ（headSha / baseRef / baseRepo）を取得できないため発行を中止しました（fail closed）。")
-                if meta_base_repo != pr_slug:
-                    sys.exit(f"PR の base リポジトリ ({meta_base_repo}) が対象 ({pr_slug}) と一致しません")
-                if board_base and meta_base_ref and board_base != meta_base_ref:
-                    sys.exit(f"ボード承認時点の base ブランチ ({board_base}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
-                if arg_base_ref and meta_base_ref and meta_base_ref != arg_base_ref:
-                    sys.exit(f"指定された --base-ref ({arg_base_ref}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
-                proven_base_ref = board_base if args.from_board else arg_base_ref
-                head_sha = resolve_pr_merge_head_sha(
-                    o_pr, r_pr, n_pr, board_sha, args.head_sha,
-                    remote_sha_fetcher=lambda _o, _r, _n, s=meta_head: s,
-                    pr_diff_equiv_checker=pr_diff_equiv_checker, base_ref=proven_base_ref,
-                    expected_diff_sha256=board_diff_sha, deadline=grant_deadline, base_sha=str(meta.get("baseSha") or ""),
-                )
-            else:
-                head_sha = resolve_pr_merge_head_sha(
-                    o_pr, r_pr, n_pr, board_sha, args.head_sha,
-                    remote_sha_fetcher=remote_sha_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker,
-                    base_ref=(arg_base_ref or board_base), expected_diff_sha256=board_diff_sha, deadline=grant_deadline,
-                )
-                meta_base_ref = meta_base_repo = ""
-            requested_norm = {encode_pr_merge_key(pr_slug, n_pr, head_sha)}
-            base_ref = meta_base_ref or arg_base_ref or board_base
-            base_repo = meta_base_repo or (pr_slug if base_ref else "")
-            raw_meta_diff = str(meta.get("diffSha256") or "").strip().lower()
-            diff_sha256 = raw_meta_diff if SHA256_HEX_RE.fullmatch(raw_meta_diff) else board_diff_sha
-            allowed_merge_flags = _allowed_merge_flags_from_meta(meta)
-            flag_part = f" {allowed_merge_flags[0]}" if allowed_merge_flags else ""
-            recommended_cmd = f"gh pr merge {n_pr} -R {o_pr}/{r_pr}{flag_part} --match-head-commit {head_sha}"
-        elif args.head_sha:
-            sys.exit("--head-sha は PR の merge 承認（owner/repo#番号 または PR URL）でのみ指定できます")
+        o_pr, r_pr, n_pr = parse_pr_merge_target(args.target)  # type: ignore[misc]
+        pr_slug = f"{o_pr}/{r_pr}".lower()
+        pr_ref = f"{pr_slug}#{n_pr}"
+        if board_base and arg_base_ref and board_base != arg_base_ref:
+            sys.exit(f"ボード項目の base ブランチ ({board_base}) と --base-ref ({arg_base_ref}) が一致しません。{board_base} を指定するかボードで承認し直すと通ります。")
+        grant_deadline, meta = time.monotonic() + 10.0, {}
+        if pr_meta_fetcher is not None:
+            raw_meta = _call_pr_fetcher(pr_meta_fetcher, o_pr, r_pr, n_pr, grant_deadline)
+            if isinstance(raw_meta, dict):
+                meta = {str(k): str(v) for k, v in raw_meta.items() if v is not None}
+            meta_head, meta_base_ref, meta_base_repo = str(meta.get("headSha") or "").strip().lower(), str(meta.get("baseRef") or "").strip(), str(meta.get("baseRepo") or "").strip().lower()
+            if not FULL_HEX_OID_RE.fullmatch(meta_head) or not meta_base_ref or not meta_base_repo:
+                sys.exit(f"PR {pr_ref} の必須メタデータ（headSha / baseRef / baseRepo）を取得できません。通信・権限を確認して再実行すると通ります。")
+            if meta_base_repo != pr_slug:
+                sys.exit(f"PR の base リポジトリ ({meta_base_repo}) が対象 ({pr_slug}) と一致しません。{meta_base_repo}#{n_pr} を指定すると通ります。")
+            if board_base and meta_base_ref and board_base != meta_base_ref:
+                sys.exit(f"ボード承認時点の base ({board_base}) と現在の PR base ({meta_base_ref}) が異なります。ボードで最新状態に承認選択肢を選び直すと通ります。")
+            if arg_base_ref and meta_base_ref and meta_base_ref != arg_base_ref:
+                sys.exit(f"--base-ref ({arg_base_ref}) と現在の PR base ({meta_base_ref}) が一致しません。--base-ref {meta_base_ref} で承認し直すと通ります。")
+            head_sha = resolve_pr_merge_head_sha(
+                o_pr, r_pr, n_pr, board_sha, args.head_sha, remote_sha_fetcher=lambda _o, _r, _n, s=meta_head: s,
+                pr_diff_equiv_checker=pr_diff_equiv_checker, base_ref=(board_base if board_info is not None else arg_base_ref),
+                expected_diff_sha256=board_diff_sha, deadline=grant_deadline, base_sha=str(meta.get("baseSha") or ""),
+            )
+        else:
+            head_sha = resolve_pr_merge_head_sha(
+                o_pr, r_pr, n_pr, board_sha, args.head_sha, remote_sha_fetcher=remote_sha_fetcher,
+                pr_diff_equiv_checker=pr_diff_equiv_checker, base_ref=(arg_base_ref or board_base), expected_diff_sha256=board_diff_sha, deadline=grant_deadline,
+            )
+            meta_base_ref = meta_base_repo = ""
+        requested_norm = {encode_pr_merge_key(pr_slug, n_pr, head_sha)}
+        base_ref = meta_base_ref or arg_base_ref or board_base
+        base_repo = meta_base_repo or (pr_slug if base_ref else "")
+        raw_meta_diff = str(meta.get("diffSha256") or "").strip().lower()
+        diff_sha256 = raw_meta_diff if SHA256_HEX_RE.fullmatch(raw_meta_diff) else board_diff_sha
+        allowed_merge_flags = _allowed_merge_flags_from_meta(meta)
+        flag_part = f" {allowed_merge_flags[0]}" if allowed_merge_flags else ""
+        recommended_cmd = f"gh pr merge {n_pr} -R {o_pr}/{r_pr}{flag_part} --match-head-commit {head_sha}"
     elif args.head_sha:
-        sys.exit("--head-sha は --action merge でのみ指定できます")
+        sys.exit("--head-sha は --action merge 以外では指定できません。--head-sha を外して実行すると通ります。")
 
     eff_ttl = max(args.ttl, 900) if (args.action == "config_edit" and args.ttl == DEFAULT_TTL_SECONDS) else args.ttl
 
     def _write_token_and_replay() -> Tuple[str, Dict[str, object]]:
         now_ts = time.time()
         _purge_locked(adir, now_ts)
-        if board_info is not None:
-            b_hashes = set(board_info.get("replayHashes") or [board_info["replayHash"]])
-            if b_hashes & _used_replay_hashes(str(board_info["logPath"])):
-                sys.exit(f"この返事からはすでに承認レコードを発行済みです: {board_info['source']}")
-        eff_chat = chat_info
-        if eff_chat is not None and eff_chat.get("logPath"):
-            used_c = _used_replay_hashes(str(eff_chat["logPath"]))
-            chosen_c = _resolve_chat_replay_or_exit(eff_chat, used_c, args.action, args.target.strip())
-            eff_chat = dict(eff_chat, **chosen_c)
-        norm = sorted(requested_norm)
-        token_seed = f"{args.action}\0{args.target}\0{head_sha}\0{now_ts}\0{os.getpid()}"
-        token_id = hashlib.sha256(token_seed.encode("utf-8")).hexdigest()[:20]
-        is_b_scoped = bool(board_info.get("boardScoped")) if board_info is not None else False
-        is_trusted = is_b_scoped if board_info is not None else bool(eff_chat and eff_chat.get("trustedOrigin"))
+        eff_board = dict(board_info, **_resolve_board_replay_or_exit(board_info, _used_replay_hashes(str(board_info["logPath"])))) if board_info is not None else None
+        eff_chat = dict(chat_info, **_resolve_chat_replay_or_exit(chat_info, _used_replay_hashes(str(chat_info["logPath"])), args.action, args.target.strip())) if (chat_info is not None and chat_info.get("logPath")) else chat_info
+        token_id = hashlib.sha256(f"{args.action}\0{args.target}\0{head_sha}\0{now_ts}\0{os.getpid()}".encode("utf-8")).hexdigest()[:20]
+        is_b_scoped = bool(eff_board.get("boardScoped")) if eff_board is not None else False
         rec: Dict[str, object] = {
             "id": token_id, "action": args.action, "state": STATE_AVAILABLE, "rawTarget": args.target.strip(),
-            "normalizedTargets": norm, "source": source_str, "sourceKind": "board" if board_info is not None else "chat",
-            "boardScoped": is_b_scoped, "trustedOrigin": is_trusted, "createdAt": now_ts, "expiresAt": now_ts + eff_ttl,
+            "normalizedTargets": sorted(requested_norm), "source": source_str, "sourceKind": "board" if eff_board is not None else "chat",
+            "boardScoped": is_b_scoped, "trustedOrigin": (is_b_scoped if eff_board is not None else bool(eff_chat and eff_chat.get("trustedOrigin"))),
+            "createdAt": now_ts, "expiresAt": now_ts + eff_ttl,
         }
         if eff_chat is not None and eff_chat.get("humanUuid"):
             rec["humanUuid"], rec["humanQuote"] = eff_chat["humanUuid"], str(eff_chat.get("humanQuote") or "")
@@ -2126,45 +2044,26 @@ def cmd_grant(
                 rec["chatTranscriptPath"] = str(eff_chat["transcriptPath"])
         if pr_ref and head_sha:
             rec["prRef"], rec["headSha"] = pr_ref, head_sha
-        if base_ref:
-            rec["baseRef"] = base_ref
-        if base_repo and base_ref:
-            rec["baseRepo"] = base_repo
-        if diff_sha256:
-            rec["diffSha256"] = diff_sha256
-        if allowed_merge_flags:
-            rec["allowedMergeFlags"] = allowed_merge_flags
+        for k_opt, v_opt in (("baseRef", base_ref), ("baseRepo", base_repo if base_ref else ""), ("diffSha256", diff_sha256), ("allowedMergeFlags", allowed_merge_flags)):
+            if v_opt:
+                rec[k_opt] = v_opt
         if args.action == "external_post":
-            pol_obj = (board_info or {}).get("postPolicy") if board_info is not None else ((eff_chat or {}).get("postPolicy") if eff_chat is not None else None)
+            pol_obj = (eff_board or {}).get("postPolicy") if eff_board is not None else ((eff_chat or {}).get("postPolicy") if eff_chat is not None else None)
             if isinstance(pol_obj, dict):
                 rec["postPolicy"] = pol_obj
-        if board_info is not None:
-            for rk, bk in (("replyId", "replyId"), ("boardReply", "boardReply"), ("boardItemPath", "boardItemPath")):
-                if str(board_info.get(bk) or "").strip():
-                    rec[rk] = str(board_info[bk]).strip()
-
-        dst = os.path.join(adir, f"{token_id}.json")
-        fd, tmp = tempfile.mkstemp(prefix=".appr.", suffix=".tmp", dir=adir)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(rec, f, ensure_ascii=False, indent=2)
-                f.write("\n")
-            os.chmod(tmp, 0o600)
-            info_src = board_info if board_info is not None else (eff_chat if (eff_chat and eff_chat.get("replayKey")) else None)
-            replay_log = str(info_src["logPath"]) if info_src is not None else ""
-            replay_entries = ([str(info_src["replayKey"])] + [str(k) for k in (info_src.get("extraReplayKeys") or []) if k]) if info_src is not None else []
-            if replay_log and replay_entries:
-                with open(replay_log, "a", encoding="utf-8") as lf:
-                    for re_ln in replay_entries:
-                        lf.write(re_ln + "\n")
-                    lf.flush()
-                    os.fsync(lf.fileno())
-                os.chmod(replay_log, 0o600)
-            os.replace(tmp, dst)
-        except Exception:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-            raise
+        if eff_board is not None:
+            for bk in ("replyId", "boardReply", "boardItemPath"):
+                if str(eff_board.get(bk) or "").strip():
+                    rec[bk] = str(eff_board[bk]).strip()
+        info_src = eff_board if eff_board is not None else (eff_chat if (eff_chat and eff_chat.get("replayKey")) else None)
+        replay_log = str(info_src["logPath"]) if info_src is not None else ""
+        replay_entries = ([str(info_src["replayKey"])] + [str(k) for k in (info_src.get("extraReplayKeys") or []) if k]) if info_src is not None else []
+        if replay_log and replay_entries:
+            with open(replay_log, "a", encoding="utf-8") as lf:
+                lf.write("".join(f"{e}\n" for e in replay_entries))
+                lf.flush(); os.fsync(lf.fileno())
+            os.chmod(replay_log, 0o600)
+        _write_json_atomic(os.path.join(adir, f"{token_id}.json"), rec)
         return token_id, rec
 
     with _approval_lock(adir):
@@ -2234,7 +2133,6 @@ def _item_matches_reply_token(item: Dict[str, object], src_ts: str, tok_rid: str
 
 
 def _is_board_reply_still_active(rec: Dict[str, object]) -> bool:
-    """承認元（ボード返事またはチャット人間発言）が Undo・撤回・削除されていないか検証する。"""
     src = str(rec.get("source") or "")
     if not (src.startswith("board:") and "@" in src[6:]):
         hu, ctp = str(rec.get("humanUuid") or "").strip(), str(rec.get("chatTranscriptPath") or rec.get("reservedTranscriptPath") or "").strip()
@@ -2245,8 +2143,7 @@ def _is_board_reply_still_active(rec: Dict[str, object]) -> bool:
             with open(ctp, encoding="utf-8", errors="replace") as cf:
                 for ln in cf:
                     if hu in ln and f'"uuid":"{hu}"' in ln.replace(" ", ""):
-                        seen = True
-                        continue
+                        seen = True; continue
                     if not seen or '"human"' not in ln:
                         continue
                     obj = json.loads(ln)
@@ -2257,25 +2154,18 @@ def _is_board_reply_still_active(rec: Dict[str, object]) -> bool:
                     if not isinstance(orig, dict) or orig.get("kind") != "human":
                         continue
                     msg = obj.get("message") if obj.get("type") == "user" and "toolUseResult" not in obj else None
-                    cnt = (att.get("prompt") or att.get("content")) if isinstance(att, dict) and att.get("type") == "queued_command" else (msg.get("content") if isinstance(msg, dict) else None)
-                    t = cnt.strip() if isinstance(cnt, str) else "\n".join(str(b.get("text") or "") for b in (cnt or []) if isinstance(b, dict) and b.get("type") == "text").strip()
+                    t = _msg_text((att.get("prompt") or att.get("content")) if isinstance(att, dict) and att.get("type") == "queued_command" else (msg.get("content") if isinstance(msg, dict) else None))
                     if t and (REJECT_OR_HOLD_RE.search(t) or (_LIST_NEG_RE.search(t) and not _LIST_APPROVE_RE.search(t))):
                         return False
         except Exception:
             pass
         return True
     src_doc, src_ts = src[6:].rsplit("@", 1)
-    tok_rid = str(rec.get("replyId") or "").strip()
-    tok_reply = str(rec.get("boardReply") or "").strip()
-
-    checked_any = False
-    item_path = str(rec.get("boardItemPath") or "").strip()
-    ref_mtime = _parse_valid_ts(rec.get("createdAt")) or 0.0
+    tok_rid, tok_reply = str(rec.get("replyId") or "").strip(), str(rec.get("boardReply") or "").strip()
+    checked_any, item_path, ref_mtime = False, str(rec.get("boardItemPath") or "").strip(), (_parse_valid_ts(rec.get("createdAt")) or 0.0)
     if item_path and os.path.isfile(item_path):
-        try:
-            ref_mtime = min(ref_mtime, os.path.getmtime(item_path)) if ref_mtime > 0 else os.path.getmtime(item_path)
-        except OSError:
-            pass
+        try: ref_mtime = min(ref_mtime, os.path.getmtime(item_path)) if ref_mtime > 0 else os.path.getmtime(item_path)
+        except OSError: pass
     bid = resolve_board_id()
     if bid:
         snap_path = board_items_cache_path(bid)
@@ -2291,7 +2181,6 @@ def _is_board_reply_still_active(rec: Dict[str, object]) -> bool:
                         checked_any = True
             except Exception:
                 return False
-
     if item_path:
         if not os.path.isfile(item_path):
             return False
@@ -2308,83 +2197,43 @@ def _is_board_reply_still_active(rec: Dict[str, object]) -> bool:
 
 
 def _snapshot_candidates_locked(
-    adir: str,
-    action: str,
-    wanted: Set[str],
-    wanted_pr_merges: List[Tuple[str, str]],
-    now_ts: float,
+    adir: str, action: str, wanted: Set[str], wanted_pr_merges: List[Tuple[str, str]], now_ts: float
 ) -> List[Tuple[float, str, Dict[str, object], List[Tuple[str, str, str, str, str]]]]:
     candidates: List[Tuple[float, str, Dict[str, object], List[Tuple[str, str, str, str, str]]]] = []
-    for fn in sorted(os.listdir(adir)):
-        if not fn.endswith(".json"):
-            continue
-        p = os.path.join(adir, fn)
-        try:
-            with open(p, encoding="utf-8") as f:
-                rec = json.load(f)
-        except Exception:
-            continue
-        if not isinstance(rec, dict):
-            continue
-        if (rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
-            continue
-        if rec.get("action") != action:
-            continue
+    for _fn, p, rec in _iter_records(adir):
         exp_ts = _parse_valid_ts(rec.get("expiresAt"))
-        if exp_ts is None or exp_ts <= now_ts:
+        if (rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE or rec.get("action") != action or exp_ts is None or exp_ts <= now_ts:
             continue
         if not _is_board_reply_still_active(rec):
-            try:
-                os.unlink(p)
-            except OSError:
-                pass
+            try: os.unlink(p)
+            except OSError: pass
             continue
-
         if action == "merge" and wanted_pr_merges:
-            rec_pr = str(rec.get("prRef") or "").strip().lower()
-            rec_sha = str(rec.get("headSha") or "").strip().lower()
+            rec_pr, rec_sha = str(rec.get("prRef") or "").strip().lower(), str(rec.get("headSha") or "").strip().lower()
             if not rec_pr or not rec_sha:
                 for nt in rec.get("normalizedTargets") or []:
                     dp = decode_pr_merge_key(str(nt))
                     if dp is not None:
-                        rec_pr, rec_sha = dp
-                        break
+                        rec_pr, rec_sha = dp; break
             if rec_pr and rec_sha and FULL_HEX_OID_RE.fullmatch(rec_sha) and "#" in rec_pr:
-                pr_reqs: List[Tuple[str, str, str, str, str]] = []
                 slug_p, num_p = rec_pr.split("#", 1)
                 if "/" not in slug_p or not num_p.isdigit():
                     continue
                 owner_p, repo_p = slug_p.split("/", 1)
-                for req_pr, cmd_sha in wanted_pr_merges:
-                    if req_pr == rec_pr and FULL_HEX_OID_RE.fullmatch(cmd_sha):
-                        pr_reqs.append((owner_p, repo_p, num_p, rec_sha, cmd_sha))
+                pr_reqs = [(owner_p, repo_p, num_p, rec_sha, cmd_sha) for req_pr, cmd_sha in wanted_pr_merges if req_pr == rec_pr and FULL_HEX_OID_RE.fullmatch(cmd_sha)]
                 if pr_reqs:
-                    created_ts = _parse_valid_ts(rec.get("createdAt")) or 0.0
-                    candidates.append((created_ts, p, rec, pr_reqs))
+                    candidates.append((_parse_valid_ts(rec.get("createdAt")) or 0.0, p, rec, pr_reqs))
                 continue
-
-        nt_raw = rec.get("normalizedTargets")
-        if not isinstance(nt_raw, list):
-            nt_raw = []
-        rec_targets = {_canonical_target_key(str(x)) for x in nt_raw}
-        matched_keys = rec_targets & wanted
+        nt_raw = rec.get("normalizedTargets") if isinstance(rec.get("normalizedTargets"), list) else []
+        matched_keys = {_canonical_target_key(str(x)) for x in nt_raw} & wanted
         if matched_keys:
-            is_structured_match = any(
-                k.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")) for k in matched_keys
-            )
+            is_struct = any(k.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")) for k in matched_keys)
             raw_t = str(rec.get("rawTarget") or "").strip()
-            if not is_structured_match and raw_t and not SCHEME_RE.match(raw_t):
+            if not is_struct and raw_t and not SCHEME_RE.match(raw_t):
                 tm_r = TOOL_PREFIX_RE.match(raw_t)
-                is_raw_local = bool(tm_r and tm_r.group(2).startswith(("/", ".", "~"))) or (
-                    not tm_r
-                    and (os.path.sep in raw_t or "/" in raw_t or raw_t.startswith((".", "~")))
-                    and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#\d+|@.+)?", raw_t)
-                )
-                if is_raw_local and not (normalize_targets(raw_t) & wanted):
+                if (bool(tm_r and tm_r.group(2).startswith(("/", ".", "~"))) or (not tm_r and _is_plain_local_path(raw_t))) and not (normalize_targets(raw_t) & wanted):
                     continue
-            created_ts = _parse_valid_ts(rec.get("createdAt")) or 0.0
-            candidates.append((created_ts, p, rec, []))
-
+            candidates.append((_parse_valid_ts(rec.get("createdAt")) or 0.0, p, rec, []))
     candidates.sort(key=lambda x: (0 if x[2].get("trustedOrigin") else 1, x[0]))
     return candidates
 
@@ -2540,11 +2389,7 @@ def reserve_record_with_meta(
                 if pretool_reserved and not trusted_origin:
                     saw_untrusted = True
                     continue
-                chosen_rec["state"] = STATE_RESERVED
-                chosen_rec["reservedAt"] = now_ts
-                chosen_rec["leaseUntil"] = now_ts + eff_lease
-                chosen_rec["invocationId"] = inv_id
-                chosen_rec["releasable"] = bool(releasable)
+                chosen_rec.update({"state": STATE_RESERVED, "reservedAt": now_ts, "leaseUntil": now_ts + eff_lease, "invocationId": inv_id, "releasable": bool(releasable)})
                 if pretool_reserved:
                     chosen_rec["pretoolReserved"] = True
                     if chosen_rec.get("action") == "external_post" and post_kind:
@@ -2557,15 +2402,8 @@ def reserve_record_with_meta(
                     _write_json_atomic(chosen_path, chosen_rec)
                 except OSError:
                     return None
-                tid = str(chosen_rec.get("id") or os.path.splitext(os.path.basename(chosen_path))[0])
-                norm_targets = chosen_rec.get("normalizedTargets")
-                return {
-                    "id": tid,
-                    "isBoardOrigin": is_board,
-                    "boardScoped": board_scoped,
-                    "trustedOrigin": trusted_origin,
-                    "normalizedTargets": list(norm_targets) if isinstance(norm_targets, list) else [],
-                }
+                tid, nt = str(chosen_rec.get("id") or os.path.splitext(os.path.basename(chosen_path))[0]), chosen_rec.get("normalizedTargets")
+                return {"id": tid, "source": source_val, "isBoardOrigin": is_board, "boardScoped": board_scoped, "trustedOrigin": trusted_origin, "normalizedTargets": list(nt) if isinstance(nt, list) else []}
             if saw_untrusted:
                 return {"id": "", "isBoardOrigin": False, "boardScoped": False, "trustedOrigin": False, "untrustedOnly": True, "normalizedTargets": []}
     except TimeoutError:
@@ -2588,15 +2426,9 @@ def reserve_record(
 
 
 def _mutate_reserved(
-    invocation_id: str = "",
-    token_ids: Optional[List[str]] = None,
-    release: bool = False,
-    force_rollback: bool = False,
-    deadline: Optional[float] = None,
+    invocation_id: str = "", token_ids: Optional[List[str]] = None, release: bool = False, force_rollback: bool = False, deadline: Optional[float] = None
 ) -> int:
-    adir = approval_dir()
-    inv = (invocation_id or "").strip()
-    tids = {str(x).strip() for x in (token_ids or []) if str(x).strip()}
+    adir, inv, tids = approval_dir(), (invocation_id or "").strip(), {str(x).strip() for x in (token_ids or []) if str(x).strip()}
     if not os.path.isdir(adir) or (not inv and not tids):
         return 0
     changed = 0
@@ -2605,39 +2437,20 @@ def _mutate_reserved(
             if deadline is not None and time.monotonic() >= deadline:
                 return 0
             now_ts = time.time()
-            # _purge_locked より先に該当予約レコードを処理し、長時間実行後のリース満了やエラー tool_result との競合を防ぐ
-            for fn in sorted(os.listdir(adir)):
-                if not fn.endswith(".json"):
+            for fn, p, rec in _iter_records(adir):
+                if rec.get("state") != STATE_RESERVED:
                     continue
-                p = os.path.join(adir, fn)
-                try:
-                    with open(p, encoding="utf-8") as f:
-                        rec = json.load(f)
-                except Exception:
-                    continue
-                if not isinstance(rec, dict) or rec.get("state") != STATE_RESERVED:
-                    continue
-                rid = str(rec.get("id") or os.path.splitext(fn)[0])
-                rinv, rtu = str(rec.get("invocationId") or ""), str(rec.get("reservedToolUseId") or "")
+                rid, rinv, rtu = str(rec.get("id") or os.path.splitext(fn)[0]), str(rec.get("invocationId") or ""), str(rec.get("reservedToolUseId") or "")
                 if not (((not tids) or (rid in tids)) and ((not inv) or (rinv == inv) or (inv.startswith("tu:") and rtu and inv[3:] == rtu))):
                     continue
                 if not release:
-                    try:
-                        os.unlink(p)
-                        changed += 1
-                    except OSError:
-                        pass
+                    try: os.unlink(p); changed += 1
+                    except OSError: pass
                     continue
                 exp_ts, lease_ts = _parse_valid_ts(rec.get("expiresAt")), _parse_valid_ts(rec.get("leaseUntil"))
-                if (
-                    exp_ts is None or exp_ts <= now_ts or lease_ts is None or lease_ts <= now_ts
-                    or (not force_rollback and rec.get("releasable") is False)
-                    or rec.get("revokedAfterReserve") or not _is_board_reply_still_active(rec)
-                ):
-                    try:
-                        os.unlink(p)
-                    except OSError:
-                        pass
+                if exp_ts is None or exp_ts <= now_ts or lease_ts is None or lease_ts <= now_ts or (not force_rollback and rec.get("releasable") is False) or rec.get("revokedAfterReserve") or not _is_board_reply_still_active(rec):
+                    try: os.unlink(p)
+                    except OSError: pass
                     continue
                 rp = rec.pop("reservedPost", None)
                 if force_rollback and isinstance(rp, list) and len(rp) == 2 and rp[0]:
@@ -2645,11 +2458,8 @@ def _mutate_reserved(
                 rec["state"] = STATE_AVAILABLE
                 for k_rel in ("reservedAt", "leaseUntil", "invocationId", "releasable", "pretoolReserved", "reservedToolUseId", "reservedTranscriptPath"):
                     rec.pop(k_rel, None)
-                try:
-                    _write_json_atomic(p, rec)
-                    changed += 1
-                except OSError:
-                    pass
+                try: _write_json_atomic(p, rec); changed += 1
+                except OSError: pass
             _purge_locked(adir, now_ts)
     except TimeoutError:
         return 0
@@ -2666,41 +2476,17 @@ def release_reserved(
     return _mutate_reserved(invocation_id=invocation_id, token_ids=token_ids, release=True, force_rollback=force_rollback, deadline=deadline)
 
 
-def release_token_ids(
-    token_ids: List[str],
-    force_rollback: bool = False,
-    deadline: Optional[float] = None,
-) -> int:
-    if not token_ids:
-        return 0
-    return release_reserved(token_ids=token_ids, force_rollback=force_rollback, deadline=deadline)
-
-
 def revoke_records(
-    doc_ids: Optional[List[str]] = None,
-    token_ids: Optional[List[str]] = None,
-    before_or_at_by_doc: Optional[Dict[str, str]] = None,
-    active_reply_state_by_doc: Optional[Dict[str, Tuple[str, str]]] = None,
-    board_item_dir: Optional[str] = None,
-    deadline: Optional[float] = None,
+    doc_ids: Optional[List[str]] = None, token_ids: Optional[List[str]] = None, before_or_at_by_doc: Optional[Dict[str, str]] = None,
+    active_reply_state_by_doc: Optional[Dict[str, Tuple[str, str]]] = None, board_item_dir: Optional[str] = None, deadline: Optional[float] = None,
 ) -> int:
-    """未消費（AVAILABLE）の承認レコードを doc_id / token_id / 時刻上限 / 現在有効な返事状態不一致で失効（削除）する。"""
     adir = approval_dir()
     if not os.path.isdir(adir):
         return 0
-    dids = {str(x).strip() for x in (doc_ids or []) if str(x).strip()}
-    tids = {str(x).strip() for x in (token_ids or []) if str(x).strip()}
-    cut_map = {
-        str(k).strip(): str(v).strip()
-        for k, v in (before_or_at_by_doc or {}).items()
-        if str(k).strip() and str(v).strip()
-    }
+    dids, tids = {str(x).strip() for x in (doc_ids or []) if str(x).strip()}, {str(x).strip() for x in (token_ids or []) if str(x).strip()}
+    cut_map = {str(k).strip(): str(v).strip() for k, v in (before_or_at_by_doc or {}).items() if str(k).strip() and str(v).strip()}
     has_state_map = active_reply_state_by_doc is not None
-    reply_state_map = {
-        str(k).strip(): (str(v[0] or "").strip(), str(v[1] or "").strip())
-        for k, v in (active_reply_state_by_doc or {}).items()
-        if str(k).strip() and isinstance(v, (tuple, list)) and len(v) >= 2
-    }
+    reply_state_map = {str(k).strip(): (str(v[0] or "").strip(), str(v[1] or "").strip()) for k, v in (active_reply_state_by_doc or {}).items() if str(k).strip() and isinstance(v, (tuple, list)) and len(v) >= 2}
     norm_board_dir = os.path.realpath(board_item_dir) if board_item_dir else ""
     if not dids and not tids and not cut_map and not has_state_map:
         return 0
@@ -2711,59 +2497,37 @@ def revoke_records(
                 return 0
             now_ts = time.time()
             _purge_locked(adir, now_ts)
-            for fn in sorted(os.listdir(adir)):
-                if not fn.endswith(".json"):
-                    continue
-                p = os.path.join(adir, fn)
-                try:
-                    with open(p, encoding="utf-8") as f:
-                        rec = json.load(f)
-                except Exception:
-                    continue
+            for fn, p, rec in _iter_records(adir):
                 cur_st = rec.get("state") or STATE_AVAILABLE
-                if not isinstance(rec, dict) or cur_st not in (STATE_AVAILABLE, STATE_RESERVED):
-                    continue
-                if cur_st == STATE_RESERVED and rec.get("pretoolReserved") is not True:
+                if cur_st not in (STATE_AVAILABLE, STATE_RESERVED) or (cur_st == STATE_RESERVED and rec.get("pretoolReserved") is not True):
                     continue
                 rid = str(rec.get("id") or os.path.splitext(fn)[0])
                 matched = rid in tids
-                if not matched:
-                    src = str(rec.get("source") or "")
-                    if src.startswith("board:") and "@" in src[6:]:
-                        src_doc, src_ts = src[6:].rsplit("@", 1)
-                        if src_doc in dids:
-                            matched = True
-                        elif has_state_map:
-                            tok_rid = str(rec.get("replyId") or "").strip()
-                            if src_doc in reply_state_map:
-                                cur_replied_at, cur_rid = reply_state_map[src_doc]
-                                if not cur_replied_at or (src_ts and cur_replied_at != src_ts) or tok_rid != cur_rid:
-                                    matched = True
-                            elif norm_board_dir:
-                                rec_item_path = str(rec.get("boardItemPath") or "").strip()
-                                if rec_item_path and os.path.dirname(os.path.realpath(rec_item_path)) == norm_board_dir:
-                                    matched = True
-                        if not matched and src_doc in cut_map:
-                            cut_ts = cut_map[src_doc]
-                            d_src = parse_iso_dt(src_ts)
-                            d_cut = parse_iso_dt(cut_ts)
-                            if d_src is not None and d_cut is not None:
-                                matched = d_src <= d_cut
-                            else:
-                                matched = src_ts <= cut_ts
+                src = str(rec.get("source") or "")
+                if not matched and src.startswith("board:") and "@" in src[6:]:
+                    src_doc, src_ts = src[6:].rsplit("@", 1)
+                    if src_doc in dids:
+                        matched = True
+                    elif has_state_map:
+                        tok_rid = str(rec.get("replyId") or "").strip()
+                        if src_doc in reply_state_map:
+                            cur_replied_at, cur_rid = reply_state_map[src_doc]
+                            matched = not cur_replied_at or bool(src_ts and cur_replied_at != src_ts) or tok_rid != cur_rid
+                        elif norm_board_dir:
+                            rec_item_path = str(rec.get("boardItemPath") or "").strip()
+                            matched = bool(rec_item_path and os.path.dirname(os.path.realpath(rec_item_path)) == norm_board_dir)
+                    if not matched and src_doc in cut_map:
+                        cut_ts = cut_map[src_doc]
+                        d_src, d_cut = parse_iso_dt(src_ts), parse_iso_dt(cut_ts)
+                        matched = (d_src <= d_cut) if (d_src is not None and d_cut is not None) else (src_ts <= cut_ts)
                 if matched:
                     if cur_st == STATE_RESERVED:
                         rec["revokedAfterReserve"] = True
-                        try:
-                            _write_json_atomic(p, rec)
-                        except OSError:
-                            pass
+                        try: _write_json_atomic(p, rec)
+                        except OSError: pass
                     else:
-                        try:
-                            os.unlink(p)
-                            revoked += 1
-                        except OSError:
-                            pass
+                        try: os.unlink(p); revoked += 1
+                        except OSError: pass
     except TimeoutError:
         return 0
     return revoked
@@ -2774,52 +2538,16 @@ def consume_record(
     pr_meta_fetcher: PrMetaFetcher = None, pr_diff_equiv_checker: PrDiffEquivChecker = None,
     repo_dir: str = "", deadline: Optional[float] = None, emit_stdout: bool = False,
 ) -> int:
-    if action not in VALID_ACTIONS:
-        return 1
-    adir = approval_dir()
-    if not os.path.isdir(adir):
-        return 1
-    wanted, wanted_pr_merges = _build_wanted(action, targets, head_sha=head_sha)
-    if not wanted and not wanted_pr_merges:
-        return 1
-    eff_deadline = deadline if deadline is not None else (time.monotonic() + 7.0)
-    verified_paths = _select_verified_paths(
-        adir, action, wanted, wanted_pr_merges, remote_sha_fetcher=remote_sha_fetcher,
-        pr_meta_fetcher=pr_meta_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker, repo_dir=repo_dir, deadline=eff_deadline,
+    eff_dl = deadline if deadline is not None else (time.monotonic() + 7.0)
+    meta = reserve_record_with_meta(
+        action, targets, head_sha=head_sha, releasable=False, remote_sha_fetcher=remote_sha_fetcher,
+        pr_meta_fetcher=pr_meta_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker, repo_dir=repo_dir, deadline=eff_dl,
     )
-    if not verified_paths or time.monotonic() >= eff_deadline:
+    if not meta or not meta.get("id") or commit_reserved(token_ids=[str(meta["id"])], deadline=eff_dl) <= 0:
         return 1
-    try:
-        with _approval_lock(adir, deadline=eff_deadline):
-            if time.monotonic() >= eff_deadline:
-                return 1
-            now_ts = time.time()
-            _purge_locked(adir, now_ts)
-            for chosen_path in verified_paths:
-                if time.monotonic() >= eff_deadline:
-                    return 1
-                if not os.path.isfile(chosen_path):
-                    continue
-                try:
-                    with open(chosen_path, encoding="utf-8") as f:
-                        chosen_rec = json.load(f)
-                except Exception:
-                    continue
-                if not isinstance(chosen_rec, dict) or (chosen_rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
-                    continue
-                exp_ts = _parse_valid_ts(chosen_rec.get("expiresAt"))
-                if exp_ts is None or exp_ts <= now_ts:
-                    continue
-                try:
-                    os.unlink(chosen_path)
-                except OSError:
-                    return 1
-                if emit_stdout:
-                    print(json.dumps({"consumed": chosen_rec.get("id"), "source": chosen_rec.get("source")}, ensure_ascii=False))
-                return 0
-    except TimeoutError:
-        return 1
-    return 1
+    if emit_stdout:
+        print(json.dumps({"consumed": meta.get("id"), "source": meta.get("source")}, ensure_ascii=False))
+    return 0
 
 
 def cmd_consume(
@@ -2843,6 +2571,7 @@ def main(
     gr.add_argument("--action", required=True, choices=VALID_ACTIONS)
     gr.add_argument("--target", required=True)
     gr.add_argument("--from-board", default="")
+    gr.add_argument("--board-item", default="")
     gr.add_argument("--chat-approved", action="store_true")
     gr.add_argument("--source", default="")
     gr.add_argument("--head-sha", default="")
