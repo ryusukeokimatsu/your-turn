@@ -109,6 +109,15 @@ out_gh_off_remote="$(PATH="$WORK/probe-gh-bin:$PATH" YOUR_TURN_CONFIG_DIR="$WORK
 check "packs.github=false 時は gh を一切呼ばず OK・rc=0 で検査を省略する" \
   "$([ ! -e "$WORK/gh-called" ] && echo uncalled || echo called)-$(grep -c '^\[NG\]' <<<"$out_gh_off_remote")-$(grep -c '^\[WARN\].*(gh)' <<<"$out_gh_off_remote")-$(grep -c 'packs\.github=false のため検査を省略' <<<"$out_gh_off_remote")-$(tail -n 1 <<<"$out_gh_off_remote")" "uncalled-0-0-1-rc=0"
 
+# packs.github が有効（既定）なら git も必須（停止ゲートが origin の宛先を git remote で確かめる）。git の無い PATH では NG を出す
+mkdir -p "$WORK/nogit-bin"
+ln -s "$(command -v python3)" "$WORK/nogit-bin/python3"
+cp "$WORK/mock-bin/gh" "$WORK/nogit-bin/gh"
+out_nogit="$(PATH="$WORK/nogit-bin" YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" "$(command -v python3)" -B "$YT" setup check --project "$WORK/plain-repo" --prereq-only 2>&1)"
+out_git="$(run_check "$WORK/no-cfg" "$WORK/plain-repo" "$ROOT" --prereq-only)"
+check "packs.github 有効時は git が無ければ NG、あれば OK を出す" \
+  "$(grep -c '^\[NG\].*(git): 未導入' <<<"$out_nogit")|$(grep -c '^\[OK\].*(git)' <<<"$out_git")" "1|1"
+
 mkdir -p "$WORK/bad-key"
 printf '{"boardUrl":"","requiredSkills":{"unknown":["x"]}}\n' >"$WORK/bad-key/config.json"
 printf '# profile\n- 課題の置き場: GitHub Issues\n' >"$WORK/bad-key/profile.md"
@@ -240,8 +249,8 @@ check "hooks.json の起動コマンドが不正（python33）なら NG・rc=1 �
 
 # 8. --prereq-only（setup 初期段階: config.json / profile.md 未作成でも前提条件だけを機械確認）
 out_prereq_ok="$(run_check "$WORK/no-cfg" "$WORK/plain-repo" "$ROOT" --prereq-only)"
-check "--prereq-only は未セットアップでも必須ツール・gh 認証が揃っていれば NG 0・rc=0 を返す" \
-  "$(grep -c '^\[NG\]' <<<"$out_prereq_ok")-$(grep -c '必須コマンド' <<<"$out_prereq_ok")-$(grep -c 'gh auth status' <<<"$out_prereq_ok")-$(tail -n 1 <<<"$out_prereq_ok")" "0-1-1-rc=0"
+check "--prereq-only は未セットアップでも必須ツール（python3・git）・gh 認証が揃っていれば NG 0・rc=0 を返す" \
+  "$(grep -c '^\[NG\]' <<<"$out_prereq_ok")-$(grep -c '必須コマンド' <<<"$out_prereq_ok")-$(grep -c 'gh auth status' <<<"$out_prereq_ok")-$(tail -n 1 <<<"$out_prereq_ok")" "0-2-1-rc=0"
 
 # 9. 必須コマンド欠落（python3 が PATH に無い）・gh 未導入・gh 未ログイン時の「何が・なぜ・直し方（承認後実行可 vs 本人操作・完了待ち）」
 PY_BIN="$(command -v python3)"
@@ -382,6 +391,7 @@ def extract_var(name: str):
 
 req_cmds = extract_var("PREREQ_REQUIRED_CMDS")
 req_auth = extract_var("PREREQ_REQUIRED_AUTH_CMDS")
+req_gh_cmds = extract_var("PREREQ_GITHUB_CMDS")
 mcp_conns = extract_var("PREREQ_MCP_CONNECTORS")
 pair_clis = extract_var("PREREQ_PAIR_CLIS")
 local_scopes_ja = extract_var("PREREQ_LOCAL_SCOPES_JA")
@@ -391,7 +401,7 @@ mcp_impl = {entry[0] for entry in consts.get("MCP_DEFS", [])}
 if mcp_impl != mcp_conns:
     errs.append(f"setup_check.py:MCP_DEFS-drift({sorted(mcp_impl ^ mcp_conns)})")
 
-canonical_ja = req_cmds | req_auth | mcp_conns | pair_clis | local_scopes_ja
+canonical_ja = req_cmds | req_auth | req_gh_cmds | mcp_conns | pair_clis | local_scopes_ja
 
 def parse_prereq_section(doc_path: str, start_h3: str, end_h3: str):
     txt = open(doc_path, encoding="utf-8").read()

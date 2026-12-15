@@ -21,7 +21,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-After installing, run `/your-turn:setup` in the Claude Code desktop app.
+After installing, run `/your-turn:setup` in the Claude Code desktop app. The stop gate that holds merges and external posts does not work until setup creates `~/.config/your-turn/config.json`. To pin a release version, see "版を固定して入れる" in [docs/configuration.md](docs/configuration.md).
 
 The decision board and parallel worker sessions run in desktop app sessions.
 

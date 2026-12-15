@@ -32,7 +32,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="group", required=True)
     sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/receipt)", add_help=False)
     sub.add_parser("check", help="ボードと発生源の突き合わせ (missing/woken/done)", add_help=False)
-    sub.add_parser("approval", help="一回限り承認トークン管理 (grant/consume/reserve/commit/release/revoke)", add_help=False)
+    sub.add_parser("approval", help="ボードの返事からの 1 回きりの承認記録 (grant/status/resolve/revoke)", add_help=False)
     sub.add_parser("watch-pr", help="PR の動きと CI を監視", add_help=False)
     sub.add_parser("github", help="GitHub PR 状態・patch-id 一括照会 (inspect-pr)", add_help=False)
 
@@ -108,16 +108,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         from yt import approval
         from yt.packs import github as github_pack
 
-        gh_on = pack_enabled("github", default=True)
-        fetcher = github_pack.fetch_pr_head_sha if gh_on else None
-        meta_fetcher = github_pack.fetch_pr_meta if gh_on else None
-        diff_checker = github_pack.verify_pr_diff_unchanged if gh_on else None
-        return approval.main(
-            rest,
-            remote_sha_fetcher=fetcher,
-            pr_meta_fetcher=meta_fetcher,
-            pr_diff_equiv_checker=diff_checker,
-        )
+        return approval.main(rest, pr_meta_fetcher=github_pack.fetch_pr_meta if pack_enabled("github", default=True) else None)
     if group == "watch-pr":
         return _watch_pr_main(rest)
     if group == "github":
@@ -219,16 +210,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             from yt.packs import github as github_pack
 
             gh_on = pack_enabled("github", default=True)
-            fetcher = github_pack.fetch_pr_head_sha if gh_on else None
-            meta_fetcher = github_pack.fetch_pr_meta if gh_on else None
-            diff_checker = github_pack.verify_pr_diff_unchanged if gh_on else None
-            bot_checker = github_pack.is_own_pr_bot_only_thread if gh_on else None
-            return stop_gate.main(
-                remote_sha_fetcher=fetcher,
-                pr_meta_fetcher=meta_fetcher,
-                pr_diff_equiv_checker=diff_checker,
-                bot_thread_checker=bot_checker,
-            )
+            fetchers = {"meta": github_pack.fetch_pr_meta, "diff": github_pack.verify_pr_diff_unchanged, "ci": github_pack.pr_checks_green} if gh_on else {}
+            return stop_gate.main(fetchers=fetchers, bot_thread_checker=github_pack.is_own_pr_bot_only_thread if gh_on else None)
         if hc == "stop-gate-post":
             from yt import stop_gate
 

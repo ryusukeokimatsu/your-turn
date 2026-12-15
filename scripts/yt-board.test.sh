@@ -540,55 +540,54 @@ check "P1 R2: --receipt 無しではボード上の古い unverified _receipt �
 rcpt_fresh="$(python3 -B "$YT" check missing --board "$WAIT_BOARD" --receipt "$WORK/fresh-receipt.json" --expected-sources "GitHub" 2>&1)"
 check "P1 R2: --receipt 指定時は今回の ok レシートが優先され未確認誤検知しない" "$rcpt_fresh" "未確認の発生源: GitHub" no
 
-# --- Issue #126: 承認トークンの既定 TTL 短縮（300s）・revoke サブコマンド・board writes 連動失効 ---
+# --- 承認記録の失効: 時間では切れず、返事の取り消し・項目の書き換えで切れる（実行中の操作は結果を残す） ---
 REV_DIR="$WORK/revoke-board"
 REV_APPR="$WORK/revoke-approvals"
 mkdir -p "$REV_DIR" "$REV_APPR"
 cat >"$REV_DIR/slack-C0REV-1.json" <<'EOF'
-{"title":"Slack 投稿","column":"you","ask":"投稿していい？","choices":["投稿する","やらない"],"reply":"投稿する","repliedAt":"2026-12-12T01:00:00Z","handledAt":"","url":"https://example.com/archives/C0REV/p1"}
+{"title":"Slack 投稿","column":"you","ask":"投稿していい？","detail":"投稿文","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"C0REV"}},"reply":"投稿する","replyId":"r_rev1","repliedAt":"2026-12-12T01:00:00Z","handledAt":"","url":"https://example.com/archives/C0REV/p1"}
 EOF
 cat >"$REV_DIR/slack-C0REV-2.json" <<'EOF'
-{"title":"Slack 投稿2","column":"you","ask":"投稿していい？","choices":["投稿する","やらない"],"reply":"投稿する","repliedAt":"2026-12-12T01:00:00Z","handledAt":"","url":"https://example.com/archives/C0REV2/p2"}
+{"title":"Slack 投稿2","column":"you","ask":"投稿していい？","detail":"投稿文","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"C0REV2"}},"reply":"投稿する","replyId":"r_rev2","repliedAt":"2026-12-12T01:00:00Z","handledAt":"","url":"https://example.com/archives/C0REV2/p2"}
 EOF
+rev_count() { grep -l "\"$1\"" "$REV_APPR"/*.json 2>/dev/null | wc -l | tr -d ' '; }
 
-# 1. 既定 TTL が 300 秒になっていること
-rev_grant="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval grant --action external_post --target "C0REV" --from-board "$REV_DIR/slack-C0REV-1.json")"
-rev_tid="$(jq -r '.granted' <<<"$rev_grant")"
-rev_ttl_ok="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); dt=d["expiresAt"]-d["createdAt"]; print("ok" if 295 <= dt <= 305 else f"bad:{dt}")' "$REV_APPR/$rev_tid.json")"
-check "Issue#126: approval grant の既定 TTL は 300 秒である" "$rev_ttl_ok" "ok" yes
+# 1. 記録に有効期限（TTL）は無い
+YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval grant --from-board "$REV_DIR/slack-C0REV-1.json" >/dev/null
+rev_rec="$(ls "$REV_APPR"/*.json | head -1)"
+check "承認記録には有効期限（expiresAt）が無い" "$(jq -r 'has("expiresAt")' "$rev_rec")" "false" yes
 
-# 2. board writes 単体（純粋生成）と board-guard deny（soft_problems）では未消費トークンを消さない
-echo '{"slack-C0REV-1": {"column": "waiting", "ask": "確認待ち", "waitFor": "確認中", "handled": true}}' >"$WORK/rev-soft.json"
+# 2. board writes 単体（純粋生成）と board-guard deny（soft_problems）では記録を消さない
+echo '{"slack-C0REV-1": {"column": "waiting", "ask": "確認待ち", "waitFor": "確認中", "detail": "確認中の内容", "handled": true}}' >"$WORK/rev-soft.json"
 rev_soft_ops="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" board writes --board "$REV_DIR" --changes "$WORK/rev-soft.json" 2>/dev/null)"
-check "Issue#126: board writes 単体では未消費トークンを消さない（純粋生成）" "$(test -f "$REV_APPR/$rev_tid.json" && echo exists || echo gone)" "exists" yes
+check "board writes 単体では承認記録を消さない（純粋生成）" "$(rev_count slack-C0REV-1)" "1" yes
 rev_soft_payload="$(jq -nc --argjson ops "$rev_soft_ops" '{session_id:"rev-s1",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://example.com/artifacts/board-rev",db_op:"batch",writes:$ops}}')"
 rev_soft_guard="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" BOARD_GUARD_BOARD_ID="board-rev" BOARD_GUARD_STATE_DIR="$WORK/rev-guard" python3 -B "$YT" hook board-guard <<<"$rev_soft_payload")"
-check "Issue#126: board-guard が soft_problems を初回 deny し未消費トークンを消さない" "$(grep -c '"deny"' <<<"$rev_soft_guard")|$(test -f "$REV_APPR/$rev_tid.json" && echo exists || echo gone)" "1|exists" yes
+check "board-guard が soft_problems を初回 deny したときは承認記録を消さない" "$(grep -c '"deny"' <<<"$rev_soft_guard")|$(rev_count slack-C0REV-1)" "1|1" yes
 
-# 3. board-guard が通した forwardedAt のみの書き込みでは未消費トークンを保持する
+# 3. board-guard が通した forwardedAt のみの書き込みでは記録を保持する
 echo '{"slack-C0REV-1": {"forwarded": true}}' >"$WORK/rev-fwd.json"
 rev_fwd_ops="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" board writes --board "$REV_DIR" --changes "$WORK/rev-fwd.json")"
 rev_fwd_payload="$(jq -nc --argjson ops "$rev_fwd_ops" '{session_id:"rev-s1",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://example.com/artifacts/board-rev",db_op:"batch",writes:$ops}}')"
 YOUR_TURN_APPROVAL_DIR="$REV_APPR" BOARD_GUARD_BOARD_ID="board-rev" BOARD_GUARD_STATE_DIR="$WORK/rev-guard" python3 -B "$YT" hook board-guard <<<"$rev_fwd_payload" >/dev/null
-check "Issue#126: board-guard 通過でも forwardedAt のみの更新では未消費トークンを保持する" "$(test -f "$REV_APPR/$rev_tid.json" && echo exists || echo gone)" "exists" yes
+check "board-guard 通過でも forwardedAt のみの更新では承認記録を保持する" "$(rev_count slack-C0REV-1)" "1" yes
 
-# 4. board-guard が通した handled / column 変更で未消費トークンが自動失効し consume が失敗する
-echo '{"slack-C0REV-1": {"column": "done", "ask": "取り下げ", "doneBy": "user", "handled": true}}' >"$WORK/rev-handle.json"
+# 4. board-guard が通した ask の書き換えで記録が失効する
+echo '{"slack-C0REV-1": {"column": "done", "ask": "取り下げ", "detail": "取り下げた", "doneBy": "user", "handled": true}}' >"$WORK/rev-handle.json"
 rev_hnd_ops="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" board writes --board "$REV_DIR" --changes "$WORK/rev-handle.json")"
 rev_hnd_payload="$(jq -nc --argjson ops "$rev_hnd_ops" '{session_id:"rev-s1",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://example.com/artifacts/board-rev",db_op:"batch",writes:$ops}}')"
 YOUR_TURN_APPROVAL_DIR="$REV_APPR" BOARD_GUARD_BOARD_ID="board-rev" BOARD_GUARD_STATE_DIR="$WORK/rev-guard" python3 -B "$YT" hook board-guard <<<"$rev_hnd_payload" >/dev/null
-rev_cons_rc="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval consume --action external_post --target "C0REV" >/dev/null 2>&1; echo "$?")"
-check "Issue#126: board-guard 通過の handled/列移動で未消費トークンが自動失効し consume が失敗する" "$rev_cons_rc" "1" yes
+check "board-guard 通過の ask 書き換えで承認記録が失効する" "$(rev_count slack-C0REV-1)" "0" yes
 
-# 4. approval revoke --doc-id で AVAILABLE を失効し、RESERVED（実行中）は壊さない
-rev_g2="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval grant --action external_post --target "C0REV2" --from-board "$REV_DIR/slack-C0REV-2.json")"
-rev_tid2="$(jq -r '.granted' <<<"$rev_g2")"
-YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval reserve --action external_post --target "C0REV2" --invocation-id "inv-rev-test" >/dev/null
-rev_out_res="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval revoke --doc-id "slack-C0REV-2")"
-check "Issue#126: approval revoke は RESERVED（実行中）のトークンを消さない" "$(jq -r '.revoked' <<<"$rev_out_res")" "0" yes
-YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval release --invocation-id "inv-rev-test" >/dev/null
-rev_out_av="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval revoke --doc-id "slack-C0REV-2")"
-check "Issue#126: approval revoke --doc-id は AVAILABLE のトークンを失効する" "$(jq -r '.revoked' <<<"$rev_out_av")" "1" yes
+# 5. approval revoke --doc-id は未実行の記録を消し、実行中の操作がある記録は結果を残すため失効の印だけ付ける
+YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval grant --from-board "$REV_DIR/slack-C0REV-2.json" >/dev/null
+rev_rec2="$(ls "$REV_APPR"/*.json | head -1)"
+jq '.ops[0].state = "running" | .ops[0].inv = "inv-rev-test"' "$rev_rec2" >"$rev_rec2.tmp" && mv "$rev_rec2.tmp" "$rev_rec2"
+YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval revoke --doc-id "slack-C0REV-2" >/dev/null
+check "approval revoke は実行中の操作がある記録を消さずに失効の印を付ける" "$(jq -r '.revoked' "$rev_rec2")|$(jq -r '.ops[0].state' "$rev_rec2")" "true|running" yes
+jq '.ops[0].state = "done"' "$rev_rec2" >"$rev_rec2.tmp" && mv "$rev_rec2.tmp" "$rev_rec2"
+YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval revoke --doc-id "slack-C0REV-2" >/dev/null
+check "approval revoke --doc-id は実行中の操作が無い記録を消す" "$(rev_count slack-C0REV-2)" "0" yes
 
 # --- Issue #103 ②: board writes の pair CLEAR と board.html の formatPair ---
 PAIR_DIR="$WORK/pair-board"

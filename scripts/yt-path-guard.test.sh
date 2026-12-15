@@ -1,5 +1,5 @@
 #!/bin/bash
-# yt hook path-guard のテスト（state/approvals への直接書込 deny、config ask、symlink/.. 解決）。
+# yt hook path-guard のテスト（state/approvals への直接書込 deny、config は ask、symlink/.. 解決）。
 #   bash scripts/yt-path-guard.test.sh
 set -u
 unset CDPATH
@@ -75,8 +75,8 @@ check "symlink 経由で approval_dir を指す書込も deny する" \
 check "相対 .. トラバーサルで state_dir を指す書込も deny する" \
   "$(run_pg Edit '{"file_path":"../state/retro-state.json"}')" deny
 
-check "未承認の config_dir 配下の Edit は ask ではなく deny する" \
-  "$(run_pg Edit "$(jq -nc --arg p "$WORK/cfg/config.json" '{file_path:$p}')")" deny
+check "未承認の config_dir 配下の Edit は確認ダイアログ（ask）で止め、理由に初回 setup とボードでの通し方が出る" \
+  "$(run_pg Edit "$(jq -nc --arg p "$WORK/cfg/config.json" '{file_path:$p}')")|$(python3 -B "$YT" hook path-guard <<<"$(jq -nc --arg p "$WORK/cfg/config.json" --arg cw "$WORK/proj" '{tool_name:"Write",cwd:$cw,tool_input:{file_path:$p}}')" | jq -r '.hookSpecificOutput.permissionDecisionReason | (contains("setup") and contains("approval grant --from-board") and (test("\n") | not))')" "ask|true"
 
 check "MultiEdit で config と state の両方に触れたら deny を返す" \
   "$(run_pg MultiEdit "$(jq -nc --arg c "$WORK/cfg/config.json" --arg s "$WORK/state/approvals/a.json" '{file_path:$c, edits:[{file_path:$s}]}')")" deny
@@ -84,25 +84,20 @@ check "MultiEdit で config と state の両方に触れたら deny を返す" \
 check "通常プロジェクトファイルへの Edit/Write は allow する" \
   "$(run_pg Edit "$(jq -nc --arg p "$WORK/proj/app.py" '{file_path:$p}')")" allow
 
-# 人間発言トランスクリプト検証つき config_edit リースで profile.md の複数回 Edit が allow になり、state_dir はリースがあっても deny 維持
-TP_HUMAN="$WORK/hub-human.jsonl"
-NOW_ISO="$(python3 -B -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
-printf '{"type":"user","uuid":"u-hum-1","timestamp":"%s","origin":{"kind":"human"},"message":{"role":"user","content":"直していいよ"}}\n' "$NOW_ISO" >"$TP_HUMAN"
-CLAUDE_TRANSCRIPT_PATH="$TP_HUMAN" python3 -B "$YT" approval grant --action config_edit --target "$WORK/cfg/profile.md" --chat-approved --source "hub chat ok" >/dev/null
+# ボードの config_edit 記録があるあいだは profile.md の Edit が明示 allow になり、他設定ファイル・通常ファイル混在 MultiEdit・state_dir は止めたまま
+jq -nc --arg p "$WORK/cfg/profile.md" '{id:"cfg-profile", ask:"profile.md を直しますか", detail:"本文", choices:["直す","やめる"], choiceBindings:{"直す":{action:"config_edit", target:$p}}, reply:"直す", replyId:"r_cfg", repliedAt:"2026-12-12T00:00:00Z"}' >"$WORK/cfg-profile.json"
+python3 -B "$YT" approval grant --from-board "$WORK/cfg-profile.json" >/dev/null
 raw_lease_allow="$(python3 -B "$YT" hook path-guard <<<"$(jq -nc --arg p "$WORK/cfg/profile.md" --arg cw "$WORK/proj" '{tool_name:"Edit",cwd:$cw,tool_input:{file_path:$p}}')" | jq -r '.hookSpecificOutput.permissionDecision // "passthrough"')"
-check "config_edit リース発行後は profile.md への複数回 Edit が明示 allow JSON になり、他設定ファイルや通常ファイル混在 MultiEdit・state_dir は deny 維持" \
+check "config_edit 記録の発行後は profile.md への複数回 Edit が明示 allow JSON になり、他設定ファイルや通常ファイル混在 MultiEdit・state_dir は止めたまま" \
   "${raw_lease_allow}|$(run_pg Edit "$(jq -nc --arg p "$WORK/cfg/profile.md" '{file_path:$p}')")|$(run_pg MultiEdit "$(jq -nc --arg p1 "$WORK/cfg/profile.md" --arg p2 "$WORK/proj/other.txt" '{edits:[{file_path:$p1},{file_path:$p2}]}')")|$(run_pg Edit "$(jq -nc --arg p "$WORK/cfg/config.json" '{file_path:$p}')")|$(run_pg Write "$(jq -nc --arg p "$WORK/state/decisions-2026-12.jsonl" '{file_path:$p}')")" \
-  "allow|allow|deny|deny|deny"
+  "allow|allow|ask|ask|deny"
 
-# サブセッション（task-notification）の未承認設定編集は窓口報告案内の deny を返し、子セッションからの --chat-approved 偽造も拒否する
-TP_SUB="$WORK/subsession.jsonl"
-printf '{"type":"user","uuid":"u-sub-1","timestamp":"%s","origin":{"kind":"task-notification"},"clientPlatform":"claude_code_mcp_seed","message":{"role":"user","content":"task"}}\n' "$NOW_ISO" >"$TP_SUB"
-sub_forged_rc=0
-CLAUDE_TRANSCRIPT_PATH="$TP_SUB" python3 -B "$YT" approval grant --action config_edit --target "$WORK/cfg/config.json" --chat-approved --source "forged" >/dev/null 2>&1 || sub_forged_rc=$?
-sub_deny_out="$(python3 -B "$YT" hook path-guard <<<"$(jq -nc --arg p "$WORK/cfg/config.json" --arg tp "$TP_SUB" --arg cw "$WORK/proj" '{tool_name:"Edit",cwd:$cw,transcript_path:$tp,tool_input:{file_path:$p}}')")"
-check "サブセッションからの --chat-approved 偽造を拒否し、未承認 Edit には窓口 send_message 案内付き deny を返す" \
-  "$([ "$sub_forged_rc" -ne 0 ] && echo blocked || echo leaked)|$(jq -r '[.hookSpecificOutput.permissionDecision, (.hookSpecificOutput.permissionDecisionReason | contains("send_message"))] | join("|")' <<<"$sub_deny_out")" \
-  "blocked|deny|true"
+# config_edit の記録は、返事を進めて handledAt が付いた項目を board pending が読むと切れる
+mkdir -p "$WORK/cfg-board"
+jq '.handledAt = .repliedAt' "$WORK/cfg-profile.json" >"$WORK/cfg-board/cfg-profile.json"
+python3 -B "$YT" board pending --board "$WORK/cfg-board" >/dev/null 2>&1
+check "config_edit の記録は、返事を進めた（handledAt が付いた）項目を board pending が読むと切れて ask に戻る" \
+  "$(run_pg Edit "$(jq -nc --arg p "$WORK/cfg/profile.md" '{file_path:$p}')")" "ask"
 
 mkdir -p "$WORK/CaseDir"
 ln -s "$WORK/state/approvals/tok.json" "$WORK/CaseDir/tok.json" 2>/dev/null || true
@@ -119,8 +114,8 @@ fi
 
 printf '{"boardUrl":"https://claude.ai/code/artifact/test"}\n' >"$WORK/custom-cfg.json"
 out_custom_cfg="$(YOUR_TURN_CONFIG="$WORK/custom-cfg.json" run_pg Edit "$(jq -nc --arg p "$WORK/custom-cfg.json" '{file_path:$p}')")"
-check "YOUR_TURN_CONFIG が YOUR_TURN_CONFIG_DIR 外を指していても deny で保護する" \
-  "$out_custom_cfg" deny
+check "YOUR_TURN_CONFIG が YOUR_TURN_CONFIG_DIR 外を指していても設定ファイルとして ask で止める" \
+  "$out_custom_cfg" ask
 
 check "Issue#143: item-snapshots.json への Write は deny する" \
   "$(run_pg Write "$(jq -nc --arg p "$WORK/state/item-snapshots.json" '{file_path:$p}')")" deny

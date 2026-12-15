@@ -4,7 +4,7 @@ import os
 import sys
 from typing import Dict, List, Tuple
 
-from yt.approval import has_valid_config_edit_lease, is_subsession_transcript
+from yt.approval import config_edit_approved
 from yt.config import approval_dir, board_guard_state_dir, config_paths, state_dir
 
 
@@ -98,7 +98,7 @@ def _is_internal_state_file(resolved: str, sdir_real: str) -> bool:
 
 
 def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, List[str], str]:
-    """Return ('deny'|'allow'|'passthrough', matched_descriptions, kind) for Edit/Write/MultiEdit."""
+    """Return ('deny'|'ask'|'allow'|'passthrough', matched_descriptions, kind) for Edit/Write/MultiEdit."""
     tool_name = str(payload.get("tool_name") or "")
     if tool_name not in ("Edit", "Write", "MultiEdit"):
         return "passthrough", [], ""
@@ -150,9 +150,9 @@ def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, L
     if deny_hits:
         return "deny", deny_hits, "state"
     if config_hits:
-        if len(config_resolved) == len(raw_paths) and has_valid_config_edit_lease(config_resolved):
+        if len(config_resolved) == len(raw_paths) and config_edit_approved(config_resolved):
             return "allow", config_hits, "config"
-        return "deny", config_hits, "config"
+        return "ask", config_hits, "config"
     return "passthrough", [], ""
 
 
@@ -170,28 +170,19 @@ def main() -> int:
         if decision == "passthrough":
             return 0
         if decision == "allow":
-            reason = "承認済みの設定ファイル編集（有効な config_edit 承認リース確認済み）のため自動許可しました。"
+            reason = "ボードで承認された設定ファイルの編集（config_edit）のため許可しました。"
         elif kind == "state":
             reason = (
                 "path-guard が your-turn の承認状態・内部状態ディレクトリへの直接書き込みを禁止しました: "
                 + ", ".join(hits)
-                + "\n承認トークンや状態ファイルの直接編集は禁止されています。"
+                + "。承認記録と状態ファイルは yt.py approval / board のコマンドだけで書き換えます（直接の編集は通りません）。"
             )
         else:
-            tp = str(payload.get("transcript_path") or "").strip()
-            yt_entry = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "yt.py")
-            if is_subsession_transcript(tp):
-                reason = (
-                    "path-guard が未承認の your-turn 設定ファイル編集を差し止めました（システム確認ダイアログは出しません）: "
-                    + ", ".join(hits)
-                    + f"\n回避・再試行はせず、窓口セッションへ `send_message` で差し止め内容と判断材料・選択肢を返してボードの TODO（`action: \"config_edit\"`）で承認を待ってください。すでにボード返事で承認済みの場合は `python3 -B \"{yt_entry}\" approval grant --action config_edit --target <パス> --from-board <項目>` を先に実行してください。"
-                )
-            else:
-                reason = (
-                    "path-guard が未承認の your-turn 設定ファイル編集を差し止めました（システム確認ダイアログは出しません）: "
-                    + ", ".join(hits)
-                    + f"\nボードの TODO（`choiceBindings` の `action: \"config_edit\"`）または会話でユーザーの明示承認を得てから、`python3 -B \"{yt_entry}\" approval grant --action config_edit --target <パス> (--from-board <項目> | --chat-approved --source \"...\")` を発行して実行してください。"
-                )
+            reason = (
+                "your-turn の設定ファイルの編集です: " + ", ".join(hits)
+                + "。初めての setup ならこの確認で Yes を選ぶと通ります。ボードで承認するなら、choiceBindings {\"action\": \"config_edit\", \"target\": \"<パス>\"} の選択肢を選んでもらい、"
+                + "`python3 -B <プラグインのルート>/scripts/yt.py approval grant --from-board <項目>` を実行すると通ります。"
+            )
         out = {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",

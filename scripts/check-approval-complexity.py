@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
-"""承認まわり（approval.py・stop_gate.py）の文字数と拒否理由の数が上限以下か検査する。"""
+"""承認まわり（approval.py・stop_gate.py）の文字数と拒否・確認の理由の数が上限以下か検査する（上限は下げるだけで上げない）。"""
 import os
 import re
 import sys
 
-MAX_APPROVAL_CHARS = 137626
-MAX_STOP_GATE_CHARS = 42188
-MAX_REJECTION_REASONS = 102
+MAX_APPROVAL_CHARS = 39772
+MAX_STOP_GATE_CHARS = 40763
+MAX_REJECTION_REASONS = 43
 
+# 拒否・確認の理由 1 つを 1 件と数える: sys.exit("…")・_fail("…")・日本語の理由を返す return・("deny"|"ask", …) を返す return・
+# blocked / last_reason への理由の代入・deny / ask の出力。
 REJECTION_RE = re.compile(
     r'sys\.exit\((?!\s*(?:0|1|main\b|\)))'
+    r'|\b_fail\(f?["\']'
     r'|^\s*return\s+f?["\'][^\n]*[\u3040-\u30ff\u4e00-\u9fff]'
+    r'|^\s*return\s+\(?["\'](?:deny|ask)["\'],'
     r'|blocked\.append\('
-    r'|_emit_decision\(\s*["\']deny["\']',
+    r'|\bblocked\s*=\s*\(?f?["\']'
+    r'|\blast_reason\s*='
+    r'|_emit_decision\(\s*["\'](?:deny|ask)["\']',
     re.M,
 )
 

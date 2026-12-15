@@ -179,18 +179,13 @@ def _best_effort_sync_decisions(board_dir: str) -> None:
 
 
 def _revoke_undone_approvals(board: dict, board_dir: str = "") -> None:
-    """Undo・再回答・削除された返事に紐づく未消費承認トークンを自動失効する。"""
-    if not board and not board_dir:
+    """最新のボードで返事が取り消された・変わった・項目が書き換えられた承認記録と、済んだ記録を消す。"""
+    if not board:
         return
     try:
         from yt.approval import revoke_records
 
-        state_map = {
-            str(doc_id): (str(d.get("repliedAt") or "").strip(), str(d.get("replyId") or "").strip())
-            for doc_id, d in (board or {}).items()
-            if isinstance(d, dict)
-        }
-        revoke_records(active_reply_state_by_doc=state_map, board_item_dir=board_dir or None)
+        revoke_records(active={str(k): v for k, v in board.items() if isinstance(v, dict) and not str(k).startswith("_")})
     except Exception:
         pass
 

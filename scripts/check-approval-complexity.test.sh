@@ -28,15 +28,21 @@ fi
 
 # 2. 上限を超えたら落ちる
 mkdir -p "$WORK/over/scripts/yt"
-python3 -B - "$WORK/over" <<'PY'
-import os, sys
-root = sys.argv[1]
+python3 -B - "$WORK/over" "$SCRIPT" <<'PY'
+import importlib.util, os, sys
+root, script = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("cac", script)
+cac = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cac)
+half = cac.MAX_REJECTION_REASONS // 2 + 1
 with open(os.path.join(root, "scripts/yt/approval.py"), "w", encoding="utf-8") as f:
-    for i in range(103):
-        f.write(f'sys.exit("拒否理由 {i}")\n')
-    f.write("#" * 137627 + "\n")
+    for i in range(half):
+        f.write(f'_fail(f"拒否理由 {i}")\n')
+    f.write("#" * (cac.MAX_APPROVAL_CHARS + 1) + "\n")
 with open(os.path.join(root, "scripts/yt/stop_gate.py"), "w", encoding="utf-8") as f:
-    f.write("#" * 42189 + "\n")
+    for i in range(half):
+        f.write(f'    _emit_decision("ask", "確認理由 {i}")\n')
+    f.write("#" * (cac.MAX_STOP_GATE_CHARS + 1) + "\n")
 PY
 out2="$(python3 -B "$SCRIPT" "$WORK/over" 2>&1)"
 rc2=$?

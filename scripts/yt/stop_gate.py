@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 """止まる 4 条件の決定論的ゲート（PreToolUse / PostToolUse / PostToolUseFailure）。"""
-import hashlib, json, os, re, shlex, sys, time
+import hashlib, json, os, re, shlex, subprocess, sys, time
 from typing import Callable, Dict, List, Optional, Tuple
 
-from yt.approval import (
-    FULL_HEX_OID_RE, SLUG_ONLY_RE, PrDiffEquivChecker, PrMetaFetcher, RemoteShaFetcher,
-    check_pr_merge_method_allowed, commit_reserved, encode_pr_merge_key, is_subsession_transcript,
-    origin_push_slug_of_dir, pretool_lease_seconds, release_reserved, reserve_record_with_meta,
-)
+from yt.approval import FULL_HEX_OID_RE, GRANT, NOT_RUN_ERROR_RE, SLUG_ONLY_RE, UNKNOWN_ERROR_RE, finish, gate
 
 HDoc = Tuple[str, bool, bool]
 BotThreadChecker = Optional[Callable[..., bool]]
 from yt.config import config_paths, personal_repos
 from yt.stop_check import record_commit_from_post
+
+Fetchers = Dict[str, object]
 
 _SLUG_P = r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"
 _PR_REF_NUM_RE = re.compile(r"^\d+$")
@@ -44,8 +42,23 @@ _MCP_EXT_WRITE_RE = re.compile(r"(?:send|post|reply|comment|create_issue|delete_
 _LINEAR_TERMINAL_STATES = {"done", "canceled", "cancelled", "completed", "duplicate", "wontfix", "won't fix"}
 
 
-def _resolve_origin_slug(repo_dir: str) -> str:
-    return origin_push_slug_of_dir(repo_dir) if (repo_dir and os.path.isdir(repo_dir)) else ""
+def _resolve_origin_slug(repo_dir: str, multi: str = "") -> str:
+    """origin の push 先が GitHub なら owner/repo（小文字）を返す。push 先が複数なら multi（宛先を 1 つに決められない）。"""
+    if not repo_dir or not os.path.isdir(repo_dir):
+        return ""
+    try:
+        r = subprocess.run(["git", "-C", repo_dir, "remote", "get-url", "--push", "--all", "--", "origin"], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    urls = {ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()} if r.returncode == 0 else set()
+    if len(urls) > 1:
+        return multi
+    m = re.fullmatch(r"(?:https://github\.com/|(?:ssh://)?(?:[^@/\s]+@)?github\.com[:/])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?", next(iter(urls))) if len(urls) == 1 else None
+    return m.group(1).lower() if m else ""
+
+
+def _merge_key(slug: str, num: str, sha: str) -> str:
+    return "pr-merge-v1:" + json.dumps([f"{slug.lower()}#{num}", sha.lower()], separators=(",", ":"))
 
 
 def _scan_sub_end(text: str, start: int, opener: str) -> int:
@@ -322,10 +335,10 @@ def _classify_gh(
         repo_conflict = repo_conflict or bool(url_slug and explicit_slug and url_slug != explicit_slug)
         f_slug = url_slug or eff_slug
         if has_auto or not num or not FULL_HEX_OID_RE.fullmatch(sha):
-            return {"action": "merge", "label": "gh pr merge", "targets": ["gh-pr-merge:invalid"], "mustDeny": True, "strictAllow": False}
+            return {"action": "merge", "label": "gh pr merge", "targets": ["gh-pr-merge:invalid"], "strictAllow": False}
         if not f_slug or repo_conflict or unk or has_web:
             return {"action": "merge", "label": "gh pr merge", "targets": ["gh-pr-merge:non-standard"], "strictAllow": False}
-        return {"action": "merge", "label": f"gh pr merge {f_slug}#{num}", "targets": [encode_pr_merge_key(f_slug, num, sha)], "displayHint": f"{f_slug}#{num}", "prSlug": f_slug, "prNum": num, "mergeFlag": mflag, "strictAllow": single_clean}
+        return {"action": "merge", "label": f"gh pr merge {f_slug}#{num}", "targets": [_merge_key(f_slug, num, sha)], "displayHint": f"{f_slug}#{num}", "prSlug": f_slug, "prNum": num, "mergeFlag": mflag, "strictAllow": single_clean}
 
     if (cat == "pr" and sub in ("comment", "review", "close", "edit")) or (cat == "issue" and sub in ("create", "comment", "edit", "close", "delete")):
         if cat == "pr" and sub == "edit" and not any(a in ("--add-reviewer", "--add-label") or a.startswith(("--add-reviewer=", "--add-label=")) for a in rest[2:]):
@@ -410,7 +423,7 @@ def _classify_gh(
                 bad_api, ep, j = (bad_api or t.startswith("-") or bool(ep)), (ep or ("" if t.startswith("-") else t)), j + 1
         ep = ep.replace("{owner}/{repo}", eff_slug) if eff_slug else ep
         if re.search(r"/pulls/\d+/merge\b", ep) or re.search(r"\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b", joined):
-            return {"action": "merge", "label": "gh api merge", "targets": ["gh-pr-merge:missing-match-head-commit"], "mustDeny": True, "strictAllow": False}
+            return {"action": "merge", "label": "gh api merge", "targets": ["gh-pr-merge:missing-match-head-commit"], "strictAllow": False}
         if not (method in ("POST", "PUT", "PATCH", "DELETE") or (method != "GET" and (has_field or has_input))):
             return None
         if (ep == "graphql" and "mutation" not in joined and not has_input and "@" not in joined) or (
@@ -478,8 +491,9 @@ def _classify_git(toks: List[str], eff_cwd: str, single_clean: bool) -> Optional
     if single_clean and not had_other_global and only_fwl and len(pos) == 2 and pos[0] == "origin":
         br = pos[1]
         if br and br not in ("HEAD", "@") and not br.startswith(("+", "-")) and ":" not in br and "@" not in br:
-            slug = _resolve_origin_slug(repo_dir)
-            tgts = ([f"{slug}@{br}"] if slug else []) + ([f"{os.path.realpath(repo_dir)}@{br}"] if repo_dir else [])
+            slug = _resolve_origin_slug(repo_dir, multi="?")
+            # origin が GitHub なら宛先リポジトリで照合する（作業フォルダのパスでの承認は、origin を読めないときだけ使う）
+            tgts = [] if slug == "?" else [f"{slug}@{br}"] if slug else ([f"{os.path.realpath(repo_dir)}@{br}"] if repo_dir else [])
             if tgts:
                 return {"action": "force_push", "label": f"git push --force-with-lease origin {br}", "targets": tgts, "displayHint": tgts[0], "strictAllow": True}
     return {"action": "force_push", "label": "git push --force", "targets": [f"git-force-push:{repo_dir}"], "strictAllow": False}
@@ -519,7 +533,7 @@ def _detect_bash_hits(
     if not cmd or not cmd.strip():
         return []
     if depth > 4:
-        return [{"action": "deploy", "label": "nested-shell", "targets": ["shell:max-depth"], "mustDeny": True, "strictAllow": False}]
+        return [{"action": "deploy", "label": "nested-shell", "targets": ["shell:max-depth"], "strictAllow": False}]
     segs, cmd_subs, malformed, hdocs = _split_shell(cmd, ext_hdocs)
     non_empty = [s for s in segs if s[0] or s[2] or s[3] or s[4]]
     main_idx = -1
@@ -588,22 +602,29 @@ def _detect_mcp_hits(tool_name: str, ti: object) -> List[Dict[str, object]]:
         return []
     if not isinstance(ti, dict):
         return [{"action": "external_post", "label": tool_name, "targets": [tool_name], "strictAllow": False}]
+    if "auto_merge" in tl:
+        return [{"action": "merge", "label": tool_name, "targets": ["gh-pr-merge:auto"], "strictAllow": False}]
     if "merge_pull_request" in tl:
         o, r = str(ti.get("owner") or "").strip(), str(ti.get("repo") or "").strip()
         pn, sha = str(ti.get("pullNumber") or ti.get("pull_number") or "").strip(), str(ti.get("sha") or "").strip().lower()
         if not FULL_HEX_OID_RE.fullmatch(sha):
-            return [{"action": "merge", "label": tool_name, "targets": ["gh-pr-merge:missing-match-head-commit"], "mustDeny": True, "strictAllow": False}]
-        return [{"action": "merge", "label": tool_name, "targets": [encode_pr_merge_key(f"{o}/{r}", pn, sha)], "displayHint": f"{o}/{r}#{pn}", "strictAllow": True}] if (o and r and pn.isdigit()) else [{"action": "merge", "label": tool_name, "targets": ["gh-pr-merge:non-standard"], "strictAllow": False}]
+            return [{"action": "merge", "label": tool_name, "targets": ["gh-pr-merge:missing-match-head-commit"], "strictAllow": False}]
+        return [{"action": "merge", "label": tool_name, "targets": [_merge_key(f"{o}/{r}", pn, sha)], "displayHint": f"{o}/{r}#{pn}", "strictAllow": True}] if (o and r and pn.isdigit()) else [{"action": "merge", "label": tool_name, "targets": ["gh-pr-merge:non-standard"], "strictAllow": False}]
     if "linear" in tl and re.search(r"(?:save_issue|update_issue)", tl):
         has_id = bool(ti.get("id") or ti.get("issueId") or ti.get("issue_id"))
         st_l = str(ti.get("state") or ti.get("status") or ti.get("stateName") or "").strip().lower()
         need_ext, m_kind = not (has_id and st_l not in _LINEAR_TERMINAL_STATES), ("close" if (has_id and st_l in _LINEAR_TERMINAL_STATES) else "post")
+    elif "github" in tl and "issue_write" in tl:
+        closing = str(ti.get("state") or "").strip().lower() == "closed"
+        need_ext, m_kind = (closing or str(ti.get("method") or "").strip().lower() == "create"), ("close" if closing else "post")
     elif "github" in tl and "update_issue" in tl:
         need_ext, m_kind = (str(ti.get("state") or "").strip().lower() == "closed"), "close"
     elif ("calendar" in tl or "gcal" in tl) and re.search(r"(?:create_event|update_event|patch_event)", tl):
         need_ext, m_kind = bool(ti.get("attendees")), "post"
     else:
-        need_ext, m_kind = bool(_MCP_EXT_WRITE_RE.search(tl)), ("approve" if ("review" in tl and str(ti.get("event") or "").strip().upper() == "APPROVE") else "post")
+        ev = str(ti.get("event") or "").strip().upper()
+        m_kind = {"": "post", "COMMENT": "post", "APPROVE": "approve", "REQUEST_CHANGES": "request_changes"}.get(ev, "unknown-event") if "review" in tl else "post"
+        need_ext = bool(_MCP_EXT_WRITE_RE.search(tl))
     if not need_ext:
         return []
     tgts, concrete = _extract_mcp_targets(tool_name, ti)
@@ -622,22 +643,10 @@ def _invocation_key(payload: dict, fallback_cwd: str = "") -> str:
 
 
 def _emit_decision(decision: str, reason: str) -> None:
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}}, ensure_ascii=False))
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": " ".join(reason.split())}}, ensure_ascii=False))
 
 
-def _say_phrase(action: str, hint: str, pkind: str = "", pp: object = None) -> str:
-    pts = [re.sub(r"\s+", " ", str(x)).strip() for x in (pp if isinstance(pp, list) else []) if str(x).strip()]
-    lows, arg = {x.lower() for x in pts}, ", ".join(pts)
-    cv = "を Done にして" if (lows & {"s:done", "s:completed"}) else ("をキャンセルして" if (lows & {"s:canceled", "s:cancelled"}) else "をクローズして")
-    pv = {"approve": "を Approve して", "close": cv, "label": f"に {arg or '<ラベル名>'} ラベルを付けて", "reviewer": f"のレビュアーに {arg or '@<user>'} を追加して"}.get(pkind, "に投稿して")
-    act_v = {"merge": "をマージして", "force_push": "に force push して", "deploy": "にデプロイして", "external_post": pv}.get(action, "を進めて")
-    return f"「{hint} {act_v}」"
-
-
-def _run(
-    remote_sha_fetcher: RemoteShaFetcher = None, pr_meta_fetcher: PrMetaFetcher = None,
-    pr_diff_equiv_checker: PrDiffEquivChecker = None, bot_thread_checker: BotThreadChecker = None,
-) -> int:
+def _run(fetchers: Optional[Fetchers] = None, bot_thread_checker: BotThreadChecker = None) -> int:
     if not os.path.isfile(config_paths()[0]):
         return 0
     raw = sys.stdin.read()
@@ -652,53 +661,28 @@ def _run(
     hits = _detect_bash_hits(str(ti.get("command") or ""), cwd, bot_thread_checker=bot_thread_checker, deadline=dl) if (tname == "Bash" and isinstance(ti, dict)) else (_detect_mcp_hits(tname, ti) if tname.startswith("mcp__") else [])
     if not hits:
         return 0
-    inv, tu, tp = _invocation_key(payload, cwd), str(payload.get("tool_use_id") or "").strip(), str(payload.get("transcript_path") or "").strip()
-    is_sub, grp = is_subsession_transcript(tp), {}
-    for h in hits:
-        lbl = str(h.get("label") or h["action"])
-        if h.get("mustDeny"):
-            rk = "入れ子を浅くした単一コマンドに分け承認後に実行すると通ります。" if "shell:max-depth" in (h.get("targets") or []) else "PR マージは --auto を外し --match-head-commit <40桁SHA> を付け、会話で「<owner/repo#番号> をマージして」（一覧なら「全部OK」）と答えて approval grant 後に単一コマンドで実行すると通ります。"
-            grp.setdefault(rk, []).append(lbl)
-        elif len(hits) != 1 or not h.get("strictAllow"):
-            grp.setdefault("対象を明示した単一コマンドに分け、未承認なら会話で「全部OK」「1 OK」等と答えるかボードで承認して approval grant 後に実行すると通ります（発行済みレコードは保持中）。", []).append(lbl)
-        else:
-            m_err = check_pr_merge_method_allowed(str(h.get("prSlug") or ""), str(h.get("prNum") or ""), str(h.get("mergeFlag") or ""), pr_meta_fetcher, deadline=dl)
-            (grp.setdefault(m_err, []).append(lbl) if m_err else None)
-    if not grp:
-        h0, pp = hits[0], hits[0].get("postParts")
-        res = reserve_record_with_meta(
-            str(h0["action"]), [str(t) for t in (h0.get("targets") or [])], lease_seconds=pretool_lease_seconds(), invocation_id=inv,
-            releasable=False, pretool_reserved=True, tool_use_id=tu, transcript_path=tp, remote_sha_fetcher=remote_sha_fetcher,
-            pr_meta_fetcher=pr_meta_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker, repo_dir=cwd, post_kind=str(h0.get("postKind") or ""),
-            post_parts=(list(pp) if isinstance(pp, list) else None), deadline=dl,
-        )
-        if res and res.get("trustedOrigin") is True:
-            _emit_decision("allow", "承認済みの操作のため自動許可しました。"); return 0
-        hint = str(h0.get("displayHint") or ((h0.get("targets") or ["<対象>"])[0]))
-        say = _say_phrase(str(h0["action"]), hint, str(h0.get("postKind") or ""), pp)
-        reason = f"{h0['label']} ({hint}) は未承認または内容不一致です。" + (
-            "窓口へ send_message で依頼し、ボードで承認選択肢を選んで approval grant --from-board <項目> を発行すると通ります。"
-            if is_sub else f"会話で {say}（一覧なら「全部OK」または「1 OK」）と答えて approval grant --chat-approved を発行するか、ボードで承認して --from-board <項目> を発行すると通ります。"
-        )
-    else:
-        merged = " / ".join(f"{', '.join(dict.fromkeys(ls))}: {rk}" for rk, ls in grp.items())
-        reason = f"窓口へ send_message で承認を依頼し単一コマンドで実行してください — {merged}" if is_sub else merged
-    _emit_decision("deny", " ".join(reason.splitlines()))
+    if len(hits) != 1 or not hits[0].get("strictAllow"):
+        labels = ", ".join(dict.fromkeys(str(h.get("label") or h["action"]) for h in hits))
+        _emit_decision("ask", f"{labels}: ボードの承認は、対象を明示した単一の操作（先頭の cd <dir> && と <<'EOF' は可。PR マージは --match-head-commit <40桁SHA> 付き）にだけ使えます。"
+                       f"1 操作ずつに分け、ボードの TODO に choiceBindings の選択肢を載せて選ばれたら `{GRANT}` で通ります（人がその場で許可するならこの確認で Yes）。")
+        return 0
+    decision, reason = gate(hits[0], _invocation_key(payload, cwd), str(payload.get("tool_use_id") or ""), str(payload.get("transcript_path") or ""), fetchers=fetchers, deadline=dl)
+    _emit_decision(decision, reason)
     return 0
 
 
-def _run_post(require_recent_ref: bool = False) -> int:
+def _run_post(failure: bool = False) -> int:
     try:
         if os.path.isfile(config_paths()[0]):
             raw = sys.stdin.read()
             payload = json.loads(raw) if raw.strip() else {}
             if isinstance(payload, dict) and payload:
-                inv, dl = _invocation_key(payload, os.getcwd()), time.monotonic() + 5.0
-                if require_recent_ref and str(payload.get("error") or "").strip() and not payload.get("is_interrupt"):
-                    release_reserved(invocation_id=inv, force_rollback=True, deadline=dl)
-                else:
-                    commit_reserved(invocation_id=inv, deadline=dl)
-                record_commit_from_post(payload, require_recent_ref=require_recent_ref)
+                err = str(payload.get("error") or "")
+                # 失敗のうち、送信先が受け付けなかったと分かるものだけ未実行に戻す。それ以外は結果不明（送信先を読み直すまで止める）
+                not_run = not payload.get("is_interrupt") and not UNKNOWN_ERROR_RE.search(err) and bool(NOT_RUN_ERROR_RE.search(err))
+                outcome = "done" if not failure else ("pending" if not_run else "unknown")
+                finish(_invocation_key(payload, os.getcwd()), outcome)
+                record_commit_from_post(payload, require_recent_ref=failure)
     except Exception:
         pass
     return 0

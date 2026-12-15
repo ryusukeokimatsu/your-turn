@@ -17,6 +17,7 @@ from yt.markdown_util import iter_non_fenced_lines
 
 PREREQ_REQUIRED_CMDS = ("python3",)
 PREREQ_REQUIRED_AUTH_CMDS = ("gh",)
+PREREQ_GITHUB_CMDS = ("git",)  # packs.github 有効時だけ必須
 PREREQ_MCP_CONNECTORS = (
     "Linear",
     "Jira",
@@ -555,6 +556,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not has_gh_issue and not has_gh_extra and not has_gh_remote:
                 gh_strict = 0
 
+        for gcmd in PREREQ_GITHUB_CMDS:
+            if shutil.which(gcmd) is not None:
+                ok(f"必須コマンド ({gcmd}): 利用可能（packs.github 有効時の停止ゲートが使う）")
+                continue
+            ng(
+                f"必須コマンド ({gcmd}): 未導入 — packs.github が有効なとき、停止ゲートが force push の宛先（origin の GitHub リポジトリ）を git remote で確かめるのに必要です。"
+                f"直し方: [承認後実行可] {_pkg_install_hint(gcmd)}"
+            )
         for auth_cmd in PREREQ_REQUIRED_AUTH_CMDS:
             emit = ng if gh_strict == 1 else warn
             if shutil.which(auth_cmd) is None:
