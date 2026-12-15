@@ -161,6 +161,13 @@ bad_json_rc="$(rc=0; python3 -B "$YT" hook stop-gate <<<'{broken' >/dev/null 2>&
 check "空入力・不正 JSON は fail-closed（exit 1）で止まる" "${bad_rc}|${bad_json_rc}" "1|1"
 
 # 3. 安全な通常操作は止めない
+M1="gh pr merge 1 -R o/r --squash"
+check "引用符を含むコメント行・行の途中のコメント・引用の中の <<EOF のあとの gh pr merge も ask で止める" \
+  "$(run_bash_gate $'# it\'s a note\n'"$M1")|$(run_bash_gate $'# say "hi\n'"$M1")|$(run_bash_gate $'true # don\'t\n'"$M1")|$(run_bash_gate $'echo "<<EOF"\n'"$M1"$'\nEOF')" \
+  "ask|ask|ask|ask"
+check "コメントの中の gh pr merge と、本物のクォート付きヒアドキュメントの本文は止めない" \
+  "$(run_bash_gate $'# gh pr merge 1 -R o/r\ngit status')|$(run_bash_gate $'cat <<\'EOF\'\ngh pr merge 1 -R o/r\nEOF')" \
+  "passthrough|passthrough"
 check "通常の git push origin feat/x は止めない" "$(run_bash_gate "git push origin feat/x")" "passthrough"
 check "gh pr create --draft は止めない" "$(run_bash_gate "gh pr create --draft --title t")" "passthrough"
 check "ローカルの git merge は止めない" "$(run_bash_gate "git merge origin/main")" "passthrough"

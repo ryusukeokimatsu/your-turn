@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""承認まわり（approval.py・stop_gate.py）の文字数と拒否・確認の理由の数が上限以下か検査する（上限は下げるだけで上げない）。"""
+"""承認まわり（approval.py・stop_gate.py）の文字数と拒否・確認の理由の数が上限以下か検査する。
+
+上限は、縮めたら今のサイズまで下げる。上げてよいのは docs/threat-model.md の「防ぐもの」の穴を塞ぐときだけで、
+PR 本文の「上限の変更」に塞ぐ穴と増えた文字数を書く（scripts/check-pr-metrics.py が検査する）。"""
 import os
 import re
 import sys
 
 MAX_APPROVAL_CHARS = 39772
-MAX_STOP_GATE_CHARS = 40763
+MAX_STOP_GATE_CHARS = 41568
 MAX_REJECTION_REASONS = 43
 
 # 拒否・確認の理由 1 つを 1 件と数える: sys.exit("…")・_fail("…")・日本語の理由を返す return・("deny"|"ask", …) を返す return・

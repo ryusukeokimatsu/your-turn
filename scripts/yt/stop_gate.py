@@ -106,11 +106,33 @@ def _extract_cmd_subs(text: str) -> List[str]:
     return subs
 
 
+def _bare_at(cmd: str, pos: int) -> bool:
+    """cmd[pos] が引用の外かつコメントの外か（ヒアドキュメントの検出の前に見る）。"""
+    q, i = "", 0
+    while i < pos:
+        c = cmd[i]
+        if q == "#":
+            q = "" if c == "\n" else q
+        elif q:
+            if c == "\\" and q == '"':
+                i += 1
+            elif c == q:
+                q = ""
+        elif c == "\\":
+            i += 1
+        elif c in "'\"" or (c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|(")):
+            q = c
+        i += 1
+    return not q
+
+
 def _split_shell(cmd: str, ext_hdocs: Optional[List[HDoc]] = None) -> Tuple[List[Tuple[List[str], str, bool, bool, List[HDoc]]], List[str], bool, List[HDoc]]:
     hdocs: List[HDoc] = ext_hdocs if ext_hdocs is not None else []
     cmd_subs: List[str] = []
 
     def _hd_repl(m: re.Match) -> str:
+        if not _bare_at(m.string, m.start()):
+            return m.group(0)  # 引用・コメントの中の << はヒアドキュメントではない
         is_q, is_sq, body = bool(m.group(2) or m.group(3) or m.group(4)), bool(m.group(2)), m.group(7)
         if not is_q and ("$(" in body or "`" in body):
             cmd_subs.extend(_extract_cmd_subs(body))
@@ -168,6 +190,10 @@ def _split_shell(cmd: str, ext_hdocs: Optional[List[HDoc]] = None) -> Tuple[List
             in_s = True; buf.append(ch); i += 1; continue
         if ch == '"':
             in_d = True; buf.append(ch); i += 1; continue
+        if ch == "#" and (not buf or buf[-1] in " \t"):
+            while i < n and work[i] != "\n":
+                i += 1  # 語の頭の # から行末まではコメント（中の引用符で後ろの行を飲み込まない）
+            continue
         op = _sub_op(work, i)
         if op:
             has_sub, end = True, _scan_sub_end(work, i, op)

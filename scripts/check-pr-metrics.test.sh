@@ -98,4 +98,13 @@ check "空の「1. 測り方:」の次にある同じ深さの別番号項目は
 check "空の「- **測り方**」の次にある同じ深さの別箇条書きは測り方に数えない" "$(run "$(body 未計測の提案 $'\n未計測の提案。\n- **測り方**\n- 担当: 開発チーム')" "$SKILL_FILES")" 1
 check "空の「- 測り方:」の次にある子箇条書き（深いインデント）は測り方として読む" "$(run "$(body 未計測の提案 $'\n未計測の提案。\n- 測り方:\n  - 撤回件数を数える')" "$SKILL_FILES")" 0
 
+na="$(body "該当しない" "")"
+check "複雑さ上限のファイルを変える PR で「上限の変更」が無ければ止める" "$(run "$na" "scripts/check-approval-complexity.py scripts/yt/stop_gate.py")" "1"
+check "「上限の変更:」の行に理由があれば通す" "$(run "$na
+上限の変更: コメント行で gh pr merge が素通りする穴を塞ぐため、stop_gate.py を 805 文字増やす" "scripts/check-approval-complexity.py")" "0"
+check "「上限の変更」の見出しの下に理由があれば通す" "$(run "$na
+## 上限の変更
+下げるだけ" "scripts/check-approval-complexity.py")" "0"
+check "上限のファイルを変えない PR では「上限の変更」を求めない" "$(run "$na" "scripts/yt/stop_gate.py")" "0"
+
 exit "$FAILED"
