@@ -2,6 +2,20 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [3.5.0] - 2026-12-15
+
+### 追加・改善
+- **窓口の一覧承認・割り込み耐性・失敗再試行・区切り行つき下書きへの対応**（[#192](https://github.com/ryusukeokimatsu/your-turn/pull/192)・`scripts/yt/approval.py`・`scripts/yt/stop_gate.py`）:
+  - 窓口でアシスタントが提示した番号付き操作一覧に対し、「全部OK」などの 1 回の返事（または番号・対象を指定した部分承認）で、選択した複数の操作を項目単位で実行できるようにしました（未選択項目・別対象・文面改変・再利用は拒否）。
+  - 途中で作業セッションの完了通知が割り込んだ場合や、実行中のターン途中にユーザーの追加発言が届いた場合でも、直近の人間発言を根拠としてチャット承認を実行できるようにしました。
+  - ユーザーの発言に英単語 `"close"` が含まれなくても、`Done`・`Cancel` などの操作種別に応じて Issue・課題の完了・キャンセルへの状態更新を実行できるようにしました（`Done` と `Canceled` の取り違え防止を含む）。
+  - 外部 API の一時エラー（ユーザー中断を除く実行失敗）で操作が失敗したときは、承認をやり直さずに承認済みの同一内容で再実行できるようにしました（再試行時の文面改変やチャットでの撤回後は拒否）。
+  - ボード項目の `detail` が `---` 区切り行で囲まれた文面（複数段落や本文内の水平線を含む）でも選択肢承認から外部投稿を実行できるようにし、終了線より後ろの内部メモは投稿候補から除外するようにしました。
+- **承認の脅威モデル・シナリオテスト・複雑さ上限検査の追加**（[#191](https://github.com/ryusukeokimatsu/your-turn/pull/191)・`docs/threat-model.md`・`scripts/approval-scenarios.test.sh`・`scripts/check-approval-complexity.py`）:
+  - 承認フックが防ぐものと防がないものの境界およびレビューの 3 分類合否基準を `docs/threat-model.md` に定義し、6 つの実運用シナリオを一連の承認フロー全体で検証する `scripts/approval-scenarios.test.sh` と、承認まわりの肥大化を検知する `scripts/check-approval-complexity.py` を追加しました。
+- **承認まわりの複雑さ上限を行数から文字数へ変更**（`scripts/check-approval-complexity.py`・`scripts/check-approval-complexity.test.sh`・`CLAUDE.md`）:
+  - 1 行あたりの文字数を増やして行数上限を回避できないよう、`scripts/yt/approval.py` と `scripts/yt/stop_gate.py` のサイズ上限を行数からファイル全体の文字数へ置き換えました（拒否理由の数の上限は維持）。
+
 ## [3.4.2] - 2026-12-15
 
 ### 追加・改善

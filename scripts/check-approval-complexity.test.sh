@@ -34,17 +34,15 @@ root = sys.argv[1]
 with open(os.path.join(root, "scripts/yt/approval.py"), "w", encoding="utf-8") as f:
     for i in range(103):
         f.write(f'sys.exit("拒否理由 {i}")\n')
-    for i in range(2900 - 103):
-        f.write("# line\n")
+    f.write("#" * 137627 + "\n")
 with open(os.path.join(root, "scripts/yt/stop_gate.py"), "w", encoding="utf-8") as f:
-    for i in range(699):
-        f.write("# line\n")
+    f.write("#" * 42189 + "\n")
 PY
 out2="$(python3 -B "$SCRIPT" "$WORK/over" 2>&1)"
 rc2=$?
 if [ "$rc2" -eq 1 ] \
-  && grep -qF "scripts/yt/approval.py の行数が上限を超えています" <<<"$out2" \
-  && grep -qF "scripts/yt/stop_gate.py の行数が上限を超えています" <<<"$out2" \
+  && grep -qF "scripts/yt/approval.py の文字数が上限を超えています" <<<"$out2" \
+  && grep -qF "scripts/yt/stop_gate.py の文字数が上限を超えています" <<<"$out2" \
   && grep -qF "承認まわりの拒否理由の数が上限を超えています" <<<"$out2"; then
   ok "approval_complexity_exceeding_ceiling_fails"
 else
