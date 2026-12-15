@@ -34,6 +34,6 @@ missing=""
 for r in $routes; do
   grep -Eq "^ *\| \`$r\` \|" "$ROOT/skills/board/playbooks/answer.md" || missing="$missing $r"
 done
-check "answer.md の route の表が board pending --plan の全 route（$routes）を扱う" "${missing:-none}" "none"
+check "answer.md の route の表が board pending --plan の全 route（${routes}）を扱う" "${missing:-none}" "none"
 
 exit "$FAILED"
