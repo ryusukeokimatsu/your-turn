@@ -33,7 +33,7 @@
 | **スキルの基準** | `config.json` の `requiredSkills` と `profile.md` | 同梱の `principles`・`pair` を読ませる | 併用は `["your-turn:principles", "my-plugin:principles"]` のように実在スキル名を並べて追加フォルダを `profile.md` に書く。差し替えは自前スキル名のみを指定し、外部 CLI を禁止する環境では `pair` を空配列にしない |
 | **任意機能パック** | `config.json` の `packs`（`github`・`pair`） | `github: true`、`pair: false` | `packs.github` を `false` にすると GitHub 収集・PR 操作・`gh` 検査を省略する。`packs.pair` は真偽値明示時に `profile.md` より優先され、`true` で外部モデル CLI を有効化、`false` で `profile.md` に「使う」が残っていても無効化する |
 | **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | Codex や `agy` を呼ぶ場合は `使う` と書き、`agy --settings` に渡す許可 JSON パスがあれば併記する |
-| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `"all"` | `"off"`（または `false`）にすると、設計・方針決定（`decide`）項目で `pair` 欄が無いときの `board-guard` 停止を外せる |
+| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `"auto"` | 既定 `"auto"` は外部モデル（`pair`）が有効な環境でのみ設計・方針決定（`decide`）項目に `pair` 欄を要求し、外部モデル無効の既定環境では強制しない。`"all"`（または `true`）で常時強制、`"off"`（または `false`）で常時無効化できる |
 | **個人専用メモリポジトリ** | `config.json` の `personalRepos` | `[]` | `["owner/my-private-notes"]` のように自分専用の非公開リポジトリを指定すると、そのリポジトリ単体への `gh issue create\|comment\|edit` を外部投稿停止ゲートから除外する |
 | **承認証跡 URL 接頭辞** | `config.json` の `approvalEvidenceUrlPrefixes` | `[]` | 事前手順完了の証跡リンク（`https://...` の接頭辞配列）を指定すると、ボードの補足メモ（`replyNote`）に該当 URL のみを添えた回答を条件変更ではなく無修正承認（証跡添付）として扱う |
 | **撤回判定ウィンドウ** | `profile.md` の `- 撤回判定ウィンドウ:` | `7日` | 採用した推奨への撤回チェック期間を `14日` のように日数で指定する |

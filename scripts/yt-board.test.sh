@@ -655,17 +655,18 @@ EOF
 cat >"$DEC_BOARD/issue-DEC-NOCOLKEY.json" <<'EOF'
 {"title":"DEC-NOCOLKEY","ask":"旧質問","detail":"おすすめ: 案A\n読んだもの: a.py\n根拠: a.py:1\n残す先: Issue","pair":{"peer":"Codex","verdict":"指摘なし"},"handledAt":""}
 EOF
+echo '{"boardUrl":"https://claude.ai/code/artifact/1","decidePairReview":"all"}' >"$WORK/cfg-dec-all.json"
 echo '{"issue-DEC-1": {"ask": "新質問", "detail": "おすすめ: 案B\n読んだもの: a.py\n根拠: a.py:2\n残す先: Issue"}}' >"$WORK/dec-ask-only.json"
-dec_nocol_out="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-ask-only.json" 2>&1; echo "exit=$?")"
+dec_nocol_out="$(YOUR_TURN_CONFIG="$WORK/cfg-dec-all.json" python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-ask-only.json" 2>&1; echo "exit=$?")"
 check "Issue#143: 既存 decide(you) 項目の column 省略 ask 更新で pair 欠落を事前停止する" "$dec_nocol_out" "exit=1" yes
 echo '{"issue-DEC-1": {"detail": "おすすめ: 案A\n読んだもの: a.py\n根拠: a.py:2\n残す先: Issue"}}' >"$WORK/dec-detail-only.json"
-dec_det_out="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-detail-only.json")"
+dec_det_out="$(YOUR_TURN_CONFIG="$WORK/cfg-dec-all.json" python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-detail-only.json")"
 check "Issue#143: 構造化 pair 付き decide(you) 項目の detail のみ部分更新は既存 pair を保持して通す" "$(jq -r '.[0].doc_id' <<<"$dec_det_out")" "issue-DEC-1" yes
 echo '{"issue-DEC-1": {"pair": null}}' >"$WORK/dec-pair-null.json"
-dec_pnull_out="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-pair-null.json" 2>&1; echo "exit=$?")"
+dec_pnull_out="$(YOUR_TURN_CONFIG="$WORK/cfg-dec-all.json" python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-pair-null.json" 2>&1; echo "exit=$?")"
 check "Issue#143: decide(you) 項目の pair: null 単独消去を事前停止する" "$dec_pnull_out" "exit=1" yes
 echo '{"issue-DEC-NOCOLKEY": {"ask": "新質問", "detail": "おすすめ: 案B\n読んだもの: a.py\n根拠: a.py:2\n残す先: Issue"}}' >"$WORK/dec-nocolkey-ask.json"
-dec_nck_out="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-nocolkey-ask.json" 2>&1; echo "exit=$?")"
+dec_nck_out="$(YOUR_TURN_CONFIG="$WORK/cfg-dec-all.json" python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-nocolkey-ask.json" 2>&1; echo "exit=$?")"
 check "Issue#143: column キー省略の既存 decide 項目でも ask 更新時の pair 欠落を事前停止する" "$dec_nck_out" "exit=1" yes
 echo '{"issue-DEC-WAIT": {"ask": "新質問", "detail": "おすすめ: 案B\n読んだもの: a.py\n根拠: a.py:2\n残す先: Issue"}}' >"$WORK/dec-wait-ask.json"
 dec_wait_out="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-wait-ask.json")"
