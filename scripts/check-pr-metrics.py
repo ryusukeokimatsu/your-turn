@@ -10,6 +10,10 @@ skills/ の下の .md（SKILL.md、playbooks、references など）を変える 
   - 未計測の提案である（Unmeasured proposal）。本文（チェックボックスの外）に「未計測の提案」（Unmeasured proposal）と、
     「測り方」（How to measure）の見出しか行で、導入後に何をどう数えるかを書く
 守っていなければ、終了コード 1 で止める。skills/ の .md を変えない PR は見ない（終了コード 0）。
+
+承認まわりの複雑さ上限（scripts/check-approval-complexity.py）を変える PR は、本文に「上限の変更」（Cap change）の見出しか
+「上限の変更: 」の行で、なぜ変えるかを書く。上げてよいのは、docs/threat-model.md の「防ぐもの」の穴を塞ぐときだけで、
+塞ぐ穴と増えた文字数を書く（下げるだけなら、そう 1 行書けばよい）。
 変えたファイルの一覧は、移動の元と先の両方と、引用符を付けないパスで渡す（git -c core.quotepath=false diff --no-renames -z）。
 """
 import argparse
@@ -151,6 +155,22 @@ def check(body: str, paths: List[str]) -> List[str]:
     return problems
 
 
+CAP_FILE = "scripts/check-approval-complexity.py"
+CAP_LABEL = r"(?:上限の変更|(?i:cap change))"
+CAP_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+[^\n]*" + CAP_LABEL + r"[^\n]*$", re.M)
+CAP_LINE_RE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]{0,2}" + CAP_LABEL + r"[*_]{0,2}[ \t]*[:：][*_]{0,2}[ \t]*[^\s*_]", re.M)
+
+
+def check_cap(body: str, paths: List[str]) -> List[str]:
+    if CAP_FILE not in paths:
+        return []
+    body = _strip_indented_code_blocks(FENCE_RE.sub("", body))
+    if CAP_LINE_RE.search(body) or any(_has_text(_section(body, h.end(), len(h.group(1)))) for h in CAP_HEADING_RE.finditer(body)):
+        return []
+    return [f"{CAP_FILE} の上限を変える PR は、本文に「上限の変更」の見出しか「上限の変更: 」の行で理由を書く。"
+            "上げてよいのは docs/threat-model.md の「防ぐもの」の穴を塞ぐときだけで、塞ぐ穴と増えた文字数を書く"]
+
+
 def read_paths(path: str) -> List[str]:
     with open(path, encoding="utf-8") as f:
         raw = f.read()
@@ -168,7 +188,7 @@ def main(argv: List[str]) -> int:
         # HTML コメントは PR を読む人に見えないので、除いてから判定する
         body = re.sub(r"<!--.*?-->", "", f.read().replace("\r\n", "\n"), flags=re.S)
     paths = read_paths(args.changed_files)
-    problems = check(body, paths)
+    problems = check(body, paths) + check_cap(body, paths)
     if problems:
         for p in problems:
             print(f"::error::{p}")

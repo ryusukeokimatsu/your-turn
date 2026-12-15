@@ -106,6 +106,29 @@ def _extract_cmd_subs(text: str) -> List[str]:
     return subs
 
 
+def _quote_state(text: str, q: str, prev: str) -> Tuple[str, str]:
+    """text を読んだあとの引用の状態（"" は外、"#" はコメント、"'"・'"'・"$'"）と、最後の文字を返す。"""
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if q == "#":
+            q = "" if c == "\n" else q
+        elif q:
+            if c == "\\" and q != "'":
+                i += 1
+            elif c == q[-1]:
+                q = ""
+        elif c == "\\":
+            i, c = i + 1, "x"  # エスケープした文字は語の一部（区切りにも引用にもならない）
+        elif c == "'" and prev == "$":
+            q = "$'"
+        elif c in "'\"" or (c == "#" and prev in " \t\n;&|()"):
+            q = c
+        prev = c
+        i += 1
+    return q, prev
+
+
 def _split_shell(cmd: str, ext_hdocs: Optional[List[HDoc]] = None) -> Tuple[List[Tuple[List[str], str, bool, bool, List[HDoc]]], List[str], bool, List[HDoc]]:
     hdocs: List[HDoc] = ext_hdocs if ext_hdocs is not None else []
     cmd_subs: List[str] = []
@@ -117,7 +140,19 @@ def _split_shell(cmd: str, ext_hdocs: Optional[List[HDoc]] = None) -> Tuple[List
         hdocs.append((body, is_q, is_sq))
         return f" __YT_HD_{len(hdocs) - 1}__ " + (m.group(6) or "")
 
-    work = _HEREDOC_RE.sub(_hd_repl, cmd)
+    # 引用・コメントの中の << と、<<< の末尾の << はヒアドキュメントではない。置き換えた本文は引用の判定に入れない
+    out, pos, q, prev = [], 0, "", "\n"
+    while True:
+        m = _HEREDOC_RE.search(cmd, pos)
+        if not m:
+            break
+        q, prev = _quote_state(cmd[pos:m.start()], q, prev)
+        if q or prev == "<":
+            q, prev = _quote_state(cmd[m.start():m.start() + 2], q, prev)
+            out.append(cmd[pos:m.start() + 2]); pos = m.start() + 2; continue
+        out += [cmd[pos:m.start()], _hd_repl(m)]
+        q, prev, pos = _quote_state(m.group(6) or "", "", " ")[0], "\n", m.end()
+    work = "".join(out) + cmd[pos:]
     segs_raw: List[Tuple[str, str, bool, bool]] = []
     buf: List[str] = []
     sep_before = ""
@@ -168,6 +203,10 @@ def _split_shell(cmd: str, ext_hdocs: Optional[List[HDoc]] = None) -> Tuple[List
             in_s = True; buf.append(ch); i += 1; continue
         if ch == '"':
             in_d = True; buf.append(ch); i += 1; continue
+        if ch == "#" and (not buf or (buf[-1] in " \t" and (len(buf) < 2 or buf[-2] != "\\"))):
+            while i < n and work[i] != "\n":
+                i += 1  # 語の頭の # から行末まではコメント（中の引用符で後ろの行を飲み込まない）
+            continue
         op = _sub_op(work, i)
         if op:
             has_sub, end = True, _scan_sub_end(work, i, op)
@@ -391,7 +430,7 @@ def _classify_gh(
             p_parts = None if body_bad else parts
         return {"action": "external_post", "label": f"gh {cat} {sub}", "targets": [tgt], "displayHint": tgt, "postKind": p_kind, "postParts": p_parts, "strictAllow": strict_ok}
 
-    if cat == "release" and sub in ("create", "delete"):
+    if cat == "release" and sub in ("create", "delete", "edit", "upload", "delete-asset"):
         tgt = f"gh-release:{eff_slug or eff_cwd}"
         return {"action": "deploy", "label": f"gh release {sub}", "targets": [tgt], "displayHint": tgt, "strictAllow": bool(single_clean and eff_slug and not repo_conflict and not has_web)}
 

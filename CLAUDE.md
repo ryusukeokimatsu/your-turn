@@ -17,7 +17,7 @@
 ## 実装・検査の制約
 
 - `scripts/yt/` は **Python 3.9 標準ライブラリのみ**（外部依存なし）。`core` モジュールは `yt.packs.*` を import しない。
-- `scripts/yt/approval.py` と `scripts/yt/stop_gate.py` の文字数および拒否理由の数は上限以下を維持する（`scripts/check-approval-complexity.py`・`scripts/check-approval-complexity.test.sh` で機械検査。脅威モデルの境界は `docs/threat-model.md`）。
+- `scripts/yt/approval.py` と `scripts/yt/stop_gate.py` の文字数および拒否理由の数は上限以下を維持する（`scripts/check-approval-complexity.py`・`scripts/check-approval-complexity.test.sh` で機械検査。脅威モデルの境界は `docs/threat-model.md`）。上限は縮めたら下げ、上げるのは脅威モデルの「防ぐもの」の穴を塞ぐときだけにして、PR 本文の「上限の変更」に塞ぐ穴と増えた文字数を書く（`scripts/check-pr-metrics.py` が検査）。
 - シェルスクリプト（`.sh`）は最初の `cd` より前に `unset CDPATH` を置き、macOS 標準 `/bin/bash`（Bash 3.2）で動くこと。
 - 公開 OSS リポジトリのため、個人・組織固有のリポ名・チャンネル名・人名・秘密情報を混入させない（CI の `gitleaks` 等で検査）。
 
