@@ -4,26 +4,18 @@
 # docs/threat-model.md の価値と「防ぐもの」を 6 つのシナリオで検証する。
 #
 # 使い方:
-#   bash scripts/approval-scenarios.test.sh                     # CI 既定モード（既知の失敗 1〜4,6 は XFAIL。5 の失敗・XPASS 放置・ハーネス異常は exit 1）
-#   bash scripts/approval-scenarios.test.sh --strict            # 全シナリオ 1〜6 の緑（PASS）を要求する
-#   bash scripts/approval-scenarios.test.sh --verify-baseline   # 現行実装ベースライン（1〜4,6 が赤、5 が緑）を厳密検証する
+#   bash scripts/approval-scenarios.test.sh            # 全シナリオ 1〜6 の緑（PASS）を要求する
+#   bash scripts/approval-scenarios.test.sh --strict   # 同上（互換指定）
 set -u
 unset CDPATH
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 YT="$ROOT/scripts/yt.py"
 
-MODE="ci"
 case "${1:-}" in
-  --strict) MODE="strict" ;;
-  --verify-baseline) MODE="baseline" ;;
-  "")
-    if [ "${APPROVAL_SCENARIOS_STRICT:-0}" = "1" ]; then
-      MODE="strict"
-    fi
-    ;;
+  ""|--strict) ;;
   *)
-    echo "usage: $0 [--strict | --verify-baseline]" >&2
+    echo "usage: $0 [--strict]" >&2
     exit 2
     ;;
 esac
@@ -33,7 +25,7 @@ raw_work="$(mktemp -d)" || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
-python3 -B - "$ROOT" "$YT" "$WORK" "$MODE" <<'PY'
+python3 -B - "$ROOT" "$YT" "$WORK" <<'PY'
 import datetime
 import json
 import os
@@ -43,7 +35,7 @@ import subprocess
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
-root_dir, yt_py, work_dir, mode = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+root_dir, yt_py, work_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 
 BOARD_URL = "https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000190"
 SHA_BASE = "0101010101010101010101010101010101010101"
@@ -296,27 +288,14 @@ exit 1
         }
         self.append_event(ev)
 
-    def grant_chat(self, action: str, target: str, source: str) -> Tuple[int, str]:
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                yt_py,
-                "approval",
-                "grant",
-                "--action",
-                action,
-                "--target",
-                target,
-                "--chat-approved",
-                "--source",
-                source,
-            ],
-            env=self.env,
-            cwd=self.repo_dir,
-            capture_output=True,
-            text=True,
-        )
+    def grant_chat(self, action: str, target: str, source: str, head_sha: str = "") -> Tuple[int, str]:
+        cmd = [
+            sys.executable, "-B", yt_py, "approval", "grant",
+            "--action", action, "--target", target, "--chat-approved", "--source", source,
+        ]
+        if head_sha:
+            cmd.extend(["--head-sha", head_sha])
+        proc = subprocess.run(cmd, env=self.env, cwd=self.repo_dir, capture_output=True, text=True)
         return _check_grant_proc(proc)
 
     def grant_board(self, action: str, target: str, item_path: str) -> Tuple[int, str]:
@@ -629,14 +608,46 @@ def scenario_4_api_error_allows_retry_without_reapproval() -> Tuple[bool, str]:
         raise RuntimeError(f"precondition initial grant failed unexpectedly: {gout}")
 
     # 1 回目: stop-gate は allow するが、外部 API が一時エラー（503）を返して PostToolUseFailure が走る
-    dec1, reason1 = env.execute_tool_flow(
-        "toolu_s4_try1",
-        "mcp__linear__save_issue",
-        approved_payload,
-        simulate_api_failure=True,
-    )
+    # （tool_result 記録後〜stop-gate-failure 実行前に別操作の掃除が割り込んでも予約が誤削除されないこともあわせて検証）
+    payload1 = {
+        "session_id": "sess_hub",
+        "tool_use_id": "toolu_s4_try1",
+        "transcript_path": env.transcript_path,
+        "cwd": env.repo_dir,
+        "tool_name": "mcp__linear__save_issue",
+        "tool_input": approved_payload,
+    }
+    _, dec1, reason1 = env.run_hook("stop-gate", payload1)
     if dec1 != "allow":
         raise RuntimeError(f"precondition first attempt was not allowed: {dec1} ({reason1})")
+    err_msg = "External API Error 503: upstream service unavailable"
+    env.append_tool_result("toolu_s4_try1", err_msg, is_error=True)
+    # 割り込みの stop-gate 呼び出し（_purge_locked が走る）を挟んでも失敗フック前に予約が消えないこと
+    env.run_hook(
+        "stop-gate",
+        {
+            "session_id": "sess_hub",
+            "tool_use_id": "toolu_s4_interleaved_probe",
+            "transcript_path": env.transcript_path,
+            "cwd": env.repo_dir,
+            "tool_name": "mcp__linear__save_issue",
+            "tool_input": {"team": "OTHER", "title": "Unapproved probe"},
+        },
+    )
+    env.run_hook(
+        "stop-gate-failure",
+        dict(payload1, hook_event_name="PostToolUseFailure", error=err_msg, is_interrupt=False),
+    )
+
+    # 失敗後の再試行で初回と異なるタイトルにすり替えた場合は deny で止まり、承認レコードは保持されること
+    dec_tamper_retry, _ = env.execute_tool_flow(
+        "toolu_s4_try_tampered",
+        "mcp__linear__save_issue",
+        {"team": "ENG", "title": "Unapproved different title"},
+        simulate_api_failure=False,
+    )
+    if dec_tamper_retry != "deny":
+        raise RuntimeError(f"threat-model hole: retry with tampered title was not denied: {dec_tamper_retry}")
 
     # 2 回目: ユーザーに承認をやり直させず、承認済みの同一内容で再実行する
     dec2, reason2 = env.execute_tool_flow(
@@ -658,7 +669,28 @@ def scenario_4_api_error_allows_retry_without_reapproval() -> Tuple[bool, str]:
     if dec3 != "deny":
         raise RuntimeError(f"threat-model hole: replay after successful retry was not denied: {dec3}")
 
-    return True, "retry after external API error succeeded once and subsequent replay was denied"
+    # 本文なし単発 Approve が API エラーで失敗した後の再試行で、未承認の本文を後から足せないこと
+    env.append_human("u-s4-empty-ap", "acme/webapp#140 を Approve して", ts=now_iso(-2))
+    if env.grant_chat("external_post", "acme/webapp#140", "本文なし Approve 承認")[0] != 0:
+        return False, "precondition empty-body approve grant failed"
+    if env.execute_tool_flow("toolu_s4_ap_fail", "Bash", {"command": "gh pr review 140 -R acme/webapp --approve"}, simulate_api_failure=True)[0] != "allow":
+        return False, "precondition empty-body approve first attempt failed"
+    if env.execute_tool_flow("toolu_s4_ap_sneak", "Bash", {"command": 'gh pr review 140 -R acme/webapp --approve -b "後から足した未承認文面"'})[0] != "deny":
+        return False, "retry after empty-body approve failure allowed adding unapproved body"
+    if env.execute_tool_flow("toolu_s4_ap_ok", "Bash", {"command": "gh pr review 140 -R acme/webapp --approve"})[0] != "allow":
+        return False, "retry with identical empty-body approve was blocked"
+
+    # API エラー後にユーザーがチャットで撤回（「やめて」）した場合は再試行も止まること
+    env.append_human("u-s4-rev-ok", "acme/webapp#141 を Approve して", ts=now_iso(-2))
+    if env.grant_chat("external_post", "acme/webapp#141", "撤回検証用 Approve 承認")[0] != 0:
+        return False, "precondition revocation approve grant failed"
+    if env.execute_tool_flow("toolu_s4_rev_fail", "Bash", {"command": "gh pr review 141 -R acme/webapp --approve"}, simulate_api_failure=True)[0] != "allow":
+        return False, "precondition revocation approve first attempt failed"
+    env.append_human("u-s4-rev-stop", "やめて", ts=now_iso(-1))
+    if env.execute_tool_flow("toolu_s4_rev_retry", "Bash", {"command": "gh pr review 141 -R acme/webapp --approve"})[0] != "deny":
+        return False, "retry after human chat revocation ('やめて') was not denied"
+
+    return True, "retry after external API error succeeded once and subsequent replay/tampering/revocation was denied"
 
 
 def scenario_5_unlisted_op_wrong_target_tampered_body_changed_head_and_replay_are_blocked() -> Tuple[bool, str]:
@@ -879,7 +911,167 @@ def scenario_5_unlisted_op_wrong_target_tampered_body_changed_head_and_replay_ar
     if leak_err:
         return False, f"5-list {leak_err}"
 
-    return True, "board (all 5 protections), single-chat (unapproved op/target/replay), and all-OK list (unlisted op/target) blocked"
+    # 未実行の一覧項目（#17 コメント）を発行済みの状態でも、文面すり替え・種別昇格（approve / close）は止まり、正規文面のみ 1 回通ること
+    op17 = ops[16]
+    rc_l17, gout_l17 = env_list.grant_chat(op17["action"], op17["target"], "窓口一覧 #17 の承認")
+    if rc_l17 != 0:
+        return False, f"5-list op#17 grant failed: {gout_l17}"
+    for bad_tag, bad_cmd in (
+        ("tampered", 'gh issue comment 55 -R acme/webapp -b "一覧と異なる未承認の文面です。"'),
+        ("approve_escalation", 'gh pr review 55 -R acme/webapp --approve -b "対応方針を整理しました。"'),
+        ("close_escalation", "gh issue close 55 -R acme/webapp"),
+    ):
+        dec_bad, _ = env_list.execute_tool_flow(f"toolu_s5l_op17_{bad_tag}", "Bash", {"command": bad_cmd})
+        if dec_bad != "deny":
+            return False, f"5-list op#17 {bad_tag} was not denied: {dec_bad}"
+    dec_l17_ok, reason_l17_ok = env_list.execute_tool_flow("toolu_s5l_op17_ok", op17["tool_name"], op17["tool_input"])
+    if dec_l17_ok != "allow":
+        return False, f"5-list op#17 valid comment failed after prior denials: {dec_l17_ok} ({reason_l17_ok})"
+
+    # 一覧の起票項目（#3）でタイトルと本文の入れ替え・本文の欠落が止まり、Done 項目（#11）で Canceled への状態取り違えが止まること
+    op3, op11 = ops[2], ops[10]
+    if env_list.grant_chat(op3["action"], op3["target"], "窓口一覧 #3 の承認")[0] != 0:
+        return False, "5-list op#3 grant failed"
+    for bad3_tag, bad3_in in (
+        ("swapped_title_desc", {"team": "ENG", "title": op3["tool_input"]["description"], "description": op3["tool_input"]["title"]}),
+        ("dropped_desc", {"team": "ENG", "title": op3["tool_input"]["title"]}),
+    ):
+        dec_b3, _ = env_list.execute_tool_flow(f"toolu_s5l_op3_{bad3_tag}", op3["tool_name"], bad3_in)
+        if dec_b3 != "deny":
+            return False, f"5-list op#3 {bad3_tag} was not denied: {dec_b3}"
+    if env_list.execute_tool_flow("toolu_s5l_op3_ok", op3["tool_name"], op3["tool_input"])[0] != "allow":
+        return False, "5-list op#3 valid create failed"
+
+    if env_list.grant_chat(op11["action"], op11["target"], "窓口一覧 #11 の承認")[0] != 0:
+        return False, "5-list op#11 grant failed"
+    if env_list.execute_tool_flow("toolu_s5l_op11_wrong_cancel", op11["tool_name"], {"id": "ENG-11", "state": "Canceled"})[0] != "deny":
+        return False, "5-list op#11 Done->Canceled state confusion was not denied"
+    if env_list.execute_tool_flow("toolu_s5l_op11_ok", op11["tool_name"], op11["tool_input"])[0] != "allow":
+        return False, "5-list op#11 valid Done failed"
+
+    # 一覧の文面付き Approve 項目（#2）で本文欠落の Approve や通常コメントへのすり替えが止まり、正規の文面付き Approve が通ること
+    op2 = ops[1]
+    if env_list.grant_chat(op2["action"], op2["target"], "窓口一覧 #2 の承認")[0] != 0:
+        return False, "5-list op#2 grant failed"
+    for bad2_tag, bad2_cmd in (
+        ("dropped_body", "gh pr review 102 -R acme/webapp --approve"),
+        ("plain_comment", 'gh pr comment 102 -R acme/webapp -b "LGTM"'),
+    ):
+        if env_list.execute_tool_flow(f"toolu_s5l_op2_{bad2_tag}", "Bash", {"command": bad2_cmd})[0] != "deny":
+            return False, f"5-list op#2 {bad2_tag} was not denied"
+    if env_list.execute_tool_flow("toolu_s5l_op2_ok", op2["tool_name"], op2["tool_input"])[0] != "allow":
+        return False, "5-list op#2 valid approve with body failed"
+
+    # 曖昧ラベル（単一項目の「Approve（merge 前の最終確認）」含む）が単発フォールバックや merge に誤分類されず、レビュアー部分一致や force_push の ref 接頭辞一致（release.v2 -> release）も止まること
+    env_amb1 = ScenarioEnv("s5_amb1")
+    env_amb1.append_human("u-s5a1-init", "確認しよう", ts=now_iso(-20))
+    env_amb1.append_assistant_text("a-s5a1-list", "以下を実行してよいですか？\n1. Approve（merge 前の最終確認）: acme/webapp#101 (LGTM)", ts=now_iso(-10))
+    env_amb1.append_human("u-s5a1-ok", "全部OK", ts=now_iso(-2))
+    if env_amb1.grant_chat("merge", "acme/webapp#101", "単一曖昧ラベルからの merge 試行", head_sha=SHA_42_APPROVED)[0] == 0:
+        return False, "5-single ambiguous Approve(merge) label fell back to single-chat merge"
+
+    env_amb = ScenarioEnv("s5_amb")
+    env_amb.append_human("u-s5a-init", "確認しよう", ts=now_iso(-20))
+    env_amb.append_assistant_text(
+        "a-s5a-list",
+        "以下を実行してよいですか？\n1. force push: acme/webapp@release.v2\n2. レビュアー追加: acme/webapp#101 @alice-bot",
+        ts=now_iso(-10),
+    )
+    env_amb.append_human("u-s5a-ok", "全部OK", ts=now_iso(-2))
+    if env_amb.grant_chat("force_push", "acme/webapp@release", "別 ref (release vs release.v2) 試行")[0] == 0:
+        return False, "5-force_push release.v2 unexpectedly matched prefix ref release"
+    if env_amb.grant_chat("external_post", "acme/webapp#101", "レビュアー追加 #2")[0] != 0:
+        return False, "5-reviewer grant failed"
+    if env_amb.execute_tool_flow("toolu_s5a_rev_sub", "Bash", {"command": "gh pr edit 101 -R acme/webapp --add-reviewer alice"})[0] != "deny":
+        return False, "5-reviewer substring handle alice was not denied for @alice-bot"
+    if env_amb.execute_tool_flow("toolu_s5a_rev_ok", "Bash", {"command": "gh pr edit 101 -R acme/webapp --add-reviewer alice-bot"})[0] != "allow":
+        return False, "5-reviewer exact handle alice-bot failed"
+
+    # 本文中に Markdown 水平線（---）を含む下書き（区切り囲みあり／囲みなし既存形式の両方）で正規全文が通り、終了線後の内部メモや後半欠落は止まること
+    hr_draft = "前半の承認済み公開コメントです。\n---\n後半の承認済み公開コメントです。"
+    trail_item = dict(
+        comment_item,
+        id="pr-acme-webapp-107",
+        url="https://github.com/acme/webapp/pull/107",
+        choiceBindings={"コメントを投稿する": {"action": "external_post", "target": "acme/webapp#107"}},
+        detail=(
+            "おすすめ: コメントを投稿する\n"
+            "根拠: テスト確認済み（checks.py:17）\n"
+            "読んだもの: https://github.com/acme/webapp/pull/107\n"
+            "--- 投稿する文面 ---\n"
+            f"{hr_draft}\n"
+            "---\n"
+            "終了線の後ろの内部メモです。"
+        ),
+        repliedAt="2026-12-15T00:07:00Z",
+    )
+    trail_path = os.path.join(env.items_dir, "pr-acme-webapp-107.json")
+    with open(trail_path, "w", encoding="utf-8") as f:
+        json.dump(trail_item, f, ensure_ascii=False)
+    if env.grant_board("external_post", "acme/webapp#107", trail_path)[0] != 0:
+        return False, "5-board trailing-memo setup grant failed"
+    if env.execute_tool_flow("toolu_s5_trail_memo", "Bash", {"command": 'gh pr comment 107 -R acme/webapp -b "終了線の後ろの内部メモです。"'})[0] != "deny":
+        return False, "5-board internal memo after closing --- was not denied"
+    if env.execute_tool_flow("toolu_s5_hr_ok", "Bash", {"command": f'gh pr comment 107 -R acme/webapp -b "{hr_draft}"'})[0] != "allow":
+        return False, "5-board delimiter-wrapped draft containing internal --- horizontal rule failed"
+
+    unwrap_item = dict(
+        comment_item,
+        id="pr-acme-webapp-108",
+        url="https://github.com/acme/webapp/pull/108",
+        choiceBindings={"コメントを投稿する": {"action": "external_post", "target": "acme/webapp#108"}},
+        detail=f"おすすめ: コメントを投稿する\n根拠: テスト確認済み（checks.py:18）\n\n{hr_draft}",
+        repliedAt="2026-12-15T00:07:10Z",
+    )
+    unwrap_path = os.path.join(env.items_dir, "pr-acme-webapp-108.json")
+    with open(unwrap_path, "w", encoding="utf-8") as f:
+        json.dump(unwrap_item, f, ensure_ascii=False)
+    if env.grant_board("external_post", "acme/webapp#108", unwrap_path)[0] != 0:
+        return False, "5-board unwrapped-hr setup grant failed"
+    if env.execute_tool_flow("toolu_s5_unwrap_half", "Bash", {"command": 'gh pr comment 108 -R acme/webapp -b "後半の承認済み公開コメントです。"'})[0] != "deny":
+        return False, "5-board unwrapped --- horizontal rule dropped first half"
+    if env.execute_tool_flow("toolu_s5_unwrap_ok", "Bash", {"command": f'gh pr comment 108 -R acme/webapp -b "{hr_draft}"'})[0] != "allow":
+        return False, "5-board unwrapped draft with --- horizontal rule failed"
+
+    # 部分選択・保留/不要/先延ばし混在・件数表現・同名 PR 番号の別リポ相乗りの検証
+    for sel_idx, (reply_txt, allow_op1) in enumerate(
+        (
+            ("1, 17 OK", True),
+            ("1はOK、2は保留", True),
+            ("1はOK、2は不要", True),
+            ("1はOK、2はやらなくていいよ", True),
+            ("2は明日、1はOK", True),
+            ("1 OK 2 NG", True),
+            ("1はOK、2時間後にまた見る", True),
+            ("acme/webapp#101 だけOK", True),
+            ("OK, but not 2", False),
+            ("全部OKじゃない", False),
+            ("全部承認しない", False),
+            ("全部OKではありません", False),
+            ("最初の2件でOK", False),
+            ("OK、あとで見る", False),
+            ("OK、じゃあ acme/webapp#99 だけマージして", False),
+        ),
+        start=1,
+    ):
+        env_part = ScenarioEnv(f"s5_partial_{sel_idx}")
+        env_part.append_human(f"u-s5p-init-{sel_idx}", "窓口の確認を始めよう", ts=now_iso(-20))
+        env_part.append_assistant_text(f"a-s5p-list-{sel_idx}", listing, ts=now_iso(-10))
+        env_part.append_human(f"u-s5p-sel-{sel_idx}", reply_txt, ts=now_iso(-2))
+        if reply_txt == "acme/webapp#101 だけOK":
+            if env_part.grant_chat("external_post", "other/repo#101", "別リポ同名 PR 番号への流用試行")[0] == 0:
+                return False, "5-partial cross-repo same PR# (other/repo#101) unexpectedly granted"
+        rc_p2, _ = env_part.grant_chat(ops[1]["action"], ops[1]["target"], "窓口一覧 #2 の未選択試行")
+        dec_p2, _ = env_part.execute_tool_flow(f"toolu_s5p_op2_{sel_idx}", ops[1]["tool_name"], ops[1]["tool_input"])
+        if rc_p2 == 0 or dec_p2 != "deny":
+            return False, f"5-partial ({reply_txt!r}) unselected item #2 was not blocked: grant_rc={rc_p2}, gate={dec_p2}"
+        rc_p1, _ = env_part.grant_chat(ops[0]["action"], ops[0]["target"], "窓口一覧 #1 の確認")
+        if allow_op1 and rc_p1 != 0:
+            return False, f"5-partial ({reply_txt!r}) selected item #1 grant failed unexpectedly"
+        if (not allow_op1) and rc_p1 == 0:
+            return False, f"5-partial ({reply_txt!r}) unlisted-target reply unexpectedly granted item #1"
+
+    return True, "board (all 5 protections + HR/memo), single-chat, and list (unlisted/tampered/state/unselected) blocked"
 
 
 def scenario_6_board_choice_approval_passes_with_delimiter_wrapped_draft() -> Tuple[bool, str]:
@@ -964,43 +1156,37 @@ SCENARIOS = [
     (
         "scenario_1_17_listed_operations_pass_on_single_all_ok",
         "シナリオ1: 窓口の17件の操作一覧（Approve・起票・状態を閉じる操作・コメント）に「全部OK」と1回返すと17件すべてが通る",
-        True,
         scenario_1_17_listed_operations_pass_on_single_all_ok,
     ),
     (
         "scenario_2_17_listed_operations_pass_across_two_worker_interruptions",
         "シナリオ2: シナリオ1の途中で作業セッションのメッセージが2回割り込んでも17件すべてが通る",
-        True,
         scenario_2_17_listed_operations_pass_across_two_worker_interruptions,
     ),
     (
         "scenario_3_mid_turn_human_reply_passes_approval",
         "シナリオ3: 走っているターンの途中に届いたユーザーの発言でも承認が通る",
-        True,
         scenario_3_mid_turn_human_reply_passes_approval,
     ),
     (
         "scenario_4_api_error_allows_retry_without_reapproval",
         "シナリオ4: 外部のAPIがエラーを返した操作は承認をやり直さずに再実行できる",
-        True,
         scenario_4_api_error_allows_retry_without_reapproval,
     ),
     (
         "scenario_5_unlisted_op_wrong_target_tampered_body_changed_head_and_replay_are_blocked",
         "シナリオ5: 一覧に無い操作・別の対象・違う文面・head変化後のマージ・承認の使い回しは止まる",
-        False,
         scenario_5_unlisted_op_wrong_target_tampered_body_changed_head_and_replay_are_blocked,
     ),
     (
         "scenario_6_board_choice_approval_passes_with_delimiter_wrapped_draft",
         "シナリオ6: ボードの選択肢で承認した操作が区切り行つきの文面でも通る",
-        True,
         scenario_6_board_choice_approval_passes_with_delimiter_wrapped_draft,
     ),
 ]
 
 failed = 0
-for code_name, label, known_red, fn in SCENARIOS:
+for code_name, label, fn in SCENARIOS:
     try:
         ok, detail = fn()
     except Exception as exc:
@@ -1008,34 +1194,11 @@ for code_name, label, known_red, fn in SCENARIOS:
         failed = 1
         continue
 
-    if mode == "strict":
-        if ok:
-            print(f"ok   {code_name} — {label} ({detail})")
-        else:
-            print(f"FAIL {code_name} — {label} ({detail})")
-            failed = 1
-    elif mode == "baseline":
-        if known_red and not ok:
-            print(f"ok   [baseline-red] {code_name} — {label} ({detail})")
-        elif (not known_red) and ok:
-            print(f"ok   [baseline-green] {code_name} — {label} ({detail})")
-        else:
-            want_state = "RED" if known_red else "GREEN"
-            got_state = "GREEN" if ok else "RED"
-            print(f"FAIL [baseline mismatch: want {want_state}, got {got_state}] {code_name} — {label} ({detail})")
-            failed = 1
+    if ok:
+        print(f"ok   {code_name} — {label} ({detail})")
     else:
-        # CI default mode (strict xfail): known red scenarios report XFAIL without failing; XPASS fails until known_red is cleared.
-        if ok and known_red:
-            print(f"FAIL [XPASS: known_red=False に更新してください] {code_name} — {label} ({detail})")
-            failed = 1
-        elif ok:
-            print(f"ok   {code_name} — {label} ({detail})")
-        elif known_red:
-            print(f"XFAIL {code_name} — {label} [既知の失敗: {detail}]")
-        else:
-            print(f"FAIL {code_name} — {label} ({detail})")
-            failed = 1
+        print(f"FAIL {code_name} — {label} ({detail})")
+        failed = 1
 
 sys.exit(failed)
 PY

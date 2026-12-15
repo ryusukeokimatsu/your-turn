@@ -5,9 +5,9 @@ import hashlib, json, os, re, shlex, sys, time
 from typing import Dict, List, Optional, Tuple
 
 from yt.approval import (
-    FULL_HEX_OID_RE, SLUG_ONLY_RE, PrDiffEquivChecker, PrMetaFetcher, RemoteShaFetcher,
-    approval_dir, check_pr_merge_method_allowed, commit_reserved, encode_pr_merge_key,
-    is_subsession_transcript, origin_push_slug_of_dir, pretool_lease_seconds, reserve_record_with_meta,
+    FULL_HEX_OID_RE, SLUG_ONLY_RE, PrDiffEquivChecker, PrMetaFetcher, RemoteShaFetcher, approval_dir,
+    check_pr_merge_method_allowed, commit_reserved, encode_pr_merge_key, is_subsession_transcript,
+    origin_push_slug_of_dir, pretool_lease_seconds, release_reserved, reserve_record_with_meta,
 )
 from yt.config import config_paths, personal_repos
 from yt.stop_check import record_commit_from_post
@@ -588,7 +588,7 @@ def _detect_mcp_hits(tool_name: str, tool_input: object) -> List[Dict[str, objec
     if not need_ext:
         return []
     tgts, concrete = _extract_mcp_targets(tool_name, tool_input)
-    m_parts = [str(tool_input[k]) for k in ("text", "body", "message", "comment", "title", "description", "summary") if isinstance(tool_input.get(k), str) and str(tool_input.get(k)).strip()]
+    m_parts = [("T:" if k in ("title", "summary") else "B:") + str(tool_input[k]) for k in ("text", "body", "message", "comment", "title", "description", "summary") if isinstance(tool_input.get(k), str) and str(tool_input.get(k)).strip()] + ([f"S:{str(tool_input.get('state') or tool_input.get('status') or tool_input.get('stateName') or '').strip().lower()}"] if (m_kind == "close" and "linear" in tl) else [])
     return [{"action": "external_post", "label": tool_name, "targets": tgts, "postKind": m_kind, "postParts": m_parts, "strictAllow": concrete}]
 
 
@@ -657,10 +657,8 @@ def _run(remote_sha_fetcher: RemoteShaFetcher = None, pr_meta_fetcher: PrMetaFet
         if res_meta and res_meta.get("untrustedOnly"):
             blocked.append(f"- `{h0['label']}` ({h0['action']}): 未検証の会話承認トークンからは自動許可を出せません（ボード承認または人間発言のあるセッションで発行してください）。")
         else:
-            tgts = h0.get("targets") or []
-            hint = str(h0.get("displayHint") or (tgts[0] if tgts else "<対象>"))
+            hint = str(h0.get("displayHint") or ((h0.get("targets") or ["<対象>"])[0]))
             blocked.append(f"- `{h0['label']}` (`--action {h0['action']} --target \"{hint}\"`): 有効な一回限り承認レコードがないか、承認済みの操作種別・投稿文面と一致しません。")
-
     yt_entry = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "yt.py")
     guidance = (
         "作業セッションではユーザーへのシステム確認ダイアログは出しません。回避・別手段での実行はせず、"
@@ -680,16 +678,18 @@ def _run_post(require_recent_ref: bool = False) -> int:
             raw = sys.stdin.read()
             payload = json.loads(raw) if raw.strip() else {}
             if isinstance(payload, dict) and payload:
-                commit_reserved(invocation_id=_invocation_key(payload, os.getcwd()), deadline=time.monotonic() + 5.0)
+                inv, dl = _invocation_key(payload, os.getcwd()), time.monotonic() + 5.0
+                if require_recent_ref and str(payload.get("error") or "").strip() and not payload.get("is_interrupt"):
+                    release_reserved(invocation_id=inv, force_rollback=True, deadline=dl)
+                else:
+                    commit_reserved(invocation_id=inv, deadline=dl)
                 record_commit_from_post(payload, require_recent_ref=require_recent_ref)
     except Exception:
         pass
     return 0
 
-
 def main_post() -> int: return _run_post(False)
 def main_failure() -> int: return _run_post(True)
-
 
 def main(remote_sha_fetcher: RemoteShaFetcher = None, pr_meta_fetcher: PrMetaFetcher = None, pr_diff_equiv_checker: PrDiffEquivChecker = None) -> int:
     try:
