@@ -8,7 +8,7 @@
 claude plugin update your-turn@your-turn
 ```
 
-リリースごとに `plugin.json` のバージョンが上がった分を取り込みます。`skills/board/assets/board.html` に画面更新があった場合は、窓口セッションで既存の `boardUrl` の Artifact に対して HTML 本体を上書き更新（`update`）すると、既存の URL と保存済みアイテムを保ったまま新しい画面が反映されます。
+リリースごとに `plugin.json` のバージョンが上がった分を取り込みます。`skills/board/assets/board.html` に画面更新があった場合は、窓口セッションで既存の `boardUrl` の Artifact に対して HTML 本体を上書き更新（`update`）すると、既存の URL と保存済みアイテムを保ったまま新しい画面が反映されます（REPLIED の「送る」ボタンを使うには、capabilities を `{"db": {}, "user": {}, "room": {}}` にして更新します）。
 
 ## 返事履歴を持ち出す
 
