@@ -222,10 +222,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             fetcher = github_pack.fetch_pr_head_sha if gh_on else None
             meta_fetcher = github_pack.fetch_pr_meta if gh_on else None
             diff_checker = github_pack.verify_pr_diff_unchanged if gh_on else None
+            bot_checker = github_pack.is_own_pr_bot_only_thread if gh_on else None
             return stop_gate.main(
                 remote_sha_fetcher=fetcher,
                 pr_meta_fetcher=meta_fetcher,
                 pr_diff_equiv_checker=diff_checker,
+                bot_thread_checker=bot_checker,
             )
         if hc == "stop-gate-post":
             from yt import stop_gate

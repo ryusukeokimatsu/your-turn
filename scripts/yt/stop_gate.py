@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""止まる 4 条件の決定論的ゲート（PreToolUse / PostToolUse / PostToolUseFailure）。
-システム確認（ask）は出さず、信頼済み承認＋単一実行エンベロープ一致時は allow、それ以外はすべて deny で窓口・ボードへ集約する。"""
+"""止まる 4 条件の決定論的ゲート（PreToolUse / PostToolUse / PostToolUseFailure）。"""
 import hashlib, json, os, re, shlex, sys, time
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from yt.approval import (
-    FULL_HEX_OID_RE, SLUG_ONLY_RE, PrDiffEquivChecker, PrMetaFetcher, RemoteShaFetcher, approval_dir,
+    FULL_HEX_OID_RE, SLUG_ONLY_RE, PrDiffEquivChecker, PrMetaFetcher, RemoteShaFetcher,
     check_pr_merge_method_allowed, commit_reserved, encode_pr_merge_key, is_subsession_transcript,
     origin_push_slug_of_dir, pretool_lease_seconds, release_reserved, reserve_record_with_meta,
 )
+
+HDoc = Tuple[str, bool, bool]
+BotThreadChecker = Optional[Callable[..., bool]]
 from yt.config import config_paths, personal_repos
 from yt.stop_check import record_commit_from_post
 
+_SLUG_P = r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"
 _PR_REF_NUM_RE = re.compile(r"^\d+$")
-_PR_URL_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)(?:/.*)?$", re.I)
-_ISSUE_URL_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(\d+)(?:/.*)?$", re.I)
-_GH_API_REPO_NUM_RE = re.compile(r"^(?:https://api\.github\.com/)?/?repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:pulls|issues)/(\d+)(?:/.*)?$", re.I)
-_GH_API_REPO_RE = re.compile(r"^(?:https://api\.github\.com/)?/?repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/.*)?$", re.I)
+_PR_URL_RE = re.compile(rf"^https://github\.com/{_SLUG_P}/pull/(\d+)(?:/.*)?$", re.I)
+_ISSUE_URL_RE = re.compile(rf"^https://github\.com/{_SLUG_P}/issues/(\d+)(?:/.*)?$", re.I)
+_GH_API_REPO_NUM_RE = re.compile(rf"^(?:https://api\.github\.com/)?/?repos/{_SLUG_P}/(pulls|issues)/(\d+)(/.*)?$", re.I)
+_GH_API_REPO_RE = re.compile(rf"^(?:https://api\.github\.com/)?/?repos/{_SLUG_P}(?:/.*)?$", re.I)
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\([A-Za-z0-9_.-]+)|([A-Za-z0-9_.-]+))([^\n]*)\n(.*?)\n[ \t]*(?:\2|\3|\4|\5)(?=\n|$)", re.S)
 _SHELL_NAMES = {"sh", "bash", "zsh", "dash", "ksh"}
@@ -45,10 +48,6 @@ def _resolve_origin_slug(repo_dir: str) -> str:
     return origin_push_slug_of_dir(repo_dir) if (repo_dir and os.path.isdir(repo_dir)) else ""
 
 
-def _has_chained_approval_grant(cmd: str, adir: str) -> bool:
-    return bool(re.search(r"(?:yt(?:\.py)?|approval\.py)[\"']?\s+(?:approval|grant)\b", cmd) or (adir and adir in cmd))
-
-
 def _scan_sub_end(text: str, start: int, opener: str) -> int:
     n = len(text)
     if opener == "`":
@@ -71,6 +70,12 @@ def _scan_sub_end(text: str, start: int, opener: str) -> int:
     return n
 
 
+def _sub_op(s: str, i: int) -> str:
+    if s[i] == "`":
+        return "`"
+    return "$(" if (s[i] == "$" and i + 1 < len(s) and s[i + 1] == "(" and not (i + 2 < len(s) and s[i + 2] == "(")) else ""
+
+
 def _extract_cmd_subs(text: str) -> List[str]:
     subs, i, n, in_s, esc = [], 0, len(text), False, False
     while i < n:
@@ -79,8 +84,8 @@ def _extract_cmd_subs(text: str) -> List[str]:
             esc, in_s = False, (in_s and c != "'"); i += 1
         elif c in ("\\", "'"):
             esc, in_s = (c == "\\"), (c == "'"); i += 1
-        elif c == "`" or (c == "$" and i + 1 < n and text[i + 1] == "(" and not (i + 2 < n and text[i + 2] == "(")):
-            op = "`" if c == "`" else "$("
+        elif _sub_op(text, i):
+            op = _sub_op(text, i)
             end = _scan_sub_end(text, i, op)
             subs.append(text[i + len(op) : end]); i = end + 1
         else:
@@ -88,8 +93,8 @@ def _extract_cmd_subs(text: str) -> List[str]:
     return subs
 
 
-def _split_shell(cmd: str, ext_hdocs: Optional[List[Tuple[str, bool, bool]]] = None) -> Tuple[List[Tuple[List[str], str, bool, bool, List[Tuple[str, bool, bool]]]], List[str], bool, List[Tuple[str, bool, bool]]]:
-    hdocs: List[Tuple[str, bool, bool]] = ext_hdocs if ext_hdocs is not None else []
+def _split_shell(cmd: str, ext_hdocs: Optional[List[HDoc]] = None) -> Tuple[List[Tuple[List[str], str, bool, bool, List[HDoc]]], List[str], bool, List[HDoc]]:
+    hdocs: List[HDoc] = ext_hdocs if ext_hdocs is not None else []
     cmd_subs: List[str] = []
 
     def _hd_repl(m: re.Match) -> str:
@@ -123,8 +128,7 @@ def _split_shell(cmd: str, ext_hdocs: Optional[List[Tuple[str, bool, bool]]] = N
                     buf.extend(["'", '"', "'", '"', "'"]); i += 2; continue
                 esc = True; buf.append(ch); i += 1; continue
             buf.append(ch); in_s = ch != "'"
-            if not in_s:
-                ansi_s = False
+            ansi_s = ansi_s and in_s
             i += 1; continue
         if in_d:
             if ch == "\\":
@@ -133,8 +137,8 @@ def _split_shell(cmd: str, ext_hdocs: Optional[List[Tuple[str, bool, bool]]] = N
                 esc = True; buf.append(ch); i += 1; continue
             if ch == '"':
                 in_d = False; buf.append(ch); i += 1; continue
-            if ch == "`" or (ch == "$" and i + 1 < n and work[i + 1] == "(" and not (i + 2 < n and work[i + 2] == "(")):
-                op = "`" if ch == "`" else "$("
+            op = _sub_op(work, i)
+            if op:
                 has_sub, end = True, _scan_sub_end(work, i, op)
                 cmd_subs.append(work[i + len(op) : end]); buf.append("__SUB__"); i = end + 1; continue
             buf.append(ch); i += 1; continue
@@ -151,8 +155,8 @@ def _split_shell(cmd: str, ext_hdocs: Optional[List[Tuple[str, bool, bool]]] = N
             in_s = True; buf.append(ch); i += 1; continue
         if ch == '"':
             in_d = True; buf.append(ch); i += 1; continue
-        if ch == "`" or (ch == "$" and i + 1 < n and work[i + 1] == "(" and not (i + 2 < n and work[i + 2] == "(")):
-            op = "`" if ch == "`" else "$("
+        op = _sub_op(work, i)
+        if op:
             has_sub, end = True, _scan_sub_end(work, i, op)
             cmd_subs.append(work[i + len(op) : end]); buf.append(" __SUB__ "); i = end + 1; continue
         if ch in ("<", ">") or (ch == "&" and i + 1 < n and work[i + 1] == ">"):
@@ -169,10 +173,10 @@ def _split_shell(cmd: str, ext_hdocs: Optional[List[Tuple[str, bool, bool]]] = N
             while i < n and (rq or work[i] not in " \t\r\n;|&()<>"):
                 if work[i] == "\\" and i + 1 < n and rq != "'":
                     i += 2; continue
-                if rq != "'" and (work[i] == "`" or (work[i] == "$" and i + 1 < n and work[i + 1] == "(" and not (i + 2 < n and work[i + 2] == "("))):
-                    op = "`" if work[i] == "`" else "$("
-                    has_sub, end = True, _scan_sub_end(work, i, op)
-                    cmd_subs.append(work[i + len(op) : end]); i = end + 1; continue
+                op_r = "" if rq == "'" else _sub_op(work, i)
+                if op_r:
+                    has_sub, end = True, _scan_sub_end(work, i, op_r)
+                    cmd_subs.append(work[i + len(op_r) : end]); i = end + 1; continue
                 if rq:
                     rq = "" if work[i] == rq else rq
                 elif work[i] in ("'", '"'):
@@ -194,7 +198,7 @@ def _split_shell(cmd: str, ext_hdocs: Optional[List[Tuple[str, bool, bool]]] = N
 
     malformed = malformed or in_s or in_d or esc
     _push("")
-    parsed: List[Tuple[List[str], str, bool, bool, List[Tuple[str, bool, bool]]]] = []
+    parsed: List[Tuple[List[str], str, bool, bool, List[HDoc]]] = []
     for s_txt, sb, hr, hs in segs_raw:
         try:
             raw_toks = shlex.split(s_txt) if s_txt else []
@@ -245,31 +249,7 @@ def _norm_repo_arg(raw: str) -> str:
     return c.lower() if SLUG_ONLY_RE.fullmatch(c) else (m_url.group(1).lower() if m_url else "")
 
 
-def _is_personal_issue_memo(cmd_toks: List[str]) -> bool:
-    sub = cmd_toks[2] if (len(cmd_toks) >= 4 and os.path.basename(cmd_toks[0]) == "gh" and cmd_toks[1] == "issue") else ""
-    p_repos = personal_repos() if sub in ("create", "comment", "edit") else set()
-    if not p_repos:
-        return False
-    ri = 4 if (sub in ("comment", "edit") and cmd_toks[3].isdigit() and len(cmd_toks) >= 5) else 3
-    rt = cmd_toks[ri]
-    if rt in ("-R", "--repo"):
-        slug, rem = (_norm_repo_arg(cmd_toks[ri + 1]), cmd_toks[ri + 2 :]) if ri + 1 < len(cmd_toks) else ("", [])
-    elif rt.startswith("--repo=") or (len(rt) > 2 and rt.startswith("-R") and not rt.startswith("--")):
-        slug, rem = _norm_repo_arg(rt.split("=", 1)[1] if rt.startswith("--repo=") else rt[2:]), cmd_toks[ri + 1 :]
-    elif ri == 3 and sub in ("comment", "edit") and _ISSUE_URL_RE.fullmatch(rt.strip()):
-        slug, rem = _ISSUE_URL_RE.fullmatch(rt.strip()).group(1).lower(), cmd_toks[4:]  # type: ignore[union-attr]
-    else:
-        return False
-    if not slug or slug not in p_repos:
-        return False
-    return not any(
-        t in ("-w", "--web", "-R", "--repo") or t.startswith(("--web=", "--repo=", "-R"))
-        or bool(_ISSUE_URL_RE.fullmatch(t.strip()) and cmd_toks[ri + 1 + idx - 1] not in ("-b", "--body", "-t", "--title"))
-        for idx, t in enumerate(rem)
-    )
-
-
-def _read_body_file(arg: str, cwd: str, hds: List[Tuple[str, bool, bool]]) -> Optional[str]:
+def _read_body_file(arg: str, cwd: str, hds: List[HDoc]) -> Optional[str]:
     if arg == "-":
         return hds[0][0] if (len(hds) == 1 and hds[0][2]) else None
     p = os.path.expanduser(arg)
@@ -280,24 +260,32 @@ def _read_body_file(arg: str, cwd: str, hds: List[Tuple[str, bool, bool]]) -> Op
         return None
 
 
-def _classify_gh(toks: List[str], eff_cwd: str, single_clean: bool, chained: bool, hds: Optional[List[Tuple[str, bool, bool]]] = None) -> Optional[Dict[str, object]]:
-    if single_clean and not chained and _is_personal_issue_memo(toks):
-        return None
-    repos, rest, has_web, i = [], [], False, 1
+def _opt_val(seq: List[str], idx: int) -> Tuple[str, str, int, bool]:
+    a = seq[idx]
+    if a.startswith("--") and "=" in a:
+        k, v = a.split("=", 1)
+        return k, v, 1, True
+    return (a, seq[idx + 1], 2, True) if idx + 1 < len(seq) else (a, "", 1, False)
+
+
+def _classify_gh(
+    toks: List[str], eff_cwd: str, single_clean: bool, hds: Optional[List[HDoc]] = None,
+    bot_thread_checker: BotThreadChecker = None, deadline: Optional[float] = None,
+) -> Optional[Dict[str, object]]:
+    repos, rest, has_web, has_host, i = [], [], False, False, 1
     while i < len(toks):
         t = toks[i]
-        if t in ("-R", "--repo") and i + 1 < len(toks):
-            repos.append(toks[i + 1].strip()); i += 2
-        elif t.startswith("--repo="):
-            repos.append(t.split("=", 1)[1].strip()); i += 1
+        opt, val, step, has_v = _opt_val(toks, i)
+        if opt in ("-R", "--repo") and has_v:
+            repos.append(val.strip()); i += step
         elif len(t) > 2 and t.startswith("-R") and not t.startswith("--"):
             repos.append(t[2:].strip()); i += 1
-        elif t in ("-H", "--hostname") and i + 1 < len(toks):
-            i += 2
+        elif opt == "--hostname" and has_v:
+            has_host = True; i += step
         elif t in _GH_VAL_FLAGS and rest[:1] in (["pr"], ["issue"]) and i + 1 < len(toks):
             rest.extend([t, toks[i + 1]]); i += 2
         else:
-            has_web = has_web or t in ("-w", "--web") or t.startswith("--web=")
+            has_web = has_web or opt in ("-w", "--web")
             rest.append(t); i += 1
     if not rest:
         return None
@@ -308,83 +296,86 @@ def _classify_gh(toks: List[str], eff_cwd: str, single_clean: bool, chained: boo
     cat, sub = rest[0], (rest[1] if len(rest) >= 2 else "")
 
     if cat == "pr" and sub == "merge":
-        merge_flag = sha = num = url_slug = ""
-        has_auto = unknown_flag = False
+        mflag = sha = num = url_slug = ""
+        has_auto = unk = False
         j = 2
         while j < len(rest):
             t = rest[j]
+            opt, val, step, has_v = _opt_val(rest, j)
             if t in ("--squash", "--merge", "--rebase"):
-                unknown_flag, merge_flag, j = (unknown_flag or bool(merge_flag and merge_flag != t)), t, j + 1
+                unk, mflag, j = (unk or bool(mflag and mflag != t)), t, j + 1
             elif t in ("--delete-branch", "-d", "--auto"):
                 has_auto, j = (has_auto or t == "--auto"), j + 1
-            elif t == "--match-head-commit" and j + 1 < len(rest):
-                sha, j = rest[j + 1].strip().lower(), j + 2
-            elif t.startswith("--match-head-commit="):
-                sha, j = t.split("=", 1)[1].strip().lower(), j + 1
+            elif opt == "--match-head-commit" and has_v:
+                sha, j = val.strip().lower(), j + step
             elif t.startswith("-"):
-                unknown_flag, j = True, j + 1
+                unk, j = True, j + 1
             else:
-                unknown_flag, m_u = (unknown_flag or bool(num)), _PR_URL_RE.fullmatch(t)
+                unk, m_u = (unk or bool(num)), _PR_URL_RE.fullmatch(t)
                 if m_u:
                     url_slug, num = m_u.group(1).lower(), m_u.group(2)
                 elif _PR_REF_NUM_RE.fullmatch(t):
                     num = t
                 else:
-                    unknown_flag = True
+                    unk = True
                 j += 1
         repo_conflict = repo_conflict or bool(url_slug and explicit_slug and url_slug != explicit_slug)
-        final_slug = url_slug or eff_slug
+        f_slug = url_slug or eff_slug
         if has_auto or not num or not FULL_HEX_OID_RE.fullmatch(sha):
-            tgt_err = "gh-pr-merge:auto-merge-not-allowed" if has_auto else ("gh-pr-merge-current:missing-number" if not num else "gh-pr-merge:missing-match-head-commit")
-            return {"action": "merge", "label": "gh pr merge", "targets": [tgt_err], "mustDeny": True, "strictAllow": False}
-        if not final_slug or repo_conflict or unknown_flag or has_web:
+            return {"action": "merge", "label": "gh pr merge", "targets": ["gh-pr-merge:invalid"], "mustDeny": True, "strictAllow": False}
+        if not f_slug or repo_conflict or unk or has_web:
             return {"action": "merge", "label": "gh pr merge", "targets": ["gh-pr-merge:non-standard"], "strictAllow": False}
-        return {"action": "merge", "label": f"gh pr merge {final_slug}#{num}", "targets": [encode_pr_merge_key(final_slug, num, sha)], "displayHint": f"{final_slug}#{num}", "prSlug": final_slug, "prNum": num, "mergeFlag": merge_flag, "strictAllow": single_clean}
+        return {"action": "merge", "label": f"gh pr merge {f_slug}#{num}", "targets": [encode_pr_merge_key(f_slug, num, sha)], "displayHint": f"{f_slug}#{num}", "prSlug": f_slug, "prNum": num, "mergeFlag": mflag, "strictAllow": single_clean}
 
     if (cat == "pr" and sub in ("comment", "review", "close", "edit")) or (cat == "issue" and sub in ("create", "comment", "edit", "close", "delete")):
-        if cat == "pr" and sub == "edit" and not any(a == "--add-reviewer" or a.startswith("--add-reviewer=") for a in rest[2:]):
+        if cat == "pr" and sub == "edit" and not any(a in ("--add-reviewer", "--add-label") or a.startswith(("--add-reviewer=", "--add-label=")) for a in rest[2:]):
             return None
-        num, url_slug, k = "", "", 2
-        parts: List[str] = []
-        body_bad = is_approve = is_req_chg = unk_flag = False
-        reviewers: List[str] = []
-        seg_hds = hds or []
+        num, url_slug, k, parts, revs, lbls = "", "", 2, [], [], []
+        body_bad = is_apr = is_rc = unk = edit_o = False
+        edit_v = {"--remove-label", "--add-assignee", "--remove-assignee", "--remove-reviewer", "--add-project", "--remove-project", "--milestone"}
         while k < len(rest):
             a = rest[k]
-            if (a in ("-b", "--body", "-t", "--title", "-m", "--message") or (sub == "close" and a in ("-c", "--comment"))) and k + 1 < len(rest):
-                parts.append(("T:" if a in ("-t", "--title") else "B:") + rest[k + 1]); k += 2; continue
-            if a.startswith(("--body=", "--title=", "--message=")) or (sub == "close" and a.startswith("--comment=")):
-                parts.append(("T:" if a.startswith("--title=") else "B:") + a.split("=", 1)[1]); k += 1; continue
-            if a in ("-F", "--body-file") and k + 1 < len(rest):
-                bf = _read_body_file(rest[k + 1], eff_cwd, seg_hds)
-                (parts.append("B:" + bf) if bf is not None else None); body_bad = body_bad or (bf is None); k += 2; continue
-            if a.startswith("--body-file="):
-                bf = _read_body_file(a.split("=", 1)[1], eff_cwd, seg_hds)
-                (parts.append("B:" + bf) if bf is not None else None); body_bad = body_bad or (bf is None); k += 1; continue
-            if cat == "pr" and sub == "edit" and a == "--add-reviewer" and k + 1 < len(rest):
-                reviewers.append(rest[k + 1]); k += 2; continue
-            if cat == "pr" and sub == "edit" and a.startswith("--add-reviewer="):
-                reviewers.append(a.split("=", 1)[1]); k += 1; continue
+            opt, val, step, has_v = _opt_val(rest, k)
+            if (opt in ("-b", "--body", "-t", "--title", "-m", "--message") or (sub == "close" and opt in ("-c", "--comment"))) and has_v:
+                edit_o = edit_o or (sub == "edit" and opt in ("-m", "--message"))
+                (parts.append(("T:" if opt in ("-t", "--title") else "B:") + val) if not (sub == "edit" and opt in ("-m", "--message")) else None)
+                k += step; continue
+            if opt in ("-F", "--body-file") and has_v:
+                bf = _read_body_file(val, eff_cwd, hds or [])
+                (parts.append("B:" + bf) if bf is not None else None); body_bad = body_bad or (bf is None); k += step; continue
+            if sub == "edit" and opt == "--add-label" and has_v:
+                lbls.extend(x.strip() for x in val.split(",") if x.strip()); k += step; continue
+            if cat == "pr" and sub == "edit" and opt == "--add-reviewer" and has_v:
+                revs.append(val); k += step; continue
             if cat == "pr" and sub == "review" and a in ("--approve", "-a", "--request-changes", "-r", "--comment", "-c"):
-                is_approve, is_req_chg = is_approve or (a in ("--approve", "-a")), is_req_chg or (a in ("--request-changes", "-r")); k += 1; continue
-            if a in _GH_VAL_FLAGS:
-                k += 2; continue
+                is_apr, is_rc = is_apr or (a in ("--approve", "-a")), is_rc or (a in ("--request-changes", "-r")); k += 1; continue
+            if (opt in _GH_VAL_FLAGS or (sub == "edit" and opt in edit_v)) and has_v:
+                edit_o = edit_o or (sub == "edit"); k += step; continue
             m_p = (_PR_URL_RE if cat == "pr" else _ISSUE_URL_RE).fullmatch(a)
             if m_p:
-                url_slug, num = m_p.group(1).lower(), m_p.group(2); k += 1; continue
-            if a.startswith("-") and (len(a) > 2 and a[1] in "btmcFar" or sub == "close"):
-                unk_flag = True
-            elif not a.startswith("-") and _PR_REF_NUM_RE.fullmatch(a) and not num:
+                unk, url_slug, num, k = (unk or bool(url_slug or num)), m_p.group(1).lower(), m_p.group(2), k + 1; continue
+            if a.startswith("-"):
+                edit_o, unk = (edit_o or sub == "edit"), (unk or (len(a) > 2 and a[1] in "btmcFar") or sub == "close")
+            elif _PR_REF_NUM_RE.fullmatch(a) and not num:
                 num = a
+            else:
+                unk = True
             k += 1
         repo_conflict = repo_conflict or bool(url_slug and explicit_slug and url_slug != explicit_slug)
-        final_slug = url_slug or eff_slug
-        tgt = (final_slug or f"gh:{eff_cwd}") if sub == "create" else (f"{final_slug}#{num}" if (final_slug and num) else (final_slug or f"gh:{eff_cwd}"))
-        strict_ok = bool(single_clean and final_slug and (sub == "create" or num) and not repo_conflict and not has_web and not unk_flag)
+        f_slug = url_slug or eff_slug
+        tgt = (f_slug or f"gh:{eff_cwd}") if sub == "create" else (f"{f_slug}#{num}" if (f_slug and num) else (f_slug or f"gh:{eff_cwd}"))
+        strict_ok = bool(single_clean and f_slug and (sub == "create" or num) and not repo_conflict and not has_web and not unk)
+        if cat == "issue" and sub in ("create", "comment", "edit") and strict_ok and (explicit_slug or url_slug) in personal_repos() and not lbls:
+            return None
         if cat == "issue" and sub == "delete":
             return {"action": "deploy", "label": "gh issue delete", "targets": [tgt], "displayHint": tgt, "strictAllow": strict_ok}
-        p_kind = "close" if sub == "close" else ("reviewer" if (cat == "pr" and sub == "edit") else ("approve" if is_approve else ("request_changes" if is_req_chg else "post")))
-        p_parts: Optional[List[str]] = None if body_bad else (reviewers if p_kind == "reviewer" else parts)
+        if sub == "edit" and lbls:
+            p_kind, p_parts = "label", (None if (body_bad or parts or revs or edit_o) else lbls)
+        elif cat == "pr" and sub == "edit":
+            p_kind, p_parts = "reviewer", (None if (body_bad or parts or lbls or edit_o) else revs)
+        else:
+            p_kind = "close" if sub == "close" else ("approve" if is_apr else ("request_changes" if is_rc else "post"))
+            p_parts = None if body_bad else parts
         return {"action": "external_post", "label": f"gh {cat} {sub}", "targets": [tgt], "displayHint": tgt, "postKind": p_kind, "postParts": p_parts, "strictAllow": strict_ok}
 
     if cat == "release" and sub in ("create", "delete"):
@@ -392,27 +383,32 @@ def _classify_gh(toks: List[str], eff_cwd: str, single_clean: bool, chained: boo
         return {"action": "deploy", "label": f"gh release {sub}", "targets": [tgt], "displayHint": tgt, "strictAllow": bool(single_clean and eff_slug and not repo_conflict and not has_web)}
 
     if cat == "api":
-        method = ep = ""
-        has_field = has_input = False
+        method = ep = input_arg = ""
+        has_field = has_input = bad_api = False
+        api_fields: List[Tuple[str, str]] = []
         joined, j = " ".join(rest[1:]), 1
         while j < len(rest):
             t = rest[j]
-            if t in ("-X", "--method") and j + 1 < len(rest):
-                method = rest[j + 1].strip().upper(); j += 2
-            elif t.startswith("--method=") or (len(t) > 2 and t.startswith("-X")):
-                method = (t.split("=", 1)[1] if t.startswith("--") else t[2:]).strip().upper(); j += 1
-            elif t in ("-f", "-F", "--field", "--raw-field") and j + 1 < len(rest):
-                has_field = True; j += 2
-            elif t.startswith(("-f", "-F", "--field=", "--raw-field=")):
-                has_field = True; j += 1
-            elif t == "--input" or t.startswith("--input="):
-                has_input = True; j += 2 if t == "--input" else 1
-            elif t in ("-H", "--header", "-q", "--jq", "-t", "--template", "--cache") and j + 1 < len(rest):
-                j += 2
-            else:
-                if not t.startswith("-") and not ep:
-                    ep = t
+            opt, val, step, has_v = _opt_val(rest, j)
+            if opt in ("-X", "--method") and has_v:
+                method, j = val.strip().upper(), j + step
+            elif len(t) > 2 and t.startswith("-X") and not t.startswith("--"):
+                method, j = t[2:].strip().upper(), j + 1
+            elif (opt in ("-f", "-F", "--field", "--raw-field") and has_v) or (len(t) > 2 and t[:2] in ("-f", "-F")):
+                raw_kv = val if (opt in ("-f", "-F", "--field", "--raw-field") and (step == 2 or "=" in t)) else t[2:]
+                fk, eq, fv = raw_kv.partition("=")
+                has_field, bad_api, j = True, (bad_api or not eq), j + (step if (opt in ("-f", "-F", "--field", "--raw-field") and (step == 2 or "=" in t)) else 1)
+                if eq:
+                    api_fields.append((fk.strip(), fv.strip()))
+            elif opt == "--input" and has_v:
+                bad_api, has_input, input_arg, j = (bad_api or has_input), True, val, j + step
+            elif opt in ("-H", "--header", "-q", "--jq", "-t", "--template", "--cache") and has_v:
+                j += step
+            elif t in ("--silent", "-i", "--include"):
                 j += 1
+            else:
+                bad_api, ep, j = (bad_api or t.startswith("-") or bool(ep)), (ep or ("" if t.startswith("-") else t)), j + 1
+        ep = ep.replace("{owner}/{repo}", eff_slug) if eff_slug else ep
         if re.search(r"/pulls/\d+/merge\b", ep) or re.search(r"\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b", joined):
             return {"action": "merge", "label": "gh api merge", "targets": ["gh-pr-merge:missing-match-head-commit"], "mustDeny": True, "strictAllow": False}
         if not (method in ("POST", "PUT", "PATCH", "DELETE") or (method != "GET" and (has_field or has_input))):
@@ -421,12 +417,38 @@ def _classify_gh(toks: List[str], eff_cwd: str, single_clean: bool, chained: boo
             method == "PATCH" and re.search(r"(?:^|/)issues/\d+$", ep) and "state" not in joined and "closed" not in joined
         ):
             return None
+        in_obj = None
+        if has_input and not bad_api:
+            try:
+                in_s = _read_body_file(input_arg, eff_cwd, hds or [])
+                in_obj = json.loads(in_s) if in_s is not None else None
+            except ValueError:
+                in_obj = None
         m_rn = _GH_API_REPO_NUM_RE.match(ep)
         m_ro = _GH_API_REPO_RE.match(ep) if not m_rn else None
-        tgt = f"{m_rn.group(1).lower()}#{m_rn.group(2)}" if m_rn else (m_ro.group(1).lower() if m_ro else (eff_slug or f"gh:{eff_cwd}"))
+        rn_slug, rn_kind, rn_num, rn_tail = (m_rn.group(1).lower(), m_rn.group(2).lower(), m_rn.group(3), (m_rn.group(4) or "")) if m_rn else ("", "", "", "")
+        m_cid = re.fullmatch(r"/comments/(\d+)/replies/?", rn_tail, re.I) if rn_kind == "pulls" else None
+        tgt = f"{rn_slug}#{rn_num}" if m_rn else (m_ro.group(1).lower() if m_ro else (eff_slug or f"gh:{eff_cwd}"))
         strict_ok = bool(single_clean and not repo_conflict and (m_rn or m_ro or (eff_slug and ep == "graphql")))
-        api_kind = "close" if ("state" in joined and "closed" in joined) else "opaque"
-        return {"action": "external_post", "label": "gh api", "targets": [tgt], "displayHint": tgt, "postKind": api_kind, "postParts": None, "strictAllow": strict_ok}
+        if m_cid and not bad_api and method in ("", "POST"):
+            rep_b = api_fields[0][1] if (len(api_fields) == 1 and not has_input and api_fields[0][0] == "body") else (
+                in_obj.get("body") if (has_input and not api_fields and isinstance(in_obj, dict) and set(in_obj) == {"body"} and isinstance(in_obj.get("body"), str)) else None
+            )
+            if rep_b is not None and (not explicit_slug or explicit_slug == rn_slug):
+                if strict_ok and not has_host and bot_thread_checker is not None:
+                    o_r, r_r = m_rn.group(1).split("/", 1)  # type: ignore[union-attr]
+                    if bot_thread_checker(o_r, r_r, rn_num, m_cid.group(1), timeout=min(4.0, max(0.2, (deadline or time.monotonic() + 4.0) - time.monotonic()))):
+                        return None
+                return {"action": "external_post", "label": "gh api reply", "targets": [tgt], "displayHint": tgt, "postKind": "post", "postParts": [f"C:{m_cid.group(1)}", f"B:{rep_b}"], "strictAllow": strict_ok}
+        if m_rn and re.fullmatch(r"/labels/?", rn_tail, re.I) and method in ("", "POST"):
+            lbls = [v for k, v in api_fields if k in ("labels[]", "labels") and v and not v.startswith(("[", "@"))]
+            ok_l = not bad_api and len(lbls) == len(api_fields)
+            if has_input and ok_l:
+                al = in_obj.get("labels") if (isinstance(in_obj, dict) and set(in_obj) == {"labels"}) else (in_obj if isinstance(in_obj, list) else None)
+                ok_l = isinstance(al, list) and bool(al) and all(isinstance(x, str) and x.strip() for x in al)
+                lbls.extend(x.strip() for x in (al or []) if ok_l)
+            return {"action": "external_post", "label": "gh api labels", "targets": [tgt], "displayHint": tgt, "postKind": "label", "postParts": (lbls if (ok_l and lbls) else None), "strictAllow": strict_ok}
+        return {"action": "external_post", "label": "gh api", "targets": [tgt], "displayHint": tgt, "postKind": ("close" if ("state" in joined and "closed" in joined) else "opaque"), "postParts": None, "strictAllow": strict_ok}
     return None
 
 
@@ -485,24 +507,29 @@ def _is_deploy_argv(argv0: str, prog: str, args: List[str]) -> bool:
     return False
 
 
-def _detect_bash_hits(cmd: str, cwd: str, adir: str, depth: int = 0, ext_hdocs: Optional[List[Tuple[str, bool, bool]]] = None) -> List[Dict[str, object]]:
+def _deploy_hit(label: str, cur_cwd: str, strict_ok: bool) -> Dict[str, object]:
+    slug = _resolve_origin_slug(cur_cwd)
+    return {"action": "deploy", "label": label, "targets": [slug, cur_cwd] if slug else [cur_cwd], "displayHint": slug or cur_cwd, "strictAllow": strict_ok}
+
+
+def _detect_bash_hits(
+    cmd: str, cwd: str, depth: int = 0, ext_hdocs: Optional[List[HDoc]] = None,
+    bot_thread_checker: BotThreadChecker = None, deadline: Optional[float] = None,
+) -> List[Dict[str, object]]:
     if not cmd or not cmd.strip():
         return []
     if depth > 4:
         return [{"action": "deploy", "label": "nested-shell", "targets": ["shell:max-depth"], "mustDeny": True, "strictAllow": False}]
-    chained = _has_chained_approval_grant(cmd, adir) if depth == 0 else False
     segs, cmd_subs, malformed, hdocs = _split_shell(cmd, ext_hdocs)
     non_empty = [s for s in segs if s[0] or s[2] or s[3] or s[4]]
     main_idx = -1
     if depth == 0 and not malformed and not cmd_subs:
         if len(non_empty) == 1:
             main_idx = 0
-        elif len(non_empty) == 2 and non_empty[0][0][:1] == ["cd"] and len(non_empty[0][0]) == 2 and not non_empty[0][2] and not non_empty[0][3] and not non_empty[0][4] and non_empty[1][1] == "&&":
+        elif len(non_empty) == 2 and non_empty[0][0][:1] == ["cd"] and len(non_empty[0][0]) == 2 and not any(non_empty[0][2:5]) and non_empty[1][1] == "&&":
             main_idx = 1
-        if main_idx >= 0:
-            _, _, hr, hs, hds = non_empty[main_idx]
-            if hr or hs or len(hds) > 1 or (hds and not hds[0][2]):
-                main_idx = -1
+        if main_idx >= 0 and (non_empty[main_idx][2] or non_empty[main_idx][3] or len(non_empty[main_idx][4]) > 1 or (non_empty[main_idx][4] and not non_empty[main_idx][4][0][2])):
+            main_idx = -1
 
     hits: List[Dict[str, object]] = []
     cur_cwd = cwd
@@ -518,77 +545,69 @@ def _detect_bash_hits(cmd: str, cwd: str, adir: str, depth: int = 0, ext_hdocs: 
         argv0, prog, args = argv[0], os.path.basename(argv[0]), argv[1:]
         single_clean = bool(idx == main_idx and not had_prefix)
         if prog in _SHELL_NAMES or prog == "eval":
-            nested: List[str] = [" ".join(args)] if prog == "eval" else [hb for hb, _, _ in hds]
-            has_c = False
+            nested = [" ".join(args)] if prog == "eval" else [hb for hb, _, _ in hds]
             if prog in _SHELL_NAMES:
-                for ai, a in enumerate(args):
-                    if (a == "-c" or (a.startswith("-") and not a.startswith("--") and "c" in a[1:])) and ai + 1 < len(args):
-                        nested.insert(0, args[ai + 1]); has_c = True; break
-                if not has_c:
+                c_idx = next((ai for ai, a in enumerate(args) if (a == "-c" or (a.startswith("-") and not a.startswith("--") and "c" in a[1:])) and ai + 1 < len(args)), -1)
+                if c_idx >= 0:
+                    nested.insert(0, args[c_idx + 1])
+                else:
                     s_pos = [a for a in args if not a.startswith("-")]
                     if s_pos and _is_deploy_argv(s_pos[0], os.path.basename(s_pos[0]), s_pos[1:]):
-                        slug = _resolve_origin_slug(cur_cwd)
-                        hits.append({"action": "deploy", "label": f"{prog} {s_pos[0]}", "targets": [slug, cur_cwd] if slug else [cur_cwd], "displayHint": slug or cur_cwd, "chainedGrant": chained, "strictAllow": bool(single_clean and not hds)})
-            for nc in nested:
-                for sh_hit in _detect_bash_hits(nc, cur_cwd, adir, depth + 1):
-                    hits.append(dict(sh_hit, strictAllow=False, chainedGrant=bool(sh_hit.get("chainedGrant") or chained)))
+                        hits.append(_deploy_hit(f"{prog} {s_pos[0]}", cur_cwd, bool(single_clean and not hds)))
+            hits.extend(dict(sh_hit, strictAllow=False) for nc in nested for sh_hit in _detect_bash_hits(nc, cur_cwd, depth + 1))
             continue
-        h = _classify_gh(argv, cur_cwd, single_clean, chained, hds) if prog == "gh" else (_classify_git(argv, cur_cwd, single_clean) if prog == "git" else None)
+        h = _classify_gh(argv, cur_cwd, single_clean, hds, (bot_thread_checker if depth == 0 else None), deadline) if prog == "gh" else (_classify_git(argv, cur_cwd, single_clean) if prog == "git" else None)
         if h is not None:
-            h["chainedGrant"] = chained
             hits.append(h)
         elif _is_deploy_argv(argv0, prog, args):
-            slug = _resolve_origin_slug(cur_cwd)
-            hits.append({"action": "deploy", "label": f"{prog} deploy", "targets": [slug, cur_cwd] if slug else [cur_cwd], "displayHint": slug or cur_cwd, "chainedGrant": chained, "strictAllow": single_clean})
+            hits.append(_deploy_hit(f"{prog} deploy", cur_cwd, single_clean))
 
-    for sub_cmd in cmd_subs:
-        for sh_hit in _detect_bash_hits(sub_cmd, cur_cwd, adir, depth + 1, hdocs):
-            hits.append(dict(sh_hit, strictAllow=False, chainedGrant=bool(sh_hit.get("chainedGrant") or chained)))
+    hits.extend(dict(sh_hit, strictAllow=False) for sub_cmd in cmd_subs for sh_hit in _detect_bash_hits(sub_cmd, cur_cwd, depth + 1, hdocs))
     return hits
 
 
-def _extract_mcp_targets(tool_name: str, tool_input: dict) -> Tuple[List[str], bool]:
-    owner, repo = str(tool_input.get("owner") or "").strip(), str(tool_input.get("repo") or "").strip()
-    pnum = str(tool_input.get("pullNumber") or tool_input.get("pull_number") or tool_input.get("issue_number") or "").strip()
-    targets: List[str] = [f"{owner}/{repo}#{pnum}" if pnum.isdigit() else f"{owner}/{repo}"] if (owner and repo) else []
-    targets.extend(str(tool_input[k]).strip() for k in ("channel", "channel_id", "room_id", "to", "id", "issueId", "issue_id", "identifier", "session_id") if isinstance(tool_input.get(k), str) and str(tool_input[k]).strip())
-    team = str(tool_input.get("team") or tool_input.get("teamId") or "").strip()
-    if team and not any(tool_input.get(k) for k in ("id", "issueId", "issue_id", "identifier")):
-        targets.append(f"linear-team:{team}")
-    return (targets, True) if targets else ([tool_name], False)
+def _extract_mcp_targets(tool_name: str, ti: dict) -> Tuple[List[str], bool]:
+    o, r = str(ti.get("owner") or "").strip(), str(ti.get("repo") or "").strip()
+    pn = str(ti.get("pullNumber") or ti.get("pull_number") or ti.get("issue_number") or "").strip()
+    tgts = ([f"{o}/{r}#{pn}" if pn.isdigit() else f"{o}/{r}"] if (o and r) else []) + [
+        str(ti[k]).strip() for k in ("channel", "channel_id", "room_id", "to", "id", "issueId", "issue_id", "identifier", "session_id") if isinstance(ti.get(k), str) and str(ti.get(k)).strip()
+    ]
+    team = str(ti.get("team") or ti.get("teamId") or "").strip()
+    if team and not any(ti.get(k) for k in ("id", "issueId", "issue_id", "identifier")):
+        tgts.append(f"linear-team:{team}")
+    return (tgts, True) if tgts else ([tool_name], False)
 
 
-def _detect_mcp_hits(tool_name: str, tool_input: object) -> List[Dict[str, object]]:
+def _detect_mcp_hits(tool_name: str, ti: object) -> List[Dict[str, object]]:
     m_rem = _MCP_REMOTE_SESSION_RE.fullmatch(tool_name)
     if m_rem:
-        tgts, concrete = _extract_mcp_targets(tool_name, tool_input if isinstance(tool_input, dict) else {})
+        tgts, concrete = _extract_mcp_targets(tool_name, ti if isinstance(ti, dict) else {})
         return [] if m_rem.group(1) != "delete_session" else [{"action": "deploy", "label": tool_name, "targets": tgts, "strictAllow": concrete}]
-    tl = tool_name.lower()
+    tl, st_l = tool_name.lower(), ""
     if _MCP_READONLY_RE.search(tl) or _MCP_DRAFT_SAFE_RE.search(tl) or "add_comment_to_pending_review" in tl:
         return []
-    if not isinstance(tool_input, dict):
+    if not isinstance(ti, dict):
         return [{"action": "external_post", "label": tool_name, "targets": [tool_name], "strictAllow": False}]
     if "merge_pull_request" in tl:
-        owner, repo = str(tool_input.get("owner") or "").strip(), str(tool_input.get("repo") or "").strip()
-        pnum, sha = str(tool_input.get("pullNumber") or tool_input.get("pull_number") or "").strip(), str(tool_input.get("sha") or "").strip().lower()
+        o, r = str(ti.get("owner") or "").strip(), str(ti.get("repo") or "").strip()
+        pn, sha = str(ti.get("pullNumber") or ti.get("pull_number") or "").strip(), str(ti.get("sha") or "").strip().lower()
         if not FULL_HEX_OID_RE.fullmatch(sha):
             return [{"action": "merge", "label": tool_name, "targets": ["gh-pr-merge:missing-match-head-commit"], "mustDeny": True, "strictAllow": False}]
-        return [{"action": "merge", "label": tool_name, "targets": [encode_pr_merge_key(f"{owner}/{repo}", pnum, sha)], "displayHint": f"{owner}/{repo}#{pnum}", "strictAllow": True}] if (owner and repo and pnum.isdigit()) else [{"action": "merge", "label": tool_name, "targets": ["gh-pr-merge:non-standard"], "strictAllow": False}]
+        return [{"action": "merge", "label": tool_name, "targets": [encode_pr_merge_key(f"{o}/{r}", pn, sha)], "displayHint": f"{o}/{r}#{pn}", "strictAllow": True}] if (o and r and pn.isdigit()) else [{"action": "merge", "label": tool_name, "targets": ["gh-pr-merge:non-standard"], "strictAllow": False}]
     if "linear" in tl and re.search(r"(?:save_issue|update_issue)", tl):
-        has_id = bool(tool_input.get("id") or tool_input.get("issueId") or tool_input.get("issue_id"))
-        st_l = str(tool_input.get("state") or tool_input.get("status") or tool_input.get("stateName") or "").strip().lower()
+        has_id = bool(ti.get("id") or ti.get("issueId") or ti.get("issue_id"))
+        st_l = str(ti.get("state") or ti.get("status") or ti.get("stateName") or "").strip().lower()
         need_ext, m_kind = not (has_id and st_l not in _LINEAR_TERMINAL_STATES), ("close" if (has_id and st_l in _LINEAR_TERMINAL_STATES) else "post")
     elif "github" in tl and "update_issue" in tl:
-        need_ext, m_kind = (str(tool_input.get("state") or "").strip().lower() == "closed"), "close"
+        need_ext, m_kind = (str(ti.get("state") or "").strip().lower() == "closed"), "close"
     elif ("calendar" in tl or "gcal" in tl) and re.search(r"(?:create_event|update_event|patch_event)", tl):
-        need_ext, m_kind = bool(tool_input.get("attendees")), "post"
+        need_ext, m_kind = bool(ti.get("attendees")), "post"
     else:
-        ev_u = str(tool_input.get("event") or "").strip().upper()
-        need_ext, m_kind = bool(_MCP_EXT_WRITE_RE.search(tl)), ("approve" if ("review" in tl and ev_u == "APPROVE") else "post")
+        need_ext, m_kind = bool(_MCP_EXT_WRITE_RE.search(tl)), ("approve" if ("review" in tl and str(ti.get("event") or "").strip().upper() == "APPROVE") else "post")
     if not need_ext:
         return []
-    tgts, concrete = _extract_mcp_targets(tool_name, tool_input)
-    m_parts = [("T:" if k in ("title", "summary") else "B:") + str(tool_input[k]) for k in ("text", "body", "message", "comment", "title", "description", "summary") if isinstance(tool_input.get(k), str) and str(tool_input.get(k)).strip()] + ([f"S:{str(tool_input.get('state') or tool_input.get('status') or tool_input.get('stateName') or '').strip().lower()}"] if (m_kind == "close" and "linear" in tl) else [])
+    tgts, concrete = _extract_mcp_targets(tool_name, ti)
+    m_parts = [("T:" if k in ("title", "summary") else "B:") + str(ti[k]) for k in ("text", "body", "message", "comment", "title", "description", "summary") if isinstance(ti.get(k), str) and str(ti.get(k)).strip()] + ([f"S:{st_l}"] if (m_kind == "close" and "linear" in tl) else [])
     return [{"action": "external_post", "label": tool_name, "targets": tgts, "postKind": m_kind, "postParts": m_parts, "strictAllow": concrete}]
 
 
@@ -596,79 +615,75 @@ def _invocation_key(payload: dict, fallback_cwd: str = "") -> str:
     tu = str(payload.get("tool_use_id") or "").strip()
     if tu:
         return f"tu:{tu}"
-    sess, tname, tinput = str(payload.get("session_id") or "").strip(), str(payload.get("tool_name") or "").strip(), payload.get("tool_input")
     raw_cwd = str(payload.get("cwd") or fallback_cwd or os.getcwd())
-    real_cwd = os.path.realpath(raw_cwd) if raw_cwd else ""
-    try:
-        canon_in = json.dumps(tinput, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    except TypeError:
-        canon_in = str(tinput or "")
-    return "fb:" + hashlib.sha256("\0".join((sess, real_cwd, tname, canon_in)).encode("utf-8")).hexdigest()[:24]
+    canon_in = json.dumps(payload.get("tool_input"), ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    seed = "\0".join((str(payload.get("session_id") or "").strip(), os.path.realpath(raw_cwd) if raw_cwd else "", str(payload.get("tool_name") or "").strip(), canon_in))
+    return "fb:" + hashlib.sha256(seed.encode("utf-8")).hexdigest()[:24]
 
 
 def _emit_decision(decision: str, reason: str) -> None:
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}}, ensure_ascii=False))
 
 
-def _run(remote_sha_fetcher: RemoteShaFetcher = None, pr_meta_fetcher: PrMetaFetcher = None, pr_diff_equiv_checker: PrDiffEquivChecker = None) -> int:
+def _say_phrase(action: str, hint: str, pkind: str = "", pp: object = None) -> str:
+    pts = [re.sub(r"\s+", " ", str(x)).strip() for x in (pp if isinstance(pp, list) else []) if str(x).strip()]
+    lows, arg = {x.lower() for x in pts}, ", ".join(pts)
+    cv = "を Done にして" if (lows & {"s:done", "s:completed"}) else ("をキャンセルして" if (lows & {"s:canceled", "s:cancelled"}) else "をクローズして")
+    pv = {"approve": "を Approve して", "close": cv, "label": f"に {arg or '<ラベル名>'} ラベルを付けて", "reviewer": f"のレビュアーに {arg or '@<user>'} を追加して"}.get(pkind, "に投稿して")
+    act_v = {"merge": "をマージして", "force_push": "に force push して", "deploy": "にデプロイして", "external_post": pv}.get(action, "を進めて")
+    return f"「{hint} {act_v}」"
+
+
+def _run(
+    remote_sha_fetcher: RemoteShaFetcher = None, pr_meta_fetcher: PrMetaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None, bot_thread_checker: BotThreadChecker = None,
+) -> int:
     if not os.path.isfile(config_paths()[0]):
         return 0
     raw = sys.stdin.read()
     if not raw.strip():
         sys.stderr.write("stop-gate: empty hook input\n"); return 1
-    try:
-        payload = json.loads(raw)
-    except ValueError as e:
-        sys.stderr.write(f"stop-gate: invalid json: {e}\n"); return 1
+    try: payload = json.loads(raw)
+    except ValueError as e: sys.stderr.write(f"stop-gate: invalid json: {e}\n"); return 1
     if not isinstance(payload, dict):
         sys.stderr.write("stop-gate: hook input must be a JSON object\n"); return 1
-    tool_name, tool_input = str(payload.get("tool_name") or "").strip(), payload.get("tool_input")
-    cwd, adir = os.path.realpath(str(payload.get("cwd") or os.getcwd())), approval_dir()
-    hits = _detect_bash_hits(str(tool_input.get("command") or ""), cwd, adir) if (tool_name == "Bash" and isinstance(tool_input, dict)) else (_detect_mcp_hits(tool_name, tool_input) if tool_name.startswith("mcp__") else [])
+    tname, ti = str(payload.get("tool_name") or "").strip(), payload.get("tool_input")
+    cwd, dl = os.path.realpath(str(payload.get("cwd") or os.getcwd())), time.monotonic() + 7.0
+    hits = _detect_bash_hits(str(ti.get("command") or ""), cwd, bot_thread_checker=bot_thread_checker, deadline=dl) if (tname == "Bash" and isinstance(ti, dict)) else (_detect_mcp_hits(tname, ti) if tname.startswith("mcp__") else [])
     if not hits:
         return 0
-
-    deadline, inv_id = time.monotonic() + 7.0, _invocation_key(payload, cwd)
-    tu_id, tp_path, pt_lease = str(payload.get("tool_use_id") or "").strip(), str(payload.get("transcript_path") or "").strip(), pretool_lease_seconds()
-    blocked: List[str] = []
+    inv, tu, tp = _invocation_key(payload, cwd), str(payload.get("tool_use_id") or "").strip(), str(payload.get("transcript_path") or "").strip()
+    is_sub, grp = is_subsession_transcript(tp), {}
     for h in hits:
-        if h.get("chainedGrant"):
-            blocked.append(f"- `{h['label']}` ({h['action']}): `yt.py approval` と対象コマンドを同じ Bash 呼び出しに含めることはできません。")
-        elif h.get("mustDeny"):
-            blocked.append(f"- `{h['label']}` ({h['action']}): 安全境界を満たさないため実行できません（PR マージは 40 桁 SHA 指定必須・`--auto` 不可）。")
+        lbl = str(h.get("label") or h["action"])
+        if h.get("mustDeny"):
+            rk = "入れ子を浅くした単一コマンドに分け承認後に実行すると通ります。" if "shell:max-depth" in (h.get("targets") or []) else "PR マージは --auto を外し --match-head-commit <40桁SHA> を付け、会話で「<owner/repo#番号> をマージして」（一覧なら「全部OK」）と答えて approval grant 後に単一コマンドで実行すると通ります。"
+            grp.setdefault(rk, []).append(lbl)
         elif len(hits) != 1 or not h.get("strictAllow"):
-            blocked.append(f"- `{h['label']}` ({h['action']}): 複合コマンド（`&&`・`;`・パイプ・リダイレクト・コマンド置換等）または宛先未確定形式のため単一コマンドに分けて実行してください（有効な承認トークンがある場合は消費せず保持しています）。")
+            grp.setdefault("対象を明示した単一コマンドに分け、未承認なら会話で「全部OK」「1 OK」等と答えるかボードで承認して approval grant 後に実行すると通ります（発行済みレコードは保持中）。", []).append(lbl)
         else:
-            m_err = check_pr_merge_method_allowed(str(h.get("prSlug") or ""), str(h.get("prNum") or ""), str(h.get("mergeFlag") or ""), pr_meta_fetcher, deadline=deadline)
-            if m_err:
-                blocked.append(f"- `{h['label']}` ({h['action']}): {m_err}")
-
-    if not blocked:
-        h0 = hits[0]
-        p_parts_raw = h0.get("postParts")
-        res_meta = reserve_record_with_meta(
-            str(h0["action"]), [str(t) for t in (h0.get("targets") or [])], lease_seconds=pt_lease, invocation_id=inv_id,
-            releasable=False, pretool_reserved=True, tool_use_id=tu_id, transcript_path=tp_path,
-            remote_sha_fetcher=remote_sha_fetcher, pr_meta_fetcher=pr_meta_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker,
-            repo_dir=cwd, post_kind=str(h0.get("postKind") or ""), post_parts=(list(p_parts_raw) if isinstance(p_parts_raw, list) else None), deadline=deadline,
+            m_err = check_pr_merge_method_allowed(str(h.get("prSlug") or ""), str(h.get("prNum") or ""), str(h.get("mergeFlag") or ""), pr_meta_fetcher, deadline=dl)
+            (grp.setdefault(m_err, []).append(lbl) if m_err else None)
+    if not grp:
+        h0, pp = hits[0], hits[0].get("postParts")
+        res = reserve_record_with_meta(
+            str(h0["action"]), [str(t) for t in (h0.get("targets") or [])], lease_seconds=pretool_lease_seconds(), invocation_id=inv,
+            releasable=False, pretool_reserved=True, tool_use_id=tu, transcript_path=tp, remote_sha_fetcher=remote_sha_fetcher,
+            pr_meta_fetcher=pr_meta_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker, repo_dir=cwd, post_kind=str(h0.get("postKind") or ""),
+            post_parts=(list(pp) if isinstance(pp, list) else None), deadline=dl,
         )
-        if res_meta and res_meta.get("trustedOrigin") is True:
-            _emit_decision("allow", "承認済みの操作（一回限り承認レコード確認済み）のため自動許可しました。"); return 0
-        if res_meta and res_meta.get("untrustedOnly"):
-            blocked.append(f"- `{h0['label']}` ({h0['action']}): 未検証の会話承認トークンからは自動許可を出せません（ボード承認または人間発言のあるセッションで発行してください）。")
-        else:
-            hint = str(h0.get("displayHint") or ((h0.get("targets") or ["<対象>"])[0]))
-            blocked.append(f"- `{h0['label']}` (`--action {h0['action']} --target \"{hint}\"`): 有効な一回限り承認レコードがないか、承認済みの操作種別・投稿文面と一致しません。")
-    yt_entry = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "yt.py")
-    guidance = (
-        "作業セッションではユーザーへのシステム確認ダイアログは出しません。回避・別手段での実行はせず、"
-        "差し止められた操作（action / target）・必要な理由・選択肢を窓口セッションへ `send_message` で報告し（Artifact が使えれば自分のボード項目を `choiceBindings` 付きで TODO に出し）、"
-        f"ボード上での承認または拒否を待ってください。すでにボード返事で承認済みの場合は `python3 -B \"{yt_entry}\" approval grant --from-board <項目>` を先に実行してください。"
-        if is_subsession_transcript(tp_path) else
-        "システム確認ダイアログは出しません。ボードの TODO（`choiceBindings` 付き）に載せてユーザーの承認を得るか、"
-        f"すでにボード返事またはこの会話での明示承認を得ている場合は `python3 -B \"{yt_entry}\" approval grant`（`--from-board <項目>` または `--chat-approved --source \"...\"`）を発行してから単一コマンドで実行してください。"
-    )
-    _emit_decision("deny", "止まる 4 条件（戻せない操作・人を使う操作）に該当するため差し止めました:\n" + "\n".join(blocked) + "\n" + guidance)
+        if res and res.get("trustedOrigin") is True:
+            _emit_decision("allow", "承認済みの操作のため自動許可しました。"); return 0
+        hint = str(h0.get("displayHint") or ((h0.get("targets") or ["<対象>"])[0]))
+        say = _say_phrase(str(h0["action"]), hint, str(h0.get("postKind") or ""), pp)
+        reason = f"{h0['label']} ({hint}) は未承認または内容不一致です。" + (
+            "窓口へ send_message で依頼し、ボードで承認選択肢を選んで approval grant --from-board <項目> を発行すると通ります。"
+            if is_sub else f"会話で {say}（一覧なら「全部OK」または「1 OK」）と答えて approval grant --chat-approved を発行するか、ボードで承認して --from-board <項目> を発行すると通ります。"
+        )
+    else:
+        merged = " / ".join(f"{', '.join(dict.fromkeys(ls))}: {rk}" for rk, ls in grp.items())
+        reason = f"窓口へ send_message で承認を依頼し単一コマンドで実行してください — {merged}" if is_sub else merged
+    _emit_decision("deny", " ".join(reason.splitlines()))
     return 0
 
 
@@ -691,8 +706,8 @@ def _run_post(require_recent_ref: bool = False) -> int:
 def main_post() -> int: return _run_post(False)
 def main_failure() -> int: return _run_post(True)
 
-def main(remote_sha_fetcher: RemoteShaFetcher = None, pr_meta_fetcher: PrMetaFetcher = None, pr_diff_equiv_checker: PrDiffEquivChecker = None) -> int:
+def main(**kw) -> int:
     try:
-        return _run(remote_sha_fetcher=remote_sha_fetcher, pr_meta_fetcher=pr_meta_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker)
+        return _run(**kw)
     except Exception as e:
         sys.stderr.write(f"stop-gate internal error: {e}\n"); return 1

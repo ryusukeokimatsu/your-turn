@@ -339,6 +339,69 @@ def _who(user: Any) -> tuple:
     return login, kind
 
 
+def is_own_pr_bot_only_thread(owner: str, repo: str, num: str, comment_id: str, timeout: float = 4.0) -> bool:
+    """自分が作成した PR の、bot のみが発言している既存レビュースレッドへの返信か判定する（取得不可時は fail-closed で False）。"""
+    if not owner or not repo or not num.isdigit() or not comment_id.isdigit() or timeout <= 0.1:
+        return False
+    t0 = time.monotonic()
+    me = (gh(["api", "user", "--jq", ".login"], timeout=min(1.5, timeout)) or "").strip()
+    if me.startswith("{"):
+        try:
+            me = str((json.loads(me) or {}).get("login") or "").strip()
+        except ValueError:
+            return False
+    if not me:
+        return False
+    rem1 = timeout - (time.monotonic() - t0)
+    if rem1 <= 0.1:
+        return False
+    pr_author = (gh(["api", f"repos/{owner}/{repo}/pulls/{num}", "--jq", '.user.login // ""'], timeout=min(1.5, rem1)) or "").strip()
+    if pr_author.startswith("{"):
+        try:
+            po = json.loads(pr_author)
+            pr_author = str(((po.get("user") or {}) if isinstance(po, dict) else {}).get("login") or "").strip()
+        except ValueError:
+            return False
+    if not pr_author or pr_author.lower() != me.lower():
+        return False
+    rem2 = timeout - (time.monotonic() - t0)
+    if rem2 <= 0.1:
+        return False
+    c_raw = gh(["api", f"repos/{owner}/{repo}/pulls/{num}/comments?per_page=100", "--paginate"], timeout=min(2.5, rem2))
+    if not c_raw:
+        return False
+    try:
+        rows = _decode_json_stream(c_raw)
+    except ValueError:
+        return False
+    by_id: Dict[str, Dict[str, Any]] = {str(r["id"]): r for r in rows if r.get("id") is not None}
+    if comment_id not in by_id:
+        return False
+
+    def _root(cid: str) -> Optional[str]:
+        cur, seen = cid, {cid}
+        while True:
+            p = by_id[cur].get("in_reply_to_id")
+            ps = str(p).strip() if p is not None and str(p).strip() else ""
+            if not ps:
+                return cur
+            if ps not in by_id or ps in seen:
+                return None
+            seen.add(ps)
+            cur = ps
+
+    target_root = _root(comment_id)
+    if target_root is None:
+        return False
+    roots = {cid: _root(cid) for cid in by_id}
+    if any(rt is None for rt in roots.values()):
+        # 別スレッドの孤児は対象スレッドに影響しないが、同じ親 ID を指す欠損返信がないか確認する
+        if any(str(r.get("in_reply_to_id") or "") == target_root and roots.get(str(r.get("id"))) is None for r in by_id.values()):
+            return False
+    thread = [by_id[cid] for cid, rt in roots.items() if rt == target_root]
+    return bool(thread) and all(_who(r.get("user"))[1] == "bot" for r in thread)
+
+
 def watch_pr(repo: str, pr: str, window: int = 1200, interval: int = 60) -> int:
     """PR に新しい動き（自分以外のレビュー・コメント、CI 失敗、マージ/クローズ）が出るまで監視する。"""
     me = (gh(["api", "user", "--jq", ".login"]) or "").strip()

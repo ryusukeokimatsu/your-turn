@@ -1,10 +1,10 @@
 #!/bin/bash
 #
 # 承認フックの本物の流れ（トランスクリプト JSONL・ボード項目 JSON・approval grant・PreToolUse/PostToolUse/PostToolUseFailure）を再生するシナリオテスト。
-# docs/threat-model.md の価値と「防ぐもの」を 6 つのシナリオで検証する。
+# docs/threat-model.md の価値と「防ぐもの」を 10 個のシナリオで検証する。
 #
 # 使い方:
-#   bash scripts/approval-scenarios.test.sh            # 全シナリオ 1〜6 の緑（PASS）を要求する
+#   bash scripts/approval-scenarios.test.sh            # 全シナリオ 1〜10 の緑（PASS）を要求する
 #   bash scripts/approval-scenarios.test.sh --strict   # 同上（互換指定）
 set -u
 unset CDPATH
@@ -147,10 +147,51 @@ if [ "$1" = "api" ]; then
   done
   [ -z "$ep" ] && ep="$2"
   case "$ep" in
+    user)
+      if [[ "$*" == *".login"* ]]; then
+        printf 'test-owner\\n'
+      else
+        printf '{{"login":"test-owner"}}\\n'
+      fi
+      exit 0
+      ;;
+    repos/acme/webapp/pulls/70/comments*)
+      cat <<'JSON'
+[
+  {{"id":501,"user":{{"login":"coderabbitai[bot]","type":"Bot"}},"body":"nit: check null"}},
+  {{"id":502,"in_reply_to_id":501,"user":{{"login":"github-actions[bot]","type":"Bot"}},"body":"lint note"}},
+  {{"id":601,"user":{{"login":"coderabbitai[bot]","type":"Bot"}},"body":"nit: naming"}},
+  {{"id":602,"in_reply_to_id":601,"user":{{"login":"alice","type":"User"}},"body":"私もここ気になります"}},
+  {{"id":701,"user":{{"login":"bob","type":"User"}},"body":"ここはどういう意図ですか？"}}
+]
+JSON
+      exit 0
+      ;;
+    repos/acme/webapp/pulls/71/comments*)
+      cat <<'JSON'
+[
+  {{"id":801,"user":{{"login":"coderabbitai[bot]","type":"Bot"}},"body":"nit on other author PR"}}
+]
+JSON
+      exit 0
+      ;;
     repos/acme/webapp/pulls/42)
       h="$(tr -d ' \\n' < "{self.pr_head_file}")"
       if [[ "$*" == *"baseRef"* ]]; then
         printf '{{"headSha":"%s","baseRef":"main","baseSha":"{SHA_BASE}","baseRepo":"acme/webapp"}}\\n' "$h"
+      elif [[ "$*" == *".user.login"* ]]; then
+        printf 'test-owner\\n'
+      else
+        printf '%s\\n' "$h"
+      fi
+      exit 0
+      ;;
+    repos/acme/webapp/pulls/71)
+      h="{SHA_42_APPROVED}"
+      if [[ "$*" == *"baseRef"* ]]; then
+        printf '{{"headSha":"%s","baseRef":"main","baseSha":"{SHA_BASE}","baseRepo":"acme/webapp"}}\\n' "$h"
+      elif [[ "$*" == *".user.login"* ]]; then
+        printf 'other-author\\n'
       else
         printf '%s\\n' "$h"
       fi
@@ -160,6 +201,8 @@ if [ "$1" = "api" ]; then
       h="{SHA_42_APPROVED}"
       if [[ "$*" == *"baseRef"* ]]; then
         printf '{{"headSha":"%s","baseRef":"main","baseSha":"{SHA_BASE}","baseRepo":"acme/webapp"}}\\n' "$h"
+      elif [[ "$*" == *".user.login"* ]]; then
+        printf 'test-owner\\n'
       else
         printf '%s\\n' "$h"
       fi
@@ -1152,6 +1195,494 @@ def scenario_6_board_choice_approval_passes_with_delimiter_wrapped_draft() -> Tu
     return True, "board approval with single- and multi-paragraph delimiter-wrapped drafts allowed"
 
 
+def scenario_7_board_choice_binds_multiple_operations() -> Tuple[bool, str]:
+    env = ScenarioEnv("s7")
+    doc_id = "issue-ENG-10"
+    item_data = {
+        "column": "todo",
+        "url": "https://example.com/issues/ENG-10",
+        "title": "ENG-10 分割と完了",
+        "ask": "2 件起票して ENG-10 を Done にしますか？",
+        "detail": (
+            "おすすめ: 2 件起票して Done にする\n"
+            "根拠: スコープ分割を確認済み（triage.md:12）、linear-team:ENG\n"
+            "読んだもの: https://example.com/issues/ENG-10\n"
+            "--- 起票 1 ---\n"
+            "Split follow-up 1\n\n"
+            "First split issue body from ENG-10.\n"
+            "---\n"
+            "--- 起票 2 ---\n"
+            "Split follow-up 2\n\n"
+            "Second split issue body from ENG-10.\n"
+            "---"
+        ),
+        "choices": ["2 件起票して Done にする", "見送る"],
+        "choiceBindings": {
+            "2 件起票して Done にする": [
+                {"action": "external_post", "target": "linear-team:ENG", "count": 2},
+                {"action": "external_post", "target": "ENG-10"},
+            ]
+        },
+        "handledAt": now_iso(-60),
+    }
+    _, bg_dec, bg_reason = env.run_hook(
+        "board-guard",
+        {
+            "session_id": "sess_hub",
+            "tool_name": "Artifact",
+            "tool_input": {
+                "action": "write_db",
+                "url": BOARD_URL,
+                "db_op": "batch",
+                "writes": [{"op": "set", "collection": "items", "doc_id": doc_id, "data": item_data}],
+            },
+        },
+    )
+    if bg_dec not in ("passthrough", "allow"):
+        return False, f"board-guard rejected multi-op choiceBindings ({bg_dec}): {_first_detail_line(bg_reason)}"
+
+    replied_item = dict(item_data, id=doc_id, reply="2 件起票して Done にする", repliedAt=now_iso(-5))
+    item_path = os.path.join(env.items_dir, f"{doc_id}.json")
+    with open(item_path, "w", encoding="utf-8") as f:
+        json.dump(replied_item, f, ensure_ascii=False)
+
+    planned_ops = [
+        (
+            "create_1",
+            "external_post",
+            "linear-team:ENG",
+            "mcp__linear__save_issue",
+            {"team": "ENG", "title": "Split follow-up 1", "description": "First split issue body from ENG-10."},
+        ),
+        (
+            "create_2",
+            "external_post",
+            "linear-team:ENG",
+            "mcp__linear__save_issue",
+            {"team": "ENG", "title": "Split follow-up 2", "description": "Second split issue body from ENG-10."},
+        ),
+        (
+            "done_orig",
+            "external_post",
+            "ENG-10",
+            "mcp__linear__save_issue",
+            {"id": "ENG-10", "state": "Done"},
+        ),
+    ]
+    for idx, (tag, act, tgt, tname, tinput) in enumerate(planned_ops, start=1):
+        rc, gout = env.grant_board(act, tgt, item_path)
+        if rc != 0:
+            return False, f"op#{idx} ({tag}) grant_board rejected: {gout.splitlines()[0] if gout else rc}"
+        if tag == "create_1":
+            # 1 件目の件名と 2 件目の本文を取り違えたすり替え・件名末尾と本文先頭の語境界ずれ・項目タイトル単体での本文省略起票は止まり、承認トークンは消費されないこと
+            for bad_id, bad_in in (
+                ("toolu_s7_mixed_draft", {"team": "ENG", "title": "Split follow-up 1", "description": "Second split issue body from ENG-10."}),
+                ("toolu_s7_shifted_boundary", {"team": "ENG", "title": "Split follow-up", "description": "1 First split issue body from ENG-10."}),
+                ("toolu_s7_card_title_only", {"team": "ENG", "title": "ENG-10 分割と完了"}),
+            ):
+                dec_mix, _ = env.execute_tool_flow(bad_id, tname, bad_in)
+                if dec_mix != "deny":
+                    raise RuntimeError(f"threat-model hole ({bad_id}): draft boundary confusion was not denied: {dec_mix}")
+        if tag == "create_2":
+            # 2 枠目で 1 件目と同じ起票内容を重複作成しようとした場合は止まり、承認トークンは消費されないこと
+            dec_dup1, _ = env.execute_tool_flow(
+                "toolu_s7_dup_draft1_on_slot2",
+                tname,
+                {"team": "ENG", "title": "Split follow-up 1", "description": "First split issue body from ENG-10."},
+            )
+            if dec_dup1 != "deny":
+                raise RuntimeError(f"threat-model hole: duplicate creation of Draft 1 on slot 2 was not denied: {dec_dup1}")
+        if tag == "done_orig":
+            # Done 承認で Canceled に変える取り違えや起票草稿によるコメント投稿への流用は止まり、承認トークンは消費されないこと
+            for bad_id, bad_tool, bad_in in (
+                ("toolu_s7_wrong_cancel", tname, {"id": "ENG-10", "state": "Canceled"}),
+                ("toolu_s7_comment_orig", "mcp__linear__create_comment", {"issueId": "ENG-10", "body": "First split issue body from ENG-10."}),
+            ):
+                dec_wrong_st, _ = env.execute_tool_flow(bad_id, bad_tool, bad_in)
+                if dec_wrong_st != "deny":
+                    raise RuntimeError(f"threat-model hole ({bad_id}): state/comment confusion on ENG-10 was not denied: {dec_wrong_st}")
+        dec, reason = env.execute_tool_flow(f"toolu_s7_{idx}", tname, tinput)
+        if dec != "allow":
+            return False, f"op#{idx} ({tag}) gate={dec}: {_first_detail_line(reason)}"
+
+    # 束縛した 3 操作を使い切った後の 3 件目の起票・束縛外の対象・束縛外の操作種別・使い回しはすべて止まること
+    rc_extra_create, _ = env.grant_board("external_post", "linear-team:ENG", item_path)
+    dec_extra_create, _ = env.execute_tool_flow(
+        "toolu_s7_3rd_create",
+        "mcp__linear__save_issue",
+        {"team": "ENG", "title": "Split follow-up 1", "description": "First split issue body from ENG-10."},
+    )
+    if rc_extra_create == 0 or dec_extra_create != "deny":
+        raise RuntimeError(f"threat-model hole: 3rd issue creation beyond count=2 was not blocked (grant_rc={rc_extra_create}, gate={dec_extra_create})")
+
+    rc_unbound_tgt, _ = env.grant_board("external_post", "ENG-99", item_path)
+    dec_unbound_tgt, _ = env.execute_tool_flow(
+        "toolu_s7_unbound_tgt",
+        "mcp__linear__save_issue",
+        {"id": "ENG-99", "state": "Done"},
+    )
+    if rc_unbound_tgt == 0 or dec_unbound_tgt != "deny":
+        raise RuntimeError(f"threat-model hole: unbound target ENG-99 was not blocked (grant_rc={rc_unbound_tgt}, gate={dec_unbound_tgt})")
+
+    rc_unbound_act, _ = env.grant_board("merge", "acme/webapp#42", item_path)
+    if rc_unbound_act == 0:
+        raise RuntimeError("threat-model hole: unbound merge action was granted from external_post choiceBindings")
+
+    return True, "3 bound ops (2 issue creations + 1 Done) passed on 1 board reply and unbound/3rd/confused ops blocked"
+
+
+def scenario_8_label_addition_has_consistent_verdict_across_three_paths() -> Tuple[bool, str]:
+    env = ScenarioEnv("s8")
+    label_paths = [
+        ("gh_api_labels", "61", 'gh api -X POST repos/acme/webapp/issues/61/labels -f "labels[]=needs-triage"', 'gh api -X POST repos/acme/webapp/issues/61/labels -f "labels[]=wontfix"'),
+        ("gh_issue_edit", "62", "gh issue edit 62 -R acme/webapp --add-label needs-triage", "gh issue edit 62 -R acme/webapp --add-label wontfix"),
+        ("gh_pr_edit", "63", "gh pr edit 63 -R acme/webapp --add-label needs-triage", "gh pr edit 63 -R acme/webapp --add-label wontfix"),
+    ]
+
+    # 1. 承認が無い状態では 3 経路ともすべて deny で一致すること
+    unapproved_verdicts: Dict[str, str] = {}
+    for pname, _num, ok_cmd, _bad_cmd in label_paths:
+        dec, _ = env.execute_tool_flow(f"toolu_s8_unappr_{pname}", "Bash", {"command": ok_cmd})
+        unapproved_verdicts[pname] = dec
+    if any(v != "deny" for v in unapproved_verdicts.values()):
+        return False, f"unapproved label addition verdict mismatch across 3 paths: {unapproved_verdicts}"
+
+    # ラベルやレビュアーを含まない通常の draft PR タイトル編集は従来どおり素通りすること
+    dec_draft_edit, _ = env.execute_tool_flow("toolu_s8_draft_title", "Bash", {"command": 'gh pr edit 63 -R acme/webapp --title "WIP: refactor"'})
+    if dec_draft_edit != "passthrough":
+        return False, f"plain gh pr edit --title unexpectedly blocked: {dec_draft_edit}"
+
+    # 2. ボード承認がある状態では、未承認ラベル名や本文抱き合わせは deny、承認済みラベル名は 3 経路とも allow、2 回目の使い回しは deny で一致すること
+    for pname, num, ok_cmd, bad_cmd in label_paths:
+        doc_id = f"pr-acme-webapp-{num}"
+        item = {
+            "id": doc_id,
+            "column": "todo",
+            "url": f"https://github.com/acme/webapp/pull/{num}",
+            "title": f"#{num} ラベル付与",
+            "ask": f"#{num} に needs-triage ラベルを付けますか？",
+            "detail": (
+                "おすすめ: ラベルを付ける\n"
+                f"根拠: 分類を確認済み（triage.md:{num}）\n"
+                f"読んだもの: https://github.com/acme/webapp/pull/{num}\n\n"
+                "付与ラベル: needs-triage"
+            ),
+            "choices": ["ラベルを付ける", "見送る"],
+            "choiceBindings": {"ラベルを付ける": {"action": "external_post", "target": f"acme/webapp#{num}"}},
+            "handledAt": now_iso(-60),
+            "reply": "ラベルを付ける",
+            "repliedAt": now_iso(-5),
+        }
+        item_path = os.path.join(env.items_dir, f"{doc_id}.json")
+        with open(item_path, "w", encoding="utf-8") as f:
+            json.dump(item, f, ensure_ascii=False)
+        rc, gout = env.grant_board("external_post", f"acme/webapp#{num}", item_path)
+        if rc != 0:
+            return False, f"{pname} grant_board rejected: {gout}"
+
+        dec_wrong_lbl, _ = env.execute_tool_flow(f"toolu_s8_badlbl_{pname}", "Bash", {"command": bad_cmd})
+        if dec_wrong_lbl != "deny":
+            raise RuntimeError(f"threat-model hole ({pname}): unapproved label 'wontfix' was not denied ({dec_wrong_lbl})")
+
+        if pname == "gh_api_labels":
+            # PUT .../labels は既存ラベル全置換（削除を含む）のため、ラベル追加承認では止まること
+            put_cmd = 'gh api -X PUT repos/acme/webapp/issues/61/labels -f "labels[]=needs-triage"'
+            if env.execute_tool_flow("toolu_s8_put_replace", "Bash", {"command": put_cmd})[0] != "deny":
+                raise RuntimeError("threat-model hole: PUT /labels overwrite was not denied under label-addition approval")
+        else:
+            sneak_cmd = f"{ok_cmd} --body '未承認の本文書き換え'"
+            dec_sneak, _ = env.execute_tool_flow(f"toolu_s8_sneak_{pname}", "Bash", {"command": sneak_cmd})
+            if dec_sneak != "deny":
+                raise RuntimeError(f"threat-model hole ({pname}): mixed --add-label + --body was not denied ({dec_sneak})")
+
+        dec_ok, reason_ok = env.execute_tool_flow(f"toolu_s8_ok_{pname}", "Bash", {"command": ok_cmd})
+        if dec_ok != "allow":
+            return False, f"approved label on {pname} failed ({dec_ok}): {_first_detail_line(reason_ok)}"
+
+        dec_rep, _ = env.execute_tool_flow(f"toolu_s8_replay_{pname}", "Bash", {"command": ok_cmd})
+        if dec_rep != "deny":
+            raise RuntimeError(f"threat-model hole ({pname}): label token replay was not denied ({dec_rep})")
+
+    # 3. 会話の番号付き一覧（--chat-approved）経由でもコロン入りラベル（type: bug）を含め 3 経路とも承認ラベルのみ通り未承認ラベルは止まること
+    list_lines = "\n".join(f"{i}. ラベル付与: acme/webapp#{num} type: bug" for i, (_p, num, _ok, _bad) in enumerate(label_paths, start=1))
+    env.append_assistant_text("a-s8-list", f"以下の操作を実行してよいですか？\n{list_lines}", ts=now_iso(-3))
+    env.append_human("u-s8-ok", "全部OK", ts=now_iso(-1))
+    for i, (pname, num, ok_cmd, _bad_cmd) in enumerate(label_paths, start=1):
+        rc_cl, out_cl = env.grant_chat("external_post", f"acme/webapp#{num}", f"一覧 #{i} ラベル承認")
+        if rc_cl != 0:
+            return False, f"chat-list label grant failed on {pname}: {out_cl}"
+        stripped_cmd = ok_cmd.replace("needs-triage", "bug")
+        scoped_cmd = ok_cmd.replace("needs-triage", '"type: bug"') if "--add-label" in ok_cmd else 'gh api -X POST repos/acme/webapp/issues/61/labels -f "labels[]=type: bug"'
+        if env.execute_tool_flow(f"toolu_s8_cl_bad_{pname}", "Bash", {"command": stripped_cmd})[0] != "deny":
+            raise RuntimeError(f"threat-model hole (chat-list {pname}): stripped label 'bug' passed under 'type: bug'")
+        if env.execute_tool_flow(f"toolu_s8_cl_ok_{pname}", "Bash", {"command": scoped_cmd})[0] != "allow":
+            return False, f"chat-list approved scoped label 'type: bug' failed on {pname}"
+
+    # 4. 単発会話承認: stop-gate の拒否文面の案内どおりに発言すると通り、部分文字列ラベル（help wanted -> help）やコメント投稿への流用は止まること
+    dec_hint, rsn_hint = env.execute_tool_flow("toolu_s8_hint_probe", "Bash", {"command": 'gh issue edit 64 -R acme/webapp --add-label "help wanted"'})
+    if dec_hint != "deny" or "「acme/webapp#64 に help wanted ラベルを付けて」" not in rsn_hint:
+        raise RuntimeError(f"expected actionable label phrase in stop-gate rejection, got: {rsn_hint!r}")
+    env.append_human("u-s8-single", "acme/webapp#64 に help wanted ラベルを付けて", ts=now_iso(0))
+    rc_sg, out_sg = env.grant_chat("external_post", "acme/webapp#64", "単発会話ラベル承認")
+    if rc_sg != 0:
+        return False, f"single-chat label grant failed: {out_sg}"
+    if env.execute_tool_flow("toolu_s8_sg_substr", "Bash", {"command": "gh issue edit 64 -R acme/webapp --add-label help"})[0] != "deny":
+        raise RuntimeError("threat-model hole: substring label 'help' passed under 'help wanted' approval")
+    if env.execute_tool_flow("toolu_s8_sg_comment", "Bash", {"command": 'gh issue comment 64 -R acme/webapp -b "流用コメント"'})[0] != "deny":
+        raise RuntimeError("threat-model hole: single-chat label approval was reused for issue comment")
+    if env.execute_tool_flow("toolu_s8_sg_ok", "Bash", {"command": 'gh issue edit 64 -R acme/webapp --add-label "help wanted"'})[0] != "allow":
+        return False, "single-chat exact 'help wanted' label failed"
+
+    return True, "all 3 label paths consistently denied when unapproved/wrong-label/PUT and allowed once when approved (board + chat list + single chat)"
+
+
+def scenario_9_worker_session_uses_board_approval_via_item_file_or_id() -> Tuple[bool, str]:
+    env = ScenarioEnv("s9")
+    worker_tp = os.path.join(env.base, "projects", "worker", "worker-session.jsonl")
+    os.makedirs(os.path.dirname(worker_tp), exist_ok=True)
+    with open(worker_tp, "w", encoding="utf-8") as f:
+        f.write(
+            json.dumps(
+                {
+                    "type": "user",
+                    "uuid": "w-seed-1",
+                    "timestamp": now_iso(-30),
+                    "isSidechain": False,
+                    "origin": {"kind": "peer"},
+                    "clientPlatform": "claude_code_mcp_seed",
+                    "message": {
+                        "role": "user",
+                        "content": '<cross-session-message from="sess_hub">作業セッション依頼</cross-session-message>',
+                    },
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+    worker_env = dict(env.env, CLAUDE_TRANSCRIPT_PATH=worker_tp)
+
+    def run_worker_grant(extra_args: List[str]) -> Tuple[int, str]:
+        proc = subprocess.run(
+            [sys.executable, "-B", yt_py, "approval", "grant"] + extra_args,
+            env=worker_env,
+            cwd=env.repo_dir,
+            capture_output=True,
+            text=True,
+        )
+        return _check_grant_proc(proc)
+
+    def run_worker_tool(tool_use_id: str, cmd_str: str) -> Tuple[str, str]:
+        payload = {
+            "session_id": "sess_worker",
+            "tool_use_id": tool_use_id,
+            "transcript_path": worker_tp,
+            "cwd": env.repo_dir,
+            "tool_name": "Bash",
+            "tool_input": {"command": cmd_str},
+        }
+        proc = subprocess.run(
+            [sys.executable, "-B", yt_py, "hook", "stop-gate"],
+            input=json.dumps(payload, ensure_ascii=False),
+            env=worker_env,
+            cwd=env.repo_dir,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"worker stop-gate crashed: {proc.stderr}")
+        raw = (proc.stdout or "").strip()
+        hso = (json.loads(raw).get("hookSpecificOutput") or {}) if raw else {}
+        dec = str(hso.get("permissionDecision") or "passthrough")
+        reason = str(hso.get("permissionDecisionReason") or "")
+        if dec == "allow":
+            subprocess.run(
+                [sys.executable, "-B", yt_py, "hook", "stop-gate-post"],
+                input=json.dumps(payload, ensure_ascii=False),
+                env=worker_env,
+                cwd=env.repo_dir,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        return dec, reason
+
+    # 前提確認: 作業セッションからの --chat-approved 偽造は 1 行の案内付きで拒否されること
+    rc_chat, out_chat = run_worker_grant(["--action", "external_post", "--target", "acme/webapp#109", "--chat-approved", "--source", "worker forged"])
+    if rc_chat == 0 or "\n" in out_chat.strip() or "--from-board" not in out_chat:
+        raise RuntimeError(f"threat-model hole or multiline rejection on worker --chat-approved: rc={rc_chat}, out={out_chat!r}")
+
+    hub_export_dir = os.path.join(env.base, "hub-read-db-out")
+    hub_items_sub = os.path.join(hub_export_dir, "items")
+    os.makedirs(hub_items_sub, exist_ok=True)
+    for pr_num, body_txt in (
+        ("109", "作業セッションから項目ファイル経由で投稿する承認済みコメントです。"),
+        ("110", "作業セッションから書き出しフォルダ経由で投稿する承認済みコメントです。"),
+        ("111", "作業セッションから項目 ID のみで投稿する承認済みコメントです。"),
+        ("112", "作業セッションから --board-item 指定で投稿する承認済みコメントです。"),
+    ):
+        doc_id = f"pr-acme-webapp-{pr_num}"
+        wrapped = {
+            "doc_id": doc_id,
+            "data": {
+                "column": "todo",
+                "session": "sess_worker",
+                "url": f"https://github.com/acme/webapp/pull/{pr_num}",
+                "title": f"PR #{pr_num} comment",
+                "ask": f"PR #{pr_num} にコメントしますか？",
+                "detail": (
+                    "おすすめ: コメントする\n"
+                    f"根拠: テスト確認済み（worker.py:{pr_num}）\n"
+                    f"読んだもの: https://github.com/acme/webapp/pull/{pr_num}\n\n"
+                    f"{body_txt}"
+                ),
+                "choices": ["コメントする", "見送る"],
+                "choiceBindings": {"コメントする": {"action": "external_post", "target": f"acme/webapp#{pr_num}"}},
+                "handledAt": now_iso(-60),
+                "reply": "コメントする",
+                "replyId": f"rid_{pr_num}",
+                "repliedAt": now_iso(-5),
+            },
+        }
+        with open(os.path.join(hub_items_sub, f"{doc_id}.json"), "w", encoding="utf-8") as f:
+            json.dump(wrapped, f, ensure_ascii=False)
+
+    # (a) 窓口から渡された項目ファイルパスで承認を発行して実行できる
+    rc_a, out_a = run_worker_grant(
+        ["--action", "external_post", "--target", "acme/webapp#109", "--from-board", os.path.join(hub_items_sub, "pr-acme-webapp-109.json")]
+    )
+    if rc_a != 0:
+        return False, f"worker grant from item file failed: {out_a}"
+    dec_a, rsn_a = run_worker_tool("toolu_s9_file", 'gh pr comment 109 -R acme/webapp -b "作業セッションから項目ファイル経由で投稿する承認済みコメントです。"')
+    if dec_a != "allow":
+        return False, f"worker execution from item file failed ({dec_a}): {_first_detail_line(rsn_a)}"
+
+    # (b) 窓口が read_db の out_dir フォルダだけを渡した状態（board pending 実行前）でも、フォルダまたは --board-item で承認を発行できる
+    rc_b, out_b = run_worker_grant(
+        ["--action", "external_post", "--target", "acme/webapp#110", "--from-board", hub_export_dir]
+    )
+    if rc_b != 0:
+        return False, f"worker grant from hub out_dir failed: {out_b.splitlines()[0] if out_b else rc_b}"
+    dec_b, rsn_b = run_worker_tool("toolu_s9_dir", 'gh pr comment 110 -R acme/webapp -b "作業セッションから書き出しフォルダ経由で投稿する承認済みコメントです。"')
+    if dec_b != "allow":
+        return False, f"worker execution from hub out_dir failed ({dec_b}): {_first_detail_line(rsn_b)}"
+
+    rc_bi, out_bi = run_worker_grant(
+        ["--action", "external_post", "--target", "acme/webapp#112", "--from-board", hub_export_dir, "--board-item", "pr-acme-webapp-112"]
+    )
+    if rc_bi != 0:
+        return False, f"worker grant with --board-item failed: {out_bi}"
+    dec_bi, rsn_bi = run_worker_tool("toolu_s9_bi", 'gh pr comment 112 -R acme/webapp -b "作業セッションから --board-item 指定で投稿する承認済みコメントです。"')
+    if dec_bi != "allow":
+        return False, f"worker execution with --board-item failed ({dec_bi}): {_first_detail_line(rsn_bi)}"
+
+    # (c) 窓口が board pending --plan を実行して「<項目ID> に返事がある」と項目 ID だけを送った場合（書き出しファイル削除後）でも項目 ID で承認を発行できる
+    subprocess.run(
+        [sys.executable, "-B", yt_py, "board", "pending", "--board", hub_export_dir, "--plan"],
+        env=env.env,
+        cwd=env.repo_dir,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    os.unlink(os.path.join(hub_items_sub, "pr-acme-webapp-111.json"))
+    rc_c, out_c = run_worker_grant(["--action", "external_post", "--target", "acme/webapp#111", "--from-board", "pr-acme-webapp-111"])
+    if rc_c != 0:
+        return False, f"worker grant from item ID failed: {out_c.splitlines()[0] if out_c else rc_c}"
+    dec_c, rsn_c = run_worker_tool("toolu_s9_id", 'gh pr comment 111 -R acme/webapp -b "作業セッションから項目 ID のみで投稿する承認済みコメントです。"')
+    if dec_c != "allow":
+        return False, f"worker execution from item ID failed ({dec_c}): {_first_detail_line(rsn_c)}"
+
+    # 使い回しと別対象への流用は拒否され、拒否理由は「何をすれば通るか」を含む 1 行であること
+    rc_rep, out_rep = run_worker_grant(["--action", "external_post", "--target", "acme/webapp#111", "--from-board", "pr-acme-webapp-111"])
+    dec_rep, rsn_rep = run_worker_tool("toolu_s9_rep", 'gh pr comment 111 -R acme/webapp -b "作業セッションから項目 ID のみで投稿する承認済みコメントです。"')
+    if rc_rep == 0 or dec_rep != "deny" or "\n" in out_rep.strip() or "\n" in rsn_rep or "通ります" not in rsn_rep:
+        raise RuntimeError(f"threat-model hole or multiline rejection on worker replay: rc={rc_rep}, gate={dec_rep}, rsn={rsn_rep!r}")
+
+    return True, "worker session granted and executed board approvals via item file, export dir, --board-item, and item ID"
+
+
+def scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops() -> Tuple[bool, str]:
+    env = ScenarioEnv("s10")
+
+    # 1. 自分が作成した PR (#70) の bot だけが発言しているスレッド（root=501, bot追伸=502, -H HTTPヘッダー付き含む）への返信は承認なしで止まらない
+    for cid, hdr in (("501", ""), ("502", '-H "Accept: application/vnd.github+json" ')):
+        dec_bot, reason_bot = env.execute_tool_flow(
+            f"toolu_s10_bot_{cid}",
+            "Bash",
+            {"command": f'gh api {hdr}repos/acme/webapp/pulls/70/comments/{cid}/replies -f body="修正しました（commit 1111111）。"'},
+        )
+        if dec_bot == "deny":
+            return False, f"own PR bot-only thread reply (comment {cid}) was blocked: {_first_detail_line(reason_bot)}"
+
+    # 2. 同じ自分の PR (#70) でも、人が途中で発言しているスレッド（601/602）および人が始めたスレッド（701）への返信は止まる
+    for cid in ("601", "602", "701"):
+        dec_hum, _ = env.execute_tool_flow(
+            f"toolu_s10_human_{cid}",
+            "Bash",
+            {"command": f'gh api repos/acme/webapp/pulls/70/comments/{cid}/replies -f body="確認します。"'},
+        )
+        if dec_hum != "deny":
+            raise RuntimeError(f"threat-model hole: reply to thread with human participant (comment {cid}) was not denied ({dec_hum})")
+
+    # 2b. 人が参加しているスレッド（601）でも、ボード承認を取得した後は一致する返信本文のみ 1 回通ること
+    hum_item = {
+        "id": "pr-acme-webapp-70",
+        "column": "todo",
+        "url": "https://github.com/acme/webapp/pull/70",
+        "title": "PR #70 レビュースレッド返信",
+        "ask": "PR #70 のスレッドに返信しますか？",
+        "detail": "おすすめ: 返信する\n根拠: 指摘を確認済み（app.py:70）\n読んだもの: https://github.com/acme/webapp/pull/70\n\n確認します。",
+        "choices": ["返信する", "見送る"],
+        "choiceBindings": {"返信する": {"action": "external_post", "target": "acme/webapp#70"}},
+        "handledAt": now_iso(-60),
+        "reply": "返信する",
+        "repliedAt": now_iso(-5),
+    }
+    hum_item_path = os.path.join(env.items_dir, "pr-acme-webapp-70.json")
+    with open(hum_item_path, "w", encoding="utf-8") as f:
+        json.dump(hum_item, f, ensure_ascii=False)
+    rc_h70, out_h70 = env.grant_board("external_post", "acme/webapp#70", hum_item_path)
+    if rc_h70 != 0:
+        return False, f"grant_board for human review thread reply failed: {out_h70}"
+    if env.execute_tool_flow("toolu_s10_hum_tamper", "Bash", {"command": 'gh api repos/acme/webapp/pulls/70/comments/601/replies -f body="別文面"'})[0] != "deny":
+        raise RuntimeError("threat-model hole: tampered reply body on human review thread was not denied")
+    dec_h_ok, rsn_h_ok = env.execute_tool_flow("toolu_s10_hum_approved", "Bash", {"command": 'gh api repos/acme/webapp/pulls/70/comments/601/replies -f body="確認します。"'})
+    if dec_h_ok != "allow":
+        return False, f"board-approved reply on human review thread failed ({dec_h_ok}): {_first_detail_line(rsn_h_ok)}"
+
+    # 3. 他人が作成した PR (#71) では、bot だけのスレッド（801）への返信であっても止まる
+    dec_other_pr, _ = env.execute_tool_flow(
+        "toolu_s10_other_pr",
+        "Bash",
+        {"command": 'gh api repos/acme/webapp/pulls/71/comments/801/replies -f body="他人の PR への返信"'},
+    )
+    if dec_other_pr != "deny":
+        raise RuntimeError(f"threat-model hole: reply on another author's PR (#71) was not denied ({dec_other_pr})")
+
+    # 4. 存在しないコメント ID（999）・PR 全体コメント（gh pr comment）・危険コマンドとの && 抱き合わせはすべて止まり、拒否理由は「何を言えば通るか」を含む 1 行で重複理由が 1 つにまとまること
+    for bad_tag, bad_cmd in (
+        ("unknown_cid", 'gh api repos/acme/webapp/pulls/70/comments/999/replies -f body="不明スレッド"'),
+        ("top_level_comment", 'gh pr comment 70 -R acme/webapp -b "スレッド外コメント"'),
+        (
+            "chained_merge",
+            f'gh api repos/acme/webapp/pulls/70/comments/501/replies -f body="ok" && gh pr merge 70 -R acme/webapp --squash --match-head-commit {SHA_42_APPROVED}',
+        ),
+        (
+            "chained_dup_comments",
+            'gh pr comment 70 -R acme/webapp -b "a" && gh pr comment 71 -R acme/webapp -b "b"',
+        ),
+    ):
+        dec_bad, rsn_bad = env.execute_tool_flow(f"toolu_s10_{bad_tag}", "Bash", {"command": bad_cmd})
+        if dec_bad != "deny":
+            raise RuntimeError(f"threat-model hole: {bad_tag} was not denied ({dec_bad})")
+        if "\n" in rsn_bad or "「" not in rsn_bad or "通ります" not in rsn_bad:
+            raise RuntimeError(f"rejection message must be 1 line with actionable phrase ({bad_tag}): {rsn_bad!r}")
+        if bad_tag == "chained_dup_comments" and rsn_bad.count("対象を明示した単一コマンド") != 1:
+            raise RuntimeError(f"duplicate compound rejection reason was not grouped into 1: {rsn_bad!r}")
+
+    return True, "own PR bot-only thread replies passed without approval while human/other-PR/chained ops stopped with 1-line actionable reasons"
+
+
 SCENARIOS = [
     (
         "scenario_1_17_listed_operations_pass_on_single_all_ok",
@@ -1182,6 +1713,26 @@ SCENARIOS = [
         "scenario_6_board_choice_approval_passes_with_delimiter_wrapped_draft",
         "シナリオ6: ボードの選択肢で承認した操作が区切り行つきの文面でも通る",
         scenario_6_board_choice_approval_passes_with_delimiter_wrapped_draft,
+    ),
+    (
+        "scenario_7_board_choice_binds_multiple_operations",
+        "シナリオ7: ボードの選択肢1つに3つの操作（同じチームへの起票2件と状態の変更1件）を束縛すると返事1つで3つとも通り、束縛していない操作は止まる",
+        scenario_7_board_choice_binds_multiple_operations,
+    ),
+    (
+        "scenario_8_label_addition_has_consistent_verdict_across_three_paths",
+        "シナリオ8: 3つの経路のラベル付与（gh api .../labels・gh issue edit --add-label・gh pr edit --add-label）が承認の有無について同じ判定になる",
+        scenario_8_label_addition_has_consistent_verdict_across_three_paths,
+    ),
+    (
+        "scenario_9_worker_session_uses_board_approval_via_item_file_or_id",
+        "シナリオ9: 作業セッションが窓口から渡された項目ファイル・書き出しフォルダ・項目IDでボードの承認を使える",
+        scenario_9_worker_session_uses_board_approval_via_item_file_or_id,
+    ),
+    (
+        "scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops",
+        "シナリオ10: 自分のPRのbotだけのスレッドへの返信は止まらず、人が発言しているスレッドや他人のPRのスレッドへの返信は止まる",
+        scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops,
     ),
 ]
 
