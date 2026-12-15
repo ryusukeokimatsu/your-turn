@@ -835,4 +835,199 @@ console.log([
     "$html_links_chk" "true||Pair (exempt): 事実確認" yes
 fi
 
+# --- v3.4.2: 疎ランク自動維持・No-Op 差分除去（60 件 TODO ボードでの書き込み圧縮・手並べ保全・レガシー補完・check missing 互換） ---
+SPARSE_DIR="$WORK/sparse-board/items"
+mkdir -p "$SPARSE_DIR"
+python3 -B - "$YT" "$SPARSE_DIR" "$WORK/sparse-changes.json" "$WORK/sparse-diffonly.json" <<'PY'
+import importlib.util, json, os, sys
+yt_dir = os.path.dirname(os.path.realpath(sys.argv[1]))
+sys.path.insert(0, yt_dir)
+from yt.retro_collect import compute_ask_version
+
+bdir, full_chg_path, diff_chg_path = sys.argv[2], sys.argv[3], sys.argv[4]
+for i in range(1, 61):
+    det = f"おすすめ: 進める\n根拠: `item_{i}.py:1`\n読んだもの: item_{i}.py"
+    ch = ["進める", "待つ"]
+    doc = {
+        "column": "you",
+        "title": f"既存項目 {i}",
+        "ask": f"項目 {i} を進めるか",
+        "detail": det,
+        "choices": ch,
+        "recommendedChoice": "進める",
+        "askVersion": compute_ask_version(det, ch, None),
+        "rank": i,
+        "rankReason": f"優先度 {i}",
+        "handledAt": "",
+        "updatedAt": "2026-12-10T00:00:00Z",
+    }
+    if i == 5:
+        doc["userAfter"] = "todo-02"
+        doc["userMovedAt"] = "2026-12-11T00:00:00Z"
+    with open(os.path.join(bdir, f"todo-{i:02d}.json"), "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False)
+
+# 60 件既存のうち先頭 2 件新規挿入 + 10番目と11番目の間に 1 件新規挿入 + todo-50 を 3 番目へ移動（他 59 件は実質変更なしのまま全 63 件を 1..63 で渡す）
+desired = [
+    ("new-top-1", True),
+    ("new-top-2", True),
+    ("todo-01", False),
+    ("todo-02", False),
+    ("todo-50", False),
+] + [(f"todo-{i:02d}", False) for i in range(3, 11)] + [
+    ("new-mid-1", True),
+] + [(f"todo-{i:02d}", False) for i in range(11, 61) if i != 50]
+
+full_changes = {}
+for idx, (iid, is_new) in enumerate(desired, 1):
+    if is_new:
+        full_changes[iid] = {
+            "column": "you",
+            "title": f"新規 {iid}",
+            "ask": f"{iid} を確認",
+            "detail": f"おすすめ: 進める\n根拠: `{iid}.py:1`\n読んだもの: {iid}.py",
+            "choices": ["進める", "待つ"],
+            "rank": idx,
+            "rankReason": f"新規緊急 {idx}",
+        }
+    else:
+        num = int(iid.split("-")[1])
+        full_changes[iid] = {
+            "column": "you",
+            "title": f"既存項目 {num}",
+            "ask": f"項目 {num} を進めるか",
+            "detail": f"おすすめ: 進める\n根拠: `item_{num}.py:1`\n読んだもの: item_{num}.py",
+            "choices": ["進める", "待つ"],
+            "rank": idx,
+            "rankReason": "緊急割り込みへ変更" if iid == "todo-50" else f"優先度 {num}",
+        }
+with open(full_chg_path, "w", encoding="utf-8") as f:
+    json.dump(full_changes, f, ensure_ascii=False)
+
+with open(diff_chg_path, "w", encoding="utf-8") as f:
+    json.dump({
+        "issue-APP-777": {
+            "column": "you",
+            "title": "APP-777 差分のみ先頭挿入",
+            "ask": "始めるか",
+            "detail": "おすすめ: 始める\n根拠: `app.py:1`\n読んだもの: app.py",
+            "choices": ["始める", "待つ"],
+            "rank": 1,
+            "rankReason": "最優先",
+        }
+    }, f, ensure_ascii=False)
+PY
+
+sparse_out="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --changes "$WORK/sparse-changes.json" --now 2026-12-15T00:00:00Z)"
+check "v3.4.2: 63 件全渡しでも未変更 59 件は No-Op 除外され新規 3 件 + 順位移動 1 件の計 4 件のみ出力される" \
+  "$(jq -r '[length, (map(.doc_id) | sort | join(",")), (.[] | select(.doc_id == "todo-50") | .data | [has("updatedAt"), has("detail"), .rank] | join(":"))] | join("|")' <<<"$sparse_out")" \
+  "4|new-mid-1,new-top-1,new-top-2,todo-50|false:false:2.5" yes
+
+if command -v node >/dev/null 2>&1; then
+  sparse_sort_chk="$(node -e '
+const fs = require("fs"), path = require("path");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const m = html.match(/var NAIVE_ISO_RE[\s\S]*?function arrange\(list\)\{[\s\S]*?\n  \}/);
+const fn = new Function("var COLS=[\"you\",\"waiting\",\"done\"];function colOf(d){return COLS.indexOf(d.column)>=0?d.column:\"you\";}\n" + m[0] + "\nreturn {byOrder, manual};")();
+const bdir = process.argv[2];
+const ops = JSON.parse(process.argv[3]);
+const db = {};
+for (const fnm of fs.readdirSync(bdir)) {
+  if (fnm.endsWith(".json")) db[fnm.slice(0, -5)] = JSON.parse(fs.readFileSync(path.join(bdir, fnm), "utf8"));
+}
+for (const op of ops) {
+  if (op.op === "set") db[op.doc_id] = op.data;
+  else Object.assign(db[op.doc_id], op.data);
+}
+const entries = Object.entries(db).sort(fn.byOrder).map(e => e[0]);
+const expected = ["new-top-1","new-top-2","todo-01","todo-02","todo-50",
+  ...Array.from({length: 8}, (_, k) => "todo-" + String(k + 3).padStart(2, "0")),
+  "new-mid-1",
+  ...Array.from({length: 50}, (_, k) => k + 11).filter(n => n !== 50).map(n => "todo-" + String(n).padStart(2, "0")),
+];
+console.log([JSON.stringify(entries) === JSON.stringify(expected), fn.manual(db["todo-05"]), db["todo-01"].updatedAt].join("|"));
+' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html" "$SPARSE_DIR" "$sparse_out")"
+  check "v3.4.2: board.html 実ソートで 63 件の希望順位が完全一致し未変更項目の manual 手並べと updatedAt が保全される" \
+    "$sparse_sort_chk" "true|true|2026-12-10T00:00:00Z" yes
+fi
+
+diffonly_out="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --changes "$WORK/sparse-diffonly.json" --now 2026-12-15T00:00:00Z)"
+printf '%s\n' "APP-777 新規案件" >"$WORK/sparse-issues.txt"
+diffonly_miss="$(python3 -B "$YT" check missing --board "$WORK/sparse-board" --changes "$WORK/sparse-diffonly.json" --issues "$WORK/sparse-issues.txt" 2>&1)"
+check "v3.4.2: 差分のみ changes でも既存 rank=1 と衝突しない 0.5 が採番され check missing --changes も通過する" \
+  "$(jq -r '[length, .[0].data.rank] | join("|")' <<<"$diffonly_out")|$(grep -c 'APP-777' <<<"$diffonly_miss")" \
+  "1|0.5|0" yes
+
+# 完全同一内容の単体 update は [] になり、askVersion/recommendedChoice 未設定の旧項目はバックフィルされる
+cat >"$SPARSE_DIR/legacy-todo.json" <<'EOF'
+{"column":"you","title":"旧形式","ask":"確認","detail":"おすすめ: 進める\n根拠: `a.py:1`\n読んだもの: a.py","choices":["進める","待つ"],"handledAt":""}
+EOF
+noop_and_backfill="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --changes - <<'EOF'
+{
+  "todo-01": {
+    "column": "you",
+    "title": "既存項目 1",
+    "ask": "項目 1 を進めるか",
+    "detail": "おすすめ: 進める\n根拠: `item_1.py:1`\n読んだもの: item_1.py",
+    "choices": ["進める", "待つ"]
+  },
+  "legacy-todo": {
+    "column": "you",
+    "title": "旧形式",
+    "ask": "確認",
+    "detail": "おすすめ: 進める\n根拠: `a.py:1`\n読んだもの: a.py",
+    "choices": ["進める", "待つ"]
+  }
+}
+EOF
+)"
+check "v3.4.2: 完全同一項目は 0 件に除外しつつ、recommendedChoice/askVersion 欠落の旧項目はバックフィルする" \
+  "$(jq -r '[length, .[0].doc_id, .[0].data.recommendedChoice, ((.[0].data.askVersion | length) == 12)] | join("|")' <<<"$noop_and_backfill")" \
+  "1|legacy-todo|進める|true" yes
+
+# Codex レビュー回帰:
+# 1) 差分入力で既存項目の rank だけを 0.5 に動かす更新が No-Op で消えないこと
+# 2) 旧項目への ORDER_ONLY 更新で updatedAt を進めず userMovedAt を壊さないこと
+# 3) 既存 links に原典 URL を持つ項目で同じ links + 新しい detail を渡しても No-Op 除去後に board-guard が誤拒否しないこと
+cat >"$SPARSE_DIR/legacy-manual.json" <<'EOF'
+{"column":"you","title":"旧手並べ","ask":"確認","detail":"おすすめ: 進める\n根拠: `a.py:1`\n読んだもの: a.py","choices":["進める","待つ"],"rank":90,"rankReason":"旧理由","userAfter":"todo-01","userMovedAt":"2026-12-11T00:00:00Z","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}
+EOF
+cat >"$SPARSE_DIR/links-source-only.json" <<'EOF'
+{"column":"you","title":"links原典","ask":"確認","detail":"おすすめ: 進める\n根拠: 旧根拠 #1","choices":["進める","待つ"],"recommendedChoice":"進める","links":[{"label":"PR","url":"https://github.com/acme/app/pull/1"}],"handledAt":""}
+EOF
+codex_reg_out="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --now 2026-12-15T00:00:00Z --changes - <<'EOF'
+{
+  "todo-03": {"rank": 0.5, "rankReason": "優先度 3"},
+  "new-slot-1": {"column": "you", "title": "先頭挿入X", "ask": "?", "rank": 1, "rankReason": "先頭"},
+  "new-slot-3": {"column": "you", "title": "3番手挿入Y", "ask": "?", "rank": 3, "rankReason": "3番手"},
+  "legacy-manual": {"rank": 85, "rankReason": "順位のみ微調整"},
+  "links-source-only": {
+    "detail": "おすすめ: 進める\n根拠: 新根拠 #2",
+    "links": [{"label": "PR", "url": "https://github.com/acme/app/pull/1"}]
+  }
+}
+EOF
+)"
+check "v3.4.2 Codex回帰: 差分複数区間挿入(X<1<2<Y<3)・既存順位移動(0.25)・旧項目ORDER_ONLYのupdatedAt非更新・既存links原典保持更新が通る" \
+  "$(jq -r '[length, (.[] | select(.doc_id=="todo-03") | .data.rank), ((.[] | select(.doc_id=="new-slot-1") | .data.rank) < 1), (((.[] | select(.doc_id=="new-slot-3") | .data.rank) > 2) and ((.[] | select(.doc_id=="new-slot-3") | .data.rank) < 4)), (.[] | select(.doc_id=="legacy-manual") | (.data | has("updatedAt"))), (.[] | select(.doc_id=="links-source-only") | (.data | has("links")))] | join("|")' <<<"$codex_reg_out")" \
+  "5|0.25|true|true|false|false" yes
+
+mkdir -p "$WORK/respace-board/items"
+cat >"$WORK/respace-board/items/u1.json" <<'EOF'
+{"column":"you","title":"旧件名","ask":"?","rank":1e-6,"rankReason":"先頭","repliedAt":"2026-12-15T01:00:00Z","handledAt":""}
+EOF
+cat >"$WORK/respace-board/items/u2.json" <<'EOF'
+{"column":"you","title":"2番手","ask":"?","rank":2e-6,"rankReason":"次点","handledAt":""}
+EOF
+respace_out="$(python3 -B "$YT" board writes --board "$WORK/respace-board" --now 2026-12-15T02:00:00Z --changes - <<'EOF'
+{
+  "u1": {"title": "更新後件名", "forwarded": true},
+  "mid": {"column": "you", "title": "極小間隔挿入", "ask": "?", "rank": 2e-6, "rankReason": "間"}
+}
+EOF
+)"
+check "v3.4.2 Round3回帰: 全体再採番(need_respace)発生時も同一バッチのtitle変更とforwardedAtを捨てずに重ねる" \
+  "$(jq -r '[(.[] | select(.doc_id=="u1") | .data.rank), (.[] | select(.doc_id=="u1") | .data.title), (.[] | select(.doc_id=="u1") | .data.forwardedAt), (.[] | select(.doc_id=="mid") | .data.rank), (.[] | select(.doc_id=="u2") | .data.rank)] | join("|")' <<<"$respace_out")" \
+  "1000|更新後件名|2026-12-15T01:00:00Z|2000|3000" yes
+
 exit "$FAILED"

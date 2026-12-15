@@ -406,18 +406,20 @@ def validate_write_docs(
                 f"- {doc_id}: forwardedAt（{fwd_s}）と handledAt（{hnd_s}）を同時に同じ時刻以上で書いている。"
                 "作業セッションへ中継した返事は handled を付けず forwarded: true のみ指定する（同時に書くとボード上で未回答 TODO に戻って見える）"
             )
-        col = d.get("column") if d.get("column") is not None else "you"
+        old_item = working_existing.get(doc_id) if (working_existing is not None and entry["op"] == "update") else None
+        col = d.get("column") if d.get("column") is not None else (old_item.get("column") if isinstance(old_item, dict) and old_item.get("column") is not None else "you")
         detail = d.get("detail")
-        wait_for_str = str(d.get("waitFor") or "").strip() if d.get("waitFor") is not None else ""
+        wait_for_raw = d["waitFor"] if "waitFor" in d else (old_item.get("waitFor") if isinstance(old_item, dict) else None)
+        wait_for_str = str(wait_for_raw or "").strip() if wait_for_raw is not None else ""
+        eff_links = d["links"] if "links" in d else (old_item.get("links") if isinstance(old_item, dict) else None)
         if col == "you" and len(wait_for_str) == 0 and isinstance(detail, str) and RECOMMEND_RE.search(detail):
-            has_source = bool(SOURCE_RE.search(detail)) or _has_https_link(d.get("links"))
+            has_source = bool(SOURCE_RE.search(detail)) or _has_https_link(eff_links)
             detail_no_urls = URL_STRIP_RE.sub("", detail)
             has_evidence = bool(EVIDENCE_RE.search(detail_no_urls))
             if not (has_source and has_evidence):
                 hard_problems.append(
                     f"- {doc_id}: detail におすすめがあるのに、原典（読んだもの / Sources / links）と具体的な根拠（ファイル:行・PR/Issue番号・コマンド出力・根拠: …）の両方が揃っていない。links に URL を置くだけでも通らないため、detail に確認した原典と具体的根拠を書く"
                 )
-        old_item = working_existing.get(doc_id) if (working_existing is not None and entry["op"] == "update") else None
         if isinstance(old_item, dict):
             old_rep_s = str(old_item.get("repliedAt") or "").strip()
             old_hnd_s = str(old_item.get("handledAt") or "").strip()

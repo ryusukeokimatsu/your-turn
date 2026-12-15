@@ -401,9 +401,9 @@ retry_allow_dec="$(run_stop_gate "$p_exec")"
 python3 -B "$YT" hook stop-gate-post <<<"$p_exec" >/dev/null
 rem_tokens="$(find "$YOUR_TURN_APPROVAL_DIR" -name '*.json' | wc -l | tr -d ' ')"
 replay_dec="$(run_stop_gate "$p_exec")"
-check "E2E Step6: 不許可フラグ事前 deny・別 PreToolUse deny 回復・本番 allow・hook stop-gate-post 恒久削除・再送 ask が成立する" \
+check "E2E Step6: 不許可フラグ事前 deny・別 PreToolUse deny 回復・本番 allow・hook stop-gate-post 恒久削除・再送 deny が成立する" \
   "${bad_flag_dec}|${first_allow_dec}|${retry_allow_dec}|${rem_tokens}|${replay_dec}" \
-  "deny|allow|allow|0|ask"
+  "deny|allow|allow|0|deny"
 
 # Step 7: 完了後に handled: true & column: done を反映し、DB 状態と decisions-*.jsonl / retro insights --strict / retro reversals の計器精度を検証
 w3="$(python3 -B "$YT" board writes --board "$WORK/board" --now "2026-12-14T10:10:00Z" --changes - <<'EOF'

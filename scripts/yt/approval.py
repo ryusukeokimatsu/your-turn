@@ -45,7 +45,7 @@ STATE_AVAILABLE = "AVAILABLE"
 STATE_RESERVED = "RESERVED"
 SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
-VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post")
+VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post", "config_edit")
 PR_URL_RE = re.compile(r"https://github\.com/([^/\s\"']+)/([^/\s\"']+)/pull/(\d+)(?!\d)")
 ISSUE_URL_RE = re.compile(r"https://github\.com/([^/\s\"']+)/([^/\s\"']+)/issues/(\d+)(?!\d)")
 GH_REPO_URL_RE = re.compile(r"https://github\.com/([^/\s\"']+)/([^/\s\"'#?]+)")
@@ -1053,14 +1053,343 @@ def validate_item_choice_bindings_scope(
     return None
 
 
-def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, requested_norm: Set[str]) -> Dict[str, object]:
-    if not os.path.isfile(item_path):
-        sys.exit(f"ボード項目ファイルが見つかりません: {item_path}")
+def is_subsession_transcript(transcript_path: str) -> bool:
+    """トランスクリプトから作業セッション（create_session 子セッション・サブエージェント・セッション間起動）か判定する。"""
+    tp = (transcript_path or "").strip()
+    if not tp:
+        return False
+    if "/subagents/" in tp.replace("\\", "/"):
+        return True
+    if not os.path.isfile(tp):
+        return False
+    first_checked = False
+    human_count = 0
+    saw_user_prompt = False
     try:
-        with open(item_path, encoding="utf-8") as f:
-            raw = json.load(f)
-    except (OSError, ValueError) as e:
-        sys.exit(f"ボード項目ファイルを読めません: {e}")
+        with open(tp, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"type"' not in line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(obj, dict) or obj.get("isSidechain") or obj.get("isMeta") or obj.get("sourceToolUseID"):
+                    continue
+                tp_val = obj.get("type")
+                origin = obj.get("origin") if isinstance(obj.get("origin"), dict) else {}
+                if tp_val == "attachment":
+                    att = obj.get("attachment")
+                    if isinstance(att, dict) and att.get("type") == "queued_command" and origin.get("kind") == "human":
+                        human_count += 1
+                    continue
+                if tp_val != "user" or "toolUseResult" in obj:
+                    continue
+                msg = obj.get("message")
+                content = msg.get("content") if isinstance(msg, dict) else None
+                if isinstance(content, list) and content and isinstance(content[0], dict) and content[0].get("type") == "tool_result":
+                    continue
+                saw_user_prompt = True
+                if not first_checked:
+                    first_checked = True
+                    cp = str(obj.get("clientPlatform") or "")
+                    if cp in ("claude_code_mcp_seed", "claude_code_mcp") or origin.get("kind") == "task-notification":
+                        return True
+                    if isinstance(content, str) and content.lstrip().startswith("<cross-session-message"):
+                        return True
+                if origin.get("kind") == "human":
+                    human_count += 1
+    except OSError:
+        return False
+    return saw_user_prompt and human_count == 0
+
+
+def _target_mentioned_in_text(norm_target: str, text: str) -> bool:
+    tl = text.lower()
+    if norm_target in tl:
+        return True
+    if "#" in norm_target:
+        slug, num = norm_target.split("#", 1)
+        repo_only = slug.split("/")[-1]
+        if re.search(rf"(?:#|\b){re.escape(num)}\b", tl) and (repo_only in tl or "#" + num in tl):
+            return True
+    base = os.path.basename(norm_target.rstrip("/"))
+    return bool(base and len(base) >= 3 and base in tl)
+
+
+_BOARD_META_LINE_RE = re.compile(
+    r"^\s*(?:[-*+・]\s*)?[*_`]{0,3}(?:おすすめ|推奨|根拠|事実|理由|読んだもの|原典|出典|リスク|証明の階段|確認済み|残す先|ペア|つながり"
+    r"|(?i:recommended|recommendation|evidence|facts?|reasons?|basis|sources?|risk|proof|cleared|record(?:ed)? (?:to|in)|write[- ]?back to|pair))\b[^:\n：]*[:：]"
+)
+
+
+def _norm_draft_ws(s: str) -> str:
+    return re.sub(r"\s+", " ", str(s or "")).strip()
+
+
+def _extract_draft_blocks(detail: str) -> List[str]:
+    kept_lines = [ln for ln in str(detail or "").replace("\r\n", "\n").split("\n") if not _BOARD_META_LINE_RE.match(ln)]
+    cleaned = "\n".join(kept_lines).strip()
+    if not cleaned:
+        return []
+    blocks = [_norm_draft_ws(cleaned)]
+    for para in re.split(r"\n\s*\n", cleaned):
+        np = _norm_draft_ws(para)
+        if np and np not in blocks:
+            blocks.append(np)
+    return blocks
+
+
+_CLOSE_VERB_RE = re.compile(r"\bclose\b|クローズ|閉じ", re.I)
+_APPROVE_REVIEW_RE = re.compile(r"\bapprove\b|\blgtm\b|(?:pr|プルリク|pull\s*request|レビュー)\s*を?\s*承認", re.I)
+_REQ_CHANGES_RE = re.compile(r"request[-_\s]*changes|変更を?要求|修正を?要求|差し戻", re.I)
+_OTHER_POST_VERB_RE = re.compile(r"\b(?:comment|create|edit|post|reviewer)\b|コメント|投稿|起票|作成|編集|更新|レビュ[アァー]", re.I)
+
+
+def _matches_external_post_policy(rec: Dict[str, object], post_kind: str, post_parts: Optional[List[str]]) -> bool:
+    if rec.get("action") != "external_post" or not post_kind:
+        return True
+    pol = rec.get("postPolicy")
+    if not isinstance(pol, dict):
+        return False
+    is_board_rec = rec.get("sourceKind") == "board" or str(rec.get("source") or "").startswith("board:")
+    is_close_pol = bool(pol.get("isClose"))
+    if post_kind == "close":
+        if not is_close_pol:
+            return False
+        if not is_board_rec:
+            return True
+        if post_parts is None:
+            return False
+    elif is_close_pol:
+        return False
+    if post_kind == "approve" and not bool(pol.get("allowApprove", False)):
+        return False
+    if post_kind == "request_changes" and not bool(pol.get("allowRequestChanges", not is_board_rec)):
+        return False
+    raw_parts = [p for p in (post_parts or []) if isinstance(p, str) and p.strip()]
+    title_vals: List[str] = []
+    body_vals: List[str] = []
+    for p in raw_parts:
+        if p.startswith("T:"):
+            if p[2:].strip():
+                title_vals.append(p[2:].strip())
+        elif p.startswith("B:"):
+            if p[2:].strip():
+                body_vals.append(p[2:].strip())
+        else:
+            body_vals.append(p.strip())
+    if post_kind in ("close", "approve") and not title_vals and not body_vals and post_parts is not None:
+        return True
+    if not is_board_rec:
+        return True
+    approved_detail = str(pol.get("approvedDetail") or "").strip()
+    if not approved_detail or post_kind == "opaque" or post_parts is None:
+        return False
+    if post_kind == "reviewer":
+        handles = [h.strip().lstrip("@") for p in body_vals for h in p.split(",") if h.strip()]
+        return bool(handles) and all(h in approved_detail for h in handles)
+    if not title_vals and not body_vals:
+        return False
+    draft_blocks = _extract_draft_blocks(approved_detail)
+    if not draft_blocks:
+        return False
+    approved_title = _norm_draft_ws(str(pol.get("approvedTitle") or ""))
+    for b_part in body_vals:
+        if _norm_draft_ws(b_part) not in draft_blocks:
+            return False
+    for t_part in title_vals:
+        tn = _norm_draft_ws(t_part)
+        if tn != approved_title and tn not in draft_blocks:
+            return False
+    return True
+
+
+def verify_chat_transcript(
+    transcript_path: str,
+    adir: str,
+    action: str,
+    requested_norm: Set[str],
+    source_note: str = "",
+    max_age_seconds: int = 1800,
+) -> Dict[str, object]:
+    """セッション自身のトランスクリプトから、現在ターンの実人間発言（origin.kind == 'human'）を検証する。"""
+    tp = os.path.expanduser((transcript_path or "").strip())
+    if not tp:
+        return {"trustedOrigin": False, "replayKey": "", "replayHash": "", "logPath": ""}
+    if "/subagents/" in tp.replace("\\", "/"):
+        sys.exit("サブエージェント自身のトランスクリプトからは --chat-approved を発行できません（親セッションまたはボード承認を使ってください）")
+    if not os.path.isfile(tp):
+        sys.exit(f"--chat-approved 検証用のトランスクリプトが見つかりません: {tp}")
+    if is_subsession_transcript(tp):
+        sys.exit("作業セッション（子セッション）からは --chat-approved を発行できません（ボード承認 --from-board を使ってください）")
+
+    active_is_human = False
+    human_uuid = ""
+    human_ts_str = ""
+    human_text = ""
+    try:
+        with open(tp, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"type"' not in line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(obj, dict) or obj.get("isSidechain") or obj.get("isMeta") or obj.get("sourceToolUseID"):
+                    continue
+                origin = obj.get("origin") if isinstance(obj.get("origin"), dict) else {}
+                tp_val = obj.get("type")
+                if tp_val == "attachment":
+                    att = obj.get("attachment")
+                    if isinstance(att, dict) and att.get("type") == "queued_command":
+                        if origin.get("kind") == "human":
+                            active_is_human = True
+                            human_uuid = str(obj.get("uuid") or "").strip()
+                            human_ts_str = str(obj.get("timestamp") or "").strip()
+                            human_text = str(att.get("prompt") or att.get("content") or "").strip()
+                        else:
+                            active_is_human = False
+                    continue
+                if tp_val != "user" or "toolUseResult" in obj:
+                    continue
+                msg = obj.get("message")
+                content = msg.get("content") if isinstance(msg, dict) else None
+                if isinstance(content, list) and content and isinstance(content[0], dict) and content[0].get("type") == "tool_result":
+                    continue
+                if isinstance(content, str):
+                    txt = content.strip()
+                elif isinstance(content, list):
+                    txt = "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text").strip()
+                else:
+                    txt = ""
+                if origin.get("kind") == "human" and not txt.startswith("<cross-session-message"):
+                    active_is_human = True
+                    human_uuid = str(obj.get("uuid") or "").strip()
+                    human_ts_str = str(obj.get("timestamp") or "").strip()
+                    human_text = txt
+                else:
+                    active_is_human = False
+    except OSError as e:
+        sys.exit(f"トランスクリプトを読めません: {e}")
+
+    if not active_is_human or not human_uuid:
+        sys.exit("現在のターンを開始した人間ユーザーの発言（origin.kind=human）が確認できないため --chat-approved を発行できません（作業セッションではボード承認を使ってください）")
+    if human_text and REJECT_OR_HOLD_RE.search(human_text):
+        sys.exit(f"直近のユーザー発言が拒否・保留表現のため --chat-approved を発行できません: {human_text[:60]}")
+    if human_ts_str:
+        dt = parse_iso_dt(human_ts_str)
+        if dt is not None and (time.time() - dt.timestamp()) > max_age_seconds:
+            sys.exit(f"直近の人間発言から {max_age_seconds} 秒以上経過しているため --chat-approved を発行できません")
+
+    real_tp = os.path.realpath(tp)
+    norm_key = ",".join(sorted(requested_norm))
+    digest = hashlib.sha256(f"chat\0{real_tp}\0{human_uuid}\0{action}\0{norm_key}".encode("utf-8")).hexdigest()[:24]
+    turn_digest = hashlib.sha256(f"chat-turn\0{real_tp}\0{human_uuid}".encode("utf-8")).hexdigest()[:24]
+    log_path = os.path.join(adir, "minted-replies.log")
+    used_hashes = _used_replay_hashes(log_path)
+    if digest in used_hashes:
+        sys.exit(f"この人間発言からは同じ対象の承認レコードをすでに発行済みです（再利用不可）: {action} {norm_key}")
+    explicit_targets = bool(human_text and all(_target_mentioned_in_text(nt, human_text) for nt in requested_norm))
+    if action != "config_edit" and turn_digest in used_hashes and not explicit_targets:
+        sys.exit("1 回の人間発言から複数の停止対象操作へ承認レコードを発行するには、発言内に対象が明記されている必要があります")
+    ctx_chat = f"{human_text}\n{source_note}"
+    post_pol = {
+        "isClose": bool(re.search(r"close|クローズ|閉じ", ctx_chat, re.I)),
+        "allowApprove": True,
+        "approvedDetail": "",
+        "approvedTitle": "",
+    }
+    extra_keys = [f"chat-turn:{human_uuid}#{turn_digest}"] if action != "config_edit" else []
+    return {
+        "trustedOrigin": True,
+        "replayKey": f"chat:{human_uuid}:{action}#{digest}",
+        "replayHash": digest,
+        "turnReplayHash": turn_digest if action != "config_edit" else "",
+        "turnTargetsExplicit": explicit_targets,
+        "extraReplayKeys": extra_keys,
+        "logPath": log_path,
+        "postPolicy": post_pol,
+    }
+
+
+def has_valid_config_edit_lease(resolved_paths: List[str]) -> bool:
+    """有効期限内かつ trustedOrigin=True の config_edit リーストークンが全対象パスを包含しているか判定する。"""
+    if not resolved_paths:
+        return False
+    adir = approval_dir()
+    if not os.path.isdir(adir):
+        return False
+    now_ts = time.time()
+    norm_reqs = [os.path.normcase(os.path.realpath(p)) for p in resolved_paths]
+    covered: Set[str] = set()
+    try:
+        with _approval_lock(adir, deadline=time.monotonic() + 3.0):
+            _purge_locked(adir, now_ts)
+            for fn in sorted(os.listdir(adir)):
+                if not fn.endswith(".json"):
+                    continue
+                p = os.path.join(adir, fn)
+                try:
+                    with open(p, encoding="utf-8") as f:
+                        rec = json.load(f)
+                except Exception:
+                    continue
+                if not isinstance(rec, dict) or rec.get("action") != "config_edit":
+                    continue
+                if (rec.get("state") or STATE_AVAILABLE) != STATE_AVAILABLE:
+                    continue
+                exp_ts = _parse_valid_ts(rec.get("expiresAt"))
+                if exp_ts is None or exp_ts <= now_ts:
+                    continue
+                if not rec.get("trustedOrigin"):
+                    continue
+                if not _is_board_reply_still_active(rec):
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+                    continue
+                nt = rec.get("normalizedTargets")
+                roots = [os.path.normcase(str(x)).rstrip(os.sep) for x in (nt if isinstance(nt, list) else []) if str(x)]
+                for req in norm_reqs:
+                    for rt in roots:
+                        if rt and (req == rt or req.startswith(rt + os.sep)):
+                            covered.add(req)
+    except TimeoutError:
+        return False
+    return len(covered) == len(set(norm_reqs))
+
+
+def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, requested_norm: Set[str]) -> Dict[str, object]:
+    loaded_from_snapshot = False
+    snap_doc_id = ""
+    if os.path.isfile(item_path):
+        try:
+            with open(item_path, encoding="utf-8") as f:
+                raw = json.load(f)
+        except (OSError, ValueError) as e:
+            sys.exit(f"ボード項目ファイルを読めません: {e}")
+    else:
+        cand_id = os.path.basename(item_path)
+        if cand_id.endswith(".json"):
+            cand_id = cand_id[:-5]
+        bid_fb = resolve_board_id()
+        snap_fb = board_items_cache_path(bid_fb) if bid_fb else ""
+        raw = None
+        if cand_id and snap_fb and os.path.isfile(snap_fb):
+            try:
+                with open(snap_fb, encoding="utf-8") as sf_fb:
+                    snap_map = json.load(sf_fb)
+                if isinstance(snap_map, dict) and isinstance(snap_map.get(cand_id), dict):
+                    raw = snap_map[cand_id]
+                    loaded_from_snapshot = True
+                    snap_doc_id = cand_id
+            except Exception:
+                raw = None
+        if raw is None:
+            sys.exit(f"ボード項目ファイルが見つかりません: {item_path}")
     item = raw.get("data") if isinstance(raw, dict) and isinstance(raw.get("data"), dict) else raw
     if not isinstance(item, dict):
         sys.exit("ボード項目ファイルの形式が不正です")
@@ -1131,8 +1460,8 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
             if not tgt_ok:
                 sys.exit(f"choiceBindings の target（{b_target}）と --target（{raw_target}）が一致しません")
 
-    explicit_id = str(item.get("id") or raw.get("doc_id") or "").strip()
-    doc_id = explicit_id or os.path.splitext(os.path.basename(item_path))[0]
+    explicit_id = str(item.get("id") or item.get("doc_id") or "").strip()
+    doc_id = explicit_id or snap_doc_id or str(raw.get("doc_id") or "").strip() or os.path.splitext(os.path.basename(item_path))[0]
     item_scopes, item_numbered = extract_item_scopes(item, doc_id)
     if AMBIGUOUS_BOARD_PR_ID_RE.match(doc_id) and not item_numbered and not item_scopes:
         sys.exit(f"主 URL のないハイフン入りボード項目 ID からは owner/repo を一意に特定できません: {doc_id}")
@@ -1318,7 +1647,7 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
 
     # 渡された項目ファイルより新しいボードスナップショット（board pending 等）で既に Undo / 再回答されていれば発行を拒否する
     bid_grant = resolve_board_id()
-    if bid_grant:
+    if bid_grant and not loaded_from_snapshot:
         snap_p_grant = board_items_cache_path(bid_grant)
         if os.path.isfile(snap_p_grant):
             try:
@@ -1358,15 +1687,18 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
 
     canonical_identity = explicit_id or str(item.get("url") or "").strip() or str(item.get("ask") or "").strip() or doc_id
     id_digest = hashlib.sha256(f"{canonical_identity}\0{replied_at}".encode("utf-8")).hexdigest()[:24]
+    doc_digest = hashlib.sha256(f"{doc_id}\0{replied_at}".encode("utf-8")).hexdigest()[:24]
+    replay_hashes = {id_digest, doc_digest}
     replay_key = f"{doc_id}@{replied_at}#{id_digest}"
+    extra_board_keys = [f"{doc_id}@{replied_at}#{doc_digest}"] if doc_digest != id_digest else []
     log_path = os.path.join(adir, "minted-replies.log")
     if os.path.isfile(log_path):
         with open(log_path, encoding="utf-8") as lf:
             used_hashes = {ln.strip().split("#")[-1] for ln in lf if ln.strip()}
-        if id_digest in used_hashes:
+        if replay_hashes & used_hashes:
             sys.exit(f"この返事からはすでに承認レコードを発行済みです: {canonical_identity}@{replied_at}")
     if action == "merge":
-        board_scoped = bool((not is_local_origin_doc) and item_numbered and req_numbered and (item_numbered & req_numbered))
+        board_scoped = bool(has_choice_bindings or ((not is_local_origin_doc) and item_numbered and req_numbered and (item_numbered & req_numbered)))
     elif action == "force_push":
         fp_chk = parse_git_force_push_target(raw_target)
         fp_slug = (fp_chk[1] if fp_chk[0] == "slug" else origin_push_slug_of_dir(fp_chk[3])) if fp_chk else ""
@@ -1377,9 +1709,12 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
             else (fp_head_raw.strip().lower() if isinstance(fp_head_raw, str) and SLUG_ONLY_RE.fullmatch(fp_head_raw.strip()) else "")
         )
         board_scoped = bool(
-            (not is_local_origin_doc)
-            and fp_slug
-            and ((fp_head_slug and fp_slug == fp_head_slug) or (item_scopes and fp_slug in item_scopes))
+            has_choice_bindings
+            or (
+                (not is_local_origin_doc)
+                and fp_slug
+                and ((fp_head_slug and fp_slug == fp_head_slug) or (item_scopes and fp_slug in item_scopes))
+            )
         )
     else:
         # PR/Issue 番号付き項目からリポジトリ全体への external_post 昇格は boardScoped=False とする
@@ -1390,21 +1725,45 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
             or AMBIGUOUS_BOARD_PR_ID_RE.match(doc_id)
         )
         repo_escalation = bool(action == "external_post" and item_has_numbered_gh and not req_numbered)
-        if linear_team_req:
+        if has_choice_bindings:
+            board_scoped = not repo_escalation
+        elif linear_team_req:
             board_scoped = bool((not is_local_origin_doc) and linear_team_grounded)
         else:
             board_scoped = bool((not is_local_origin_doc) and (not repo_escalation) and item_scopes and bool(item_scopes & req_scopes))
-        # 高リスク action（external_post / deploy）で choiceBindings が無い旧項目は、
-        # 移行互換のため発行は残しつつ自動 allow（boardScoped）は付与せず確認画面（ask）へ倒す
-        if action in ("external_post", "deploy") and not has_choice_bindings:
+        if action in ("external_post", "deploy", "config_edit") and not has_choice_bindings:
             board_scoped = False
-    # choiceBindings 無しの項目でも証跡 URL 以外の replyNote（条件・補足メモ）が付いている場合は自動 allow せず確認画面へ倒す
     if reply_note and not evidence_only_note:
         board_scoped = False
+    board_detail = str(item.get("detail") or "").strip()
+    board_ask = str(item.get("ask") or "").strip()
+    board_title = str(item.get("title") or "").strip()
+    reply_has_other = bool(_OTHER_POST_VERB_RE.search(reply))
+    reply_has_close = bool(_CLOSE_VERB_RE.search(reply))
+    reply_has_approve = bool(_APPROVE_REVIEW_RE.search(reply))
+    reply_has_req_chg = bool(_REQ_CHANGES_RE.search(reply))
+    is_close_pol = reply_has_close or (
+        not reply_has_other and not reply_has_approve and not reply_has_req_chg and bool(_CLOSE_VERB_RE.search(board_ask)) and not bool(_OTHER_POST_VERB_RE.search(board_ask))
+    )
+    allow_approve_pol = reply_has_approve or (
+        not reply_has_other and not reply_has_close and not reply_has_req_chg and bool(_APPROVE_REVIEW_RE.search(board_ask))
+    )
+    allow_req_chg_pol = reply_has_req_chg or (
+        not reply_has_other and not reply_has_close and not reply_has_approve and bool(_REQ_CHANGES_RE.search(board_ask))
+    )
+    post_pol = {
+        "isClose": is_close_pol,
+        "allowApprove": allow_approve_pol,
+        "allowRequestChanges": allow_req_chg_pol,
+        "approvedDetail": board_detail,
+        "approvedTitle": board_title,
+    }
     return {
         "source": f"board:{doc_id}@{replied_at}",
         "replayKey": replay_key,
         "replayHash": id_digest,
+        "replayHashes": sorted(replay_hashes),
+        "extraReplayKeys": extra_board_keys,
         "logPath": log_path,
         "boardSha": board_sha,
         "boardBase": board_base,
@@ -1412,7 +1771,8 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
         "boardScoped": board_scoped,
         "replyId": str(item.get("replyId") or "").strip(),
         "boardReply": reply,
-        "boardItemPath": os.path.realpath(item_path),
+        "boardItemPath": "" if loaded_from_snapshot else os.path.realpath(item_path),
+        "postPolicy": post_pol,
     }
 
 
@@ -1497,6 +1857,7 @@ def cmd_grant(
         sys.exit("--target を正規化できません")
 
     board_info: Optional[Dict[str, object]] = None
+    chat_info: Optional[Dict[str, object]] = None
     board_sha = ""
     board_base = ""
     board_diff_sha = ""
@@ -1509,6 +1870,8 @@ def cmd_grant(
     elif args.chat_approved:
         if not args.source.strip():
             sys.exit("--chat-approved には --source（会話での承認根拠）が必須です")
+        tp_env = (os.environ.get("CLAUDE_TRANSCRIPT_PATH") or "").strip()
+        chat_info = verify_chat_transcript(tp_env, adir, args.action, requested_norm, source_note=args.source.strip())
         source_str = f"chat:{args.source.strip()}"
     else:
         sys.exit("--from-board または --chat-approved のいずれかを指定してください")
@@ -1602,14 +1965,27 @@ def cmd_grant(
     elif args.head_sha:
         sys.exit("--head-sha は --action merge でのみ指定できます")
 
+    eff_ttl = max(args.ttl, 900) if (args.action == "config_edit" and args.ttl == DEFAULT_TTL_SECONDS) else args.ttl
+
     def _write_token_and_replay() -> Tuple[str, Dict[str, object]]:
         now_ts = time.time()
         _purge_locked(adir, now_ts)
-        if board_info is not None and board_info["replayHash"] in _used_replay_hashes(board_info["logPath"]):
-            sys.exit(f"この返事からはすでに承認レコードを発行済みです: {board_info['source']}")
+        if board_info is not None:
+            b_hashes = set(board_info.get("replayHashes") or [board_info["replayHash"]])
+            if b_hashes & _used_replay_hashes(str(board_info["logPath"])):
+                sys.exit(f"この返事からはすでに承認レコードを発行済みです: {board_info['source']}")
+        if chat_info is not None and chat_info.get("replayHash"):
+            used_c = _used_replay_hashes(str(chat_info["logPath"]))
+            if chat_info["replayHash"] in used_c:
+                sys.exit(f"この人間発言からは同じ対象の承認レコードをすでに発行済みです: {args.action} {args.target}")
+            t_hash = str(chat_info.get("turnReplayHash") or "")
+            if t_hash and t_hash in used_c and not chat_info.get("turnTargetsExplicit"):
+                sys.exit("1 回の人間発言から複数の停止対象操作へ承認レコードを発行するには、発言内に対象が明記されている必要があります")
         norm = sorted(requested_norm)
         token_seed = f"{args.action}\0{args.target}\0{head_sha}\0{now_ts}\0{os.getpid()}"
         token_id = hashlib.sha256(token_seed.encode("utf-8")).hexdigest()[:20]
+        is_b_scoped = bool(board_info.get("boardScoped")) if board_info is not None else False
+        is_trusted = is_b_scoped if board_info is not None else bool(chat_info and chat_info.get("trustedOrigin"))
         rec: Dict[str, object] = {
             "id": token_id,
             "action": args.action,
@@ -1618,9 +1994,10 @@ def cmd_grant(
             "normalizedTargets": norm,
             "source": source_str,
             "sourceKind": "board" if board_info is not None else "chat",
-            "boardScoped": bool(board_info.get("boardScoped")) if board_info is not None else False,
+            "boardScoped": is_b_scoped,
+            "trustedOrigin": is_trusted,
             "createdAt": now_ts,
-            "expiresAt": now_ts + args.ttl,
+            "expiresAt": now_ts + eff_ttl,
         }
         if pr_ref and head_sha:
             rec["prRef"] = pr_ref
@@ -1633,6 +2010,10 @@ def cmd_grant(
             rec["diffSha256"] = diff_sha256
         if allowed_merge_flags:
             rec["allowedMergeFlags"] = allowed_merge_flags
+        if args.action == "external_post":
+            pol_obj = (board_info or {}).get("postPolicy") if board_info is not None else ((chat_info or {}).get("postPolicy") if chat_info is not None else None)
+            if isinstance(pol_obj, dict):
+                rec["postPolicy"] = pol_obj
         if board_info is not None:
             if str(board_info.get("replyId") or "").strip():
                 rec["replyId"] = str(board_info["replyId"]).strip()
@@ -1648,12 +2029,21 @@ def cmd_grant(
                 json.dump(rec, f, ensure_ascii=False, indent=2)
                 f.write("\n")
             os.chmod(tmp, 0o600)
+            replay_log = str(board_info["logPath"]) if board_info is not None else (str(chat_info["logPath"]) if (chat_info and chat_info.get("replayKey")) else "")
+            replay_entries: List[str] = []
             if board_info is not None:
-                with open(board_info["logPath"], "a", encoding="utf-8") as lf:
-                    lf.write(board_info["replayKey"] + "\n")
+                replay_entries.append(str(board_info["replayKey"]))
+                replay_entries.extend(str(k) for k in (board_info.get("extraReplayKeys") or []) if k)
+            elif chat_info and chat_info.get("replayKey"):
+                replay_entries.append(str(chat_info["replayKey"]))
+                replay_entries.extend(str(k) for k in (chat_info.get("extraReplayKeys") or []) if k)
+            if replay_log and replay_entries:
+                with open(replay_log, "a", encoding="utf-8") as lf:
+                    for re_ln in replay_entries:
+                        lf.write(re_ln + "\n")
                     lf.flush()
                     os.fsync(lf.fileno())
-                os.chmod(board_info["logPath"], 0o600)
+                os.chmod(replay_log, 0o600)
             os.replace(tmp, dst)
         except Exception:
             if os.path.exists(tmp):
@@ -1853,7 +2243,7 @@ def _snapshot_candidates_locked(
             created_ts = _parse_valid_ts(rec.get("createdAt")) or 0.0
             candidates.append((created_ts, p, rec, []))
 
-    candidates.sort(key=lambda x: x[0])
+    candidates.sort(key=lambda x: (0 if x[2].get("trustedOrigin") else 1, x[0]))
     return candidates
 
 
@@ -1983,6 +2373,8 @@ def reserve_record_with_meta(
     pr_meta_fetcher: PrMetaFetcher = None,
     pr_diff_equiv_checker: PrDiffEquivChecker = None,
     repo_dir: str = "",
+    post_kind: str = "",
+    post_parts: Optional[List[str]] = None,
     deadline: Optional[float] = None,
 ) -> Optional[Dict[str, object]]:
     if action not in VALID_ACTIONS:
@@ -2019,6 +2411,7 @@ def reserve_record_with_meta(
             now_ts = time.time()
             _purge_locked(adir, now_ts)
             inv_id = invocation_id.strip() or f"inv-{os.getpid()}-{int(now_ts * 1000)}"
+            saw_untrusted = False
             for chosen_path in verified_paths:
                 if time.monotonic() >= eff_deadline:
                     return None
@@ -2033,6 +2426,19 @@ def reserve_record_with_meta(
                     continue
                 exp_ts = _parse_valid_ts(chosen_rec.get("expiresAt"))
                 if exp_ts is None or exp_ts <= now_ts:
+                    continue
+                if not _matches_external_post_policy(chosen_rec, post_kind, post_parts):
+                    continue
+                source_val = str(chosen_rec.get("source") or "")
+                is_board = (chosen_rec.get("sourceKind") == "board") or source_val.startswith("board:")
+                board_scoped = bool(chosen_rec.get("boardScoped")) if "boardScoped" in chosen_rec else False
+                trusted_origin = (
+                    bool(chosen_rec.get("trustedOrigin"))
+                    if "trustedOrigin" in chosen_rec
+                    else bool(is_board and board_scoped and chosen_rec.get("action") in ("merge", "force_push"))
+                )
+                if pretool_reserved and not trusted_origin:
+                    saw_untrusted = True
                     continue
                 chosen_rec["state"] = STATE_RESERVED
                 chosen_rec["reservedAt"] = now_ts
@@ -2050,16 +2456,16 @@ def reserve_record_with_meta(
                 except OSError:
                     return None
                 tid = str(chosen_rec.get("id") or os.path.splitext(os.path.basename(chosen_path))[0])
-                source_val = str(chosen_rec.get("source") or "")
-                is_board = (chosen_rec.get("sourceKind") == "board") or source_val.startswith("board:")
-                board_scoped = bool(chosen_rec.get("boardScoped")) if "boardScoped" in chosen_rec else False
                 norm_targets = chosen_rec.get("normalizedTargets")
                 return {
                     "id": tid,
                     "isBoardOrigin": is_board,
                     "boardScoped": board_scoped,
+                    "trustedOrigin": trusted_origin,
                     "normalizedTargets": list(norm_targets) if isinstance(norm_targets, list) else [],
                 }
+            if saw_untrusted:
+                return {"id": "", "isBoardOrigin": False, "boardScoped": False, "trustedOrigin": False, "untrustedOnly": True, "normalizedTargets": []}
     except TimeoutError:
         return None
     return None

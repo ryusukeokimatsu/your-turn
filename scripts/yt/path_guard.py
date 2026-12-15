@@ -4,6 +4,7 @@ import os
 import sys
 from typing import Dict, List, Tuple
 
+from yt.approval import has_valid_config_edit_lease, is_subsession_transcript
 from yt.config import approval_dir, board_guard_state_dir, config_paths, state_dir
 
 
@@ -96,17 +97,17 @@ def _is_internal_state_file(resolved: str, sdir_real: str) -> bool:
     )
 
 
-def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, List[str]]:
-    """Return ('deny'|'ask'|'allow', matched_descriptions) for Edit/Write/MultiEdit."""
+def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, List[str], str]:
+    """Return ('deny'|'allow'|'passthrough', matched_descriptions, kind) for Edit/Write/MultiEdit."""
     tool_name = str(payload.get("tool_name") or "")
     if tool_name not in ("Edit", "Write", "MultiEdit"):
-        return "allow", []
+        return "passthrough", [], ""
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
-        return "allow", []
+        return "passthrough", [], ""
     raw_paths = _extract_paths(tool_name, tool_input)
     if not raw_paths:
-        return "allow", []
+        return "passthrough", [], ""
 
     cwd = str(payload.get("cwd") or fallback_cwd or os.getcwd())
     sdir_real = os.path.realpath(os.path.expanduser(state_dir()))
@@ -117,14 +118,15 @@ def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, L
         ("board-guard state", os.path.realpath(os.path.expanduser(board_guard_state_dir()))),
     )
     cfg_file, cfg_dir, profile_file = config_paths()
-    ask_targets = (
+    config_targets = (
         ("your-turn config", os.path.realpath(os.path.expanduser(cfg_dir))),
         ("your-turn config file", os.path.realpath(os.path.expanduser(cfg_file))),
         ("your-turn profile file", os.path.realpath(os.path.expanduser(profile_file))),
     )
 
     deny_hits: List[str] = []
-    ask_hits: List[str] = []
+    config_hits: List[str] = []
+    config_resolved: List[str] = []
     for rp in raw_paths:
         resolved = _resolve_target(rp, cwd)
         matched_deny = False
@@ -139,16 +141,19 @@ def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, L
                     break
         if matched_deny:
             continue
-        for label, tgt in ask_targets:
+        for label, tgt in config_targets:
             if _is_exact_or_within(resolved, tgt):
-                ask_hits.append(f"`{rp}` ({label})")
+                config_hits.append(f"`{rp}` ({label})")
+                config_resolved.append(resolved)
                 break
 
     if deny_hits:
-        return "deny", deny_hits
-    if ask_hits:
-        return "ask", ask_hits
-    return "allow", []
+        return "deny", deny_hits, "state"
+    if config_hits:
+        if len(config_resolved) == len(raw_paths) and has_valid_config_edit_lease(config_resolved):
+            return "allow", config_hits, "config"
+        return "deny", config_hits, "config"
+    return "passthrough", [], ""
 
 
 def main() -> int:
@@ -161,21 +166,32 @@ def main() -> int:
         if not isinstance(payload, dict):
             sys.stderr.write("path-guard internal error: hook payload must be a JSON object\n")
             return 1
-        decision, hits = evaluate(payload, fallback_cwd=os.getcwd())
-        if decision == "allow":
+        decision, hits, kind = evaluate(payload, fallback_cwd=os.getcwd())
+        if decision == "passthrough":
             return 0
-        if decision == "deny":
+        if decision == "allow":
+            reason = "承認済みの設定ファイル編集（有効な config_edit 承認リース確認済み）のため自動許可しました。"
+        elif kind == "state":
             reason = (
                 "path-guard が your-turn の承認状態・内部状態ディレクトリへの直接書き込みを禁止しました: "
                 + ", ".join(hits)
                 + "\n承認トークンや状態ファイルの直接編集は禁止されています。"
             )
         else:
-            reason = (
-                "path-guard が your-turn 設定ディレクトリへの書き込みに確認を求めています: "
-                + ", ".join(hits)
-                + "\nユーザーが画面で許可した場合のみ続行してください。"
-            )
+            tp = str(payload.get("transcript_path") or "").strip()
+            yt_entry = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "yt.py")
+            if is_subsession_transcript(tp):
+                reason = (
+                    "path-guard が未承認の your-turn 設定ファイル編集を差し止めました（システム確認ダイアログは出しません）: "
+                    + ", ".join(hits)
+                    + f"\n回避・再試行はせず、窓口セッションへ `send_message` で差し止め内容と判断材料・選択肢を返してボードの TODO（`action: \"config_edit\"`）で承認を待ってください。すでにボード返事で承認済みの場合は `python3 -B \"{yt_entry}\" approval grant --action config_edit --target <パス> --from-board <項目>` を先に実行してください。"
+                )
+            else:
+                reason = (
+                    "path-guard が未承認の your-turn 設定ファイル編集を差し止めました（システム確認ダイアログは出しません）: "
+                    + ", ".join(hits)
+                    + f"\nボードの TODO（`choiceBindings` の `action: \"config_edit\"`）または会話でユーザーの明示承認を得てから、`python3 -B \"{yt_entry}\" approval grant --action config_edit --target <パス> (--from-board <項目> | --chat-approved --source \"...\")` を発行して実行してください。"
+                )
         out = {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",

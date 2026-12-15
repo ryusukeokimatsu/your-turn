@@ -5,8 +5,8 @@
 ## 譲れない境界原則
 
 1. **外部 CLI / MCP 固有のパーサを `your-turn` に増やさない**
-   - `scripts/yt/stop_gate.py` の自動 `allow` は、シェルメタ文字なしの標準 2 形式（`gh pr merge --match-head-commit <SHA>`、`git push --force-with-lease origin <branch>`）のみ。それ以外はすべて `ask` / `passthrough` に倒す。
-   - `kubectl`・`terraform`・`KUBECONFIG`・環境別デプロイ制御・外部ツールの独自オプション（`--body-file` 等の値解析）を `your-turn` 側で追いかけない。
+   - `scripts/yt/stop_gate.py` と `scripts/yt/path_guard.py` はシステム確認ダイアログ（`permissionDecision: "ask"`）を一切返さず、信頼済み承認レコード（`--from-board` または `CLAUDE_TRANSCRIPT_PATH` の現ターン人間発言検証済み `--chat-approved`）かつ単一実行エンベロープ（先頭の単純 `cd <dir> &&` と非展開単一引用 `<<'EOF'` のみ許容）に一致するときは一発 `allow`、未承認または複合抱き合わせの停止対象操作はすべて `deny` で差し止めて窓口・ボード（`TODO`）へ集約する。
+   - Bash の停止判定はクォート・リダイレクト・ヒアドキュメント境界を分離した各セグメントの先頭 `argv[0]` と最小限のサブコマンドで行い、`kubectl`・`terraform`・`KUBECONFIG`・環境別デプロイ制御・外部ツールの独自オプション値解析を `your-turn` 側で深追いしない。
    - 対象プロジェクト固有の安全境界は、**対象リポジトリ側の CI・GitHub Rulesets・Environments・lint・`CODEOWNERS`** へ置き、`retro` から強化 PR を提案して使うリポジトリ自体を育てる。
 2. **下流の自然言語ヒューリスティクスではなく上流スキーマで解決する**
    - `recommendedChoice`・`stopReason`・`choiceBindings`・`askVersion` などの構造化欄を書き込み時に記録・検証し、後段で散文を推測しない。
