@@ -118,7 +118,16 @@ print("errs=" + (",".join(errs) if errs else "none"))
 PY
 )"
 if [ "$arch_out" = "errs=none" ]; then
-  echo "ok   Python 3.9 AST・stdlib 限定・core→packs 非依存境界を満たす"
+  if [ -x /usr/bin/python3 ] && /usr/bin/python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 9) else 1)' 2>/dev/null; then
+    if ! /usr/bin/python3 -B -m py_compile "$ROOT/scripts/yt.py" "$ROOT"/scripts/yt/*.py "$ROOT"/scripts/yt/packs/*.py; then
+      echo "FAIL /usr/bin/python3 (Python 3.9) 実コンパイル検査に失敗した"
+      FAILED=1
+    else
+      echo "ok   Python 3.9 AST・実 3.9 コンパイル・stdlib 限定・core→packs 非依存境界を満たす"
+    fi
+  else
+    echo "ok   Python 3.9 AST・stdlib 限定・core→packs 非依存境界を満たす"
+  fi
 else
   echo "FAIL Python 構造境界検査: $arch_out"
   FAILED=1

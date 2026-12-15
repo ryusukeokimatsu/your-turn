@@ -7,7 +7,7 @@
 
 ## 収集（すべて読み取り専用・並列実行）
 
-窓口には生の出力を入れない（SKILL.md の「窓口の決まり」）。使うツールと読む範囲は `~/.config/your-turn/profile.md` に従う。`~/.config/your-turn/config.json` で `packs.github` が `false`（GitHub を使わない環境）のときは、下の 2 と 3 および 1 の GitHub Issues の収集を飛ばし、GitHub 以外の課題の置き場（Linear・Jira・Notion 等）・連絡ツール・予定・メモから集め、既存の GitHub 項目は状態を保持する。`gh` の出力は scratchpad のファイルに書き出して `jq` で要る欄だけを読む。Issue トラッカー、連絡ツール、カレンダーは、サブエージェント（`model: "sonnet"`）に読ませ、対象ごとに 1 行（ID、題名、状態、URL と、下の各項で取るもの）で返させる。サブエージェントには、読む範囲と返す形をこの手順と `profile.md` から写して渡す。
+窓口には生の出力を入れない（SKILL.md の「窓口の決まり」）。使うツールと読む範囲は `~/.config/your-turn/profile.md` に従う。`~/.config/your-turn/config.json` で `packs.github` が `false`（GitHub を使わない環境）のときは、下の 2 と 3 および 1 の GitHub Issues の収集を飛ばし、GitHub 以外の課題の置き場（Linear・Jira・Notion 等）・連絡ツール・予定・メモから集め、既存の GitHub 項目は状態を保持する。窓口の `Messages` 肥大化を防ぐため、GitHub（1〜3 の検索・`yt.py github inspect-pr`）・WAITING 状態確認（`yt.py board waiting`・`check woken`・`check done`）・メモ走査は 1 つのサブエージェント（`model: "sonnet"`）、Issue トラッカー・連絡ツール・カレンダーもサブエージェント（`model: "sonnet"`）、セッション一覧の全件ページング走査（7）は軽量サブエージェント（`model: "haiku"`）へ並列委譲し、対象ごとに 1 行（ID、題名、状態、URL と、下の各項で取るもの）または scratchpad 上の要約ファイルパスだけを窓口に返させる。サブエージェントには、読む範囲と返す形をこの手順と `profile.md` から写して渡す。
 
 1. **Issue**（`profile.md` の「課題の置き場」に従う。`自動`・`auto` または未指定のときは、Linear MCP が使えれば Linear、無ければ GitHub Issues を使う。Jira・Notion 等の指定があればその MCP / CLI で同様に担当分を読む。`なし`・`none` なら飛ばす）:
     - **Linear**（サブエージェント）: `list_issues` で自分が assignee の Issue（started / unstarted 状態）。ボードに載せる Issue は 1 件ずつ `get_issue` に `includeRelations` を付けて読み、`blockedBy` と `relatedTo` の Issue（ID、題名、状態）を取る。In Progress の Issue は、In Progress になってからの日数も取る。直近 24 時間で更新があった Issue はコメント差分も確認。In Progress と Todo の Issue は、更新の時期にかかわらず `list_comments` で最後のコメント（スレッドの返信を含めて、最も新しいもの）を読む。最後のコメントがユーザーに判断や答えを求める内容の Issue を、答えを待っている質問として拾う
@@ -21,8 +21,8 @@
     - 自分への問いかけや依頼がある候補は、そのスレッドを読み、そのあとに自分の発言があるかを確かめる。ないものを「まだ返していない」として出す
     - スレッドを読めなかった候補は、「返したかは未確認」と書いて出す
 5. **予定**（`profile.md` の「予定ツール」に従う。Google Calendar・Outlook 等が使えればサブエージェントで読む。`なし`・`none` なら飛ばす）: 今日の予定（`profile.md` に先の日数の指定があればそれも含める）
-6. **ボード**: いまの項目をすべて読む。`read_db` に `out_dir`（scratchpad の下）を付けて、項目をファイルに書き出す
-7. **セッション**（Claude Code のデスクトップアプリで `list_sessions` を使えれば）: アーカイブされていない自分のセッションのうち、確認待ちか作業中のものの最後の報告を読む。報告がユーザーに判断や答えを求めていて、ボードに項目が無ければ、TODO に載せる。答えはそのセッションでするように書く
+6. **ボード**: 収集の冒頭で `read_db`（`collection: "items"`）に `out_dir`（scratchpad の下）を付けて項目をファイルに書き出す（ボードを更新する回では、書く直前にも同じ `out_dir` 形式で最新状態を書き出し直す。`out_dir` 付きは会話履歴に本文を載せない。通常の収集では `collection: "archive"` の一覧 `read_db` は行わない）
+7. **セッション**（Claude Code のデスクトップアプリで `list_sessions` を使えれば）: サブエージェント（`model: "haiku"`）で `ToolSearch` から `mcp__claude-code-remote__list_sessions` を読み込み、`list_sessions(mine: true, limit: 100)` を `has_more == false` まで全件ページング走査させ、①`archived != true` の全セッション（確認待ち・作業中は最後の報告要約付き）＋ ②手順 6 の書き出しボード項目が参照する `session_*` 全件の稼働・アーカイブ状態 ＋ ③`{totalScanned, exhausted: true}` だけを 1 行ずつ窓口へ返させる（生の `list_sessions` 応答を窓口に入れない）。報告がユーザーに判断や答えを求めていて、ボードに項目が無ければ、TODO に載せる。答えはそのセッションでするように書く
 8. **メモ**: `profile.md` の「メモの置き場」にフォルダの指定（複数可）があれば、各フォルダ配下（サブフォルダを含む。`archive/` の中は除く）の `.md` 文書の「次にすること」（または `Next actions`）のうち、チェックの付いていないもの。指定が無いか `なし`・`none` なら読まない
 9. （会話中に特定の案件への言及があれば、その Issue/リポジトリを優先的に深掘り）
 
@@ -52,7 +52,7 @@
 
 ## ボードの更新
 
-書く直前に、`read_db` の `out_dir` でボードの項目を書き出す。`python3 -B <プラグインのルート>/scripts/yt.py board pending --board <書き出したフォルダ>` で進めていない返事を確かめ、書く項目のファイルを読み直す。集めた対象ごとに、ID が同じ項目を探して、次のとおりに書く。ID が違っても `url` が同じ項目は、同じ対象の項目として扱う。
+書く直前に、`read_db`（`collection: "items"`）に `out_dir` を付けて最新の項目を書き出し直す（収集のあいだに届いた返事や Undo を見落とさないため。`out_dir` 指定の `read_db` は会話履歴に本文を載せない。通常の収集では `collection: "archive"` の一覧 `read_db` は行わない）。`python3 -B <プラグインのルート>/scripts/yt.py board pending --board <書き出したフォルダ>` で進めていない返事を確かめ、更新対象の項目ファイルを読む。集めた対象ごとに、ID が同じ項目を探して、次のとおりに書く。ID が違っても `url` が同じ項目は、同じ対象の項目として扱う。
 
 | いまの項目 | 行うこと |
 |---|---|
@@ -84,12 +84,12 @@ WAITING の項目は、作ったのがだれかにかかわらず、毎回すべ
 
 DONE の項目が画面に出るのは、DONE にした日のあいだだけである。前日以前の DONE の退避と、完了した子セッションの整理は、「今どうなってる？」のような状況確認だけの回では行わず、**「さあやるぞ」「更新して」「ボードを更新して」「整理して」と言われた回**（子セッションの整理は `answer.md` で完了にした直後も含む）で行う。
 
-- **前日以前の DONE 項目の退避**: 前の日までに DONE にした項目のうち、ID が今回集めた対象に無いものは、消す前に collection `archive` に同じ ID で `title`、`ask`、`detail`、`choices`、`links`、`reply`、`replyNote`、`repliedAt`、`replies`、`work`、`url`、`doneBy`、`updatedAt` を写してから `items` から消す。写すときは、`replies` が無く `repliedAt` だけある旧形式の項目は 1 件の履歴配列に変換し、すでに `archive` に同じ ID の文書があれば `repliedAt` で重複を除いて履歴を統合する（やり直しや再クローズで重複・上書き消失を起こさない）。ID が集めた対象にある項目（ユーザーが「やらない」と返事した、まだ開いている対象）は、同じものを載せ直さないために `items` に残す。収集を省いた「整理して」だけの回と、取得に失敗したソースの対象は、`doneBy` が `user` の項目を保持し、元の置き場で閉じたと個別に確かめられたものだけ退避する。
+- **前日以前の DONE 項目の退避**: 前の日までに DONE にした項目のうち、ID が今回集めた対象に無いものがある回だけ、退避する ID について collection `archive` に同じ ID で `title`、`ask`、`detail`、`choices`、`links`、`reply`、`replyNote`、`repliedAt`、`replies`、`work`、`url`、`doneBy`、`updatedAt` を写してから `items` から消す（退避対象が 0 件の回は `archive` を一切読まない）。写すときは、`replies` が無く `repliedAt` だけある旧形式の項目は 1 件の履歴配列に変換し、すでに `archive` に同じ ID の文書があれば対象 ID だけを読んで `repliedAt` で重複を除き履歴を統合する（`limit: 1000` の全件 `read_db` は行わない。やり直しや再クローズで重複・上書き消失を起こさない）。ID が集めた対象にある項目（ユーザーが「やらない」と返事した、まだ開いている対象）は、同じものを載せ直さないために `items` に残す。収集を省いた「整理して」だけの回と、取得に失敗したソースの対象は、`doneBy` が `user` の項目を保持し、元の置き場で閉じたと個別に確かめられたものだけ退避する。
 - **完了した子セッションのアーカイブ**: Claude Code のデスクトップアプリで `archive_session` が使えるときは、この窓口（または前の窓口）が立てたリンク済みの作業セッションのうち、①対象のボード項目が ON HOLD ではなく DONE（または対象 PR・Issue がマージ・クローズ済みで残作業なし）であり、かつ ②`list_sessions`（と最後の報告）でそのセッション自身が作業中でも別の確認待ちでもなく残作業が無いと確かめたものだけを `archive_session` でアーカイブし、アーカイブしたセッション名を報告に書く。`archive_session` はサイドバーの Archived 一覧から戻せるため承認を待たずに行ってよいが、完全削除（`delete_session`）は行わない。同じ仕事をやり直すときは、戻さずに新しく立てる（[dispatch.md](dispatch.md) の「やり直すとき」）。
 
 ### TODO の順番
 
-ボードの更新の書き込みには、この回で TODO に置く項目（WAITING から戻した項目を含み、保留と、進めていない返事のある項目を除く）すべての `rank` と `rankReason` を含める。`rank` は 1 から始まる数で、小さいほど上に出る。毎回、すべてを付け直す。順番は、次の根拠を上から順に当てて決める。上の根拠で差が付けば、下の根拠は見ない。
+この回で新規に TODO に置く項目（WAITING から戻した項目を含む）および順位（前後関係）が変わる項目には、`rank` と `rankReason` を付ける（保留と、進めていない返事のある項目は除く）。`rank` は小さいほど上に出る。内容も前後関係も変わらない既存の TODO 項目は `changes` に含めなくてよい（全件を `1` からの連番で渡した場合でも、`yt.py board writes` が前後関係の変わらない既存 `rank` を自動維持し、実効差分のない欄・項目を出力から除外して `updatedAt` と `userMovedAt` を保全する）。順番は、次の根拠を上から順に当てて決める。上の根拠で差が付けば、下の根拠は見ない。
 
 1. ほかの人や作業を止めているか。ユーザーが答えないとだれかが待つもの（人のレビュー待ち、マージの順番待ち、`blockedBy` で止められている Issue、作業のセッションの確認待ちなど）を上にする。
 2. 期限や日付があるか。Issue の期限、会議の日が近い順にする。

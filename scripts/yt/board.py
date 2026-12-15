@@ -19,6 +19,8 @@
       変更に書いた欄だけを書き込む。書き出しに無い ID は、set で新しく作る。
       updatedAt は --now（無ければ今の時刻）。ただし、既存の項目に rank と rankReason（TODO の並べる順と、その理由）
       だけを書く変更では、updatedAt を書き込まない（並べ直しで、待っている長さの目安を消さないため）。
+      既存の TODO 項目と前後関係が変わらない rank は元の数値を自動維持し（新規挿入・移動分のみ疎ランク/中間値を採番）、
+      書き出し時点から実効差分の無い欄・項目は出力から除外する（手並べ位置 userMovedAt と updatedAt を保全しトークンを圧縮するため）。
       rank は数か null、rankReason は改行の無い 1 行で、rank を書くときは rankReason も書く。ユーザーが
       手で並べた位置は、返事の欄と同じく書き込みに入れない。
       変更のファイルは {"<項目の ID>": {"column": ..., "ask": ..., ...}, ...} の JSON である。
@@ -476,6 +478,162 @@ def _check_pr_unchecked_before_done(
     return None, pr_urls
 
 
+def _is_valid_num_rank(v) -> bool:
+    return v is not None and not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+
+
+def _clean_rank_num(v: float):
+    iv = int(v)
+    return iv if float(iv) == v else v
+
+
+def _stabilize_todo_ranks(board: dict, changes: dict) -> dict:
+    """前後関係が変わらない既存 TODO 項目の rank を維持し、新規挿入・順位移動のみ中間値/疎ランクを採番する。"""
+    change_ranked = []
+    for idx, (iid, ch) in enumerate(changes.items()):
+        if str(iid).startswith("_") or not isinstance(ch, dict) or "rank" not in ch or not _is_valid_num_rank(ch["rank"]):
+            continue
+        eff_col = ch.get("column") if "column" in ch else ((board.get(iid) or {}).get("column") or "you")
+        if eff_col == "you":
+            change_ranked.append((idx, iid, float(ch["rank"]), ch["rank"]))
+    if not change_ranked:
+        return changes
+
+    untouched = []
+    for u_idx, (iid, old) in enumerate(board.items()):
+        if str(iid).startswith("_") or not isinstance(old, dict) or not _is_valid_num_rank(old.get("rank")):
+            continue
+        ch = changes.get(iid)
+        eff_col = ch.get("column") if (isinstance(ch, dict) and "column" in ch) else (old.get("column") or "you")
+        if eff_col == "you" and (ch is None or "rank" not in ch) and float(old["rank"]) > 0:
+            untouched.append((u_idx, iid, float(old["rank"]), old["rank"]))
+    has_untouched = bool(untouched)
+    untouched_set = {u[2] for u in untouched}
+
+    combined = [(req_f, 0, idx, iid, raw_r, False) for idx, iid, req_f, raw_r in change_ranked] + [
+        (old_f, 1, u_idx, iid, raw_old, True) for u_idx, iid, old_f, raw_old in untouched
+    ]
+    combined.sort(key=lambda t: (t[0], t[1], t[2]))
+    m = len(combined)
+    weight_u = m + 1
+
+    cand_vals = []
+    seen_u_vals = set()
+    for req_f, _, _, iid, raw_r, is_u in combined:
+        if is_u:
+            if req_f in seen_u_vals:
+                cand_vals.append((None, raw_r, 0))
+            else:
+                seen_u_vals.add(req_f)
+                cand_vals.append((req_f, raw_r, weight_u))
+        else:
+            old = board.get(iid)
+            r_old = old.get("rank") if (isinstance(old, dict) and (old.get("column") or "you") == "you") else None
+            can_anchor = (
+                _is_valid_num_rank(r_old)
+                and float(r_old) > 0
+                and float(r_old) not in untouched_set
+                and (not has_untouched or float(r_old) == req_f)
+            )
+            cand_vals.append((float(r_old), r_old, 1) if can_anchor else (None, None, 0))
+
+    dp = [0] * m
+    prev_idx = [-1] * m
+    best_end = -1
+    for i in range(m):
+        vi, _, wi = cand_vals[i]
+        if vi is None:
+            continue
+        dp[i] = wi
+        for j in range(i):
+            vj = cand_vals[j][0]
+            if vj is not None and vj < vi and dp[j] + wi > dp[i]:
+                dp[i] = dp[j] + wi
+                prev_idx[i] = j
+        if best_end < 0 or dp[i] > dp[best_end]:
+            best_end = i
+
+    anchors = {}
+    cur_a = best_end
+    while cur_a >= 0:
+        anchors[cur_a] = cand_vals[cur_a]
+        cur_a = prev_idx[cur_a]
+
+    assigned = {}
+    need_respace = False
+    anchor_positions = sorted(anchors.keys())
+    bounds = [(-1, None)] + [(p, anchors[p][0]) for p in anchor_positions] + [(m, None)]
+    for pos, (_, raw_old, _) in anchors.items():
+        if not combined[pos][5]:
+            assigned[combined[pos][3]] = raw_old
+
+    for bi in range(len(bounds) - 1):
+        p_left, l_val = bounds[bi]
+        p_right, r_val = bounds[bi + 1]
+        gap = [p for p in range(p_left + 1, p_right) if not combined[p][5]]
+        if not gap:
+            continue
+        reqs = [combined[p][0] for p in gap]
+        low_chk = l_val if l_val is not None else 0.0
+        high_chk = r_val if r_val is not None else float("inf")
+        if (
+            all(low_chk < reqs[j] < high_chk for j in range(len(reqs)))
+            and all(reqs[j] < reqs[j + 1] for j in range(len(reqs) - 1))
+            and all(reqs[j] not in untouched_set for j in range(len(reqs)))
+        ):
+            for p in gap:
+                assigned[combined[p][3]] = combined[p][4]
+            continue
+        k = len(gap)
+        if r_val is not None:
+            low = l_val if l_val is not None else 0.0
+            high = r_val
+            denom = 1
+            while denom <= k:
+                denom <<= 1
+            step = (high - low) / denom
+            vals = [_clean_rank_num(low + step * (j + 1)) for j in range(k)]
+            if (
+                step < 1e-6
+                or not (low < float(vals[0]) and float(vals[-1]) < high)
+                or any(float(vals[j]) >= float(vals[j + 1]) for j in range(k - 1))
+                or any(float(v) in untouched_set for v in vals)
+            ):
+                need_respace = True
+                break
+            for p, v in zip(gap, vals):
+                assigned[combined[p][3]] = v
+        else:
+            cur_v = int(math.floor(l_val)) if l_val is not None else 0
+            for p in gap:
+                cur_v += 1000
+                while float(cur_v) in untouched_set:
+                    cur_v += 1000
+                assigned[combined[p][3]] = cur_v
+
+    patched = dict(changes)
+    if need_respace:
+        for pos, (_, _, _, iid, _, is_u) in enumerate(combined, 1):
+            new_v = pos * 1000
+            if iid in patched and isinstance(patched[iid], dict):
+                d_copy = dict(patched[iid])
+                d_copy["rank"] = new_v
+                if is_u and "rankReason" not in d_copy:
+                    d_copy["rankReason"] = str((board.get(iid) or {}).get("rankReason") or "順位再採番").strip()
+                patched[iid] = d_copy
+            else:
+                old_reason = str((board.get(iid) or {}).get("rankReason") or "順位再採番").strip()
+                patched[iid] = {"rank": new_v, "rankReason": old_reason}
+        return patched
+
+    for iid, new_r in assigned.items():
+        if patched[iid].get("rank") != new_r:
+            d_copy = dict(patched[iid])
+            d_copy["rank"] = new_r
+            patched[iid] = d_copy
+    return patched
+
+
 def writes(args, pr_body_fetcher: PrBodyFetcher = None):
     _best_effort_sync_decisions(args.board)
     board = load_board(args.board)
@@ -490,6 +648,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
     if not isinstance(changes, dict) or not all(isinstance(v, dict) for v in changes.values()):
         sys.exit('変更のファイルは {"<項目の ID>": {欄: 値}} の形で書く')
     _check_board_freshness(args.board, changes, getattr(args, "max_age_minutes", 30.0))
+    changes = _stabilize_todo_ranks(board, changes)
     now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = []
     for item_id, change in changes.items():
@@ -576,11 +735,13 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             eff_rec = ""
         else:
             eff_rec = (old or {}).get("recommendedChoice", "")
+        # 並べる順（ORDER_ONLY）または配送済み印（forwarded）だけの純粋更新では派生欄バックフィルや updatedAt 更新を行わない（手並べ userMovedAt と待機日数を保つため）。
+        is_order_only_input = old is not None and set(cleaned) <= ORDER_ONLY and "handled" not in change
         valid_ch = [str(c) for c in (eff_choices or []) if isinstance(c, str) and c]
         if eff_rec and ("recommendedChoice" in cleaned or "choices" in cleaned):
             if not valid_ch or eff_rec not in valid_ch:
                 sys.exit(f"{item_id}: recommendedChoice（{eff_rec!r}）が choices に含まれていません")
-        if not eff_rec and "recommendedChoice" not in cleaned:
+        if not is_order_only_input and not eff_rec and "recommendedChoice" not in cleaned:
             eff_detail_for_rec = cleaned["detail"] if detail_changed else ("" if moved else (old or {}).get("detail", ""))
             auto_rec = ""
             if valid_ch and isinstance(eff_detail_for_rec, str) and eff_detail_for_rec:
@@ -593,8 +754,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 cleaned["recommendedChoice"] = auto_rec
             elif detail_changed and not moved and (old or {}).get("recommendedChoice"):
                 cleaned["recommendedChoice"] = ""
-        # 並べる順（ORDER_ONLY）または配送済み印（forwarded）だけの更新では updatedAt を変えない（待っている長さの目安を保つため）。
-        keep_updated_at = old is not None and set(cleaned) <= ORDER_ONLY and "handled" not in change
+        keep_updated_at = is_order_only_input
         data = dict(CLEAR) if moved else {}
         data.update(cleaned)
         old = old or {}
@@ -672,6 +832,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             if eff_col == "you" and (
                 item_id not in board
                 or moved
+                or not str(old.get("askVersion") or "").strip()
                 or any(k in cleaned for k in ("detail", "choices", "choiceBindings"))
             ):
                 eff_detail = data["detail"] if "detail" in data else old.get("detail", "")
@@ -680,6 +841,22 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 eff_cb_clean = strip_tombstones_dict(eff_cb_raw) if isinstance(eff_cb_raw, dict) else eff_cb_raw
                 data["askVersion"] = compute_ask_version(eff_detail, eff_choices, eff_cb_clean)
         op = "update" if item_id in board else "set"
+        if op == "update":
+            keep_choices_with_cb = "choiceBindings" in data and ("choiceBindings" not in old or old.get("choiceBindings") != data["choiceBindings"])
+            for k in list(data.keys()):
+                if k in ("updatedAt", "handledAt"):
+                    continue
+                if keep_choices_with_cb and k == "choices":
+                    continue
+                if k in old and old[k] == data[k]:
+                    del data[k]
+            eff_changed = {k for k in data if k not in ("updatedAt", "handledAt")}
+            handled_changed = "handledAt" in data and ("handledAt" not in old or old["handledAt"] != data["handledAt"])
+            if not eff_changed and not handled_changed:
+                continue
+            if not handled_changed and eff_changed and eff_changed <= ORDER_ONLY and "handled" not in change and "forwarded" not in change:
+                data.pop("updatedAt", None)
+                data.pop("handledAt", None)
         out.append({"op": op, "collection": "items", "doc_id": item_id, "data": data})
     if out:
         now_ep = _parse_iso_epoch(now) if args.now else None
