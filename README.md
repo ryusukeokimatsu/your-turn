@@ -35,6 +35,7 @@ claude plugin install your-turn@your-turn
 - [docs/uninstall.md](docs/uninstall.md) — 参照ガイド：更新・持ち出し・外し方
 - [docs/faq.md](docs/faq.md) — 参照ガイド：よくある質問
 - [docs/internals.md](docs/internals.md) — 詳細ガイド：仕組みの内訳
+- [docs/threat-model.md](docs/threat-model.md) — 詳細ガイド：承認の脅威モデル
 - [docs/output-usage.md](docs/output-usage.md) — 詳細ガイド：出力形式とデータの活用法
 - [docs/lifecycle.md](docs/lifecycle.md) — 詳細ガイド：1 件のライフサイクル
 - [docs/skills.md](docs/skills.md) — スキル一覧：同梱スキルと役割
