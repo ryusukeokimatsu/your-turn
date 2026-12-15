@@ -1,37 +1,7 @@
 #!/usr/bin/env python3
-"""W4: 停止ルールの決定的ゲート用の一回限り承認レコードを発行・照合・消費する。
-
-使い方:
-  approval.py grant --action <merge|force_push|deploy|external_post> --target <対象>
-                    (--from-board <書き出した項目.json> | --chat-approved --source <説明>)
-                    [--head-sha <コミットSHA>] [--ttl 300]
-      ボードの未処理承認返事（repliedAt > handledAt、選択肢選択済み、拒否・保留語でない、スコープ一致）
-      または会話での明示承認に基づき、ローカルに一回限りの承認レコードを作成する。
-      merge の --target は PR（owner/repo#番号 または PR URL。発行時に承認済み head SHA を記録し、消費時に
-      コマンドの --match-head-commit / sha および現在の PR head SHA との一致を検証する）のみ、force_push の --target はリポジトリ束縛付き
-      宛先ブランチ/ref（owner/repo@ブランチ または /path/to/repo@ブランチ）のみ受け付け、ブランチ名単体や
-      リポジトリ単体は拒否する。
-      ボード項目からの発行時は項目内容に基づく識別子で二重発行も防ぐ。
-  approval.py consume --action <merge|force_push|deploy|external_post> [--target <候補> ...] [--head-sha <SHA>]
-      hooks/stop-gate.sh から呼ばれ、有効期限内かつ対象が一致する承認レコードがあれば 1 件だけ原子的に
-      削除（消費）して 0 を返す。無ければ 1 を返す（ゲートは、レコードが無い操作を、ユーザーの画面での確認に回す。対象と版を特定できない PR の merge は、確認に回さず止める）。
-  approval.py revoke [--doc-id <項目ID> ...] [--token-id <トークンID> ...]
-      未消費（AVAILABLE）の承認レコードを失効（削除）する（実行中の RESERVED は壊さない）。
-"""
-
-import argparse
+"""停止ルールの決定的ゲート用の一回限り承認レコードを発行・照合・予約・消費・失効する（grant / consume / reserve / commit / release / revoke）。"""
+import argparse, datetime, fcntl, hashlib, json, math, os, re, subprocess, sys, tempfile, time
 from contextlib import contextmanager
-import datetime
-import fcntl
-import hashlib
-import json
-import math
-import os
-import re
-import subprocess
-import sys
-import tempfile
-import time
 from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
@@ -99,11 +69,9 @@ def validate_choice_bindings(
     """choiceBindings のスキーマ・choices 整合を検証する（各選択肢は {action, target} の 1 操作）。"""
     if allow_all_deleted and is_delete_tombstone(cb_val):
         return None
-    if not isinstance(cb_val, dict) or not cb_val:
-        return "choiceBindings は 1 件以上の {選択肢: {action, target}} を持つオブジェクトで書く"
-    live_cb = strip_tombstones_dict(cb_val)
+    live_cb = strip_tombstones_dict(cb_val) if isinstance(cb_val, dict) else {}
     if not live_cb:
-        if allow_all_deleted:
+        if isinstance(cb_val, dict) and cb_val and allow_all_deleted:
             return None
         return "choiceBindings は 1 件以上の {選択肢: {action, target}} を持つオブジェクトで書く"
     valid_choices: Set[str] = set()
@@ -209,21 +177,11 @@ def git_repo_root(path_str: str) -> str:
         p = os.path.realpath(os.path.expanduser(path_str))
         if not os.path.isdir(p):
             return ""
-        r = subprocess.run(
-            ["git", "-C", p, "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
+        r = subprocess.run(["git", "-C", p, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=2)
         top = (r.stdout or "").strip()
         if r.returncode == 0 and top:
             return os.path.realpath(top)
-        rb = subprocess.run(
-            ["git", "-C", p, "rev-parse", "--is-inside-git-dir"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
+        rb = subprocess.run(["git", "-C", p, "rev-parse", "--is-inside-git-dir"], capture_output=True, text=True, timeout=2)
         if rb.returncode == 0 and (rb.stdout or "").strip() == "true":
             return os.path.dirname(p) if os.path.basename(p) == ".git" else p
         return ""
@@ -236,12 +194,7 @@ def origin_slug_of_dir(path_str: str) -> str:
         p = os.path.realpath(os.path.expanduser(path_str))
         if not os.path.isdir(p):
             return ""
-        r = subprocess.run(
-            ["git", "-C", p, "config", "--get", "remote.origin.url"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
+        r = subprocess.run(["git", "-C", p, "config", "--get", "remote.origin.url"], capture_output=True, text=True, timeout=2)
         u = (r.stdout or "").strip()
     except Exception:
         return ""
@@ -269,18 +222,11 @@ def origin_push_url_of_dir(path_str: str) -> str:
         p = os.path.realpath(os.path.expanduser(path_str))
         if not os.path.isdir(p):
             return ""
-        r = subprocess.run(
-            ["git", "-C", p, "remote", "get-url", "--push", "--all", "--", "origin"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
+        r = subprocess.run(["git", "-C", p, "remote", "get-url", "--push", "--all", "--", "origin"], capture_output=True, text=True, timeout=2)
         if r.returncode != 0:
             return ""
         urls = list(dict.fromkeys(_normalize_push_url(ln, p) for ln in (r.stdout or "").splitlines() if ln.strip()))
-        if len(urls) != 1:
-            return ""
-        return urls[0]
+        return urls[0] if len(urls) == 1 else ""
     except Exception:
         return ""
 
@@ -290,38 +236,19 @@ def origin_push_slug_of_dir(path_str: str) -> str:
     return parse_github_origin_slug(pu) if pu else ""
 
 
-
 def _valid_force_push_ref(ref_str: str) -> bool:
     if (
-        not ref_str
-        or ref_str in ("-", "HEAD", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD", "AUTO_MERGE")
-        or ref_str.startswith(("-", "@"))
-        or ref_str.endswith("_HEAD")
-        or HEX_OID_RE.fullmatch(ref_str)
+        not ref_str or ref_str in ("-", "HEAD", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD", "AUTO_MERGE")
+        or ref_str.startswith(("-", "@")) or ref_str.endswith("_HEAD") or HEX_OID_RE.fullmatch(ref_str)
+        or re.search(r"[\s\x00-\x1f\x7f*?:\[]", ref_str)
     ):
-        return False
-    if re.search(r"[\s\x00-\x1f\x7f*?:\[]", ref_str):
         return False
     try:
         if ref_str.startswith("refs/"):
-            if not (ref_str.startswith("refs/heads/") and len(ref_str) > 11) and not (
-                ref_str.startswith("refs/tags/") and len(ref_str) > 10
-            ):
+            if not ((ref_str.startswith("refs/heads/") and len(ref_str) > 11) or (ref_str.startswith("refs/tags/") and len(ref_str) > 10)):
                 return False
-            r = subprocess.run(
-                ["git", "check-ref-format", ref_str],
-                capture_output=True,
-                text=True,
-                timeout=2,
-            )
-            return r.returncode == 0
-        r = subprocess.run(
-            ["git", "check-ref-format", "--branch", ref_str],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-        return r.returncode == 0
+            return subprocess.run(["git", "check-ref-format", ref_str], capture_output=True, text=True, timeout=2).returncode == 0
+        return subprocess.run(["git", "check-ref-format", "--branch", ref_str], capture_output=True, text=True, timeout=2).returncode == 0
     except Exception:
         return False
 
@@ -365,50 +292,20 @@ PrDiffEquivChecker = Optional[Callable[..., bool]]
 
 
 def _call_diff_equiv_checker(
-    fn: Callable[..., bool],
-    owner: str,
-    repo: str,
-    num: str,
-    base_ref: str,
-    approved_sha: str,
-    current_sha: str,
-    expected_diff_sha256: str,
-    deadline: Optional[float],
-    base_sha: str = "",
+    fn: Callable[..., bool], owner: str, repo: str, num: str, base_ref: str,
+    approved_sha: str, current_sha: str, expected_diff_sha256: str, deadline: Optional[float], base_sha: str = "",
 ) -> bool:
     rem = 5.0 if deadline is None else min(5.0, deadline - time.monotonic())
     if deadline is not None and rem <= 0.05:
         return False
+    args = (owner, repo, num, base_ref, approved_sha, current_sha, expected_diff_sha256)
     try:
-        return bool(
-            fn(
-                owner,
-                repo,
-                num,
-                base_ref,
-                approved_sha,
-                current_sha,
-                expected_diff_sha256,
-                timeout=rem,
-                base_sha=base_sha,
-            )
-        )
+        return bool(fn(*args, timeout=rem, base_sha=base_sha))
     except TypeError:
         try:
-            return bool(
-                fn(
-                    owner,
-                    repo,
-                    num,
-                    base_ref,
-                    approved_sha,
-                    current_sha,
-                    expected_diff_sha256,
-                    timeout=rem,
-                )
-            )
+            return bool(fn(*args, timeout=rem))
         except TypeError:
-            return bool(fn(owner, repo, num, base_ref, approved_sha, current_sha, expected_diff_sha256))
+            return bool(fn(*args))
     except Exception:
         return False
 
@@ -449,55 +346,30 @@ def _sha_compatible(a: str, b: str) -> bool:
 
 
 def resolve_pr_merge_head_sha(
-    owner: str,
-    repo: str,
-    pr_num: str,
-    board_sha: str,
-    arg_head_sha: str,
-    remote_sha_fetcher: RemoteShaFetcher = None,
-    pr_diff_equiv_checker: PrDiffEquivChecker = None,
-    base_ref: str = "",
-    expected_diff_sha256: str = "",
-    deadline: Optional[float] = None,
-    base_sha: str = "",
+    owner: str, repo: str, pr_num: str, board_sha: str, arg_head_sha: str,
+    remote_sha_fetcher: RemoteShaFetcher = None, pr_diff_equiv_checker: PrDiffEquivChecker = None,
+    base_ref: str = "", expected_diff_sha256: str = "", deadline: Optional[float] = None, base_sha: str = "",
 ) -> str:
     """PR merge トークン発行時に束縛する完全長 head SHA を検証・確定する。"""
     arg_clean = (arg_head_sha or "").strip().lower()
     if arg_head_sha and not FULL_HEX_OID_RE.fullmatch(arg_clean):
         sys.exit(f"--head-sha の形式が不正です（40〜64 桁の 16 進コミット SHA を指定してください）: {arg_head_sha}")
     if not board_sha and not arg_clean:
-        sys.exit(
-            "PR の merge 承認トークン発行には承認時点の期待 head SHA（ボード項目の state / headRefOid、"
-            "または --head-sha <40桁SHA>）が必要です"
-        )
-
+        sys.exit("PR の merge 承認トークン発行には承認時点の期待 head SHA（ボード項目の state / headRefOid、または --head-sha <40桁SHA>）が必要です")
     remote_sha = remote_sha_fetcher(owner, repo, pr_num) if remote_sha_fetcher else ""
     if not remote_sha:
         sys.exit(f"GitHub API から {owner}/{repo}#{pr_num} の現在 head SHA を取得できないため merge 承認レコードを発行できません")
     if arg_clean and arg_clean != remote_sha:
         sys.exit(f"指定された --head-sha ({arg_clean}) と現在の PR head SHA ({remote_sha}) が一致しません")
     if board_sha and not _sha_compatible(board_sha, remote_sha):
-        diff_unchanged = False
-        if pr_diff_equiv_checker is not None and base_ref:
-            diff_unchanged = _call_diff_equiv_checker(
-                pr_diff_equiv_checker,
-                owner,
-                repo,
-                pr_num,
-                base_ref,
-                board_sha,
-                remote_sha,
-                expected_diff_sha256,
-                deadline,
-                base_sha=base_sha,
-            )
+        diff_unchanged = bool(
+            pr_diff_equiv_checker is not None and base_ref
+            and _call_diff_equiv_checker(pr_diff_equiv_checker, owner, repo, pr_num, base_ref, board_sha, remote_sha, expected_diff_sha256, deadline, base_sha=base_sha)
+        )
         if not diff_unchanged:
             if board_sha and arg_clean and not _sha_compatible(board_sha, arg_clean):
                 sys.exit(f"ボード項目の承認時点 state ({board_sha}) と --head-sha ({arg_clean}) が一致しません")
-            sys.exit(
-                f"ボード承認時点の head SHA ({board_sha}) と現在の PR head SHA ({remote_sha}) が一致しません"
-                "（承認後に実質差分が変わるコミットが追加されたか、差分不変を確認できませんでした）"
-            )
+            sys.exit(f"ボード承認時点の head SHA ({board_sha}) と現在の PR head SHA ({remote_sha}) が一致しません（承認後に実質差分が変わるコミットが追加されたか、差分不変を確認できませんでした）")
     return remote_sha
 
 
@@ -689,7 +561,7 @@ def _transcript_pretool_outcome(transcript_path: str, tool_use_id: str) -> str:
                     is_pretool_tur = isinstance(tur, str) and tur.lstrip().startswith("Error: PreToolUse:")
                     if bool(blk.get("is_error")) and is_pretool_tur and txt.lstrip().startswith("PreToolUse:"):
                         saw_pretool_block = True
-                    else:
+                    elif not bool(blk.get("is_error")):
                         return "executed"
     except OSError:
         return "pending"
@@ -698,15 +570,7 @@ def _transcript_pretool_outcome(transcript_path: str, tool_use_id: str) -> str:
 
 def _restore_pretool_reserved(path: str, obj: Dict[str, object]) -> None:
     obj["state"] = STATE_AVAILABLE
-    for k in (
-        "reservedAt",
-        "leaseUntil",
-        "invocationId",
-        "releasable",
-        "pretoolReserved",
-        "reservedToolUseId",
-        "reservedTranscriptPath",
-    ):
+    for k in ("reservedAt", "leaseUntil", "invocationId", "releasable", "pretoolReserved", "reservedToolUseId", "reservedTranscriptPath", "reservedPost"):
         obj.pop(k, None)
     _write_json_atomic(path, obj)
 
@@ -1016,25 +880,9 @@ def validate_item_choice_bindings_scope(
                 lt_val = raw_target.split(":", 1)[1].strip()
                 if not lt_val or not re.fullmatch(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?", lt_val):
                     return f"choiceBindings[{k_lbl!r}] の linear-team: キーが不正です: {raw_target}"
-                if scope_known:
-                    lt_low = lt_val.lower()
-                    url_str = str(item.get("url") or "")
-                    body_str = "\n".join(str(item.get(k) or "") for k in ("ask", "detail"))
-                    linear_url_teams = {
-                        m.group(1).rstrip(".").lower()
-                        for m in re.finditer(r"https?://linear\.app/[^/\s]+/team/([A-Za-z0-9_.-]+)(?:/|[\s)>\]\"']|$)", url_str, re.I)
-                        if m.group(1).rstrip(".")
-                    }
-                    explicit_team_refs = {
-                        m.group(1).rstrip(".").lower()
-                        for m in re.finditer(r"(?<![A-Za-z0-9_./-])linear-team:([A-Za-z0-9_.-]+)(?![A-Za-z0-9_.-])", body_str, re.I)
-                        if m.group(1).rstrip(".")
-                    }
-                    if lt_low not in (linear_url_teams | explicit_team_refs):
-                        return f"choiceBindings[{k_lbl!r}] の Linear チーム（{lt_val}）の根拠（Linear Team URL または linear-team:{lt_val}）が項目にありません"
-                    linear_grounded = True
-                else:
-                    linear_grounded = True
+                if scope_known and not _is_linear_team_grounded(item, lt_val):
+                    return f"choiceBindings[{k_lbl!r}] の Linear チーム（{lt_val}）の根拠（Linear Team URL または linear-team:{lt_val}）が項目にありません"
+                linear_grounded = True
             req_sc, req_num_sc, _ = requested_scopes(raw_target, norm_t, action=act)
             if req_num_sc and not is_local_origin_doc:
                 if doc_pr_num and not any(r.endswith(f"#{doc_pr_num}") for r in req_num_sc):
@@ -1051,6 +899,23 @@ def validate_item_choice_bindings_scope(
                 if not (item_scopes & req_sc):
                     return f"choiceBindings[{k_lbl!r}] の target（{raw_target}）が項目のスコープ（{sorted(item_scopes)}）と一致しません"
     return None
+
+
+def _is_linear_team_grounded(item: Dict[str, object], lt_val: str) -> bool:
+    lt_low = lt_val.lower()
+    url_str = str(item.get("url") or "")
+    body_str = "\n".join(str(item.get(k) or "") for k in ("ask", "detail"))
+    url_teams = {
+        m.group(1).rstrip(".").lower()
+        for m in re.finditer(r"https?://linear\.app/[^/\s]+/team/([A-Za-z0-9_.-]+)(?:/|[\s)>\]\"']|$)", url_str, re.I)
+        if m.group(1).rstrip(".")
+    }
+    tag_teams = {
+        m.group(1).rstrip(".").lower()
+        for m in re.finditer(r"(?<![A-Za-z0-9_./-])linear-team:([A-Za-z0-9_.-]+)(?![A-Za-z0-9_.-])", body_str, re.I)
+        if m.group(1).rstrip(".")
+    }
+    return lt_low in (url_teams | tag_teams)
 
 
 def is_subsession_transcript(transcript_path: str) -> bool:
@@ -1080,7 +945,8 @@ def is_subsession_transcript(transcript_path: str) -> bool:
                 origin = obj.get("origin") if isinstance(obj.get("origin"), dict) else {}
                 if tp_val == "attachment":
                     att = obj.get("attachment")
-                    if isinstance(att, dict) and att.get("type") == "queued_command" and origin.get("kind") == "human":
+                    att_orig = att.get("origin") if (isinstance(att, dict) and isinstance(att.get("origin"), dict)) else origin
+                    if isinstance(att, dict) and att.get("type") == "queued_command" and att_orig.get("kind") == "human":
                         human_count += 1
                     continue
                 if tp_val != "user" or "toolUseResult" in obj:
@@ -1104,23 +970,38 @@ def is_subsession_transcript(transcript_path: str) -> bool:
     return saw_user_prompt and human_count == 0
 
 
-def _target_mentioned_in_text(norm_target: str, text: str) -> bool:
+def _exact_target_in_text(cand: str, text: str) -> bool:
+    c = (cand or "").strip().lower().rstrip("/")
+    if not c or c.startswith(("pr-merge-v1:", "gh-pr-merge:", "git-force-push-v1:", "git-force-push:")):
+        return False
+    return bool(re.search(rf"(?<![a-z0-9_./:@#-]){re.escape(c)}(?!\.[a-z0-9_]|[a-z0-9_/@#-])", text.lower()))
+
+
+def _target_mentioned_in_text(raw_target: str, requested_norm: Set[str], text: str) -> bool:
     tl = text.lower()
-    if norm_target in tl:
+    rt = (raw_target or "").strip()
+    if any(_exact_target_in_text(c, tl) for c in ({rt.lower()} | set(requested_norm))):
         return True
-    if "#" in norm_target:
-        slug, num = norm_target.split("#", 1)
-        repo_only = slug.split("/")[-1]
-        if re.search(rf"(?:#|\b){re.escape(num)}\b", tl) and (repo_only in tl or "#" + num in tl):
-            return True
-    base = os.path.basename(norm_target.rstrip("/"))
-    return bool(base and len(base) >= 3 and base in tl)
+    for cand in ({rt.lower()} | set(requested_norm)):
+        if "#" in cand and not cand.startswith("http"):
+            slug, num = cand.split("#", 1)
+            repo_only = slug.split("/")[-1]
+            standalone_hash = bool(re.search(rf"(?<![a-z0-9_./:-])#{re.escape(num)}(?![0-9])", tl))
+            if num.isdigit() and (
+                standalone_hash or (_exact_target_in_text(repo_only, tl) and bool(re.search(rf"(?<![a-z0-9]){re.escape(num)}(?![0-9])", tl)))
+            ):
+                return True
+    if rt.startswith(("/", ".", "~")):
+        base = os.path.basename(rt.rstrip("/"))
+        return bool(base and len(base) >= 3 and _exact_target_in_text(base, tl))
+    return False
 
 
 _BOARD_META_LINE_RE = re.compile(
     r"^\s*(?:[-*+・]\s*)?[*_`]{0,3}(?:おすすめ|推奨|根拠|事実|理由|読んだもの|原典|出典|リスク|証明の階段|確認済み|残す先|ペア|つながり"
     r"|(?i:recommended|recommendation|evidence|facts?|reasons?|basis|sources?|risk|proof|cleared|record(?:ed)? (?:to|in)|write[- ]?back to|pair))\b[^:\n：]*[:：]"
 )
+_DRAFT_DELIM_RE = re.compile(r"^\s*-{3,}(?:\s+[^|\n]*)?\s*$")
 
 
 def _norm_draft_ws(s: str) -> str:
@@ -1128,22 +1009,95 @@ def _norm_draft_ws(s: str) -> str:
 
 
 def _extract_draft_blocks(detail: str) -> List[str]:
-    kept_lines = [ln for ln in str(detail or "").replace("\r\n", "\n").split("\n") if not _BOARD_META_LINE_RE.match(ln)]
-    cleaned = "\n".join(kept_lines).strip()
-    if not cleaned:
-        return []
-    blocks = [_norm_draft_ws(cleaned)]
-    for para in re.split(r"\n\s*\n", cleaned):
-        np = _norm_draft_ws(para)
-        if np and np not in blocks:
-            blocks.append(np)
+    kept = [ln for ln in str(detail or "").replace("\r\n", "\n").split("\n") if not _BOARD_META_LINE_RE.match(ln)]
+    d_idx = [i for i, ln in enumerate(kept) if _DRAFT_DELIM_RE.match(ln)]
+    labeled_one = len(d_idx) == 1 and bool(re.match(r"^\s*-{3,}\s+\S", kept[d_idx[0]]))
+    if len(d_idx) >= 2:
+        secs = ["\n".join(kept[d_idx[0] + 1 : d_idx[-1]]).strip()]
+    elif labeled_one:
+        secs = ["\n".join(kept[d_idx[0] + 1 :]).strip()]
+    else:
+        secs = ["\n".join(kept).strip()]
+    blocks: List[str] = []
+    for sec in secs:
+        ns = _norm_draft_ws(sec)
+        if ns and ns not in blocks:
+            blocks.append(ns)
+        if len(d_idx) < 2 and not labeled_one:
+            for para in re.split(r"\n\s*\n", sec):
+                np = _norm_draft_ws(para)
+                if np and np not in blocks:
+                    blocks.append(np)
     return blocks
 
 
 _CLOSE_VERB_RE = re.compile(r"\bclose\b|クローズ|閉じ", re.I)
-_APPROVE_REVIEW_RE = re.compile(r"\bapprove\b|\blgtm\b|(?:pr|プルリク|pull\s*request|レビュー)\s*を?\s*承認", re.I)
+_CHAT_CLOSE_RE = re.compile(
+    r"(?<![A-Za-z])(?:close|closed|done|cancel(?:ed|led)?|completed|duplicate|wontfix)(?![A-Za-z])|won't\s+fix|クローズ|閉じ|キャンセル|取消|取り消",
+    re.I,
+)
+_CHAT_CANCEL_RE = re.compile(r"(?<![A-Za-z])(?:cancel(?:ed|led)?|duplicate|wontfix)(?![A-Za-z])|won't\s+fix|キャンセル|取消|取り消", re.I)
+_CHAT_DONE_RE = re.compile(r"(?<![A-Za-z])(?:done|completed)(?![A-Za-z])|完了", re.I)
+_APPROVE_REVIEW_RE = re.compile(r"(?<![A-Za-z])(?:approve|lgtm)(?![A-Za-z])|(?:pr|プルリク|pull\s*request|レビュー)\s*を?\s*承認", re.I)
 _REQ_CHANGES_RE = re.compile(r"request[-_\s]*changes|変更を?要求|修正を?要求|差し戻", re.I)
-_OTHER_POST_VERB_RE = re.compile(r"\b(?:comment|create|edit|post|reviewer)\b|コメント|投稿|起票|作成|編集|更新|レビュ[アァー]", re.I)
+_REVIEWER_VERB_RE = re.compile(r"(?<![A-Za-z])reviewer(?![A-Za-z])|レビュ[アァ]ー?", re.I)
+_OTHER_POST_VERB_RE = re.compile(
+    r"(?<![A-Za-z])(?:comment|create|edit|post|reply|send|reviewer)(?![A-Za-z])|コメント|投稿|起票|作成|編集|更新|送信|返信|レビュ[アァ]ー?",
+    re.I,
+)
+_CHAT_MERGE_RE = re.compile(r"(?<![A-Za-z])merge(?![A-Za-z])|マージ", re.I)
+_CHAT_FP_RE = re.compile(r"force[-_\s]*push|--force(?:-with-lease)?|強制\s*push", re.I)
+_CHAT_DEPLOY_RE = re.compile(
+    r"(?<![A-Za-z])(?:deploy|apply|destroy|release|publish|upgrade|install|uninstall)(?![A-Za-z])|デプロイ|リリース|公開",
+    re.I,
+)
+_CHAT_CFG_RE = re.compile(r"config_edit|設定(?:の)?(?:編集|変更|更新|書き換え)", re.I)
+_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\[(\d+)\]|(\d+)[.)．])\s+(.+)$")
+_LIST_APPROVE_RE = re.compile(
+    r"(?<![A-Za-z])(?:ok|yes|lgtm|go)(?![A-Za-z])|全部|すべて|全て|承認|進めて|お願い|実行|よろしく|いいよ|良いよ|いいです|了解|承知",
+    re.I,
+)
+_LIST_NEG_RE = re.compile(
+    r"見送|保留|やめて|やめる|ダメ|だめ|駄目|不要|いらない|なし|(?:じゃ|では)ない|しない|しません|ません|なくて|ないで|できない|言ってない"
+    r"|待って|あとで|後で|また見る|除[いく]|以外|中止|却下|差し戻|(?<![A-Za-z])(?:except|skip|hold|wait|later|stop|no|nope|ng|not)(?![A-Za-z])|don't",
+    re.I,
+)
+_LIST_TARGET_OR_REF_RE = re.compile(
+    r"https?://\S+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d+|[A-Z][A-Z0-9]*-\d+|#\d+|[vV]\d+(?:\.\d+)*|(?<![A-Za-z])(?:pr|issue)\s*\d+",
+    re.I,
+)
+_LIST_UNIT_NUM_RE = re.compile(r"\d+\s*(?:時間|時|分|秒|日|週|ヶ月|か月|月|年|回|個|つ|人|%|％|件)")
+_LIST_ALL_WORD_RE = re.compile(r"全部|すべて|全て|全件|(?<![A-Za-z])all(?![A-Za-z])", re.I)
+_LIST_SUBSET_RE = re.compile(r"\d+\s*(?:件|個|つ)|だけ|のみ|(?<![A-Za-z])only(?![A-Za-z])|最初|先頭|最後|前半|後半|一部|いくつか", re.I)
+
+
+def _handles_in_text(body_vals: List[str], text: str) -> bool:
+    hs = [h.strip().lstrip("@") for p in body_vals for h in p.split(",") if h.strip().lstrip("@")]
+    return bool(hs) and all(re.search(rf"(?<![A-Za-z0-9_./:-])@?{re.escape(h)}(?![A-Za-z0-9_./#:-])", text, re.I) for h in hs)
+
+
+def _match_list_item_draft(
+    item_text: str, raw_target: str, norm_targets: List[str], title_vals: List[str], body_vals: List[str], post_kind: str = ""
+) -> bool:
+    s = re.sub(r"^\s*(?:[-*+]\s+)?(?:\[\d+\]|\d+[.)．])\s*", "", str(item_text or "").strip())
+    m_v = re.match(r"^([^「『(\"'\n]{1,32}?)[:：]\s*", s)
+    if m_v and not s.lstrip().startswith(("http://", "https://")) and not s.lstrip().lower().startswith("linear-team:"):
+        s = s[m_v.end() :]
+    for cand in sorted({raw_target.strip()} | {t.strip() for t in norm_targets if t and not t.startswith(("pr-merge-v1:", "git-force-push-v1:"))}, key=len, reverse=True):
+        if cand:
+            s = re.sub(re.escape(cand), " ", s, count=1, flags=re.I)
+    s = re.sub(r"^\s*(?:[にへをで]\s*)?[^「『(\"'\n]{1,24}?[:：]\s*", "", s).strip().lstrip(":：—–- \t").strip()
+    nt, nb = [_norm_draft_ws(x) for x in title_vals], [_norm_draft_ws(x) for x in body_vals]
+    if not s:
+        return post_kind in ("close", "approve") and not nt and not nb
+    quotes = [_norm_draft_ws(qm.group(1) or qm.group(2) or qm.group(3) or "") for qm in re.finditer(r"「([^」]+)」|『([^』]+)』|\"([^\"]+)\"", s)]
+    quotes = [q for q in quotes if q]
+    rem = _norm_draft_ws(re.sub(r"^[\s—–\-:：/・,、]+|[\s—–\-:：/・,、]+$", "", re.sub(r"「[^」]*」|『[^』]*』|\"[^\"]*\"", " ", s).strip()))
+    if len(quotes) == 1 and rem:
+        return nt == [quotes[0]] and nb == [rem]
+    allowed_one = set(quotes) if (quotes and not rem) else ({_norm_draft_ws(s[1:-1])} if ((s.startswith("(") and s.endswith(")")) or (s.startswith("（") and s.endswith("）"))) else {_norm_draft_ws(s)})
+    allowed_one = {x for x in allowed_one if x}
+    return bool(allowed_one) and ((not nt and len(nb) == 1 and nb[0] in allowed_one) or (len(nt) == 1 and not nb and nt[0] in allowed_one))
 
 
 def _matches_external_post_policy(rec: Dict[str, object], post_kind: str, post_parts: Optional[List[str]]) -> bool:
@@ -1152,26 +1106,23 @@ def _matches_external_post_policy(rec: Dict[str, object], post_kind: str, post_p
     pol = rec.get("postPolicy")
     if not isinstance(pol, dict):
         return False
+    retry_p = rec.get("retryPost")
+    if isinstance(retry_p, list) and len(retry_p) == 2:
+        norm_cur = None if post_parts is None else [_norm_draft_ws(p) for p in post_parts if isinstance(p, str) and p.strip()]
+        if retry_p[0] != post_kind or norm_cur != retry_p[1]:
+            return False
     is_board_rec = rec.get("sourceKind") == "board" or str(rec.get("source") or "").startswith("board:")
+    approved_list_text = str(pol.get("approvedListText") or "").strip()
     is_close_pol = bool(pol.get("isClose"))
-    if post_kind == "close":
-        if not is_close_pol:
-            return False
-        if not is_board_rec:
-            return True
-        if post_parts is None:
-            return False
-    elif is_close_pol:
-        return False
-    if post_kind == "approve" and not bool(pol.get("allowApprove", False)):
-        return False
-    if post_kind == "request_changes" and not bool(pol.get("allowRequestChanges", not is_board_rec)):
-        return False
     raw_parts = [p for p in (post_parts or []) if isinstance(p, str) and p.strip()]
     title_vals: List[str] = []
     body_vals: List[str] = []
+    state_vals: List[str] = []
     for p in raw_parts:
-        if p.startswith("T:"):
+        if p.startswith("S:"):
+            if p[2:].strip():
+                state_vals.append(p[2:].strip().lower())
+        elif p.startswith("T:"):
             if p[2:].strip():
                 title_vals.append(p[2:].strip())
         elif p.startswith("B:"):
@@ -1179,6 +1130,36 @@ def _matches_external_post_policy(rec: Dict[str, object], post_kind: str, post_p
                 body_vals.append(p[2:].strip())
         else:
             body_vals.append(p.strip())
+    if post_kind == "close":
+        if not is_close_pol:
+            return False
+        cf = str(pol.get("closeFlavor") or "")
+        if cf == "done" and any(sv not in ("done", "completed", "closed") for sv in state_vals):
+            return False
+        if cf == "cancel" and any(sv not in ("canceled", "cancelled", "duplicate", "wontfix", "won't fix") for sv in state_vals):
+            return False
+        if not is_board_rec and not approved_list_text:
+            return True
+        if post_parts is None:
+            return False
+    elif is_close_pol:
+        return False
+    req_kind = str(pol.get("requireKind") or "")
+    if req_kind and post_kind != req_kind:
+        return False
+    if post_kind == "approve" and not bool(pol.get("allowApprove", False)):
+        return False
+    if post_kind == "request_changes" and not bool(pol.get("allowRequestChanges", not is_board_rec and not approved_list_text)):
+        return False
+    if approved_list_text:
+        if post_kind == "opaque" or post_parts is None:
+            return False
+        if post_kind == "reviewer":
+            return _handles_in_text(body_vals, approved_list_text)
+        return _match_list_item_draft(
+            approved_list_text, str(rec.get("rawTarget") or ""),
+            [str(x) for x in (rec.get("normalizedTargets") or []) if isinstance(x, str)], title_vals, body_vals, post_kind,
+        )
     if post_kind in ("close", "approve") and not title_vals and not body_vals and post_parts is not None:
         return True
     if not is_board_rec:
@@ -1187,8 +1168,7 @@ def _matches_external_post_policy(rec: Dict[str, object], post_kind: str, post_p
     if not approved_detail or post_kind == "opaque" or post_parts is None:
         return False
     if post_kind == "reviewer":
-        handles = [h.strip().lstrip("@") for p in body_vals for h in p.split(",") if h.strip()]
-        return bool(handles) and all(h in approved_detail for h in handles)
+        return _handles_in_text(body_vals, approved_detail)
     if not title_vals and not body_vals:
         return False
     draft_blocks = _extract_draft_blocks(approved_detail)
@@ -1205,6 +1185,164 @@ def _matches_external_post_policy(rec: Dict[str, object], post_kind: str, post_p
     return True
 
 
+def _list_item_head(item_text: str) -> str:
+    head = re.sub(r"「[^」]*」|『[^』]*』|\"[^\"]*\"", " ", item_text.split("\n", 1)[0])
+    return re.split(r"\s+[—–]\s+", head, maxsplit=1)[0]
+
+
+def _close_flavor_of(text: str) -> str:
+    return "cancel" if _CHAT_CANCEL_RE.search(text) else ("done" if _CHAT_DONE_RE.search(text) else "")
+
+
+def _classify_list_item(num: int, item_text: str) -> Optional[Dict[str, object]]:
+    head = _list_item_head(item_text)
+    m_lbl = re.match(r"^\s*([^:：\n]{1,32})[:：]", head)
+    probes = [m_lbl.group(1), head] if (m_lbl and not head.lstrip().startswith(("http://", "https://"))) else [head]
+    for probe in probes:
+        has_fp, has_mg = bool(_CHAT_FP_RE.search(probe)), bool(_CHAT_MERGE_RE.search(probe))
+        has_cf, has_dp = bool(_CHAT_CFG_RE.search(probe)), bool(_CHAT_DEPLOY_RE.search(probe))
+        is_cl, is_ap = bool(_CHAT_CLOSE_RE.search(probe)), bool(_APPROVE_REVIEW_RE.search(probe))
+        is_rc, is_po = bool(_REQ_CHANGES_RE.search(probe)), bool(_OTHER_POST_VERB_RE.search(probe))
+        has_ep = is_cl or is_ap or is_rc or is_po
+        fam_cnt = sum((has_fp, has_mg, has_cf, has_dp, has_ep))
+        if fam_cnt > 1:
+            return {"num": num, "action": "ambiguous", "text": item_text, "postPolicy": None}
+        if fam_cnt == 0:
+            continue
+        if has_fp:
+            return {"num": num, "action": "force_push", "text": item_text, "postPolicy": None}
+        if has_mg:
+            return {"num": num, "action": "merge", "text": item_text, "postPolicy": None}
+        if has_cf:
+            return {"num": num, "action": "config_edit", "text": item_text, "postPolicy": None}
+        if has_dp:
+            return {"num": num, "action": "deploy", "text": item_text, "postPolicy": None}
+        if sum((is_cl, is_ap, is_rc)) > 1:
+            return {"num": num, "action": "ambiguous", "text": item_text, "postPolicy": None}
+        eff_close = is_cl and not is_po
+        req_k = "close" if eff_close else ("approve" if is_ap else ("request_changes" if is_rc else ("reviewer" if _REVIEWER_VERB_RE.search(probe) else "")))
+        return {
+            "num": num, "action": "external_post", "text": item_text,
+            "postPolicy": {
+                "isClose": eff_close, "closeFlavor": _close_flavor_of(probe) if eff_close else "",
+                "allowApprove": is_ap and not is_cl, "allowRequestChanges": is_rc and not is_cl,
+                "requireKind": req_k, "approvedDetail": "", "approvedTitle": "", "approvedListText": item_text,
+            },
+        }
+    return None
+
+
+def _parse_chat_op_list(assistant_text: str) -> List[Dict[str, object]]:
+    if not assistant_text:
+        return []
+    raw_blocks: List[List[Tuple[int, List[str]]]] = []
+    cur_block: List[Tuple[int, List[str]]] = []
+    for ln in assistant_text.replace("\r\n", "\n").split("\n"):
+        m = _LIST_ITEM_RE.match(ln)
+        if m:
+            num = int(m.group(1) or m.group(2))
+            if cur_block and num <= cur_block[-1][0]:
+                raw_blocks.append(cur_block)
+                cur_block = []
+            cur_block.append((num, [m.group(3)]))
+        elif cur_block and (not ln.strip() or ln.startswith((" ", "\t"))):
+            if ln.strip():
+                cur_block[-1][1].append(ln.strip())
+        elif cur_block:
+            raw_blocks.append(cur_block)
+            cur_block = []
+    if cur_block:
+        raw_blocks.append(cur_block)
+    for blk in reversed(raw_blocks):
+        parsed = [c for num, lines in blk for c in (_classify_list_item(num, "\n".join(lines)),) if c is not None]
+        if parsed:
+            return parsed
+    return []
+
+
+def _extract_clause_nums(clause: str, op_list: List[Dict[str, object]], valid_nums: Set[int]) -> Tuple[Set[int], bool]:
+    refs = [m.group(0) for m in _LIST_TARGET_OR_REF_RE.finditer(clause)]
+    masked = _LIST_UNIT_NUM_RE.sub(" ", _LIST_TARGET_OR_REF_RE.sub(" ", clause))
+    picked: Set[int] = set()
+    saw_num = False
+    for m_rng in re.finditer(r"(\d+)\s*(?:[〜~～\-－]|から|\.\.)\s*(\d+)", masked):
+        saw_num = True
+        lo, hi = int(m_rng.group(1)), int(m_rng.group(2))
+        if lo <= hi and (hi - lo) <= 200:
+            picked.update(n for n in range(lo, hi + 1) if n in valid_nums)
+    for m_n in re.finditer(r"\d+", re.sub(r"\d+\s*(?:[〜~～\-－]|から|\.\.)\s*\d+", " ", masked)):
+        saw_num = True
+        if int(m_n.group(0)) in valid_nums:
+            picked.add(int(m_n.group(0)))
+    if refs and not saw_num:
+        picked.update(int(it["num"]) for it in op_list if any(_exact_target_in_text(r, _list_item_head(str(it["text"]))) for r in refs))  # type: ignore[arg-type]
+    return picked, (saw_num or bool(refs))
+
+
+def _select_approved_list_nums(human_text: str, op_list: List[Dict[str, object]]) -> Set[int]:
+    txt = (human_text or "").strip()
+    if not txt or "?" in txt or "？" in txt or not _LIST_APPROVE_RE.search(txt):
+        return set()
+    valid_nums = {int(x["num"]) for x in op_list}  # type: ignore[arg-type]
+    pos_nums: Set[int] = set()
+    neg_nums: Set[int] = set()
+    pending: List[str] = []
+    saw_any_sel = saw_neg = False
+    split_re = re.compile(r"[、,。.\n]+|(?:だけど|だけれど|けれど|けど|ただし|でも)|(?<![A-Za-z])but(?![A-Za-z])|(?<=\bok)\s+(?=\d)", re.I)
+    for seg in (s.strip() for s in split_re.split(txt) if s.strip()):
+        is_neg, is_pos = bool(_LIST_NEG_RE.search(seg)), bool(_LIST_APPROVE_RE.search(seg))
+        if not is_neg and not is_pos and re.fullmatch(r"[\d\s〜~～\-－.と&/]+", seg):
+            pending.append(seg)
+            continue
+        joined = " ".join(pending + [seg])
+        pending = []
+        nums, has_sel = _extract_clause_nums(joined, op_list, valid_nums)
+        saw_any_sel = saw_any_sel or has_sel
+        if is_neg or not is_pos:
+            saw_neg = True
+            neg_nums.update(nums)
+        else:
+            pos_nums.update(nums)
+    if pending:
+        nums, has_sel = _extract_clause_nums(" ".join(pending), op_list, valid_nums)
+        saw_any_sel, saw_neg = saw_any_sel or has_sel, True
+        neg_nums.update(nums)
+    if saw_any_sel:
+        return pos_nums - neg_nums
+    if saw_neg or (_LIST_SUBSET_RE.search(txt) and not _LIST_ALL_WORD_RE.search(txt)):
+        return set()
+    return valid_nums
+
+
+def _list_item_matches_target(item_text: str, action: str, raw_target: str, requested_norm: Set[str]) -> bool:
+    head = _list_item_head(item_text)
+    cands = {raw_target.strip().lower()} | set(requested_norm)
+    if action == "force_push":
+        fp = parse_git_force_push_target(raw_target)
+        if fp:
+            short_ref = fp[2][11:] if fp[2].startswith("refs/heads/") else fp[2]
+            cands.update({f"{fp[3].lower()}@{fp[2].lower()}", f"{fp[3].lower()}@{short_ref.lower()}"})
+            if fp[1]:
+                cands.update({f"{fp[1].lower()}@{fp[2].lower()}", f"{fp[1].lower()}@{short_ref.lower()}"})
+    return any(_exact_target_in_text(c, head) for c in cands)
+
+
+def _resolve_chat_replay_or_exit(chat_info: Dict[str, object], used_hashes: Set[str], action: str, target_desc: str) -> Dict[str, object]:
+    slots = chat_info.get("slotCandidates")
+    if isinstance(slots, list):
+        for sc in slots:
+            if isinstance(sc, dict) and str(sc.get("replayHash") or "") not in used_hashes:
+                return sc
+        sys.exit(f"直前の操作一覧に該当する未発行の承認項目がありません（一覧外・未選択・発行上限超過）: {action} {target_desc}")
+    r_hash = str(chat_info.get("replayHash") or "")
+    if r_hash and r_hash in used_hashes:
+        sys.exit(f"この人間発言からは同じ対象の承認レコードをすでに発行済みです（再利用不可）: {action} {target_desc}")
+    t_hash = str(chat_info.get("turnReplayHash") or "")
+    if t_hash and t_hash in used_hashes and not chat_info.get("turnTargetsExplicit"):
+        sys.exit("1 回の人間発言から複数の停止対象操作へ承認レコードを発行するには、発言内に対象が明記されている必要があります")
+    return chat_info
+
+
 def verify_chat_transcript(
     transcript_path: str,
     adir: str,
@@ -1212,22 +1350,19 @@ def verify_chat_transcript(
     requested_norm: Set[str],
     source_note: str = "",
     max_age_seconds: int = 1800,
+    raw_target: str = "",
 ) -> Dict[str, object]:
-    """セッション自身のトランスクリプトから、現在ターンの実人間発言（origin.kind == 'human'）を検証する。"""
+    """セッション自身のトランスクリプトから、直近の実人間発言（origin.kind == 'human'）と操作一覧への対応を検証する。"""
     tp = os.path.expanduser((transcript_path or "").strip())
     if not tp:
         return {"trustedOrigin": False, "replayKey": "", "replayHash": "", "logPath": ""}
-    if "/subagents/" in tp.replace("\\", "/"):
-        sys.exit("サブエージェント自身のトランスクリプトからは --chat-approved を発行できません（親セッションまたはボード承認を使ってください）")
+    if is_subsession_transcript(tp):
+        sys.exit("作業セッション（子セッション・サブエージェント）からは --chat-approved を発行できません（ボード承認 --from-board を使ってください）")
     if not os.path.isfile(tp):
         sys.exit(f"--chat-approved 検証用のトランスクリプトが見つかりません: {tp}")
-    if is_subsession_transcript(tp):
-        sys.exit("作業セッション（子セッション）からは --chat-approved を発行できません（ボード承認 --from-board を使ってください）")
 
-    active_is_human = False
-    human_uuid = ""
-    human_ts_str = ""
-    human_text = ""
+    human_uuid = human_ts_str = human_text = prior_assistant_text = ""
+    cur_assistant_texts: List[str] = []
     try:
         with open(tp, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -1241,16 +1376,26 @@ def verify_chat_transcript(
                     continue
                 origin = obj.get("origin") if isinstance(obj.get("origin"), dict) else {}
                 tp_val = obj.get("type")
+                if tp_val == "assistant":
+                    msg_a = obj.get("message")
+                    cnt_a = msg_a.get("content") if isinstance(msg_a, dict) else None
+                    a_txt = (
+                        cnt_a.strip()
+                        if isinstance(cnt_a, str)
+                        else "\n".join(str(b.get("text") or "") for b in (cnt_a or []) if isinstance(b, dict) and b.get("type") == "text").strip()
+                    )
+                    if a_txt:
+                        cur_assistant_texts.append(a_txt)
+                    continue
                 if tp_val == "attachment":
                     att = obj.get("attachment")
-                    if isinstance(att, dict) and att.get("type") == "queued_command":
-                        if origin.get("kind") == "human":
-                            active_is_human = True
-                            human_uuid = str(obj.get("uuid") or "").strip()
-                            human_ts_str = str(obj.get("timestamp") or "").strip()
-                            human_text = str(att.get("prompt") or att.get("content") or "").strip()
-                        else:
-                            active_is_human = False
+                    att_orig = att.get("origin") if (isinstance(att, dict) and isinstance(att.get("origin"), dict)) else origin
+                    if isinstance(att, dict) and att.get("type") == "queued_command" and att_orig.get("kind") == "human":
+                        prior_assistant_text = "\n".join(cur_assistant_texts)
+                        cur_assistant_texts = []
+                        human_uuid = str(obj.get("uuid") or "").strip()
+                        human_ts_str = str(obj.get("timestamp") or "").strip()
+                        human_text = str(att.get("prompt") or att.get("content") or "").strip()
                     continue
                 if tp_val != "user" or "toolUseResult" in obj:
                     continue
@@ -1258,24 +1403,22 @@ def verify_chat_transcript(
                 content = msg.get("content") if isinstance(msg, dict) else None
                 if isinstance(content, list) and content and isinstance(content[0], dict) and content[0].get("type") == "tool_result":
                     continue
-                if isinstance(content, str):
-                    txt = content.strip()
-                elif isinstance(content, list):
-                    txt = "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text").strip()
-                else:
-                    txt = ""
+                txt = (
+                    content.strip()
+                    if isinstance(content, str)
+                    else "\n".join(str(b.get("text") or "") for b in (content or []) if isinstance(b, dict) and b.get("type") == "text").strip()
+                )
                 if origin.get("kind") == "human" and not txt.startswith("<cross-session-message"):
-                    active_is_human = True
+                    prior_assistant_text = "\n".join(cur_assistant_texts)
+                    cur_assistant_texts = []
                     human_uuid = str(obj.get("uuid") or "").strip()
                     human_ts_str = str(obj.get("timestamp") or "").strip()
                     human_text = txt
-                else:
-                    active_is_human = False
     except OSError as e:
         sys.exit(f"トランスクリプトを読めません: {e}")
 
-    if not active_is_human or not human_uuid:
-        sys.exit("現在のターンを開始した人間ユーザーの発言（origin.kind=human）が確認できないため --chat-approved を発行できません（作業セッションではボード承認を使ってください）")
+    if not human_uuid:
+        sys.exit("直近の人間ユーザーの発言（origin.kind=human）が確認できないため --chat-approved を発行できません（作業セッションではボード承認を使ってください）")
     if human_text and REJECT_OR_HOLD_RE.search(human_text):
         sys.exit(f"直近のユーザー発言が拒否・保留表現のため --chat-approved を発行できません: {human_text[:60]}")
     if human_ts_str:
@@ -1284,34 +1427,63 @@ def verify_chat_transcript(
             sys.exit(f"直近の人間発言から {max_age_seconds} 秒以上経過しているため --chat-approved を発行できません")
 
     real_tp = os.path.realpath(tp)
+    eff_raw = (raw_target or next(iter(requested_norm), "")).strip()
     norm_key = ",".join(sorted(requested_norm))
-    digest = hashlib.sha256(f"chat\0{real_tp}\0{human_uuid}\0{action}\0{norm_key}".encode("utf-8")).hexdigest()[:24]
     turn_digest = hashlib.sha256(f"chat-turn\0{real_tp}\0{human_uuid}".encode("utf-8")).hexdigest()[:24]
     log_path = os.path.join(adir, "minted-replies.log")
     used_hashes = _used_replay_hashes(log_path)
-    if digest in used_hashes:
-        sys.exit(f"この人間発言からは同じ対象の承認レコードをすでに発行済みです（再利用不可）: {action} {norm_key}")
-    explicit_targets = bool(human_text and all(_target_mentioned_in_text(nt, human_text) for nt in requested_norm))
-    if action != "config_edit" and turn_digest in used_hashes and not explicit_targets:
-        sys.exit("1 回の人間発言から複数の停止対象操作へ承認レコードを発行するには、発言内に対象が明記されている必要があります")
-    ctx_chat = f"{human_text}\n{source_note}"
-    post_pol = {
-        "isClose": bool(re.search(r"close|クローズ|閉じ", ctx_chat, re.I)),
-        "allowApprove": True,
-        "approvedDetail": "",
-        "approvedTitle": "",
-    }
     extra_keys = [f"chat-turn:{human_uuid}#{turn_digest}"] if action != "config_edit" else []
-    return {
-        "trustedOrigin": True,
-        "replayKey": f"chat:{human_uuid}:{action}#{digest}",
-        "replayHash": digest,
-        "turnReplayHash": turn_digest if action != "config_edit" else "",
-        "turnTargetsExplicit": explicit_targets,
-        "extraReplayKeys": extra_keys,
-        "logPath": log_path,
-        "postPolicy": post_pol,
+    explicit_targets = bool(human_text and _target_mentioned_in_text(eff_raw, requested_norm, human_text))
+
+    op_list = _parse_chat_op_list(prior_assistant_text)
+    if op_list:
+        selected_nums = _select_approved_list_nums(human_text, op_list)
+        m_hint = re.search(r"(?<![A-Za-z0-9_./-])#(\d+)(?!\d)", source_note or "")
+        hint_num = int(m_hint.group(1)) if m_hint else -1
+        matched_items = [
+            it
+            for it in op_list
+            if int(it["num"]) in selected_nums  # type: ignore[arg-type]
+            and it["action"] == action
+            and _list_item_matches_target(str(it["text"]), action, eff_raw, requested_norm)
+        ]
+        matched_items.sort(key=lambda it: (0 if int(it["num"]) == hint_num else 1, int(it["num"])))  # type: ignore[arg-type]
+        any_target_in_list = any(_list_item_matches_target(str(it["text"]), str(it["action"]), eff_raw, requested_norm) for it in op_list)
+        exact_target_named = bool(human_text and any(_exact_target_in_text(c, human_text.lower()) for c in ({eff_raw.lower()} | set(requested_norm))))
+        if matched_items or any_target_in_list or not exact_target_named:
+            slots: List[Dict[str, object]] = []
+            for it in matched_items:
+                inum = int(it["num"])  # type: ignore[arg-type]
+                s_hash = hashlib.sha256(f"chat-list\0{real_tp}\0{human_uuid}\0{inum}".encode("utf-8")).hexdigest()[:24]
+                slots.append(
+                    {
+                        "replayKey": f"chat-list:{human_uuid}:{inum}#{s_hash}",
+                        "replayHash": s_hash,
+                        "extraReplayKeys": extra_keys,
+                        "postPolicy": it.get("postPolicy"),
+                    }
+                )
+            base_info: Dict[str, object] = {
+                "trustedOrigin": True, "logPath": log_path, "slotCandidates": slots,
+                "humanUuid": human_uuid, "humanQuote": human_text[:200], "transcriptPath": real_tp,
+            }
+            chosen = _resolve_chat_replay_or_exit(base_info, used_hashes, action, eff_raw or norm_key)
+            base_info.update(chosen)
+            return base_info
+
+    digest = hashlib.sha256(f"chat\0{real_tp}\0{human_uuid}\0{action}\0{norm_key}".encode("utf-8")).hexdigest()[:24]
+    has_other_post = bool(_OTHER_POST_VERB_RE.search(human_text))
+    is_single_close = bool(_CHAT_CLOSE_RE.search(human_text)) and not has_other_post
+    allow_single_approve = not is_single_close and (not has_other_post or bool(re.search(r"(?<![A-Za-z])approve(?![A-Za-z])|承認", human_text, re.I)))
+    post_pol = {"isClose": is_single_close, "closeFlavor": _close_flavor_of(human_text) if is_single_close else "", "allowApprove": allow_single_approve, "approvedDetail": "", "approvedTitle": ""}
+    single_info: Dict[str, object] = {
+        "trustedOrigin": True, "replayKey": f"chat:{human_uuid}:{action}#{digest}", "replayHash": digest,
+        "turnReplayHash": turn_digest if action != "config_edit" else "", "turnTargetsExplicit": explicit_targets,
+        "extraReplayKeys": extra_keys, "logPath": log_path, "postPolicy": post_pol,
+        "humanUuid": human_uuid, "humanQuote": human_text[:200], "transcriptPath": real_tp,
     }
+    _resolve_chat_replay_or_exit(single_info, used_hashes, action, norm_key)
+    return single_info
 
 
 def has_valid_config_edit_lease(resolved_paths: List[str]) -> bool:
@@ -1397,15 +1569,14 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
     replied_at = str(item.get("repliedAt") or "").strip()
     handled_at = str(item.get("handledAt") or "").strip()
     reply = str(item.get("reply") or "").strip()
-    if not replied_at:
+    r_dt, h_dt = parse_iso_dt(replied_at), parse_iso_dt(handled_at) if handled_at else None
+    unpaid_ok = bool(replied_at) and (
+        not handled_at or (r_dt < h_dt if (r_dt is not None and h_dt is not None) else False) is False and (
+            r_dt > h_dt if (r_dt is not None and h_dt is not None) else replied_at > handled_at
+        )
+    )
+    if not unpaid_ok:
         sys.exit("未処理のボード返事（repliedAt > handledAt）がありません")
-    if handled_at:
-        r_dt, h_dt = parse_iso_dt(replied_at), parse_iso_dt(handled_at)
-        if r_dt is not None and h_dt is not None:
-            if h_dt >= r_dt:
-                sys.exit("未処理のボード返事（repliedAt > handledAt）がありません")
-        elif handled_at >= replied_at:
-            sys.exit("未処理のボード返事（repliedAt > handledAt）がありません")
 
     if not reply or REJECT_OR_HOLD_RE.search(reply):
         sys.exit(f"承認として扱えない返事です（選択肢未選択・拒否・保留）: {reply or '(選択肢なし)'}")
@@ -1558,21 +1729,7 @@ def verify_board_item(item_path: str, adir: str, action: str, raw_target: str, r
             linear_team_req = lt_val
     linear_team_grounded = False
     if linear_team_req:
-        lt_low = linear_team_req.lower()
-        url_str = str(item.get("url") or "")
-        body_str = "\n".join(str(item.get(k) or "") for k in ("ask", "detail"))
-        # チーム起票の明示的根拠（item.url の Linear Team URL または ask/detail の明示タグ linear-team:<KEY>）のみ認める
-        linear_url_teams = {
-            m.group(1).rstrip(".").lower()
-            for m in re.finditer(r"https?://linear\.app/[^/\s]+/team/([A-Za-z0-9_.-]+)(?:/|[\s)>\]\"']|$)", url_str, re.I)
-            if m.group(1).rstrip(".")
-        }
-        explicit_team_refs = {
-            m.group(1).rstrip(".").lower()
-            for m in re.finditer(r"(?<![A-Za-z0-9_./-])linear-team:([A-Za-z0-9_.-]+)(?![A-Za-z0-9_.-])", body_str, re.I)
-            if m.group(1).rstrip(".")
-        }
-        if lt_low in (linear_url_teams | explicit_team_refs):
+        if _is_linear_team_grounded(item, linear_team_req):
             linear_team_grounded = True
         else:
             sys.exit(f"ボード項目に Linear チーム（{linear_team_req}）の明示的根拠（Linear Team URL または linear-team:{linear_team_req}）がありません")
@@ -1871,7 +2028,7 @@ def cmd_grant(
         if not args.source.strip():
             sys.exit("--chat-approved には --source（会話での承認根拠）が必須です")
         tp_env = (os.environ.get("CLAUDE_TRANSCRIPT_PATH") or "").strip()
-        chat_info = verify_chat_transcript(tp_env, adir, args.action, requested_norm, source_note=args.source.strip())
+        chat_info = verify_chat_transcript(tp_env, adir, args.action, requested_norm, source_note=args.source.strip(), raw_target=args.target)
         source_str = f"chat:{args.source.strip()}"
     else:
         sys.exit("--from-board または --chat-approved のいずれかを指定してください")
@@ -1893,6 +2050,8 @@ def cmd_grant(
             o_pr, r_pr, n_pr = pr_parsed
             pr_slug = f"{o_pr}/{r_pr}".lower()
             pr_ref = f"{pr_slug}#{n_pr}"
+            if board_base and arg_base_ref and board_base != arg_base_ref:
+                sys.exit(f"ボード項目の base ブランチ ({board_base}) と --base-ref ({arg_base_ref}) が一致しません")
             grant_deadline = time.monotonic() + 10.0
             meta: Dict[str, str] = {}
             if pr_meta_fetcher is not None:
@@ -1903,63 +2062,35 @@ def cmd_grant(
                 meta_base_ref = str(meta.get("baseRef") or "").strip()
                 meta_base_repo = str(meta.get("baseRepo") or "").strip().lower()
                 if not FULL_HEX_OID_RE.fullmatch(meta_head) or not meta_base_ref or not meta_base_repo:
-                    sys.exit(
-                        f"PR {pr_ref} の必須メタデータ（headSha / baseRef / baseRepo）を取得できないため発行を中止しました（fail closed）。"
-                    )
+                    sys.exit(f"PR {pr_ref} の必須メタデータ（headSha / baseRef / baseRepo）を取得できないため発行を中止しました（fail closed）。")
                 if meta_base_repo != pr_slug:
                     sys.exit(f"PR の base リポジトリ ({meta_base_repo}) が対象 ({pr_slug}) と一致しません")
-                if board_base and arg_base_ref and board_base != arg_base_ref:
-                    sys.exit(f"ボード項目の base ブランチ ({board_base}) と --base-ref ({arg_base_ref}) が一致しません")
                 if board_base and meta_base_ref and board_base != meta_base_ref:
                     sys.exit(f"ボード承認時点の base ブランチ ({board_base}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
                 if arg_base_ref and meta_base_ref and meta_base_ref != arg_base_ref:
                     sys.exit(f"指定された --base-ref ({arg_base_ref}) と現在の PR base ブランチ ({meta_base_ref}) が一致しません")
-                # --from-board の場合はボード項目に記録された board_base のみを承認時 base の証明として認める（--base-ref による後付け不可）
                 proven_base_ref = board_base if args.from_board else arg_base_ref
                 head_sha = resolve_pr_merge_head_sha(
-                    o_pr,
-                    r_pr,
-                    n_pr,
-                    board_sha,
-                    args.head_sha,
+                    o_pr, r_pr, n_pr, board_sha, args.head_sha,
                     remote_sha_fetcher=lambda _o, _r, _n, s=meta_head: s,
-                    pr_diff_equiv_checker=pr_diff_equiv_checker,
-                    base_ref=proven_base_ref,
-                    expected_diff_sha256=board_diff_sha,
-                    deadline=grant_deadline,
-                    base_sha=str(meta.get("baseSha") or ""),
+                    pr_diff_equiv_checker=pr_diff_equiv_checker, base_ref=proven_base_ref,
+                    expected_diff_sha256=board_diff_sha, deadline=grant_deadline, base_sha=str(meta.get("baseSha") or ""),
                 )
             else:
-                if board_base and arg_base_ref and board_base != arg_base_ref:
-                    sys.exit(f"ボード項目の base ブランチ ({board_base}) と --base-ref ({arg_base_ref}) が一致しません")
-                eff_b = arg_base_ref or board_base
                 head_sha = resolve_pr_merge_head_sha(
-                    o_pr,
-                    r_pr,
-                    n_pr,
-                    board_sha,
-                    args.head_sha,
-                    remote_sha_fetcher=remote_sha_fetcher,
-                    pr_diff_equiv_checker=pr_diff_equiv_checker,
-                    base_ref=eff_b,
-                    expected_diff_sha256=board_diff_sha,
-                    deadline=grant_deadline,
+                    o_pr, r_pr, n_pr, board_sha, args.head_sha,
+                    remote_sha_fetcher=remote_sha_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker,
+                    base_ref=(arg_base_ref or board_base), expected_diff_sha256=board_diff_sha, deadline=grant_deadline,
                 )
-                meta_base_ref = ""
-                meta_base_repo = ""
+                meta_base_ref = meta_base_repo = ""
             requested_norm = {encode_pr_merge_key(pr_slug, n_pr, head_sha)}
             base_ref = meta_base_ref or arg_base_ref or board_base
             base_repo = meta_base_repo or (pr_slug if base_ref else "")
             raw_meta_diff = str(meta.get("diffSha256") or "").strip().lower()
-            if SHA256_HEX_RE.fullmatch(raw_meta_diff):
-                diff_sha256 = raw_meta_diff
-            elif board_diff_sha:
-                diff_sha256 = board_diff_sha
+            diff_sha256 = raw_meta_diff if SHA256_HEX_RE.fullmatch(raw_meta_diff) else board_diff_sha
             allowed_merge_flags = _allowed_merge_flags_from_meta(meta)
-            if allowed_merge_flags:
-                recommended_cmd = f"gh pr merge {n_pr} -R {o_pr}/{r_pr} {allowed_merge_flags[0]} --match-head-commit {head_sha}"
-            else:
-                recommended_cmd = f"gh pr merge {n_pr} -R {o_pr}/{r_pr} --match-head-commit {head_sha}"
+            flag_part = f" {allowed_merge_flags[0]}" if allowed_merge_flags else ""
+            recommended_cmd = f"gh pr merge {n_pr} -R {o_pr}/{r_pr}{flag_part} --match-head-commit {head_sha}"
         elif args.head_sha:
             sys.exit("--head-sha は PR の merge 承認（owner/repo#番号 または PR URL）でのみ指定できます")
     elif args.head_sha:
@@ -1974,34 +2105,27 @@ def cmd_grant(
             b_hashes = set(board_info.get("replayHashes") or [board_info["replayHash"]])
             if b_hashes & _used_replay_hashes(str(board_info["logPath"])):
                 sys.exit(f"この返事からはすでに承認レコードを発行済みです: {board_info['source']}")
-        if chat_info is not None and chat_info.get("replayHash"):
-            used_c = _used_replay_hashes(str(chat_info["logPath"]))
-            if chat_info["replayHash"] in used_c:
-                sys.exit(f"この人間発言からは同じ対象の承認レコードをすでに発行済みです: {args.action} {args.target}")
-            t_hash = str(chat_info.get("turnReplayHash") or "")
-            if t_hash and t_hash in used_c and not chat_info.get("turnTargetsExplicit"):
-                sys.exit("1 回の人間発言から複数の停止対象操作へ承認レコードを発行するには、発言内に対象が明記されている必要があります")
+        eff_chat = chat_info
+        if eff_chat is not None and eff_chat.get("logPath"):
+            used_c = _used_replay_hashes(str(eff_chat["logPath"]))
+            chosen_c = _resolve_chat_replay_or_exit(eff_chat, used_c, args.action, args.target.strip())
+            eff_chat = dict(eff_chat, **chosen_c)
         norm = sorted(requested_norm)
         token_seed = f"{args.action}\0{args.target}\0{head_sha}\0{now_ts}\0{os.getpid()}"
         token_id = hashlib.sha256(token_seed.encode("utf-8")).hexdigest()[:20]
         is_b_scoped = bool(board_info.get("boardScoped")) if board_info is not None else False
-        is_trusted = is_b_scoped if board_info is not None else bool(chat_info and chat_info.get("trustedOrigin"))
+        is_trusted = is_b_scoped if board_info is not None else bool(eff_chat and eff_chat.get("trustedOrigin"))
         rec: Dict[str, object] = {
-            "id": token_id,
-            "action": args.action,
-            "state": STATE_AVAILABLE,
-            "rawTarget": args.target.strip(),
-            "normalizedTargets": norm,
-            "source": source_str,
-            "sourceKind": "board" if board_info is not None else "chat",
-            "boardScoped": is_b_scoped,
-            "trustedOrigin": is_trusted,
-            "createdAt": now_ts,
-            "expiresAt": now_ts + eff_ttl,
+            "id": token_id, "action": args.action, "state": STATE_AVAILABLE, "rawTarget": args.target.strip(),
+            "normalizedTargets": norm, "source": source_str, "sourceKind": "board" if board_info is not None else "chat",
+            "boardScoped": is_b_scoped, "trustedOrigin": is_trusted, "createdAt": now_ts, "expiresAt": now_ts + eff_ttl,
         }
+        if eff_chat is not None and eff_chat.get("humanUuid"):
+            rec["humanUuid"], rec["humanQuote"] = eff_chat["humanUuid"], str(eff_chat.get("humanQuote") or "")
+            if eff_chat.get("transcriptPath"):
+                rec["chatTranscriptPath"] = str(eff_chat["transcriptPath"])
         if pr_ref and head_sha:
-            rec["prRef"] = pr_ref
-            rec["headSha"] = head_sha
+            rec["prRef"], rec["headSha"] = pr_ref, head_sha
         if base_ref:
             rec["baseRef"] = base_ref
         if base_repo and base_ref:
@@ -2011,16 +2135,13 @@ def cmd_grant(
         if allowed_merge_flags:
             rec["allowedMergeFlags"] = allowed_merge_flags
         if args.action == "external_post":
-            pol_obj = (board_info or {}).get("postPolicy") if board_info is not None else ((chat_info or {}).get("postPolicy") if chat_info is not None else None)
+            pol_obj = (board_info or {}).get("postPolicy") if board_info is not None else ((eff_chat or {}).get("postPolicy") if eff_chat is not None else None)
             if isinstance(pol_obj, dict):
                 rec["postPolicy"] = pol_obj
         if board_info is not None:
-            if str(board_info.get("replyId") or "").strip():
-                rec["replyId"] = str(board_info["replyId"]).strip()
-            if str(board_info.get("boardReply") or "").strip():
-                rec["boardReply"] = str(board_info["boardReply"]).strip()
-            if str(board_info.get("boardItemPath") or "").strip():
-                rec["boardItemPath"] = str(board_info["boardItemPath"]).strip()
+            for rk, bk in (("replyId", "replyId"), ("boardReply", "boardReply"), ("boardItemPath", "boardItemPath")):
+                if str(board_info.get(bk) or "").strip():
+                    rec[rk] = str(board_info[bk]).strip()
 
         dst = os.path.join(adir, f"{token_id}.json")
         fd, tmp = tempfile.mkstemp(prefix=".appr.", suffix=".tmp", dir=adir)
@@ -2029,14 +2150,9 @@ def cmd_grant(
                 json.dump(rec, f, ensure_ascii=False, indent=2)
                 f.write("\n")
             os.chmod(tmp, 0o600)
-            replay_log = str(board_info["logPath"]) if board_info is not None else (str(chat_info["logPath"]) if (chat_info and chat_info.get("replayKey")) else "")
-            replay_entries: List[str] = []
-            if board_info is not None:
-                replay_entries.append(str(board_info["replayKey"]))
-                replay_entries.extend(str(k) for k in (board_info.get("extraReplayKeys") or []) if k)
-            elif chat_info and chat_info.get("replayKey"):
-                replay_entries.append(str(chat_info["replayKey"]))
-                replay_entries.extend(str(k) for k in (chat_info.get("extraReplayKeys") or []) if k)
+            info_src = board_info if board_info is not None else (eff_chat if (eff_chat and eff_chat.get("replayKey")) else None)
+            replay_log = str(info_src["logPath"]) if info_src is not None else ""
+            replay_entries = ([str(info_src["replayKey"])] + [str(k) for k in (info_src.get("extraReplayKeys") or []) if k]) if info_src is not None else []
             if replay_log and replay_entries:
                 with open(replay_log, "a", encoding="utf-8") as lf:
                     for re_ln in replay_entries:
@@ -2118,9 +2234,35 @@ def _item_matches_reply_token(item: Dict[str, object], src_ts: str, tok_rid: str
 
 
 def _is_board_reply_still_active(rec: Dict[str, object]) -> bool:
-    """board:<doc_id>@<repliedAt> 由来トークンが、最新のボードスナップショットおよび項目ファイル上で Undo・再回答・削除されていないか検証する。"""
+    """承認元（ボード返事またはチャット人間発言）が Undo・撤回・削除されていないか検証する。"""
     src = str(rec.get("source") or "")
     if not (src.startswith("board:") and "@" in src[6:]):
+        hu, ctp = str(rec.get("humanUuid") or "").strip(), str(rec.get("chatTranscriptPath") or rec.get("reservedTranscriptPath") or "").strip()
+        if not hu or not ctp or not os.path.isfile(ctp):
+            return True
+        seen = False
+        try:
+            with open(ctp, encoding="utf-8", errors="replace") as cf:
+                for ln in cf:
+                    if hu in ln and f'"uuid":"{hu}"' in ln.replace(" ", ""):
+                        seen = True
+                        continue
+                    if not seen or '"human"' not in ln:
+                        continue
+                    obj = json.loads(ln)
+                    if not isinstance(obj, dict) or obj.get("isSidechain") or obj.get("isMeta") or obj.get("sourceToolUseID"):
+                        continue
+                    att = obj.get("attachment") if obj.get("type") == "attachment" else None
+                    orig = (att.get("origin") if isinstance(att, dict) and isinstance(att.get("origin"), dict) else obj.get("origin")) or {}
+                    if not isinstance(orig, dict) or orig.get("kind") != "human":
+                        continue
+                    msg = obj.get("message") if obj.get("type") == "user" and "toolUseResult" not in obj else None
+                    cnt = (att.get("prompt") or att.get("content")) if isinstance(att, dict) and att.get("type") == "queued_command" else (msg.get("content") if isinstance(msg, dict) else None)
+                    t = cnt.strip() if isinstance(cnt, str) else "\n".join(str(b.get("text") or "") for b in (cnt or []) if isinstance(b, dict) and b.get("type") == "text").strip()
+                    if t and (REJECT_OR_HOLD_RE.search(t) or (_LIST_NEG_RE.search(t) and not _LIST_APPROVE_RE.search(t))):
+                        return False
+        except Exception:
+            pass
         return True
     src_doc, src_ts = src[6:].rsplit("@", 1)
     tok_rid = str(rec.get("replyId") or "").strip()
@@ -2299,31 +2441,17 @@ def _verify_pr_merge_candidate(
         if remote_sha == rec_sha:
             return True
         if pr_diff_equiv_checker is not None and _call_diff_equiv_checker(
-            pr_diff_equiv_checker,
-            owner_p,
-            repo_p,
-            num_p,
-            cur_base,
-            rec_sha,
-            remote_sha,
-            str(rec.get("diffSha256") or ""),
-            deadline,
-            base_sha=str(meta.get("baseSha") or ""),
+            pr_diff_equiv_checker, owner_p, repo_p, num_p, cur_base, rec_sha, remote_sha,
+            str(rec.get("diffSha256") or ""), deadline, base_sha=str(meta.get("baseSha") or ""),
         ):
             return True
     return False
 
 
 def _select_verified_paths(
-    adir: str,
-    action: str,
-    wanted: Set[str],
-    wanted_pr_merges: List[Tuple[str, str]],
-    remote_sha_fetcher: RemoteShaFetcher = None,
-    pr_meta_fetcher: PrMetaFetcher = None,
-    pr_diff_equiv_checker: PrDiffEquivChecker = None,
-    repo_dir: str = "",
-    deadline: Optional[float] = None,
+    adir: str, action: str, wanted: Set[str], wanted_pr_merges: List[Tuple[str, str]],
+    remote_sha_fetcher: RemoteShaFetcher = None, pr_meta_fetcher: PrMetaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None, repo_dir: str = "", deadline: Optional[float] = None,
 ) -> List[str]:
     eff_deadline = deadline if deadline is not None else (time.monotonic() + 7.0)
     if time.monotonic() >= eff_deadline:
@@ -2339,43 +2467,22 @@ def _select_verified_paths(
         return []
     if not snap or time.monotonic() >= eff_deadline:
         return []
-
     meta_cache: Dict[Tuple[str, str, str], Dict[str, str]] = {}
     verified: List[str] = []
     for _crt, path, rec, pr_reqs in snap:
         if time.monotonic() >= eff_deadline:
             break
-        if _verify_pr_merge_candidate(
-            rec,
-            pr_reqs,
-            meta_cache,
-            eff_deadline,
-            remote_sha_fetcher,
-            pr_meta_fetcher,
-            repo_dir,
-            pr_diff_equiv_checker=pr_diff_equiv_checker,
-        ):
+        if _verify_pr_merge_candidate(rec, pr_reqs, meta_cache, eff_deadline, remote_sha_fetcher, pr_meta_fetcher, repo_dir, pr_diff_equiv_checker=pr_diff_equiv_checker):
             verified.append(path)
     return verified
 
 
 def reserve_record_with_meta(
-    action: str,
-    targets: List[str],
-    head_sha: str = "",
-    lease_seconds: int = DEFAULT_LEASE_SECONDS,
-    invocation_id: str = "",
-    releasable: bool = True,
-    pretool_reserved: bool = False,
-    tool_use_id: str = "",
-    transcript_path: str = "",
-    remote_sha_fetcher: RemoteShaFetcher = None,
-    pr_meta_fetcher: PrMetaFetcher = None,
-    pr_diff_equiv_checker: PrDiffEquivChecker = None,
-    repo_dir: str = "",
-    post_kind: str = "",
-    post_parts: Optional[List[str]] = None,
-    deadline: Optional[float] = None,
+    action: str, targets: List[str], head_sha: str = "", lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    invocation_id: str = "", releasable: bool = True, pretool_reserved: bool = False, tool_use_id: str = "",
+    transcript_path: str = "", remote_sha_fetcher: RemoteShaFetcher = None, pr_meta_fetcher: PrMetaFetcher = None,
+    pr_diff_equiv_checker: PrDiffEquivChecker = None, repo_dir: str = "", post_kind: str = "",
+    post_parts: Optional[List[str]] = None, deadline: Optional[float] = None,
 ) -> Optional[Dict[str, object]]:
     if action not in VALID_ACTIONS:
         return None
@@ -2387,15 +2494,8 @@ def reserve_record_with_meta(
         return None
     eff_deadline = deadline if deadline is not None else (time.monotonic() + 7.0)
     verified_paths = _select_verified_paths(
-        adir,
-        action,
-        wanted,
-        wanted_pr_merges,
-        remote_sha_fetcher=remote_sha_fetcher,
-        pr_meta_fetcher=pr_meta_fetcher,
-        pr_diff_equiv_checker=pr_diff_equiv_checker,
-        repo_dir=repo_dir,
-        deadline=eff_deadline,
+        adir, action, wanted, wanted_pr_merges, remote_sha_fetcher=remote_sha_fetcher,
+        pr_meta_fetcher=pr_meta_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker, repo_dir=repo_dir, deadline=eff_deadline,
     )
     if not verified_paths or time.monotonic() >= eff_deadline:
         return None
@@ -2447,6 +2547,8 @@ def reserve_record_with_meta(
                 chosen_rec["releasable"] = bool(releasable)
                 if pretool_reserved:
                     chosen_rec["pretoolReserved"] = True
+                    if chosen_rec.get("action") == "external_post" and post_kind:
+                        chosen_rec["reservedPost"] = [post_kind, None if post_parts is None else [_norm_draft_ws(p) for p in post_parts if isinstance(p, str) and p.strip()]]
                     if tool_use_id.strip():
                         chosen_rec["reservedToolUseId"] = tool_use_id.strip()
                     if transcript_path.strip():
@@ -2472,101 +2574,38 @@ def reserve_record_with_meta(
 
 
 def reserve_record(
-    action: str,
-    targets: List[str],
-    head_sha: str = "",
-    lease_seconds: int = DEFAULT_LEASE_SECONDS,
-    invocation_id: str = "",
-    releasable: bool = True,
-    remote_sha_fetcher: RemoteShaFetcher = None,
-    pr_meta_fetcher: PrMetaFetcher = None,
-    pr_diff_equiv_checker: PrDiffEquivChecker = None,
-    repo_dir: str = "",
-    deadline: Optional[float] = None,
+    action: str, targets: List[str], head_sha: str = "", lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    invocation_id: str = "", releasable: bool = True, remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_meta_fetcher: PrMetaFetcher = None, pr_diff_equiv_checker: PrDiffEquivChecker = None,
+    repo_dir: str = "", deadline: Optional[float] = None,
 ) -> Optional[str]:
     meta = reserve_record_with_meta(
-        action,
-        targets,
-        head_sha=head_sha,
-        lease_seconds=lease_seconds,
-        invocation_id=invocation_id,
-        releasable=releasable,
-        remote_sha_fetcher=remote_sha_fetcher,
-        pr_meta_fetcher=pr_meta_fetcher,
-        pr_diff_equiv_checker=pr_diff_equiv_checker,
-        repo_dir=repo_dir,
-        deadline=deadline,
+        action, targets, head_sha=head_sha, lease_seconds=lease_seconds, invocation_id=invocation_id,
+        releasable=releasable, remote_sha_fetcher=remote_sha_fetcher, pr_meta_fetcher=pr_meta_fetcher,
+        pr_diff_equiv_checker=pr_diff_equiv_checker, repo_dir=repo_dir, deadline=deadline,
     )
     return str(meta["id"]) if meta else None
 
 
-def commit_reserved(
+def _mutate_reserved(
     invocation_id: str = "",
     token_ids: Optional[List[str]] = None,
-    deadline: Optional[float] = None,
-) -> int:
-    adir = approval_dir()
-    if not os.path.isdir(adir):
-        return 0
-    inv = (invocation_id or "").strip()
-    tids = {str(x).strip() for x in (token_ids or []) if str(x).strip()}
-    if not inv and not tids:
-        return 0
-    committed = 0
-    try:
-        with _approval_lock(adir, deadline=deadline):
-            if deadline is not None and time.monotonic() >= deadline:
-                return 0
-            now_ts = time.time()
-            # 実行後消費は _purge_locked より先に該当予約レコードを削除し、長時間実行後のリース満了と競合させない
-            for fn in sorted(os.listdir(adir)):
-                if not fn.endswith(".json"):
-                    continue
-                p = os.path.join(adir, fn)
-                try:
-                    with open(p, encoding="utf-8") as f:
-                        rec = json.load(f)
-                except Exception:
-                    continue
-                if not isinstance(rec, dict) or rec.get("state") != STATE_RESERVED:
-                    continue
-                rid = str(rec.get("id") or os.path.splitext(fn)[0])
-                rinv = str(rec.get("invocationId") or "")
-                rtu = str(rec.get("reservedToolUseId") or "")
-                id_ok = (not tids) or (rid in tids)
-                inv_ok = (not inv) or (rinv == inv) or (inv.startswith("tu:") and rtu and inv[3:] == rtu)
-                if id_ok and inv_ok:
-                    try:
-                        os.unlink(p)
-                        committed += 1
-                    except OSError:
-                        pass
-            _purge_locked(adir, now_ts)
-    except TimeoutError:
-        return 0
-    return committed
-
-
-def release_reserved(
-    invocation_id: str = "",
-    token_ids: Optional[List[str]] = None,
+    release: bool = False,
     force_rollback: bool = False,
     deadline: Optional[float] = None,
 ) -> int:
     adir = approval_dir()
-    if not os.path.isdir(adir):
-        return 0
     inv = (invocation_id or "").strip()
     tids = {str(x).strip() for x in (token_ids or []) if str(x).strip()}
-    if not inv and not tids:
+    if not os.path.isdir(adir) or (not inv and not tids):
         return 0
-    released = 0
+    changed = 0
     try:
         with _approval_lock(adir, deadline=deadline):
             if deadline is not None and time.monotonic() >= deadline:
                 return 0
             now_ts = time.time()
-            _purge_locked(adir, now_ts)
+            # _purge_locked より先に該当予約レコードを処理し、長時間実行後のリース満了やエラー tool_result との競合を防ぐ
             for fn in sorted(os.listdir(adir)):
                 if not fn.endswith(".json"):
                     continue
@@ -2579,44 +2618,52 @@ def release_reserved(
                 if not isinstance(rec, dict) or rec.get("state") != STATE_RESERVED:
                     continue
                 rid = str(rec.get("id") or os.path.splitext(fn)[0])
-                rinv = str(rec.get("invocationId") or "")
-                id_ok = (not tids) or (rid in tids)
-                inv_ok = (not inv) or (rinv == inv)
-                if not (id_ok and inv_ok):
+                rinv, rtu = str(rec.get("invocationId") or ""), str(rec.get("reservedToolUseId") or "")
+                if not (((not tids) or (rid in tids)) and ((not inv) or (rinv == inv) or (inv.startswith("tu:") and rtu and inv[3:] == rtu))):
                     continue
-                exp_ts = _parse_valid_ts(rec.get("expiresAt"))
-                lease_ts = _parse_valid_ts(rec.get("leaseUntil"))
-                if exp_ts is None or exp_ts <= now_ts or lease_ts is None or lease_ts <= now_ts:
+                if not release:
                     try:
                         os.unlink(p)
+                        changed += 1
                     except OSError:
                         pass
                     continue
-                if not force_rollback and rec.get("releasable") is False:
-                    try:
-                        os.unlink(p)
-                    except OSError:
-                        pass
-                    continue
-                rec["state"] = STATE_AVAILABLE
-                for k_rel in (
-                    "reservedAt",
-                    "leaseUntil",
-                    "invocationId",
-                    "releasable",
-                    "pretoolReserved",
-                    "reservedToolUseId",
-                    "reservedTranscriptPath",
+                exp_ts, lease_ts = _parse_valid_ts(rec.get("expiresAt")), _parse_valid_ts(rec.get("leaseUntil"))
+                if (
+                    exp_ts is None or exp_ts <= now_ts or lease_ts is None or lease_ts <= now_ts
+                    or (not force_rollback and rec.get("releasable") is False)
+                    or rec.get("revokedAfterReserve") or not _is_board_reply_still_active(rec)
                 ):
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+                    continue
+                rp = rec.pop("reservedPost", None)
+                if force_rollback and isinstance(rp, list) and len(rp) == 2 and rp[0]:
+                    rec["retryPost"] = rp
+                rec["state"] = STATE_AVAILABLE
+                for k_rel in ("reservedAt", "leaseUntil", "invocationId", "releasable", "pretoolReserved", "reservedToolUseId", "reservedTranscriptPath"):
                     rec.pop(k_rel, None)
                 try:
                     _write_json_atomic(p, rec)
-                    released += 1
+                    changed += 1
                 except OSError:
                     pass
+            _purge_locked(adir, now_ts)
     except TimeoutError:
         return 0
-    return released
+    return changed
+
+
+def commit_reserved(invocation_id: str = "", token_ids: Optional[List[str]] = None, deadline: Optional[float] = None) -> int:
+    return _mutate_reserved(invocation_id=invocation_id, token_ids=token_ids, release=False, deadline=deadline)
+
+
+def release_reserved(
+    invocation_id: str = "", token_ids: Optional[List[str]] = None, force_rollback: bool = False, deadline: Optional[float] = None
+) -> int:
+    return _mutate_reserved(invocation_id=invocation_id, token_ids=token_ids, release=True, force_rollback=force_rollback, deadline=deadline)
 
 
 def release_token_ids(
@@ -2723,15 +2770,9 @@ def revoke_records(
 
 
 def consume_record(
-    action: str,
-    targets: List[str],
-    head_sha: str = "",
-    remote_sha_fetcher: RemoteShaFetcher = None,
-    pr_meta_fetcher: PrMetaFetcher = None,
-    pr_diff_equiv_checker: PrDiffEquivChecker = None,
-    repo_dir: str = "",
-    deadline: Optional[float] = None,
-    emit_stdout: bool = False,
+    action: str, targets: List[str], head_sha: str = "", remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_meta_fetcher: PrMetaFetcher = None, pr_diff_equiv_checker: PrDiffEquivChecker = None,
+    repo_dir: str = "", deadline: Optional[float] = None, emit_stdout: bool = False,
 ) -> int:
     if action not in VALID_ACTIONS:
         return 1
@@ -2743,15 +2784,8 @@ def consume_record(
         return 1
     eff_deadline = deadline if deadline is not None else (time.monotonic() + 7.0)
     verified_paths = _select_verified_paths(
-        adir,
-        action,
-        wanted,
-        wanted_pr_merges,
-        remote_sha_fetcher=remote_sha_fetcher,
-        pr_meta_fetcher=pr_meta_fetcher,
-        pr_diff_equiv_checker=pr_diff_equiv_checker,
-        repo_dir=repo_dir,
-        deadline=eff_deadline,
+        adir, action, wanted, wanted_pr_merges, remote_sha_fetcher=remote_sha_fetcher,
+        pr_meta_fetcher=pr_meta_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker, repo_dir=repo_dir, deadline=eff_deadline,
     )
     if not verified_paths or time.monotonic() >= eff_deadline:
         return 1
@@ -2789,32 +2823,22 @@ def consume_record(
 
 
 def cmd_consume(
-    args: argparse.Namespace,
-    remote_sha_fetcher: RemoteShaFetcher = None,
-    pr_meta_fetcher: PrMetaFetcher = None,
-    pr_diff_equiv_checker: PrDiffEquivChecker = None,
+    args: argparse.Namespace, remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_meta_fetcher: PrMetaFetcher = None, pr_diff_equiv_checker: PrDiffEquivChecker = None,
 ) -> int:
     return consume_record(
-        args.action,
-        list(args.target or []),
-        head_sha=args.head_sha or "",
-        remote_sha_fetcher=remote_sha_fetcher,
-        pr_meta_fetcher=pr_meta_fetcher,
-        pr_diff_equiv_checker=pr_diff_equiv_checker,
-        repo_dir=getattr(args, "repo_dir", "") or "",
-        emit_stdout=True,
+        args.action, list(args.target or []), head_sha=args.head_sha or "", remote_sha_fetcher=remote_sha_fetcher,
+        pr_meta_fetcher=pr_meta_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker,
+        repo_dir=getattr(args, "repo_dir", "") or "", emit_stdout=True,
     )
 
 
 def main(
-    argv: Optional[List[str]] = None,
-    remote_sha_fetcher: RemoteShaFetcher = None,
-    pr_meta_fetcher: PrMetaFetcher = None,
-    pr_diff_equiv_checker: PrDiffEquivChecker = None,
+    argv: Optional[List[str]] = None, remote_sha_fetcher: RemoteShaFetcher = None,
+    pr_meta_fetcher: PrMetaFetcher = None, pr_diff_equiv_checker: PrDiffEquivChecker = None,
 ) -> int:
     p = argparse.ArgumentParser(description="Manage one-time stop-rule approval records")
     sub = p.add_subparsers(dest="cmd", required=True)
-
     gr = sub.add_parser("grant")
     gr.add_argument("--action", required=True, choices=VALID_ACTIONS)
     gr.add_argument("--target", required=True)
@@ -2824,13 +2848,11 @@ def main(
     gr.add_argument("--head-sha", default="")
     gr.add_argument("--base-ref", default="")
     gr.add_argument("--ttl", type=int, default=DEFAULT_TTL_SECONDS)
-
     cs = sub.add_parser("consume")
     cs.add_argument("--action", required=True, choices=VALID_ACTIONS)
     cs.add_argument("--target", action="append", default=[])
     cs.add_argument("--head-sha", default="")
     cs.add_argument("--repo-dir", default="")
-
     rs = sub.add_parser("reserve")
     rs.add_argument("--action", required=True, choices=VALID_ACTIONS)
     rs.add_argument("--target", action="append", default=[])
@@ -2838,42 +2860,21 @@ def main(
     rs.add_argument("--lease-seconds", type=int, default=DEFAULT_LEASE_SECONDS)
     rs.add_argument("--invocation-id", default="")
     rs.add_argument("--repo-dir", default="")
-
-    cm = sub.add_parser("commit")
-    cm.add_argument("--invocation-id", default="")
-    cm.add_argument("--token-id", action="append", default=[])
-
-    rl = sub.add_parser("release")
-    rl.add_argument("--invocation-id", default="")
-    rl.add_argument("--token-id", action="append", default=[])
-
-    rv = sub.add_parser("revoke")
-    rv.add_argument("--doc-id", action="append", default=[])
-    rv.add_argument("--token-id", action="append", default=[])
-
+    for sub_n in ("commit", "release", "revoke"):
+        sp = sub.add_parser(sub_n)
+        sp.add_argument("--doc-id" if sub_n == "revoke" else "--invocation-id", action="append" if sub_n == "revoke" else "store", default=[] if sub_n == "revoke" else "")
+        sp.add_argument("--token-id", action="append", default=[])
     args = p.parse_args(argv)
     if args.cmd == "grant":
-        return cmd_grant(
-            args,
-            remote_sha_fetcher=remote_sha_fetcher,
-            pr_meta_fetcher=pr_meta_fetcher,
-            pr_diff_equiv_checker=pr_diff_equiv_checker,
-        )
+        return cmd_grant(args, remote_sha_fetcher=remote_sha_fetcher, pr_meta_fetcher=pr_meta_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker)
     if args.cmd == "revoke":
-        n = revoke_records(doc_ids=list(args.doc_id or []), token_ids=list(args.token_id or []))
-        print(json.dumps({"revoked": n}, ensure_ascii=False))
+        print(json.dumps({"revoked": revoke_records(doc_ids=list(args.doc_id or []), token_ids=list(args.token_id or []))}, ensure_ascii=False))
         return 0
     if args.cmd == "reserve":
         tid = reserve_record(
-            args.action,
-            list(args.target or []),
-            head_sha=args.head_sha or "",
-            lease_seconds=args.lease_seconds,
-            invocation_id=args.invocation_id or "",
-            remote_sha_fetcher=remote_sha_fetcher,
-            pr_meta_fetcher=pr_meta_fetcher,
-            pr_diff_equiv_checker=pr_diff_equiv_checker,
-            repo_dir=args.repo_dir or "",
+            args.action, list(args.target or []), head_sha=args.head_sha or "", lease_seconds=args.lease_seconds,
+            invocation_id=args.invocation_id or "", remote_sha_fetcher=remote_sha_fetcher, pr_meta_fetcher=pr_meta_fetcher,
+            pr_diff_equiv_checker=pr_diff_equiv_checker, repo_dir=args.repo_dir or "",
         )
         if not tid:
             return 1
@@ -2887,12 +2888,7 @@ def main(
         n = release_reserved(invocation_id=args.invocation_id or "", token_ids=list(args.token_id or []))
         print(json.dumps({"released": n}, ensure_ascii=False))
         return 0 if n > 0 else 1
-    return cmd_consume(
-        args,
-        remote_sha_fetcher=remote_sha_fetcher,
-        pr_meta_fetcher=pr_meta_fetcher,
-        pr_diff_equiv_checker=pr_diff_equiv_checker,
-    )
+    return cmd_consume(args, remote_sha_fetcher=remote_sha_fetcher, pr_meta_fetcher=pr_meta_fetcher, pr_diff_equiv_checker=pr_diff_equiv_checker)
 
 
 if __name__ == "__main__":
