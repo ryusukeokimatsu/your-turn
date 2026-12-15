@@ -165,6 +165,9 @@ M1="gh pr merge 1 -R o/r --squash"
 check "引用符を含むコメント行・行の途中のコメント・引用の中の <<EOF のあとの gh pr merge も ask で止める" \
   "$(run_bash_gate $'# it\'s a note\n'"$M1")|$(run_bash_gate $'# say "hi\n'"$M1")|$(run_bash_gate $'true # don\'t\n'"$M1")|$(run_bash_gate $'echo "<<EOF"\n'"$M1"$'\nEOF')" \
   "ask|ask|ask|ask"
+check "gh release の edit・upload・delete-asset も create・delete と同じく ask で止める（公開済みの本文やファイルを書き換える）" \
+  "$(run_bash_gate "gh release edit v1.0.0 -R o/r --notes x")|$(run_bash_gate "gh release upload v1.0.0 a.zip -R o/r")|$(run_bash_gate "gh release delete-asset v1.0.0 a.zip -R o/r -y")" \
+  "ask|ask|ask"
 check "コメントの中の gh pr merge と、本物のクォート付きヒアドキュメントの本文は止めない" \
   "$(run_bash_gate $'# gh pr merge 1 -R o/r\ngit status')|$(run_bash_gate $'cat <<\'EOF\'\ngh pr merge 1 -R o/r\nEOF')" \
   "passthrough|passthrough"

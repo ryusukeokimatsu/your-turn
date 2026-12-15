@@ -417,7 +417,7 @@ def _classify_gh(
             p_parts = None if body_bad else parts
         return {"action": "external_post", "label": f"gh {cat} {sub}", "targets": [tgt], "displayHint": tgt, "postKind": p_kind, "postParts": p_parts, "strictAllow": strict_ok}
 
-    if cat == "release" and sub in ("create", "delete"):
+    if cat == "release" and sub in ("create", "delete", "edit", "upload", "delete-asset"):
         tgt = f"gh-release:{eff_slug or eff_cwd}"
         return {"action": "deploy", "label": f"gh release {sub}", "targets": [tgt], "displayHint": tgt, "strictAllow": bool(single_clean and eff_slug and not repo_conflict and not has_web)}
 
