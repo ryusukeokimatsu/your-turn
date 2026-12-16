@@ -1177,6 +1177,8 @@ check "sentAt と sentRepliedAt はページが書く欄なので、変更に書
   "$(echo '{"sent-2": {"ask": "まだ待つ", "handled": true, "sentAt": "", "sentRepliedAt": ""}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>/dev/null | jq -c '.[0].data')" '"sent' no
 check "sentAt と sentRepliedAt を外しても、ほかの欄は書く" \
   "$(echo '{"sent-2": {"ask": "まだ待つ", "handled": true, "sentAt": "", "sentRepliedAt": ""}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>/dev/null | jq -r '.[0].data.ask')" "まだ待つ" yes
+check "writes_rejects_non_datetime_handled: handled に日時でない文字列（\"true\"）を書くと止める（DONE の拒否を文字列の比較ですり抜けない）" \
+  "$(echo '{"sent-1": {"column": "done", "ask": "済んだ", "handled": "true"}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>&1; echo "exit=$?")" "handled は true か、進めた返事の repliedAt（ISO 8601 の日時）で書く" yes
 
 # --- 外への操作の選択肢に choiceBindings が無い書き込みを拒む（選んでも approval grant が結びつかず確認が出るため） ---
 XB="$WORK/ext-choice-board"

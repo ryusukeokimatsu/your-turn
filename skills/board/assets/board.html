@@ -503,7 +503,8 @@ body.dragging .drop.over{border-color:var(--you)}
     }
     if(!d.detail && !pairLine && !links.length) body.appendChild(text("p", "No details yet.", "detail"));
     // DONE に移ったあとに未処理の返事が残っている項目は、REPLIED に出し、返事の欄で扱う（見えなくならないように）。
-    if(d.column === "done" && !waitingForClaude(d)){
+    // 配送済みの返事（作業のセッションが進めている）は、DONE のまま返事の欄を出さない（同じ選択を保存し直して送り直さないため）。
+    if(d.column === "done" && !(waitingForClaude(d) && !fwdLatest(d))){
       var dr = document.createElement("div");
       dr.className = "reply";
       var drow = document.createElement("div");

@@ -883,6 +883,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 sys.exit(f"{item_id}: handled が true だが、書き出しに repliedAt が無い")
             data["handledAt"] = old["repliedAt"]
         elif isinstance(handled, str):
+            if handled.strip() and _parse_iso_epoch(handled) is None:
+                # 日時でない文字列は、比べると文字列の比較になり、未処理の返事を処理済みと取り違える
+                sys.exit(f"{item_id}: handled は true か、進めた返事の repliedAt（ISO 8601 の日時）で書く（{handled!r}）")
             data["handledAt"] = handled
         elif not keep_updated_at or "forwarded" in change:
             # 進めた返事が無いときは、いまの handledAt（新しい項目は空）を入れる。board-guard は、ask・column・choices を

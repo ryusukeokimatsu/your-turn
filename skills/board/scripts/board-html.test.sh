@@ -1072,6 +1072,11 @@ __DOCS["fd"].column = "done"; __DOCS["fd"].handledAt = "2026-01-01T00:00:00Z"; _
 __emitSnap();
 __assert("forwarded_reply_is_not_resent: 配送済みの返事は古いボタンからも送らず、DONE の項目なら REPLIED にも出さない",
   [__ROOM_SENT.length - nSentFw, __section("REPLIED").length].join("|"), "0|0");
+__DOCS["fd"].updatedAt = nowIso; // 今日の DONE として出す
+__emitSnap();
+var fdRow = __BY_ID["col-done"].children.filter(function(li){ return li.textContent.indexOf("DONE で配送済み") >= 0; })[0];
+__assert("forwarded_done_has_no_reply_box: 配送済みの今日の DONE の項目には、返事の欄（Save reply）を出さない",
+  [!!fdRow, fdRow ? __buttons(fdRow, "Save reply").length : -1].join("|"), "true|0");
 
 __OUT.push("DONE\tcompleted\tyes\tyes");
 
