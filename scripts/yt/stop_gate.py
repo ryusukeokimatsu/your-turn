@@ -200,8 +200,6 @@ def _split_shell(cmd: str, ext_hdocs: Optional[List[HDoc]] = None) -> Tuple[List
         if ch == "\\":
             if i + 1 < n and work[i + 1] == "\n":
                 i += 2; continue
-            if i + 2 < n and work[i + 1 : i + 3] == "\r\n":
-                i += 3; continue
             esc = True; buf.append(ch); i += 1; continue
         if ch == "'":
             if buf and buf[-1] == "$" and (len(buf) == 1 or buf[-2] in " \t"):
