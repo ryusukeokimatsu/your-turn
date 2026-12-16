@@ -8,8 +8,8 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 - **`gh` のサブコマンドなら止まらない書き込みを、`gh api` で行うと止めていたのを直しました**（`scripts/yt/stop_gate.py`）: PR の作成（`POST repos/<owner>/<repo>/pulls`）、PR の題名と本文だけの更新（`PATCH repos/<owner>/<repo>/pulls/<番号>`）、自分だけを担当者に足す（`POST repos/<owner>/<repo>/issues/<番号>/assignees`）を止めません。ほかの人を担当者に足す、PR を閉じる、base を変えるなど、ほかの書き込みと、`--hostname` 付き、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中での実行は今までどおり止めます。
 - **ボードで承認した `gh issue close --reason <理由>` が、承認と照合されずに確認で止まっていたのを直しました**（`scripts/yt/stop_gate.py`）: `--reason`（`-r`）の値を、選択肢の `choiceBindings` の `value`（`kind: "close"`）と照らし、同じときだけ通します。GitHub MCP の close は `state_reason`（`not_planned` は `not planned` と同じ）を照らします。違う理由で閉じるとき、承認に理由があるのに理由を省いたり空にしたりしたときは止めます（理由を省くと既定の理由で閉じるため）。
 - **`personalRepos` の Issue への書き込みを、読むだけの処理と同じコマンドに並べると止めていたのを直しました**（`scripts/yt/stop_gate.py`）: `gh issue view > file && cat >> file <<'EOF' … && gh issue edit -F file` のように並べても止めません。承認の要る操作を並べたとき、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中のときは止めます。
-- **自分の PR の、bot と自分だけが発言しているレビュースレッドへの返信を止めていたのを直しました**（`scripts/yt/packs/github.py`・`scripts/yt/stop_gate.py`）: 自分が対応を書いたあとの bot のスレッドへの返信も止めません。GitHub MCP の `add_reply_to_pull_request_comment` も `gh api` の返信と同じに判定します。ほかの人が 1 人でも発言していれば今までどおり止めます。
-- **PR の項目の ID（`pr-<リポジトリ名>-<番号>`）のリポジトリ名にハイフンがあると、owner を読み違えて承認できなかったのを直しました**（`scripts/yt/approval.py`）: ID と項目の URL が同じ PR を指すときは、URL を主対象にします。
+- **自分の PR の、bot と自分だけが発言しているレビュースレッドへの返信を止めていたのを直しました**（`scripts/yt/packs/github.py`・`scripts/yt/stop_gate.py`）: 自分が対応を書いたあとの bot のスレッドへの返信も止めません。GitHub MCP の `add_reply_to_pull_request_comment` も `gh api` の返信と同じに判定します。ほかの人が 1 人でも発言していれば今までどおり止めます。返信の本文に `@`（人へのメンション）があるとき、MCP でリアクションなどほかの引数を足すときも止めます。
+- **PR の項目の ID（`pr-<リポジトリ名>-<番号>`）のリポジトリ名にハイフンがあると、owner を読み違えて承認できなかったのを直しました**（`scripts/yt/approval.py`）: ID と項目の URL が同じ PR を指すときは、URL を主対象にします。項目の `repo` 欄が URL と食い違うときは、今までどおり弾きます。
 - **ラベル付与とレビュー依頼で止まったときの案内に、`choiceBindings` の `value`（ラベル名・依頼先）を出します**（`scripts/yt/approval.py`）: 案内のとおりに書いた選択肢が、`value` が無いとして弾かれていました。
 
 ### 改善

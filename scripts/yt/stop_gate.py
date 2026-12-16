@@ -504,7 +504,7 @@ def _classify_gh(
                 in_obj.get("body") if (has_input and not api_fields and isinstance(in_obj, dict) and set(in_obj) == {"body"} and isinstance(in_obj.get("body"), str)) else None
             )
             if rep_b is not None and (not explicit_slug or explicit_slug == rn_slug):
-                if strict_ok and not has_host and bot_check is not None:
+                if strict_ok and not has_host and bot_check is not None and "@" not in rep_b:
                     o_r, r_r = m_rn.group(1).split("/", 1)  # type: ignore[union-attr]
                     if bot_check(o_r, r_r, rn_num, m_cid.group(1), timeout=min(4.0, max(0.2, (deadline or time.monotonic() + 4.0) - time.monotonic()))):
                         return None
@@ -662,8 +662,8 @@ def _detect_mcp_hits(tool_name: str, ti: object, bot_check: BotThreadChecker = N
         return []
     if not isinstance(ti, dict):
         return [_hit("external_post", tool_name, [tool_name])]
-    if "reply_to_pull" in tl and bot_check and bot_check(*(_s(ti, k) for k in ("owner", "repo", "pullNumber", "commentId"))):
-        return []  # gh api の返信と同じ
+    if "reply_to_pull" in tl and bot_check and set(ti) <= {"owner", "repo", "pullNumber", "commentId", "body"} and "@" not in _s(ti, "body") and bot_check(*(_s(ti, k) for k in ("owner", "repo", "pullNumber", "commentId"))):
+        return []  # gh api の返信と同じ（人へのメンション・リアクションを足すものは除く）
     if "auto_merge" in tl:
         return [_hit("merge", tool_name, ["gh-pr-merge:auto"])]
     if "merge_diff" in tl:
@@ -722,7 +722,7 @@ def _run(fetchers: Optional[Fetchers] = None, bot_check: BotThreadChecker = None
         sys.stderr.write("stop-gate: hook input must be a JSON object\n"); return 1
     tname, ti = _s(payload, "tool_name"), payload.get("tool_input")
     cwd, dl = os.path.realpath(str(payload.get("cwd") or os.getcwd())), time.monotonic() + 7.0
-    hits = _detect_bash_hits(_s(ti, "command"), cwd, bot_check=bot_check, deadline=dl) if (tname == "Bash" and isinstance(ti, dict)) else (_detect_mcp_hits(tname, ti, bot_check) if tname.startswith("mcp__") else [])
+    hits = _detect_bash_hits(str(ti.get("command") or ""), cwd, bot_check=bot_check, deadline=dl) if (tname == "Bash" and isinstance(ti, dict)) else (_detect_mcp_hits(tname, ti, bot_check) if tname.startswith("mcp__") else [])
     me = (fetchers or {}).get("me")
     hits = [h for h in hits if not (h.get("selfOnly") and me and h["selfOnly"] == {str(me()).lower()} - {""})]
     if not hits:

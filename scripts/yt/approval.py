@@ -149,7 +149,7 @@ def extract_item_scopes(item: dict, doc_id: str) -> Tuple[Set[str], Set[str]]:
     if SLUG_ONLY_RE.fullmatch(repo):
         scopes.update((repo.lower(), f"gh-release:{repo.lower()}"))
     tail = doc_id.lower().partition("-")[2]  # ID は pr-<repo>-<番号> もあり、url と同じ PR を指すなら owner を読み違えないよう url に任せる
-    m_id = None if any(tail in (p.replace("/", "-").replace("#", "-"), p.partition("/")[2].replace("#", "-")) for p in primary) else BOARD_PR_ID_RE.match(doc_id)
+    m_id = None if (not SLUG_ONLY_RE.fullmatch(repo) or any(p.startswith(repo.lower() + "#") for p in primary)) and any(tail in (p.replace("/", "-").replace("#", "-"), p.partition("/")[2].replace("#", "-")) for p in primary) else BOARD_PR_ID_RE.match(doc_id)
     if m_id:
         slug = f"{m_id.group(1)}/{m_id.group(2)}".lower()
         scopes.update((slug, f"gh-release:{slug}", f"{slug}#{m_id.group(3)}"))

@@ -34,7 +34,7 @@
 
 - `config.json` の `personalRepos` に書いた自分専用リポジトリへの `gh issue create|comment|edit`（`gh issue view > file`・`cat` など読むだけの処理と同じコマンドに並べても通る。承認の要る操作を並べれば、その操作で止まる）
 - `gh` のサブコマンドなら止まらない書き込みを `gh api` で行うもの: PR の作成（番号の無い `repos/<owner>/<repo>/pulls` への POST。`gh pr create` と同じ）、PR の題名と本文だけの更新（`repos/<owner>/<repo>/pulls/<番号>` への PATCH で、フィールドが `title`・`body` だけ。`gh pr edit` と同じ）、自分（gh の認証ユーザー）だけを担当者に足す `repos/<owner>/<repo>/issues/<番号>/assignees` への POST（ほかの人を足すときは止まる。どれも、`--hostname` で別のホストを指すとき、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中のときは止まる）
-- 自分の PR で、bot と自分（PR の作成者）だけが発言しているレビュースレッドへの返信（`gh api .../comments/<ID>/replies` と GitHub MCP の `add_reply_to_pull_request_comment`。ほかの人が 1 人でも発言していれば止まる）
+- 自分の PR で、bot と自分（PR の作成者）だけが発言しているレビュースレッドへの返信（`gh api .../comments/<ID>/replies` と GitHub MCP の `add_reply_to_pull_request_comment`。ほかの人が 1 人でも発言していれば止まる。返信の本文に `@` があるとき、MCP でリアクションなどほかの引数を足すときも止まる）
 
 `yt.py approval worker-mode` で登録した作業のセッションでは、確認（`ask`）の代わりに `deny` で止め、理由の 1 行の先頭で、窓口に知らせてボードに載せてもらうよう促します（作業のセッションでは確認画面に答える人がいないため）。止める操作は変わりません。登録していないセッション（窓口・対話のセッション、登録を忘れた作業のセッション）は `ask` のままです。
 

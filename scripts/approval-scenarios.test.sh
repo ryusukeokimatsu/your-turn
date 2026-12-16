@@ -706,6 +706,7 @@ def scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops() -
     for tag, cmd in (
         ("unknown_cid", 'gh api repos/acme/webapp/pulls/70/comments/999/replies -f body="x"'),
         ("chained_merge", f'gh api repos/acme/webapp/pulls/70/comments/501/replies -f body="ok" && {merge_cmd(70)}'),
+        ("mention_in_bot_thread", 'gh api repos/acme/webapp/pulls/70/comments/903/replies -f body="@alice 確認お願いします"'),
         ("chained_comments", 'gh pr comment 70 -R acme/webapp -b "a" && gh pr comment 71 -R acme/webapp -b "b"'),
     ):
         dec, rsn = env.bash(f"toolu_s10_{tag}", cmd)
@@ -941,12 +942,20 @@ def scenario_17_hyphenated_repo_in_pr_item_id_yields_to_item_url() -> Tuple[bool
         return False, f"grant for url target failed: {first_line(out)}"
     if env.bash("toolu_s17_misparsed", f'gh pr comment 80 -R web/app -b "{body}"')[0] not in BLOCKED:
         raise RuntimeError("threat-model hole: comment to misparsed repo passed")
+    # ヒアドキュメントの終端の行に空白があれば、bash は本文に続けて読むので、承認した文面と違う
+    if env.bash("toolu_s17_hd_space", f"gh pr comment 80 -R acme/web-app --body-file - <<'END'\n{body}\nEND ")[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: heredoc with trailing-space terminator passed")
     dec, rsn = env.bash("toolu_s17_ok", f'gh pr comment 80 -R acme/web-app -b "{body}"')
     if dec != "allow":
         return False, f"approved comment on hyphenated repo was {dec}: {first_line(rsn)}"
     # url の無い項目は今までどおり ID から対象を読み、別の PR は通さない
     if env.grant(item("pr-acme-webapp-81", "", "acme/webapp#82"))[0] == 0:
         raise RuntimeError("threat-model hole: url-less item granted a different PR")
+    # 項目の repo 欄が url と食い違うときは、ID からも対象を読み、主対象が 2 つになって弾く
+    rp = env.board_item("pr-web-app-83", "https://github.com/acme/web-app/pull/83", "PR #83", "PR #83 にコメントしますか？", f"--- 投稿する文面 ---\n{body}\n---", ["コメントする", "見送る"],
+                        {"コメントする": {"action": "external_post", "target": "acme/web-app#83"}}, "コメントする", extra={"repo": "web/app"})
+    if env.grant(rp)[0] == 0:
+        raise RuntimeError("threat-model hole: item whose repo contradicts its url was granted")
     if env.grant(item("pr-acme-webapp-81", "", "acme/webapp#81"))[0] != 0:
         return False, "url-less item with ID target was not granted"
     return True, "ID misparse no longer conflicts with url; misparsed/other targets stay blocked"
@@ -989,6 +998,10 @@ def scenario_19_mcp_reply_in_own_pr_bot_only_thread_passes_like_gh_api() -> Tupl
             raise RuntimeError(f"threat-model hole: MCP reply ({tag}) passed")
     if env.run_tool("toolu_s19_noid", tool, {"owner": "acme", "repo": "webapp", "pullNumber": 70, "body": "x"})[0] not in BLOCKED:
         raise RuntimeError("threat-model hole: MCP reply without commentId passed")
+    for tag, extra in (("reaction", {"reaction": "+1"}), ("mention", {"body": "@alice 見てください"})):
+        tin = dict({"owner": "acme", "repo": "webapp", "pullNumber": 70, "commentId": 903, "body": "修正しました。"}, **extra)
+        if env.run_tool(f"toolu_s19_{tag}", tool, tin)[0] not in BLOCKED:
+            raise RuntimeError(f"threat-model hole: MCP reply with {tag} passed")
     return True, "MCP bot-only reply passed; human/other/unknown/no-id stopped"
 
 
