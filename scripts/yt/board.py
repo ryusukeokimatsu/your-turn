@@ -883,8 +883,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             if not old.get("repliedAt"):
                 sys.exit(f"{item_id}: handled が true だが、書き出しに repliedAt が無い")
             data["handledAt"] = old["repliedAt"]
-            sent, prev = str(old.get("sentRepliedAt") or ""), str(old.get("handledAt") or "")
-            if sent and iso_gt(old["repliedAt"], sent) and not (prev and iso_ge(prev, sent)):
+            sent, prev, fwd = (str(old.get(k) or "") for k in ("sentRepliedAt", "handledAt", "forwardedAt"))
+            # 送った返事の処理が終わった（handledAt か forwardedAt が届いた）あとの印は使わない（ページの処理中と同じ判定）
+            if sent and iso_gt(old["repliedAt"], sent) and not any(v and iso_ge(v, sent) for v in (prev, fwd)):
                 # ページで送った返事より新しい返事は、送ったあとに届いた（読んだとは限らない）ので、処理済みにしない
                 data["handledAt"] = sent
                 print(f"{item_id}: 送った返事（{sent}）より新しい返事があるため、handled はそこまでにした（新しい返事は未処理のまま残る）", file=sys.stderr)

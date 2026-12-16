@@ -184,7 +184,7 @@ body.dragging .drop.over{border-color:var(--you)}
   // Claude が今ある項目を書き換えるときは、返事の欄（reply、replyNote、repliedAt、replies）と userAfter・userMovedAt を書き込みに入れない（scripts/yt.py board writes）。
   // TODO のうち、返事を保存して Claude がまだ進めていない項目は、列の下の「REPLIED」にまとめ、件数に数えない。そのうち送った返事を窓口が処理中の項目は、その下の「PROCESSING」に分ける。
   // TODO のうち、hold が true の項目は、その下の「ON HOLD」に出し、TODO の件数に数えない。
-  // DONE の項目のうち、画面に出すのは updatedAt が今日のものだけ。
+  // DONE の項目のうち、画面に出すのは updatedAt が今日のものだけ。ただし未処理の返事が残る DONE の項目は、日付にかかわらず REPLIED（か PROCESSING）に出す。
   // 読むときは Artifact ツールの read_db（db_op: list、collection: items）、書くときは write_db（set か update。複数は batch）を使う。
   // ページを公開し直すときは、capabilities に {"db": {}, "user": {}, "room": {}} を渡す前に、組み込みの artifact-capabilities スキルを読む。
   // REPLIED の「Send to Claude (N)」は、room の sendToClaudeSession で窓口に {kind: "your-turn-replied", items: [項目の ID]} を送る。運ぶのは「返事を読んで」の合図だけで、
@@ -351,11 +351,30 @@ body.dragging .drop.over{border-color:var(--you)}
   // 「Send to Claude」で送った返事を、窓口がまだ書き終えていない項目（handledAt も forwardedAt も送った返事に届いていない）。
   function processing(d){
     var s = d.sentRepliedAt;
-    if(!s || !d.repliedAt || colOf(d) === "done") return false;
+    if(!s || !d.repliedAt) return false;
     return !(d.handledAt && isoCmp(d.handledAt, s) >= 0) && !(d.forwardedAt && isoCmp(d.forwardedAt, s) >= 0);
   }
   var STUCK_MS = 15 * 60000; // 送ってからこれを過ぎても処理中なら、「Release」で解けるようにする。
   function stuck(d){ var t = Date.parse(d.sentAt); return processing(d) && (isNaN(t) || Date.now() - t >= STUCK_MS); }
+  // 送った印を、db の読み直しを待たずに手元の項目へ重ねる {ID: {sentAt, sentRepliedAt, prev}}。
+  // 30 秒ごとに読み直す表示や、書き込みが遅れたときにも、送った直後から処理中にして、取り消しと送り直しをさせないため。
+  // db の項目に印が届くか、窓口が書き終えたら外す。送れなかったら、前の値に戻して外す。
+  var sentLocal = {};
+  function applySent(){
+    Object.keys(sentLocal).forEach(function(id){
+      var cur = items && items[id], s = sentLocal[id];
+      if(!cur){ delete sentLocal[id]; return; }
+      var fin = function(v){ return v && isoCmp(v, s.sentRepliedAt) >= 0; };
+      if(fin(cur.sentRepliedAt) || fin(cur.handledAt) || fin(cur.forwardedAt)){ delete sentLocal[id]; return; }
+      cur.sentAt = s.sentAt; cur.sentRepliedAt = s.sentRepliedAt;
+    });
+  }
+  // Release を出すかは時間で変わるので、処理中の項目があるあいだは定期に確かめて描き直す。
+  var stuckDrawn = {};
+  setInterval(function(){
+    if(!items || pending) return;
+    if(Object.keys(items).some(function(k){ return k.charAt(0) !== "_" && stuck(items[k]) && !stuckDrawn[k]; })) refresh();
+  }, 30000);
 
   function isNum(v){ return typeof v === "number" && isFinite(v); }
   function orderKey(d){ return isNum(d.rank) ? d.rank : null; }
@@ -481,7 +500,8 @@ body.dragging .drop.over{border-color:var(--you)}
       body.appendChild(lw);
     }
     if(!d.detail && !pairLine && !links.length) body.appendChild(text("p", "No details yet.", "detail"));
-    if(d.column === "done"){
+    // DONE に移ったあとに未処理の返事が残っている項目は、REPLIED に出し、返事の欄で扱う（見えなくならないように）。
+    if(d.column === "done" && !waitingForClaude(d)){
       var dr = document.createElement("div");
       dr.className = "reply";
       var drow = document.createElement("div");
@@ -719,9 +739,12 @@ body.dragging .drop.over{border-color:var(--you)}
         rel.title = "Claude has not finished this reply. Release it to edit, undo, or send again.";
         rel.addEventListener("click", function(){
           var cur = (items && items[id]) || d;
-          if(!processing(cur)){ say("Claude already finished this reply."); return; }
+          // 描いたときと同じ送信で、いまも止まっているときだけ解く（あとから送った返事の処理中を、古い画面の Release で解かない）。
+          if(!stuck(cur) || String(cur.sentRepliedAt || "") !== String(d.sentRepliedAt || "")){ say("This item changed. Check the latest state."); refresh(); return; }
+          delete sentLocal[id];
           write(rel, id, {sentAt: "", sentRepliedAt: ""}, "Released. You can edit, undo, or send this reply again.");
         });
+        stuckDrawn[id] = true;
         r.appendChild(rel);
       }
     }
@@ -887,11 +910,14 @@ body.dragging .drop.over{border-color:var(--you)}
 
   function render(){
     renderReceipt();
+    stuckDrawn = {};
     var groups = {you: [], waiting: [], done: []};
     Object.keys(items).forEach(function(id){
       if(id.charAt(0) === "_") return;
       var d = items[id];
       var c = colOf(d);
+      // DONE でも未処理の返事が残っていれば、日付にかかわらず TODO の下の REPLIED（か PROCESSING）に出す。
+      if(c === "done" && waitingForClaude(d)) c = "you";
       if(c === "done" && !isToday(d.updatedAt)) return;
       groups[c].push([id, d]);
     });
@@ -960,23 +986,38 @@ body.dragging .drop.over{border-color:var(--you)}
   }
 
   // REPLIED の返事を窓口に知らせる合図。窓口はこれを承認として扱わず、保存済みの返事を読み直す。
-  // 送れたら、各項目に送った時刻と送った返事（sentAt・sentRepliedAt）を書き、窓口が書き終えるまで処理中にする。
-  // 送れなかったときは書かない（処理中のまま残って操作できなくなるのを避ける）。
+  // 送る項目は、押したときの最新の項目で選び直す（入力中で描き直しが遅れた古いボタンから、処理中の項目を送り直さない）。
+  // 押したらすぐ手元で処理中にし（sentLocal）、送れたら各項目に送った時刻と送った返事（sentAt・sentRepliedAt）を書く。
+  // 送れなかったときは書かず、手元の印も戻す（処理中のまま残って操作できなくなるのを避ける）。
   function sendButton(ids){
     var b = text("button", "Send to Claude (" + ids.length + ")", "send");
     b.type = "button";
     b.addEventListener("click", function(){
-      b.disabled = true;
       var sentFor = {};
       ids.forEach(function(id){ var cur = items && items[id]; if(cur && waitingForClaude(cur) && !processing(cur)) sentFor[id] = cur.repliedAt; });
-      room.sendToClaudeSession({kind: "your-turn-replied", items: ids}, {deliver: "send", attachPresence: false})
+      var send = Object.keys(sentFor);
+      if(!send.length){ say("Nothing new to send."); refresh(); return; }
+      b.disabled = true;
+      var at = new Date().toISOString();
+      send.forEach(function(id){ var cur = items[id]; sentLocal[id] = {sentAt: at, sentRepliedAt: sentFor[id], prev: [cur.sentAt, cur.sentRepliedAt]}; });
+      applySent();
+      refresh();
+      room.sendToClaudeSession({kind: "your-turn-replied", items: send}, {deliver: "send", attachPresence: false})
         .then(function(){
           b.textContent = "Sent";
-          var at = new Date().toISOString();
-          Object.keys(sentFor).forEach(function(id){
-            col.doc(id).update({sentAt: at, sentRepliedAt: sentFor[id]}).then(null, function(err){ say("Sent, but could not mark as processing (" + ((err && err.code) || "unknown") + ")."); });
+          send.forEach(function(id){
+            col.doc(id).update({sentAt: at, sentRepliedAt: sentFor[id]}).then(null, function(err){ say("Sent, but could not save the processing mark (" + ((err && err.code) || "unknown") + ")."); });
           });
-        }, function(err){ b.disabled = false; say("Could not send (" + ((err && (err.code || err.message)) || "unknown") + ")."); });
+        }, function(err){
+          send.forEach(function(id){
+            var s = sentLocal[id], cur = items && items[id];
+            if(s && cur){ cur.sentAt = s.prev[0]; cur.sentRepliedAt = s.prev[1]; }
+            delete sentLocal[id];
+          });
+          b.disabled = false;
+          refresh();
+          say("Could not send (" + ((err && (err.code || err.message)) || "unknown") + ").");
+        });
     });
     return b;
   }
@@ -1009,6 +1050,7 @@ body.dragging .drop.over{border-color:var(--you)}
       clearTimeout(timer);
       items = {};
       snap.docs.forEach(function(d){ items[d.id] = d.data() || {}; });
+      applySent();
       refresh();
     }
     function onErr(err){ clearTimeout(timer); say("Could not read (" + ((err && err.code) || "unknown") + ")."); }

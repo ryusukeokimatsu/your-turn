@@ -122,7 +122,8 @@ var __OUT = [];
 var __TIMERS = [];
 __GLOBAL.setTimeout = function(fn){ __TIMERS.push(fn); return __TIMERS.length; };
 __GLOBAL.clearTimeout = function(){};
-__GLOBAL.setInterval = function(){ return 1; };
+var __INTERVALS = [];
+__GLOBAL.setInterval = function(fn){ __INTERVALS.push(fn); return __INTERVALS.length; };
 
 function __El(tag){
   this.tagName = String(tag).toUpperCase();
@@ -291,7 +292,7 @@ var __DB = {
             __PATCHES.push({id: id, patch: JSON.parse(JSON.stringify(patch))});
             var cur = __DOCS[id] || (__DOCS[id] = {});
             Object.keys(patch).forEach(function(k){ cur[k] = patch[k]; });
-            __emitSnap();
+            if(typeof __NO_ECHO === "undefined" || !__NO_ECHO) __emitSnap();
             return new __SyncThen(true);
           }
         };
@@ -950,6 +951,71 @@ var relRow = __section("REPLIED").filter(function(li){ return li.textContent.ind
 __assert("stuck_processing_can_be_released: Release は sentAt と sentRepliedAt だけを空にし、REPLIED に戻って取り消せる",
   [pRel.id, JSON.stringify(pRel.patch), !!relRow, relRow ? __buttons(relRow, "Undo reply").length : 0].join("|"),
   's-1|{"sentAt":"","sentRepliedAt":""}|true|1');
+
+// 書き込みが db から返ってくる前（30 秒ごとに読み直す表示など）でも、送った直後から処理中にする
+var tN = new Date(Date.now() - 30000).toISOString();
+__DOCS = {"n-1": {title: "返りの遅い項目", column: "you", ask: "a", choices: ["A"], reply: "A", replyNote: "", repliedAt: tN, replyId: "r_n1", handledAt: "",
+  replies: [{replyId: "r_n1", repliedAt: tN, reply: "A", replyNote: ""}], updatedAt: nowIso}};
+__emitSnap();
+var __NO_ECHO = true;
+__sendBtn().trigger("click");
+var noEchoRow = __section("PROCESSING")[0];
+__assert("sent_item_locks_before_db_echo: db の読み直しを待たずに PROCESSING になり、Undo reply も Send to Claude も出さない",
+  [__titles(__section("PROCESSING")), noEchoRow ? __buttons(noEchoRow, "Undo reply").length : -1, __sendBtn() === undefined].join("|"), "返りの遅い項目|0|true");
+// 書き込みの前の写しで読み直しても、手元の送った印で処理中のまま
+var staleCopy = JSON.parse(JSON.stringify(__DOCS["n-1"])); delete staleCopy.sentAt; delete staleCopy.sentRepliedAt;
+var keepDocs = __DOCS; __DOCS = {"n-1": staleCopy}; __emitSnap(); __DOCS = keepDocs;
+__assert("sent_item_locks_before_db_echo: 印の無い古い写しで読み直しても処理中のまま", __titles(__section("PROCESSING")), "返りの遅い項目");
+__NO_ECHO = false;
+
+// 入力中で描き直しが遅れた古い Send to Claude からは、処理中になった項目を送り直さない
+__DOCS = {"o-1": {title: "古いボタンの項目", column: "you", ask: "a", choices: ["A"], reply: "A", replyNote: "", repliedAt: tN, replyId: "r_o1", handledAt: "",
+  replies: [{replyId: "r_o1", repliedAt: tN, reply: "A", replyNote: ""}], updatedAt: nowIso}};
+__emitSnap();
+var oldSend = __sendBtn();
+var typingTa = new __El("textarea");
+document.activeElement = typingTa;
+__DOCS["o-1"].sentAt = new Date().toISOString(); __DOCS["o-1"].sentRepliedAt = tN; // 別のタブで送った
+__emitSnap();
+var nSentOld = __ROOM_SENT.length;
+oldSend.trigger("click");
+__assert("stale_send_button_skips_processing_items: 古いボタンを押しても、処理中の項目は送らない", __ROOM_SENT.length - nSentOld, "0");
+document.activeElement = null;
+
+// 古い画面の Release は、あとから送った返事の処理中を解かない
+var tOld2 = new Date(Date.now() - 20 * 60000).toISOString();
+__DOCS = {"s-2": {title: "古い Release の項目", column: "you", ask: "c", choices: ["A"], reply: "A", replyNote: "", repliedAt: tOld2, replyId: "r_s2a", handledAt: "",
+  replies: [{replyId: "r_s2a", repliedAt: tOld2, reply: "A", replyNote: ""}], sentAt: tOld2, sentRepliedAt: tOld2, updatedAt: nowIso}};
+__emitSnap();
+var oldRel = __buttons(__section("PROCESSING")[0], "Release")[0];
+document.activeElement = typingTa;
+var tB = new Date().toISOString();
+__DOCS["s-2"].handledAt = tOld2; __DOCS["s-2"].repliedAt = tB; __DOCS["s-2"].replyId = "r_s2b"; __DOCS["s-2"].sentAt = tB; __DOCS["s-2"].sentRepliedAt = tB;
+__emitSnap();
+var nPatchRel = __PATCHES.length;
+oldRel.trigger("click");
+__assert("stale_release_keeps_newer_processing: 古い Release を押しても、新しく送った返事の処理中を解かない", __PATCHES.length - nPatchRel, "0");
+document.activeElement = null;
+
+// 開いたまま時間が経つと、新しい読み込みが無くても Release が出る
+var tFresh = new Date(Date.now() - 60000).toISOString();
+__DOCS = {"s-3": {title: "時間の経つ項目", column: "you", ask: "c", choices: ["A"], reply: "A", replyNote: "", repliedAt: tFresh, replyId: "r_s3", handledAt: "",
+  replies: [{replyId: "r_s3", repliedAt: tFresh, reply: "A", replyNote: ""}], sentAt: tFresh, sentRepliedAt: tFresh, updatedAt: nowIso}};
+__emitSnap();
+var relBefore = __buttons(__section("PROCESSING")[0], "Release").length;
+var realNow = Date.now;
+Date.now = function(){ return realNow() + 16 * 60000; };
+__INTERVALS.forEach(function(fn){ fn(); });
+var relAfter = __buttons(__section("PROCESSING")[0], "Release").length;
+Date.now = realNow;
+__assert("stuck_release_appears_without_snapshot: 15 分を過ぎると、定期の確かめで Release が出る", relBefore + "|" + relAfter, "0|1");
+
+// DONE に移ったあとに未処理の返事が残る項目は、隠さず REPLIED に出す
+__DOCS = {"d-1": {title: "DONE に残った返事", column: "done", ask: "d", reply: "", replyNote: "まだある", repliedAt: tN, replyId: "r_d1", handledAt: "2026-01-01T00:00:00Z",
+  replies: [{replyId: "r_d1", repliedAt: tN, reply: "", replyNote: "まだある"}], updatedAt: "2020-01-01T00:00:00Z"}};
+__emitSnap();
+__assert("done_item_with_unhandled_reply_stays_visible: DONE でも未処理の返事があれば、日付にかかわらず REPLIED に出して送れる",
+  [__titles(__section("REPLIED")), !!__sendBtn(), __BY_ID["n-done"].textContent].join("|"), "DONE に残った返事|true|0");
 
 __OUT.push("DONE\tcompleted\tyes\tyes");
 

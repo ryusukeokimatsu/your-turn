@@ -1180,5 +1180,10 @@ check "sentAt と sentRepliedAt はページが書く欄なので、変更に書
   "$(echo '{"sent-2": {"ask": "まだ待つ", "handled": true, "sentAt": "", "sentRepliedAt": ""}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>/dev/null | jq -c '.[0].data')" '"sent' no
 check "sentAt と sentRepliedAt を外しても、ほかの欄は書く" \
   "$(echo '{"sent-2": {"ask": "まだ待つ", "handled": true, "sentAt": "", "sentRepliedAt": ""}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>/dev/null | jq -r '.[0].data.ask')" "まだ待つ" yes
+cat >"$SB/sent-4.json" <<'EOF'
+{"title":"送って中継したあと、答えたで再び中継","column":"waiting","waitFor":"session_w4","ask":"作業待ち","reply":"","replyNote":"B","repliedAt":"2026-12-10T02:00:00Z","handledAt":"","forwardedAt":"2026-12-10T02:00:00Z","sentAt":"2026-12-10T01:30:00Z","sentRepliedAt":"2026-12-10T01:00:00Z","replies":[{"repliedAt":"2026-12-10T01:00:00Z","reply":"","replyNote":"A"},{"repliedAt":"2026-12-10T02:00:00Z","reply":"","replyNote":"B"}]}
+EOF
+check "handled_marks_only_sent_reply: 送った返事が中継で済んだあとの印は使わず、handled: true は最新の返事まで" \
+  "$(echo '{"sent-4": {"handled": true}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>/dev/null | jq -r '.[0].data.handledAt')" "2026-12-10T02:00:00Z" yes
 
 exit "$FAILED"
