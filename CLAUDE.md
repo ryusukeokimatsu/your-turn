@@ -12,13 +12,15 @@
    - `recommendedChoice`・`stopReason`・`choiceBindings`・`askVersion` などの構造化欄を書き込み時に記録・検証し、後段で散文を推測しない。
 3. **計測と較正の誠実さ**
    - 検証できないものを `0%` に見せない（未検証は `unknown` / `unverified`、非コードは `n/a`、判定ウィンドウ未満は分母外）。
-   - 新規の散文ルールは最終手段とし、追加時は `yt retro watch add` で再発監視を紐づける。
+   - 新規の散文ルールは最終手段とし、追加時は `yt.py retro watch add` で再発監視を紐づける。
 
 ## 実装・検査の制約
 
-- `scripts/yt/` は **Python 3.9 標準ライブラリのみ**（外部依存なし）。`core` モジュールは `yt.packs.*` を import しない。
-- `scripts/yt/approval.py` と `scripts/yt/stop_gate.py` の文字数および拒否理由の数は上限以下を維持する（`scripts/check-approval-complexity.py`・`scripts/check-approval-complexity.test.sh` で機械検査。脅威モデルの境界は `docs/threat-model.md`）。上限は縮めたら下げ、上げるのは脅威モデルの「防ぐもの」の穴を塞ぐときだけにして、PR 本文の「上限の変更」に塞ぐ穴と増えた文字数を書く（`scripts/check-pr-metrics.py` が検査）。
-- シェルスクリプト（`.sh`）は最初の `cd` より前に `unset CDPATH` を置き、macOS 標準 `/bin/bash`（Bash 3.2）で動くこと。
-- 公開 OSS リポジトリのため、個人・組織固有のリポ名・チャンネル名・人名・秘密情報を混入させない（CI の `gitleaks` 等で検査）。
+CI が強制する規則の一覧は `CONTRIBUTING.md` の「作法一覧」が正本。実装中に破りやすいものを次に挙げる。
 
-詳細: `CONTRIBUTING.md` / `docs/internals.md`
+- `scripts/yt/` は Python 3.9 標準ライブラリのみ。`cli.py` と `packs/` 以外は `yt.packs` を import しない。
+- `scripts/yt/approval.py` と `scripts/yt/stop_gate.py` の文字数と拒否理由の数を上限以下に保つ。上限を上げるのは `docs/threat-model.md` の「防ぐもの」の穴を塞ぐときだけ。
+- シェルスクリプトは最初の `cd` より前に `unset CDPATH` を置き、macOS 標準の Bash 3.2 で動かす。
+- 公開 OSS リポジトリのため、個人・組織固有のリポ名・チャンネル名・人名・秘密情報を混入させない。CI の `gitleaks` が検査するのはトークンと鍵だけで、固有名は検査しないため、書く人が確かめる。
+
+詳細: `CONTRIBUTING.md` / `docs/threat-model.md`
