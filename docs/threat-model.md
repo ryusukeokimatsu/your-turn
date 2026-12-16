@@ -38,7 +38,7 @@
 ## 承認記録
 
 - 窓口が `yt.py approval grant --from-board` で、ボードに保存された返事から、選んだ選択肢の `choiceBindings` の操作ごとに記録を作る（`~/.local/state/your-turn/approvals/`）。
-- 記録は項目・返事・項目の版・対象・文面・PR の head SHA に結び付く。時間では切れず、返事の取り消しと項目の書き換えで無効になる。ボード上の取り消しが効くのは、次にボードを読み直したとき（`read_db` と `board pending`）である。対象が違う操作は、その対象の記録が無いものとして `ask` で止まる。
+- 記録は項目・返事・項目の版・対象・文面・PR の head SHA に結び付く。時間では切れず、返事の取り消しと項目の書き換えで無効になる。ボード上の取り消しが効くのは、次にボードを読み直したとき（`read_db` と `board pending`）である。そのため「Send to Claude」で送った返事は、窓口が `handled` か `forwarded` を書くまでページで取り消せない（送って 15 分を過ぎてから「Release」で解いたときを除く）。対象が違う操作は、その対象の記録が無いものとして `ask` で止まる。
 - 補足（`replyNote`）つきの返事からは記録を作らない。`approvalEvidenceUrlPrefixes` に合う証跡 URL だけの補足は除く。
 - 実行後のフック（`stop-gate-post`・`stop-gate-failure`）が操作を実行済み・未実行・結果不明にする。送信先が受け付けなかったと分かる失敗は再実行でき、結果不明の操作は送信先を読み直して `yt.py approval resolve` で直すまで止まる。
 - PR のマージは、マージ先（base）が承認したときと同じで、head が承認したものと同じか同じ base 上の差分が変わっていないときだけ通す。夜間委任（`"when": "ci-green"`）は、さらに CI がすべて通ったときだけ通す。
