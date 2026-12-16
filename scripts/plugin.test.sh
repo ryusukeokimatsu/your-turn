@@ -529,6 +529,11 @@ check "CDPATH=. 環境での相対パス実行（check-skills.sh・check-third-p
 # --- スキル整合性検査
 check "check-skills.sh が通る" "$(bash "$ROOT/scripts/check-skills.sh" >/dev/null 2>&1 && echo ok || echo ng)" "ok"
 
+# --- pair の依頼の型: 相手に外部を書き換えうるコマンドを走らせない（--help も含む）
+pair_req="$(awk '/^## 相手への依頼/{f=1;next} /^## /{f=0} f' "$ROOT/skills/pair/SKILL.md")"
+check "pair の依頼の型が、外部を書き換えうるコマンドを --help も含めて走らせず、関数の直接呼び出し・偽のコマンドのスタブ・ソースを読むことで確かめさせる" \
+  "$(grep -q -- '書き換えうるコマンド.*--help' <<<"$pair_req" && grep -q '関数の直接呼び出し.*スタブ.*ソースを読む' <<<"$pair_req" && echo ok || echo ng)" "ok"
+
 # --- v3.4.1: 廃止した旧交代条件（応答 80 回）の残存禁止と decidePairReview 既定値の契約検査
 doc_code_sync="$(python3 -B - "$ROOT" "$WORK" <<'PY'
 import glob, json, os, sys
