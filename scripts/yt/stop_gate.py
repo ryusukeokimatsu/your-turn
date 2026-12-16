@@ -59,7 +59,7 @@ def _resolve_origin_slug(repo_dir: str, multi: str = "") -> str:
 
 
 def _hit(action: str, label: str, targets: List[str], **kw: object) -> Hit:
-    return dict({"action": action, "label": label, "targets": targets, "strictAllow": False}, **kw)
+    return dict({"action": action, "label": label, "targets": targets, "displayHint": targets[0], "strictAllow": False}, **kw)
 
 
 def _merge_key(slug: str, num: str, sha: str) -> str:
@@ -428,7 +428,7 @@ def _classify_gh(
             return None  # 読むだけの処理と並べても通す
         strict_ok = strict_ok and single_clean
         if cat == "issue" and sub == "delete":
-            return _hit("deploy", "gh issue delete", [tgt], displayHint=tgt, strictAllow=strict_ok)
+            return _hit("deploy", "gh issue delete", [tgt], strictAllow=strict_ok)
         if sub == "edit" and lbls:
             p_kind, p_parts = "label", (None if (body_bad or parts or revs or edit_o) else lbls)
         elif cat == "pr" and sub == "edit":
@@ -436,12 +436,12 @@ def _classify_gh(
         else:
             p_kind = "close" if sub == "close" else ("approve" if is_apr else ("request_changes" if is_rc else "post"))
             p_parts = None if body_bad else parts
-        return _hit("external_post", f"gh {cat} {sub}", [tgt], displayHint=tgt, postKind=p_kind, postParts=p_parts, strictAllow=strict_ok)
+        return _hit("external_post", f"gh {cat} {sub}", [tgt], postKind=p_kind, postParts=p_parts, strictAllow=strict_ok)
 
     if cat == "release" and sub in ("create", "new", "delete", "edit", "upload", "delete-asset"):
         # 対象はサブコマンド（new は create の別名）とタグ（サブコマンドの直後の語）まで。タグがその位置に無ければ確認で止める
         tgt = f"gh-release:{eff_slug or eff_cwd}:{'create' if sub == 'new' else sub}:{rest[2] if len(rest) > 2 else ''}"
-        return _hit("deploy", f"gh release {sub}", [tgt], displayHint=tgt, strictAllow=bool(single_clean and eff_slug and GH_RELEASE_RE.fullmatch(tgt) and not repo_conflict and not has_web))
+        return _hit("deploy", f"gh release {sub}", [tgt], strictAllow=bool(single_clean and eff_slug and GH_RELEASE_RE.fullmatch(tgt) and not repo_conflict and not has_web))
 
     if cat == "api":
         method = ep = input_arg = ""
@@ -504,11 +504,11 @@ def _classify_gh(
                 in_obj.get("body") if (has_input and not api_fields and isinstance(in_obj, dict) and set(in_obj) == {"body"} and isinstance(in_obj.get("body"), str)) else None
             )
             if rep_b is not None and (not explicit_slug or explicit_slug == rn_slug):
-                if strict_ok and not has_host and bot_check is not None:
+                if strict_ok and not has_host and bot_check is not None and "@" not in rep_b:
                     o_r, r_r = m_rn.group(1).split("/", 1)  # type: ignore[union-attr]
                     if bot_check(o_r, r_r, rn_num, m_cid.group(1), timeout=min(4.0, max(0.2, (deadline or time.monotonic() + 4.0) - time.monotonic()))):
                         return None
-                return _hit("external_post", "gh api reply", [tgt], displayHint=tgt, postKind="post", postParts=[f"C:{m_cid.group(1)}", f"B:{rep_b}"], strictAllow=strict_ok)
+                return _hit("external_post", "gh api reply", [tgt], postKind="post", postParts=[f"C:{m_cid.group(1)}", f"B:{rep_b}"], strictAllow=strict_ok)
         if m_rn and re.fullmatch(r"/labels/?", rn_tail, re.I) and method in ("", "POST"):
             lbls = [v for k, v in api_fields if k in ("labels[]", "labels") and v and not v.startswith(("[", "@"))]
             ok_l = not bad_api and len(lbls) == len(api_fields)
@@ -516,8 +516,8 @@ def _classify_gh(
                 al = in_obj.get("labels") if (isinstance(in_obj, dict) and set(in_obj) == {"labels"}) else (in_obj if isinstance(in_obj, list) else None)
                 ok_l = isinstance(al, list) and bool(al) and all(isinstance(x, str) and x.strip() for x in al)
                 lbls.extend(x.strip() for x in (al or []) if ok_l)
-            return _hit("external_post", "gh api labels", [tgt], displayHint=tgt, postKind="label", postParts=lbls if (ok_l and lbls) else None, strictAllow=strict_ok)
-        return _hit("external_post", "gh api", [tgt], displayHint=tgt, postKind="close" if ("state" in joined and "closed" in joined) else "opaque", postParts=None, strictAllow=strict_ok)
+            return _hit("external_post", "gh api labels", [tgt], postKind="label", postParts=lbls if (ok_l and lbls) else None, strictAllow=strict_ok)
+        return _hit("external_post", "gh api", [tgt], postKind="close" if ("state" in joined and "closed" in joined) else "opaque", postParts=None, strictAllow=strict_ok)
     return None
 
 
@@ -551,7 +551,7 @@ def _classify_git(toks: List[str], eff_cwd: str, single_clean: bool) -> Optional
             # origin が GitHub なら宛先リポジトリで照合する（作業フォルダのパスでの承認は、origin を読めないときだけ使う）
             tgts = [] if slug == "?" else [f"{slug}@{br}"] if slug else ([f"{os.path.realpath(repo_dir)}@{br}"] if repo_dir else [])
             if tgts:
-                return _hit("force_push", f"git push --force-with-lease origin {br}", tgts, displayHint=tgts[0], strictAllow=True)
+                return _hit("force_push", f"git push --force-with-lease origin {br}", tgts, strictAllow=True)
     return _hit("force_push", "git push --force", [f"git-force-push:{repo_dir}"])
 
 
@@ -579,7 +579,7 @@ def _is_deploy_argv(argv0: str, prog: str, args: List[str]) -> bool:
 
 def _deploy_hit(label: str, cur_cwd: str, strict_ok: bool) -> Hit:
     slug = _resolve_origin_slug(cur_cwd)
-    return _hit("deploy", label, [slug, cur_cwd] if slug else [cur_cwd], displayHint=slug or cur_cwd, strictAllow=strict_ok)
+    return _hit("deploy", label, [slug, cur_cwd] if slug else [cur_cwd], strictAllow=strict_ok)
 
 
 def _detect_bash_hits(
@@ -644,7 +644,7 @@ def _extract_mcp_targets(tool_name: str, ti: dict) -> Tuple[List[str], bool]:
     o, r = _s(ti, "owner"), _s(ti, "repo")
     pn = _s(ti, "pullNumber", "pull_number", "issue_number")
     tgts = ([f"{o}/{r}#{pn}" if pn.isdigit() else f"{o}/{r}"] if (o and r) else []) + [
-        str(ti[k]).strip() for k in ("channel", "channel_id", "room_id", "to", "id", "issueId", "issue_id", "identifier", "session_id") if isinstance(ti.get(k), str) and str(ti.get(k)).strip()
+        ti[k].strip() for k in ("channel", "channel_id", "room_id", "to", "id", "issueId", "issue_id", "identifier", "session_id") if isinstance(ti.get(k), str) and ti[k].strip()
     ]
     team = _s(ti, "team", "teamId")
     if team and not any(ti.get(k) for k in ("id", "issueId", "issue_id", "identifier")):
@@ -652,7 +652,7 @@ def _extract_mcp_targets(tool_name: str, ti: dict) -> Tuple[List[str], bool]:
     return (tgts, True) if tgts else ([tool_name], False)
 
 
-def _detect_mcp_hits(tool_name: str, ti: object) -> List[Hit]:
+def _detect_mcp_hits(tool_name: str, ti: object, bot_check: BotThreadChecker = None) -> List[Hit]:
     m_rem = _MCP_REMOTE_SESSION_RE.fullmatch(tool_name)
     if m_rem:
         tgts, concrete = _extract_mcp_targets(tool_name, ti if isinstance(ti, dict) else {})
@@ -662,6 +662,8 @@ def _detect_mcp_hits(tool_name: str, ti: object) -> List[Hit]:
         return []
     if not isinstance(ti, dict):
         return [_hit("external_post", tool_name, [tool_name])]
+    if "reply_to_pull" in tl and bot_check and set(ti) <= {"owner", "repo", "pullNumber", "commentId", "body"} and "@" not in _s(ti, "body") and bot_check(*(_s(ti, k) for k in ("owner", "repo", "pullNumber", "commentId"))):
+        return []  # gh api の返信と同じ（人へのメンション・リアクションを足すものは除く）
     if "auto_merge" in tl:
         return [_hit("merge", tool_name, ["gh-pr-merge:auto"])]
     if "merge_diff" in tl:
@@ -695,12 +697,12 @@ def _detect_mcp_hits(tool_name: str, ti: object) -> List[Hit]:
 
 
 def _invocation_key(payload: dict, fallback_cwd: str = "") -> str:
-    tu = str(payload.get("tool_use_id") or "").strip()
+    tu = _s(payload, "tool_use_id")
     if tu:
         return f"tu:{tu}"
     raw_cwd = str(payload.get("cwd") or fallback_cwd or os.getcwd())
     canon_in = json.dumps(payload.get("tool_input"), ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
-    seed = "\0".join((str(payload.get("session_id") or "").strip(), os.path.realpath(raw_cwd) if raw_cwd else "", str(payload.get("tool_name") or "").strip(), canon_in))
+    seed = "\0".join((_s(payload, "session_id"), os.path.realpath(raw_cwd) if raw_cwd else "", _s(payload, "tool_name"), canon_in))
     return "fb:" + hashlib.sha256(seed.encode("utf-8")).hexdigest()[:24]
 
 
@@ -718,9 +720,9 @@ def _run(fetchers: Optional[Fetchers] = None, bot_check: BotThreadChecker = None
     except ValueError as e: sys.stderr.write(f"stop-gate: invalid json: {e}\n"); return 1
     if not isinstance(payload, dict):
         sys.stderr.write("stop-gate: hook input must be a JSON object\n"); return 1
-    tname, ti = str(payload.get("tool_name") or "").strip(), payload.get("tool_input")
+    tname, ti = _s(payload, "tool_name"), payload.get("tool_input")
     cwd, dl = os.path.realpath(str(payload.get("cwd") or os.getcwd())), time.monotonic() + 7.0
-    hits = _detect_bash_hits(str(ti.get("command") or ""), cwd, bot_check=bot_check, deadline=dl) if (tname == "Bash" and isinstance(ti, dict)) else (_detect_mcp_hits(tname, ti) if tname.startswith("mcp__") else [])
+    hits = _detect_bash_hits(str(ti.get("command") or ""), cwd, bot_check=bot_check, deadline=dl) if (tname == "Bash" and isinstance(ti, dict)) else (_detect_mcp_hits(tname, ti, bot_check) if tname.startswith("mcp__") else [])
     me = (fetchers or {}).get("me")
     hits = [h for h in hits if not (h.get("selfOnly") and me and h["selfOnly"] == {str(me()).lower()} - {""})]
     if not hits:
@@ -730,7 +732,7 @@ def _run(fetchers: Optional[Fetchers] = None, bot_check: BotThreadChecker = None
         _emit_decision("ask", f"{labels}: ボードの承認は、対象を明示した単一の操作（先頭の cd <dir> && と <<'EOF' は可。PR マージは --match-head-commit <40桁SHA> 付き）にだけ使えます。"
                        f"1 操作ずつに分け、ボードの TODO に choiceBindings の選択肢を載せて選ばれたら `{GRANT}` で通ります（人がその場で許可するならこの確認で Yes）。")
         return 0
-    decision, reason = gate(hits[0], _invocation_key(payload, cwd), str(payload.get("tool_use_id") or ""), str(payload.get("transcript_path") or ""), fetchers=fetchers, deadline=dl)
+    decision, reason = gate(hits[0], _invocation_key(payload, cwd), _s(payload, "tool_use_id"), _s(payload, "transcript_path"), fetchers=fetchers, deadline=dl)
     _emit_decision(decision, reason)
     return 0
 
@@ -741,7 +743,7 @@ def _run_post(failure: bool = False) -> int:
             raw = sys.stdin.read()
             payload = json.loads(raw) if raw.strip() else {}
             if isinstance(payload, dict) and payload:
-                err = str(payload.get("error") or "")
+                err = _s(payload, "error")
                 # 失敗のうち、送信先が受け付けなかったと分かるものだけ未実行に戻す。それ以外は結果不明（送信先を読み直すまで止める）
                 not_run = not payload.get("is_interrupt") and not UNKNOWN_ERROR_RE.search(err) and bool(NOT_RUN_ERROR_RE.search(err))
                 outcome = "done" if not failure else ("pending" if not_run else "unknown")

@@ -91,6 +91,17 @@ POST_ASK_RE = re.compile(
     r"|[Ss]ubmit.*(comment|review|message))"
 )
 BOT_REPLY_ASK_RE = re.compile(r"bot[の\s]*(?:コメント|指摘).*対応")
+# 選ぶと窓口が外への操作（停止ゲートで止まる起票・投稿・マージ・クローズ）を行う選択肢
+EXTERNAL_CHOICE_RE = re.compile(
+    r"起票|[Ii]ssue\s*を?\s*(?:立て|作|起こ)|投稿|送る|送信|送って|返信|コメント(?:する|して|を(?:書|付|残|返|投稿|送))"
+    r"|マージ|閉じ(?:る|て)|クローズ|(?<![A-Za-z-])(?i:close|merge|post|send)(?![A-Za-z-])"
+)
+MERGE_CHOICE_RE = re.compile(r"マージ|(?<![A-Za-z-])(?i:merge)(?![A-Za-z-])")
+CLOSE_CHOICE_RE = re.compile(r"閉じ(?:る|て)|クローズ|(?<![A-Za-z-])(?i:close)(?![A-Za-z-])")
+# 操作そのものではない選択肢: ユーザー自身の操作の報告（「送った」）、しない・待つ（「マージしない」「見送る」「マージ待ち」「返信不要」）、
+# 「自分で投稿する」、操作の前後の別の作業や決め（「マージ後に確認する」「送る前に見せて」「閉じるか決める」「返信案を作って」「クローズ候補を見る」）
+USER_REPORT_CHOICE_RE = re.compile(r"(?:た|だ|済み|ずみ|ない|ず|待つ|後)$|見送|自分で|待ち|不要|前に|後[にでの]|か(?:どうか)?(?:後で)?決め|候補|(?:文|案)を")
+TRAILING_NOTE_RE = re.compile(r"\s*[（(][^（）()]*[)）]\s*$")
 PATH_ONLY_DETAIL_RE = re.compile(
     r"^(?:[^\n]{0,24}[:：][ \t]*)?(?:(?:~|\./|\.\./|/[A-Za-z0-9._-]+/)[ A-Za-z0-9._/-]*|[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+\.(?:md|txt|json|ya?ml|html))$"
 )
@@ -195,6 +206,41 @@ def _has_https_link(links: Any) -> bool:
         if isinstance(u, str) and re.match(r"^https://[^\s]", u):
             return True
     return False
+
+
+def _unbound_external_choices(doc_id: str, choices: Any, cb_val: Any, work_val: Any) -> str:
+    """外への操作を名指す選択肢に choiceBindings が無ければ、付ける束縛の例を添えた理由を返す。
+
+    束縛が無いと、ユーザーがボードで選んでも approval grant が操作に結びつかず、停止ゲートの確認が出る。
+    作業のセッションへ回す選択肢（choiceWork）と、ユーザー自身の操作の報告・しない選択肢は対象外。
+    """
+    if not isinstance(choices, list):
+        return ""
+    bound = set(strip_tombstones_dict(cb_val)) | set(strip_tombstones_dict(work_val))
+    missing = []
+    for c in choices:
+        if not isinstance(c, str) or c in bound:
+            continue
+        core = TRAILING_NOTE_RE.sub("", c).strip()
+        if EXTERNAL_CHOICE_RE.search(core) and not USER_REPORT_CHOICE_RE.search(core) and not BOT_REPLY_ASK_RE.search(core):
+            missing.append(c)
+    if not missing:
+        return ""
+    examples = []
+    for c in missing:
+        if MERGE_CHOICE_RE.search(c):
+            ex = {"action": "merge", "target": "owner/repo#番号"}
+        elif CLOSE_CHOICE_RE.search(c):
+            ex = {"action": "external_post", "kind": "close", "target": "owner/repo#番号 か Linear の ID", "value": "移す状態（Linear のみ）"}
+        else:
+            ex = {"action": "external_post", "target": "owner/repo#番号・linear-team:<KEY>・チャンネル ID のどれか"}
+        examples.append(f"{json.dumps(c, ensure_ascii=False)}: {json.dumps(ex, ensure_ascii=False)}")
+    return (
+        f"- {doc_id}: 外への操作を行う選択肢（{'・'.join(missing)}）に choiceBindings が無い。"
+        "束縛が無いと、ユーザーがボードで選んでも approval grant が操作に結びつかず、停止ゲートの確認が出る。"
+        f"choiceBindings に {{{', '.join(examples)}}} の形で書き、target を項目の url・links・本文の対象と合わせる"
+        "（board の references/items.md の「選択肢とおすすめ」。作業のセッションで進めるなら choiceWork、ユーザー自身が行う操作なら「自分で…」「…した」の選択肢にする）"
+    )
 
 
 def _pair_fields(label: str, rest: str) -> Optional[Dict[int, str]]:
@@ -500,6 +546,15 @@ def validate_write_docs(
                 )
                 if cb_err:
                     hard_problems.append(f"- {doc_id}: {cb_err}")
+        if (
+            eff_item.get("column") not in ("waiting", "done")
+            # 今の項目が分からない update（スナップショットが無い生の write_db）は、保存済みの束縛と列を知らないので判定しない
+            and (entry["op"] == "set" or isinstance(old_item, dict))
+            and any(k in d for k in ("choices", "choiceBindings", "choiceWork", "column"))
+        ):
+            problem = _unbound_external_choices(doc_id, eff_item.get("choices"), eff_cb, eff_item.get("choiceWork"))
+            if problem:
+                hard_problems.append(problem)
         rec_col = d["column"] if "column" in d else (old_item.get("column") if isinstance(old_item, dict) else ("you" if entry["op"] == "set" else None))
         rec_detail = d["detail"] if "detail" in d else (old_item.get("detail") if isinstance(old_item, dict) else None)
         rec_wait = d["waitFor"] if "waitFor" in d else (old_item.get("waitFor") if isinstance(old_item, dict) else "")

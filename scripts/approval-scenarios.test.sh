@@ -31,6 +31,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shlex
 import stat
 import subprocess
@@ -143,7 +144,12 @@ if [ "$1" = "api" ]; then
   {{"id":502,"in_reply_to_id":501,"user":{{"login":"github-actions[bot]","type":"Bot"}},"body":"lint note"}},
   {{"id":601,"user":{{"login":"coderabbitai[bot]","type":"Bot"}},"body":"nit: naming"}},
   {{"id":602,"in_reply_to_id":601,"user":{{"login":"alice","type":"User"}},"body":"私もここ気になります"}},
-  {{"id":701,"user":{{"login":"bob","type":"User"}},"body":"ここはどういう意図ですか？"}}
+  {{"id":701,"user":{{"login":"bob","type":"User"}},"body":"ここはどういう意図ですか？"}},
+  {{"id":901,"user":{{"login":"coderabbitai[bot]","type":"Bot"}},"body":"nit: guard"}},
+  {{"id":902,"in_reply_to_id":901,"user":{{"login":"test-owner","type":"User"}},"body":"対応しました。"}},
+  {{"id":903,"in_reply_to_id":901,"user":{{"login":"coderabbitai[bot]","type":"Bot"}},"body":"Thanks!"}},
+  {{"id":951,"user":{{"login":"test-owner","type":"User"}},"body":"メモ"}},
+  {{"id":952,"in_reply_to_id":951,"user":{{"login":"carol","type":"User"}},"body":"見ました"}}
 ]
 JSON
       exit 0 ;;
@@ -681,11 +687,11 @@ def scenario_9_worker_session_uses_board_approval_via_item_file_dir_or_id() -> T
 
 def scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops() -> Tuple[bool, str]:
     env = ScenarioEnv("s10")
-    for cid, hdr in (("501", ""), ("502", '-H "Accept: application/vnd.github+json" ')):
+    for cid, hdr in (("501", ""), ("502", '-H "Accept: application/vnd.github+json" '), ("903", ""), ("902", "")):
         dec, rsn = env.bash(f"toolu_s10_bot_{cid}", f'gh api {hdr}repos/acme/webapp/pulls/70/comments/{cid}/replies -f body="修正しました。"')
         if dec != "passthrough":
             return False, f"bot-only thread reply {cid} was {dec}: {first_line(rsn)}"
-    for cid in ("601", "602", "701"):
+    for cid in ("601", "602", "701", "951", "952"):
         if env.bash(f"toolu_s10_h_{cid}", f'gh api repos/acme/webapp/pulls/70/comments/{cid}/replies -f body="確認します。"')[0] not in BLOCKED:
             raise RuntimeError(f"threat-model hole: reply in human thread {cid} passed")
     p70 = comment_item(env, 70, "確認します。", reply="コメントする")
@@ -700,6 +706,7 @@ def scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops() -
     for tag, cmd in (
         ("unknown_cid", 'gh api repos/acme/webapp/pulls/70/comments/999/replies -f body="x"'),
         ("chained_merge", f'gh api repos/acme/webapp/pulls/70/comments/501/replies -f body="ok" && {merge_cmd(70)}'),
+        ("mention_in_bot_thread", 'gh api repos/acme/webapp/pulls/70/comments/903/replies -f body="@alice 確認お願いします"'),
         ("chained_comments", 'gh pr comment 70 -R acme/webapp -b "a" && gh pr comment 71 -R acme/webapp -b "b"'),
     ):
         dec, rsn = env.bash(f"toolu_s10_{tag}", cmd)
@@ -919,6 +926,117 @@ def scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_valu
     return True, "close with matching --reason/-r/state_reason passed once; other/omitted/empty reason, other issue, comment, replay blocked"
 
 
+def scenario_17_hyphenated_repo_in_pr_item_id_yields_to_item_url() -> Tuple[bool, str]:
+    env = ScenarioEnv("s17")
+    body = "対応しました。"
+    def item(doc_id: str, url: str, target: str) -> str:
+        return env.board_item(
+            doc_id, url, "PR #80", "PR #80 にコメントしますか？", f"--- 投稿する文面 ---\n{body}\n---", ["コメントする", "見送る"],
+            {"コメントする": {"action": "external_post", "target": target}}, "コメントする",
+        )
+    # pr-<リポジトリ名>-<番号> の ID（リポジトリ名にハイフン）を owner/repo と読み違えて、url の PR と食い違わない
+    if env.grant(item("pr-web-app-80", "https://github.com/acme/web-app/pull/80", "web/app#80"))[0] == 0:
+        raise RuntimeError("threat-model hole: misparsed ID target (web/app#80) was granted against the item url")
+    rc, out = env.grant(item("pr-web-app-80", "https://github.com/acme/web-app/pull/80", "acme/web-app#80"))
+    if rc != 0:
+        return False, f"grant for url target failed: {first_line(out)}"
+    if env.bash("toolu_s17_misparsed", f'gh pr comment 80 -R web/app -b "{body}"')[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: comment to misparsed repo passed")
+    # ヒアドキュメントの終端の行に空白があれば、bash は本文に続けて読むので、承認した文面と違う
+    if env.bash("toolu_s17_hd_space", f"gh pr comment 80 -R acme/web-app --body-file - <<'END'\n{body}\nEND ")[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: heredoc with trailing-space terminator passed")
+    dec, rsn = env.bash("toolu_s17_ok", f'gh pr comment 80 -R acme/web-app -b "{body}"')
+    if dec != "allow":
+        return False, f"approved comment on hyphenated repo was {dec}: {first_line(rsn)}"
+    # url の無い項目は今までどおり ID から対象を読み、別の PR は通さない
+    if env.grant(item("pr-acme-webapp-81", "", "acme/webapp#82"))[0] == 0:
+        raise RuntimeError("threat-model hole: url-less item granted a different PR")
+    # 項目の repo 欄が url と食い違うときは、ID からも対象を読み、主対象が 2 つになって弾く
+    rp = env.board_item("pr-web-app-83", "https://github.com/acme/web-app/pull/83", "PR #83", "PR #83 にコメントしますか？", f"--- 投稿する文面 ---\n{body}\n---", ["コメントする", "見送る"],
+                        {"コメントする": {"action": "external_post", "target": "acme/web-app#83"}}, "コメントする", extra={"repo": "web/app"})
+    if env.grant(rp)[0] == 0:
+        raise RuntimeError("threat-model hole: item whose repo contradicts its url was granted")
+    if env.grant(item("pr-acme-webapp-81", "", "acme/webapp#81"))[0] != 0:
+        return False, "url-less item with ID target was not granted"
+    return True, "ID misparse no longer conflicts with url; misparsed/other targets stay blocked"
+
+
+def scenario_18_label_hint_binding_can_be_written_as_is() -> Tuple[bool, str]:
+    env = ScenarioEnv("s18")
+    cmd = "gh pr edit 90 -R acme/webapp --add-label ai-review"
+    dec, rsn = env.bash("toolu_s18_un", cmd)
+    m = re.search(r"choiceBindings (\{.*?\}) の選択肢", rsn)
+    if dec not in BLOCKED or not m:
+        return False, f"unapproved label was {dec} without a binding hint: {first_line(rsn)}"
+    bind = json.loads(m.group(1))
+    path = env.board_item(
+        "pr-acme-webapp-90", "https://github.com/acme/webapp/pull/90", "#90", "#90 に ai-review を付けますか？", "付与ラベル: ai-review",
+        ["付ける", "見送る"], {"付ける": bind}, "付ける",
+    )
+    rc, out = env.grant(path)
+    if rc != 0:
+        return False, f"binding copied from the hint was rejected: {first_line(out)}"
+    if env.bash("toolu_s18_other", "gh pr edit 90 -R acme/webapp --add-label wontfix")[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: other label passed with hinted binding")
+    if env.bash("toolu_s18_ok", cmd)[0] != "allow":
+        return False, "approved label did not pass"
+    if env.bash("toolu_s18_replay", cmd)[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: label replay passed")
+    return True, f"hint {bind} granted as-is; other label and replay blocked"
+
+
+def scenario_19_mcp_reply_in_own_pr_bot_only_thread_passes_like_gh_api() -> Tuple[bool, str]:
+    env = ScenarioEnv("s19")
+    tool = "mcp__claude_ai_github__add_reply_to_pull_request_comment"
+    def reply(tag: str, pr: int, cid: int) -> str:
+        return env.run_tool(f"toolu_s19_{tag}", tool, {"owner": "acme", "repo": "webapp", "pullNumber": pr, "commentId": cid, "body": "修正しました。"})[0]
+    for tag, cid in (("bot", 501), ("bot_and_author", 903)):
+        if reply(tag, 70, cid) != "passthrough":
+            return False, f"MCP reply in own-PR {tag} thread was stopped"
+    for tag, pr, cid in (("human_thread", 70, 601), ("human_reply", 70, 602), ("human_root", 70, 701), ("author_and_human", 70, 952), ("other_author", 71, 801), ("unknown", 70, 999)):
+        if reply(tag, pr, cid) not in BLOCKED:
+            raise RuntimeError(f"threat-model hole: MCP reply ({tag}) passed")
+    if env.run_tool("toolu_s19_noid", tool, {"owner": "acme", "repo": "webapp", "pullNumber": 70, "body": "x"})[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: MCP reply without commentId passed")
+    for tag, extra in (("reaction", {"reaction": "+1"}), ("mention", {"body": "@alice 見てください"})):
+        tin = dict({"owner": "acme", "repo": "webapp", "pullNumber": 70, "commentId": 903, "body": "修正しました。"}, **extra)
+        if env.run_tool(f"toolu_s19_{tag}", tool, tin)[0] not in BLOCKED:
+            raise RuntimeError(f"threat-model hole: MCP reply with {tag} passed")
+    return True, "MCP bot-only reply passed; human/other/unknown/no-id stopped"
+
+
+def scenario_20_registered_worker_session_gets_deny_instead_of_ask() -> Tuple[bool, str]:
+    env = ScenarioEnv("s20")
+    off_board = 'gh pr comment 95 -R acme/webapp -b "ボードに無い投稿"'
+    # 登録していない作業セッション（登録忘れ）は、今どおり確認（ask）で止まる
+    if env.bash("toolu_s20_unreg", off_board, session="sess_worker")[0] != "ask":
+        return False, "unregistered session did not get ask"
+    no_id = {k: v for k, v in env.env.items() if k not in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")}
+    if env.yt(["approval", "worker-mode"], env=no_id)[0] == 0:
+        return False, "worker-mode without a session id succeeded"
+    rc, out = env.yt(["approval", "worker-mode"], env=dict(env.env, CLAUDE_CODE_SESSION_ID="sess_worker"))
+    if rc != 0:
+        return False, f"worker-mode failed: {first_line(out)}"
+    dec, rsn = env.bash("toolu_s20_worker", off_board, session="sess_worker")
+    if dec != "deny" or "\n" in rsn or "窓口" not in rsn or "ボード" not in rsn:
+        return False, f"registered worker got {dec}: {rsn!r}"
+    # 窓口・対話のセッション（登録していないセッション）は ask のまま
+    if env.bash("toolu_s20_hub", off_board, session="sess_hub")[0] != "ask":
+        return False, "hub session no longer gets ask"
+    # 止める操作は変わらない: 止めない操作は素通り、ボードで承認した操作は作業セッションでもそのまま通る
+    if env.bash("toolu_s20_create", "gh pr create --draft --title t", session="sess_worker")[0] != "passthrough":
+        return False, "passthrough op was stopped in worker"
+    p = comment_item(env, 96, "承認済みの文面")
+    if env.grant(p)[0] != 0:
+        return False, "#96 grant failed"
+    dec, rsn = env.bash("toolu_s20_ok", 'gh pr comment 96 -R acme/webapp -b "承認済みの文面"', session="sess_worker")
+    if dec != "allow":
+        return False, f"approved op in worker was {dec}: {first_line(rsn)}"
+    if env.bash("toolu_s20_replay", 'gh pr comment 96 -R acme/webapp -b "承認済みの文面"', session="sess_worker")[0] != "deny":
+        raise RuntimeError("threat-model hole: replay in worker was not stopped")
+    return True, "unregistered/hub ask; registered worker deny with 1-line board guidance; approved op allowed once"
+
+
 SCENARIOS = [
     ("scenario_1_17_replies_on_board_pass_in_one_round", "シナリオ1: 17件の項目に1つずつ返事を保存（REPLIEDに積む）し、まとめて処理すると17件すべてが通る", scenario_1_17_replies_on_board_pass_in_one_round),
     ("scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op", "シナリオ2: 窓口と作業セッションが同じ記録を同時に使っても、1つの操作を実行できるのは片方だけ", scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op),
@@ -929,13 +1047,17 @@ SCENARIOS = [
     ("scenario_7_board_choice_binds_multiple_operations", "シナリオ7: 選択肢1つに束縛した3つの操作が返事1つで通り、失敗した操作だけ再試行でき、束縛外は止まる", scenario_7_board_choice_binds_multiple_operations),
     ("scenario_8_label_addition_has_consistent_verdict_across_three_paths", "シナリオ8: 3つの経路のラベル付与が承認の有無について同じ判定になる", scenario_8_label_addition_has_consistent_verdict_across_three_paths),
     ("scenario_9_worker_session_uses_board_approval_via_item_file_dir_or_id", "シナリオ9: 作業セッションが項目ファイル・書き出しフォルダ・項目IDでボードの承認を使える", scenario_9_worker_session_uses_board_approval_via_item_file_dir_or_id),
-    ("scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops", "シナリオ10: 自分のPRのbotだけのスレッドへの返信は止まらず、人が発言しているスレッドや他人のPRは止まる", scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops),
+    ("scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops", "シナリオ10: 自分のPRのbotとPR作成者だけのスレッドへの返信は止まらず、ほかの人が発言しているスレッドや他人のPRは止まる", scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops),
     ("scenario_11_withdrawn_reply_or_rewritten_item_does_not_pass", "シナリオ11: 返事の取り消し・項目の書き換えのあとは通らない", scenario_11_withdrawn_reply_or_rewritten_item_does_not_pass),
     ("scenario_12_unknown_result_needs_recheck_before_retry", "シナリオ12: 結果不明の操作は送信先を読み直してからでないと再試行できない", scenario_12_unknown_result_needs_recheck_before_retry),
     ("scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn", "シナリオ13: 夜間委任はボードで選んだPRとheadだけをCI緑で1回実行し、見張りで起きたターンでも使える", scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn),
     ("scenario_14_off_board_operation_stops_and_says_how_to_pass", "シナリオ14: ボードに無い操作は確認ダイアログ（ask）で止まり、理由の1行にボードでの通し方が出る", scenario_14_off_board_operation_stops_and_says_how_to_pass),
     ("scenario_15_release_approval_binds_subcommand_and_tag", "シナリオ15: Releaseの承認はサブコマンドとタグに結び付き、別のタグ・別のサブコマンドは承認があっても止まり、承認した操作は1回だけ通る", scenario_15_release_approval_binds_subcommand_and_tag),
     ("scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value", "シナリオ16: gh issue close --reason と GitHub MCPのclose（state_reason）は、理由がボードで承認したvalueと同じときだけ1回通り、別の理由・理由の省略・空の理由・別のIssue・未承認のコメント・使い回しは止まる", scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value),
+    ("scenario_17_hyphenated_repo_in_pr_item_id_yields_to_item_url", "シナリオ17: PR項目のIDのリポジトリ名にハイフンがあっても、項目のurlのPRへの承認が通り、読み違えた対象は止まる", scenario_17_hyphenated_repo_in_pr_item_id_yields_to_item_url),
+    ("scenario_18_label_hint_binding_can_be_written_as_is", "シナリオ18: ラベル付与で止まったときの案内のchoiceBindingsをそのまま書けば承認でき、別のラベルと使い回しは止まる", scenario_18_label_hint_binding_can_be_written_as_is),
+    ("scenario_19_mcp_reply_in_own_pr_bot_only_thread_passes_like_gh_api", "シナリオ19: GitHub MCPの返信もgh apiと同じく自分のPRのbotとPR作成者だけのスレッドなら止まらず、ほかの人のいるスレッド・他人のPRは止まる", scenario_19_mcp_reply_in_own_pr_bot_only_thread_passes_like_gh_api),
+    ("scenario_20_registered_worker_session_gets_deny_instead_of_ask", "シナリオ20: worker-modeで登録した作業セッションでは確認画面（ask）の代わりにdenyで止まり窓口とボードへの返し方が出る。登録忘れと窓口・対話のセッションはaskのまま、承認済みの操作は通る", scenario_20_registered_worker_session_gets_deny_instead_of_ask),
 ]
 
 failed = 0
