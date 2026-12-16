@@ -6,6 +6,9 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 
 ### 修正
 - **外への操作を名指す選択肢に `choiceBindings` が無い書き込みを止めるようにしました**（`scripts/yt/board_guard.py`・`skills/board/references/items.md`）: 今までは、「Linear に Issue を立てて進める」のような選択肢に操作の束縛を付け忘れても書き込みを通していました。そのため、ユーザーがボードで選んでも `approval grant` が操作に結びつかず、窓口が実行するときに停止ゲートの確認が出ていました。これからは、起票・Issue を立てる・投稿・送る・返信・コメント・マージ・閉じる（close・merge・post・send を含む）を名指す選択肢に `choiceBindings` も `choiceWork` も無ければ、`yt.py board writes` と board-guard が止め、付ける束縛の形（`action`・`target`、閉じるなら `kind: close`）を例で出します。ユーザー自身の操作の報告（「送った」「マージした」「投稿済み」）、しない・待つ・不要の選択肢（「やらない」「見送る」「マージ待ち」「返信不要」）、操作の前後の作業や決め（「マージ後に確認する」「送る前に見せて」「閉じるか決める」「返信案を作って」）、「自分で…」の選択肢、WAITING・DONE への書き込み、返事を処理するだけの書き込みは止めません。
+- **`gh` のサブコマンドなら止まらない書き込みを、`gh api` で行うと止めていたのを直しました**（`scripts/yt/stop_gate.py`）: PR の作成（`POST repos/<owner>/<repo>/pulls`）、PR の題名と本文だけの更新（`PATCH repos/<owner>/<repo>/pulls/<番号>`）、自分だけを担当者に足す（`POST repos/<owner>/<repo>/issues/<番号>/assignees`）を止めません。ほかの人を担当者に足す、PR を閉じる、base を変えるなど、ほかの書き込みと、`--hostname` 付き、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中での実行は今までどおり止めます。
+- **ボードで承認した `gh issue close --reason <理由>` が、承認と照合されずに確認で止まっていたのを直しました**（`scripts/yt/stop_gate.py`）: `--reason`（`-r`）の値を、選択肢の `choiceBindings` の `value`（`kind: "close"`）と照らし、同じときだけ通します。GitHub MCP の close は `state_reason`（`not_planned` は `not planned` と同じ）を照らします。違う理由で閉じるとき、承認に理由があるのに理由を省いたり空にしたりしたときは止めます（理由を省くと既定の理由で閉じるため）。
+- **`personalRepos` の Issue への書き込みを、読むだけの処理と同じコマンドに並べると止めていたのを直しました**（`scripts/yt/stop_gate.py`）: `gh issue view > file && cat >> file <<'EOF' … && gh issue edit -F file` のように並べても止めません。承認の要る操作を並べたとき、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中のときは止めます。
 
 ## [4.0.9] - 2026-12-16
 
