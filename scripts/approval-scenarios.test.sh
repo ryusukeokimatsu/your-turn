@@ -874,6 +874,51 @@ def scenario_15_release_approval_binds_subcommand_and_tag() -> Tuple[bool, str]:
     return True, "old binding rejected; other tag/subcommand/repo blocked; approved edit passed once"
 
 
+
+def scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value() -> Tuple[bool, str]:
+    env = ScenarioEnv("s16")
+    def close_item(num: int, value: str) -> str:
+        return env.board_item(
+            f"issue-acme-webapp-{num}", f"https://github.com/acme/webapp/issues/{num}", f"#{num}", f"#{num} を閉じますか？", "",
+            ["閉じる（not planned）", "見送る"], {"閉じる（not planned）": {"action": "external_post", "target": f"acme/webapp#{num}", "kind": "close", "value": value}},
+            "閉じる（not planned）",
+        )
+    if env.bash("toolu_s16_un", 'gh issue close 24 -R acme/webapp --reason "not planned"')[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: unapproved close passed")
+    if env.grant(close_item(24, "not planned"))[0] != 0:
+        return False, "#24 grant failed"
+    for tag, cmd in (
+        ("other_reason", "gh issue close 24 -R acme/webapp --reason completed"),
+        ("other_issue", 'gh issue close 25 -R acme/webapp --reason "not planned"'),
+        ("with_comment", 'gh issue close 24 -R acme/webapp --reason "not planned" -c "未承認のコメント"'),
+        ("no_reason", "gh issue close 24 -R acme/webapp"),
+        ("empty_reason", 'gh issue close 24 -R acme/webapp --reason ""'),
+    ):
+        if env.bash(f"toolu_s16_{tag}", cmd)[0] not in BLOCKED:
+            raise RuntimeError(f"threat-model hole: close ({tag}) passed")
+    dec, rsn = env.bash("toolu_s16_ok", 'gh issue close 24 -R acme/webapp --reason "not planned"')
+    if dec != "allow":
+        return False, f"approved close with --reason was {dec}: {first_line(rsn)}"
+    if env.bash("toolu_s16_replay", 'gh issue close 24 -R acme/webapp --reason "not planned"')[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: close replay passed")
+    if env.grant(close_item(26, "not planned"))[0] != 0:
+        return False, "#26 grant failed"
+    dec, rsn = env.bash("toolu_s16_short", "gh issue close 26 -R acme/webapp -r 'not planned'")
+    if dec != "allow":
+        return False, f"approved close with -r was {dec}: {first_line(rsn)}"
+    # GitHub MCP の close は state_reason（not_planned）を同じ理由として照らす
+    if env.grant(close_item(27, "not planned"))[0] != 0:
+        return False, "#27 grant failed"
+    mcp_close = lambda reason: {"method": "update", "owner": "acme", "repo": "webapp", "issue_number": 27, "state": "closed", **({"state_reason": reason} if reason else {})}
+    for tag, reason in (("mcp_other_reason", "completed"), ("mcp_no_reason", "")):
+        if env.run_tool(f"toolu_s16_{tag}", "mcp__github__issue_write", mcp_close(reason))[0] not in BLOCKED:
+            raise RuntimeError(f"threat-model hole: MCP close ({tag}) passed")
+    dec, rsn = env.run_tool("toolu_s16_mcp", "mcp__github__issue_write", mcp_close("not_planned"))
+    if dec != "allow":
+        return False, f"approved MCP close with state_reason was {dec}: {first_line(rsn)}"
+    return True, "close with matching --reason/-r/state_reason passed once; other/omitted/empty reason, other issue, comment, replay blocked"
+
+
 SCENARIOS = [
     ("scenario_1_17_replies_on_board_pass_in_one_round", "シナリオ1: 17件の項目に1つずつ返事を保存（REPLIEDに積む）し、まとめて処理すると17件すべてが通る", scenario_1_17_replies_on_board_pass_in_one_round),
     ("scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op", "シナリオ2: 窓口と作業セッションが同じ記録を同時に使っても、1つの操作を実行できるのは片方だけ", scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op),
@@ -890,6 +935,7 @@ SCENARIOS = [
     ("scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn", "シナリオ13: 夜間委任はボードで選んだPRとheadだけをCI緑で1回実行し、見張りで起きたターンでも使える", scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn),
     ("scenario_14_off_board_operation_stops_and_says_how_to_pass", "シナリオ14: ボードに無い操作は確認ダイアログ（ask）で止まり、理由の1行にボードでの通し方が出る", scenario_14_off_board_operation_stops_and_says_how_to_pass),
     ("scenario_15_release_approval_binds_subcommand_and_tag", "シナリオ15: Releaseの承認はサブコマンドとタグに結び付き、別のタグ・別のサブコマンドは承認があっても止まり、承認した操作は1回だけ通る", scenario_15_release_approval_binds_subcommand_and_tag),
+    ("scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value", "シナリオ16: gh issue close --reason と GitHub MCPのclose（state_reason）は、理由がボードで承認したvalueと同じときだけ1回通り、別の理由・理由の省略・空の理由・別のIssue・未承認のコメント・使い回しは止まる", scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value),
 ]
 
 failed = 0

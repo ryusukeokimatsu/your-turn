@@ -343,17 +343,23 @@ def _who(user: Any) -> tuple:
     return login, kind
 
 
+def current_login(timeout: float = 1.5) -> str:
+    """gh の認証ユーザーの login を返す（取得できなければ空文字）。"""
+    me = (gh(["api", "user", "--jq", ".login"], timeout=timeout) or "").strip()
+    if me.startswith("{"):
+        try:
+            me = str((json.loads(me) or {}).get("login") or "").strip()
+        except ValueError:
+            return ""
+    return me
+
+
 def is_own_pr_bot_only_thread(owner: str, repo: str, num: str, comment_id: str, timeout: float = 4.0) -> bool:
     """自分が作成した PR の、bot のみが発言している既存レビュースレッドへの返信か判定する（取得不可時は fail-closed で False）。"""
     if not owner or not repo or not num.isdigit() or not comment_id.isdigit() or timeout <= 0.1:
         return False
     t0 = time.monotonic()
-    me = (gh(["api", "user", "--jq", ".login"], timeout=min(1.5, timeout)) or "").strip()
-    if me.startswith("{"):
-        try:
-            me = str((json.loads(me) or {}).get("login") or "").strip()
-        except ValueError:
-            return False
+    me = current_login(min(1.5, timeout))
     if not me:
         return False
     rem1 = timeout - (time.monotonic() - t0)
