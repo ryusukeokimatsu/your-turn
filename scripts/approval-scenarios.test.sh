@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # 承認フックの本物の流れ（ボード項目 JSON・approval grant・PreToolUse/PostToolUse/PostToolUseFailure）を再生するシナリオテスト。
-# docs/threat-model.md の価値と「防ぐもの」をシナリオ 1〜14 で検証する。承認の根拠はボードに人が保存した返事だけで、
+# docs/threat-model.md の価値と「防ぐもの」をシナリオ 1〜15 で検証する。承認の根拠はボードに人が保存した返事だけで、
 # 会話の発言は読まない。止まる（ask か deny）ことと、通る（allow）ことの両方を確かめる。
 #
 # 使い方:
@@ -837,6 +837,37 @@ def scenario_14_off_board_operation_stops_and_says_how_to_pass() -> Tuple[bool, 
     return True, "off-board comment/merge/issue_write/auto-merge asked with a 1-line how-to-pass reason"
 
 
+def scenario_15_release_approval_binds_subcommand_and_tag() -> Tuple[bool, str]:
+    env = ScenarioEnv("s15")
+    url = "https://github.com/acme/webapp/releases/tag/v4.0.0"
+
+    def item(doc_id: str, target: str) -> str:
+        return env.board_item(
+            doc_id, url, "Release v4.0.0", "Release v4.0.0 の本文を直しますか？", "", ["直す", "見送る"],
+            {"直す": {"action": "deploy", "target": target}}, "直す",
+        )
+
+    rc, out = env.grant(item("release-acme-webapp-old", "gh-release:acme/webapp"))
+    if rc == 0 or "gh-release:owner/repo:" not in out:
+        return False, f"15-0 old binding without subcommand/tag must be rejected with the format: rc={rc} {first_line(out)!r}"
+    if env.grant(item("release-acme-webapp-v4", "gh-release:acme/webapp:edit:v4.0.0"))[0] != 0:
+        return False, "release grant failed"
+    for tag, cmd in (
+        ("other_tag", "gh release edit v3.0.0 -R acme/webapp --notes x"),
+        ("other_subcommand", "gh release delete v4.0.0 -R acme/webapp -y"),
+        ("upload", "gh release upload v4.0.0 a.zip -R acme/webapp"),
+        ("other_repo", "gh release edit v4.0.0 -R other/repo --notes x"),
+        ("tag_after_flag", "gh release edit --draft=false v4.0.0 -R acme/webapp"),
+    ):
+        if env.bash(f"toolu_s15_{tag}", cmd)[0] not in BLOCKED:
+            return False, f"15 {tag} was not blocked"
+    if env.bash("toolu_s15_ok", "gh release edit v4.0.0 -R acme/webapp --notes x")[0] != "allow":
+        return False, "15 approved release edit did not pass"
+    if env.bash("toolu_s15_replay", "gh release edit v4.0.0 -R acme/webapp --notes x")[0] not in BLOCKED:
+        return False, "15 replay was not blocked"
+    return True, "old binding rejected; other tag/subcommand/repo blocked; approved edit passed once"
+
+
 SCENARIOS = [
     ("scenario_1_17_replies_on_board_pass_in_one_round", "シナリオ1: 17件の項目に1つずつ返事を保存（REPLIEDに積む）し、まとめて処理すると17件すべてが通る", scenario_1_17_replies_on_board_pass_in_one_round),
     ("scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op", "シナリオ2: 窓口と作業セッションが同じ記録を同時に使っても、1つの操作を実行できるのは片方だけ", scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op),
@@ -852,6 +883,7 @@ SCENARIOS = [
     ("scenario_12_unknown_result_needs_recheck_before_retry", "シナリオ12: 結果不明の操作は送信先を読み直してからでないと再試行できない", scenario_12_unknown_result_needs_recheck_before_retry),
     ("scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn", "シナリオ13: 夜間委任はボードで選んだPRとheadだけをCI緑で1回実行し、見張りで起きたターンでも使える", scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn),
     ("scenario_14_off_board_operation_stops_and_says_how_to_pass", "シナリオ14: ボードに無い操作は確認ダイアログ（ask）で止まり、理由の1行にボードでの通し方が出る", scenario_14_off_board_operation_stops_and_says_how_to_pass),
+    ("scenario_15_release_approval_binds_subcommand_and_tag", "シナリオ15: Releaseの承認はサブコマンドとタグに結び付き、別のタグ・別のサブコマンドは承認があっても止まり、承認した操作は1回だけ通る", scenario_15_release_approval_binds_subcommand_and_tag),
 ]
 
 failed = 0

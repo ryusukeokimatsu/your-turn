@@ -3,7 +3,7 @@
 import hashlib, json, os, re, shlex, subprocess, sys, time
 from typing import Callable, Dict, List, Optional, Tuple
 
-from yt.approval import FULL_HEX_OID_RE, GRANT, NOT_RUN_ERROR_RE, SLUG_ONLY_RE, UNKNOWN_ERROR_RE, finish, gate
+from yt.approval import FULL_HEX_OID_RE, GH_RELEASE_RE, GRANT, NOT_RUN_ERROR_RE, SLUG_ONLY_RE, UNKNOWN_ERROR_RE, finish, gate
 
 HDoc = Tuple[str, bool, bool]
 BotThreadChecker = Optional[Callable[..., bool]]
@@ -431,8 +431,9 @@ def _classify_gh(
         return {"action": "external_post", "label": f"gh {cat} {sub}", "targets": [tgt], "displayHint": tgt, "postKind": p_kind, "postParts": p_parts, "strictAllow": strict_ok}
 
     if cat == "release" and sub in ("create", "delete", "edit", "upload", "delete-asset"):
-        tgt = f"gh-release:{eff_slug or eff_cwd}"
-        return {"action": "deploy", "label": f"gh release {sub}", "targets": [tgt], "displayHint": tgt, "strictAllow": bool(single_clean and eff_slug and not repo_conflict and not has_web)}
+        # 対象はサブコマンドとタグ（サブコマンドの直後の語）まで。タグがその位置に無ければ確認で止める
+        tgt = f"gh-release:{eff_slug or eff_cwd}:{sub}:{rest[2] if len(rest) > 2 else ''}"
+        return {"action": "deploy", "label": f"gh release {sub}", "targets": [tgt], "displayHint": tgt, "strictAllow": bool(single_clean and eff_slug and GH_RELEASE_RE.fullmatch(tgt) and not repo_conflict and not has_web)}
 
     if cat == "api":
         method = ep = input_arg = ""

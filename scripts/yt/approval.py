@@ -22,6 +22,7 @@ SLACK_DOC_RE = re.compile(r"^slack-([A-Za-z0-9]+)-", re.I)
 SLACK_URL_RE = re.compile(r"/(?:archives|slack)/([A-Za-z0-9]+)(?:/|$)", re.I)
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 REF_RE = re.compile(r"^(?!-)(?!HEAD$)[A-Za-z0-9._/-]+$")
+GH_RELEASE_RE = re.compile(r"(gh-release:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+):(?:create|delete|edit|upload|delete-asset):(?!-)[A-Za-z0-9._/+-]+", re.I)
 UNKNOWN_ERROR_RE = re.compile(r"timed?\s?out|timeout|ETIMEDOUT|ECONNRESET|connection (?:reset|closed|aborted)|broken pipe|\b50[24]\b|gateway", re.I)
 # 送信先が受け付けなかったと分かる失敗（これ以外の失敗は結果不明として扱う）
 NOT_RUN_ERROR_RE = re.compile(r"\b(?:HTTP|status|Error)\s*:?\s*(?:4(?:0[0-7]|09|1\d|2\d)|503)\b|service unavailable|rate limit|forbidden|not found|permission denied|validation failed|unprocessable|could not resolve host|connection refused", re.I)
@@ -122,6 +123,8 @@ def norm_target(raw: str, action: str = "") -> str:
         if not REF_RE.fullmatch(ref):
             return ""
         return (f"{repo.lower()}@{ref}" if SLUG_ONLY_RE.fullmatch(repo) else f"{os.path.realpath(os.path.expanduser(repo))}@{ref}")
+    if s.lower().startswith("gh-release:") and not GH_RELEASE_RE.fullmatch(s):
+        return ""
     if s.startswith(("/", "~", "./", "../")):
         return os.path.normcase(os.path.realpath(os.path.expanduser(s)))
     return s.lower()
@@ -172,7 +175,7 @@ def _check_item_target_scope(doc_id: str, item: Dict[str, object], act: str, raw
     pfx = f"choiceBindings[{label!r}] の " if label else ""
     key = norm_target(raw_target, act)
     if not key:
-        return f"{pfx}target を読めません（{_one_line(raw_target)}）。owner/repo#番号・owner/repo@ブランチ・linear-team:<KEY>・ID で書いてください"
+        return f"{pfx}target を読めません（{_one_line(raw_target)}）。owner/repo#番号・owner/repo@ブランチ・linear-team:<KEY>・gh-release:owner/repo:サブコマンド:タグ・ID で書いてください"
     scopes, primary = extract_item_scopes(item, doc_id)
     local_doc = doc_id.startswith(("chat-", "note-"))
     if act == "merge" and not SLUG_NUM_RE.fullmatch(key):
@@ -186,6 +189,8 @@ def _check_item_target_scope(doc_id: str, item: Dict[str, object], act: str, raw
         return None if (not scope_known or _linear_team_grounded(item, key.split(":", 1)[1])) else f"{pfx}Linear チーム（{key}）の根拠（Team の URL か本文の {key}）を項目に書いてください"
     if SLUG_NUM_RE.fullmatch(key) and primary and not local_doc and (key not in primary or len(primary) > 1):
         return f"{pfx}対象（{key}）が項目の主対象（{', '.join(sorted(primary))}）と違います。対象ごとに項目を分けてください"
+    m_rel = GH_RELEASE_RE.fullmatch(key)
+    key = m_rel.group(1) if m_rel else key
     if scope_known and scopes and not local_doc and key not in scopes and key.split("#")[0] not in scopes and not os.path.isabs(key):
         return f"{pfx}target（{_one_line(raw_target)}）が項目の url・links・本文のどれとも結びつきません。対象の url か ID を項目に書いてください"
     return None
