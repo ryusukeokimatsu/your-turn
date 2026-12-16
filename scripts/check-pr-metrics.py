@@ -3,6 +3,7 @@
 
 使い方:
   check-pr-metrics.py --body-file <PR 本文> --changed-files <変えたファイルの一覧（NUL か改行で区切る）>
+                      [--added-files <足したファイルの一覧>] [--hooks-base <base の hooks.json>] [--hooks-head <head の hooks.json>]
 
 skills/ の下の .md（SKILL.md、playbooks、references など）を変える PR は、エージェントの判断を変える。
 その PR では、.github/pull_request_template.md の計測欄で次のどちらかに印を付け、「該当しない」には付けない。
@@ -14,9 +15,14 @@ skills/ の下の .md（SKILL.md、playbooks、references など）を変える 
 承認まわりの複雑さ上限（scripts/check-approval-complexity.py）を変える PR は、本文に「上限の変更」（Cap change）の見出しか
 「上限の変更: 」の行で、なぜ変えるかを書く。上げてよいのは、docs/threat-model.md の「防ぐもの」の穴を塞ぐときだけで、
 塞ぐ穴と増えた文字数を書く（下げるだけなら、そう 1 行書けばよい）。
+検査・フックを足す PR（scripts/check-*.py、hooks/ のテスト以外のファイル、scripts/yt/*guard*.py を新しく足すか、
+hooks/hooks.json に新しい command を足す）は、本文に「外せるもの」（Removable checks）の見出しか「外せるもの: 」の行で
+外した検査・フックか外せない理由を、「守るシナリオ」（Protected scenario）の見出しか「守るシナリオ: 」の行でテスト名を書く。
+足したファイルは --added-files、hooks.json は --hooks-base・--hooks-head で渡す（渡さなければ見ない）。
 変えたファイルの一覧は、移動の元と先の両方と、引用符を付けないパスで渡す（git -c core.quotepath=false diff --no-renames -z）。
 """
 import argparse
+import json
 import re
 import sys
 from typing import List
@@ -171,6 +177,76 @@ def check_cap(body: str, paths: List[str]) -> List[str]:
             "上げてよいのは docs/threat-model.md の「防ぐもの」の穴を塞ぐときだけで、塞ぐ穴と増えた文字数を書く"]
 
 
+REMOVAL_LABEL = r"(?:外せるもの|(?i:removable checks))"
+SCENARIO_LABEL = r"(?:守るシナリオ|(?i:protected scenario))"
+# テスト名の名指し: *.test.sh のファイル名か、「」・""・`` で囲んだ名前
+TEST_NAME_RE = re.compile(r"\.test\.sh|「[^」\n]+」|\"[^\"\n]+\"|`[^`\n]+`")
+GUARD_RE = re.compile(r"^scripts/yt/[^/]*guard[^/]*\.py$")
+
+
+PLACEHOLDER_RE = re.compile(r"<[^<>\n]*>")
+
+
+def _labeled_texts(body: str, label: str) -> List[str]:
+    """label の見出しの下（次の見出しまで。子の見出しの中身は数えない）の本文と、「label:」の行の残りを返す。
+    <…> の記入例の置き場は除き、中身の無いものは返さない。"""
+    texts = [_section(body, h.end(), 6)
+             for h in re.finditer(r"^(#{1,6})[ \t]+[^\n]*" + label + r"[^\n]*$", body, re.M)]
+    line_re = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]{0,2}" + label + r"[*_]{0,2}[ \t]*[:：][*_]{0,2}[ \t]*(?P<rest>[^\n]*)$", re.M)
+    texts += [m.group("rest") for m in line_re.finditer(body)]
+    texts = [PLACEHOLDER_RE.sub("", t) for t in texts]
+    return [t for t in texts if _has_text(t.strip().strip("*_"))]
+
+
+class BrokenHooks(Exception):
+    pass
+
+
+def _hook_entries(text: str) -> set:
+    """(イベント, matcher, command) の組。同じ command を新しい matcher に足しても、足したと数える。"""
+    if not text.strip():
+        return set()
+    try:
+        hooks = json.loads(text).get("hooks", {})
+        return {(event, e.get("matcher", ""), h.get("command", ""))
+                for event, entries in hooks.items() for e in entries for h in e.get("hooks", [])}
+    except (ValueError, AttributeError, TypeError) as err:
+        raise BrokenHooks(str(err))
+
+
+def new_hook_commands(base_json: str, head_json: str) -> List[str]:
+    head = _hook_entries(head_json)  # head が壊れていたら BrokenHooks で止める
+    try:
+        base = _hook_entries(base_json)
+    except BrokenHooks:
+        return []  # base が壊れていたら比べられないので見ない
+    return [f"{ev} {m} {c}" for ev, m, c in sorted(head - base)]
+
+
+def adds_checks(added: List[str], base_json: str, head_json: str) -> List[str]:
+    found = [p for p in added if (p.startswith("scripts/check-") and p.endswith(".py") and "/" not in p[len("scripts/"):])
+             or (p.startswith("hooks/") and not p.endswith(".test.sh"))
+             or GUARD_RE.match(p)]
+    return found + [f"hooks/hooks.json: {c}" for c in new_hook_commands(base_json, head_json)]
+
+
+def check_removal(body: str, added: List[str], base_json: str = "", head_json: str = "") -> List[str]:
+    try:
+        found = adds_checks(added, base_json, head_json)
+    except BrokenHooks as err:
+        return [f"hooks/hooks.json を JSON の hooks として読めない（{err}）。直してから出し直す"]
+    if not found:
+        return []
+    body = _strip_indented_code_blocks(FENCE_RE.sub("", body))
+    shown = ", ".join(found[:3]) + (" ほか" if len(found) > 3 else "")
+    problems = []
+    if not _labeled_texts(body, REMOVAL_LABEL):
+        problems.append(f"検査・フックを足す PR（{shown}）は、本文に「外せるもの」の見出しか「外せるもの: 」の行で、外した検査・フックか外せない理由を書く")
+    if not any(TEST_NAME_RE.search(t) for t in _labeled_texts(body, SCENARIO_LABEL)):
+        problems.append(f"検査・フックを足す PR（{shown}）は、本文に「守るシナリオ」の見出しか「守るシナリオ: 」の行で、守るシナリオをテスト名（*.test.sh か「」で囲んだ名前）で名指しする")
+    return problems
+
+
 def read_paths(path: str) -> List[str]:
     with open(path, encoding="utf-8") as f:
         raw = f.read()
@@ -183,12 +259,23 @@ def main(argv: List[str]) -> int:
     ap = argparse.ArgumentParser(prog="check-pr-metrics.py")
     ap.add_argument("--body-file", required=True)
     ap.add_argument("--changed-files", required=True)
+    # 検査・フックを足したかを見るための、足したファイルの一覧（git diff --diff-filter=A）と base・head の hooks/hooks.json
+    ap.add_argument("--added-files")
+    ap.add_argument("--hooks-base")
+    ap.add_argument("--hooks-head")
     args = ap.parse_args(argv)
     with open(args.body_file, encoding="utf-8") as f:
         # HTML コメントは PR を読む人に見えないので、除いてから判定する
         body = re.sub(r"<!--.*?-->", "", f.read().replace("\r\n", "\n"), flags=re.S)
     paths = read_paths(args.changed_files)
-    problems = check(body, paths) + check_cap(body, paths)
+    added = read_paths(args.added_files) if args.added_files else []
+
+    def read_opt(path):
+        if not path:
+            return ""
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    problems = check(body, paths) + check_cap(body, paths) + check_removal(body, added, read_opt(args.hooks_base), read_opt(args.hooks_head))
     if problems:
         for p in problems:
             print(f"::error::{p}")
