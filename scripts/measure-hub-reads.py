@@ -4,7 +4,8 @@
 数えるもの（文字数。バイトではない）:
   session_start  SessionStart フックの出力（一時の設定フォルダで流す）
   docs_update    「更新して」で読む手順書（SKILL.md と、SKILL.md が「更新して」に振り分ける手順書）
-  docs_answer    「答えた」で読む手順書（SKILL.md と、SKILL.md が「答えた」に振り分ける手順書）
+  docs_answer    「答えた」で読む手順書（SKILL.md と、SKILL.md が「答えた」に振り分ける手順書。
+                 返事をサブエージェントに任せる手順なら SKILL.md だけで、窓口の合計は SKILL.md と報告になる）
   pending_plan   yt.py board pending --plan の出力（合成のボードで流す）
   writes         yt.py board writes まわりで窓口の文脈に入る量（変更の JSON + 出力 + write_db に渡す writes）
   read_db_list   Artifact の read_db（out_dir 付き）が窓口に返す一覧の文字数。手順が一覧を窓口の外（サブエージェント）で
@@ -187,7 +188,14 @@ def measure(n_items, n_replied):
     res["read_db_list_raw"] = chars(list_txt)
     # 「更新して」は、収集の冒頭と書く直前の 2 回ボードを書き出し、書く前に pending --plan を読む
     res["total_update"] = res["session_start"] + res["docs_update"] + 2 * res["read_db_list"] + res["pending_plan"] + res["writes"]
-    res["total_answer"] = res["session_start"] + res["docs_answer"] + res["read_db_list"] + res["pending_plan"] + res["writes"]
+    if os.path.join(BOARD, "playbooks", "answer.md") in docs:
+        res["answer_mode"] = "hub"
+        res["total_answer"] = res["session_start"] + res["docs_answer"] + res["read_db_list"] + res["pending_plan"] + res["writes"]
+    else:
+        # 返事 1 回分をサブエージェントに任せる手順では、窓口に入るのは SKILL.md（依頼文を含む）と、項目ごと 1 行の報告だけ
+        res["answer_mode"] = "subagent"
+        report = "\n".join(f"{e['id']}: 返事どおりに進めた。残り: なし" for e in plan.get("items", [])) + "\n2. なし\n3. なし"
+        res["total_answer"] = res["session_start"] + res["docs_answer"] + chars(report)
     res["items"], res["replied"] = n_items, n_replied
     res["_work"] = work
     return res

@@ -21,6 +21,8 @@ check "measure-hub-reads が窓口の読む文字数を項目ごとに正の数�
   "$(jq -r '[.session_start, .docs_update, .docs_answer, .pending_plan, .writes, .read_db_list] | map(. > 0) | all' <<<"$out")" "true"
 check "窓口の手順は read_db の一覧を窓口の外で読み、board writes --out で同じ変更を何度も流さない" \
   "$(jq -r '"\(.read_db_mode)|\(.writes_mode)"' <<<"$out")" "subagent|out"
+check "窓口は「答えた」で answer.md・pending --plan・writes を読まず、返事 1 回分をサブエージェントに任せて報告だけを受ける" \
+  "$(jq -r '"\(.answer_mode)|\(.docs_answer_files | join(","))|\(.total_answer < .session_start + .docs_answer + .pending_plan)"' <<<"$out")" "subagent|skills/board/SKILL.md|true"
 
 # answer.md の route の表が、board.py の返す route をすべて扱う（振り分けの条件は board.py にだけ置く）
 routes="$(python3 - "$ROOT" <<'PY'
