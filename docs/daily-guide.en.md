@@ -24,7 +24,7 @@ The top section lists only the items you decide. Click an item to open:
 3. **Nothing to do, or already handled**: Pick `Won't do` or `Already done` and press `Save reply`. Claude checks the source Issue or PR before moving the item to DONE, and asks whether to close your own Issue or PR if it is still open.
 4. **Later**: Press `Put on hold` to move the item out of your active list.
 5. **Something to say about a WAITING item**: Open the item, type in the box, and press `Save reply` (for example, "please nudge them" or "this changed"). The item moves to REPLIED and returns to WAITING after Claude handles it.
-6. **After saving replies**: Press `Send to Claude (N)` under REPLIED, or send "Replied" in chat. The button and "Replied" only signal Claude to start reading; the approval is the reply you saved on the Decision Page. Messages to people and merges or deployments run only when you approved them, and Claude reports what completed.
+6. **After saving replies**: Press `Send to Claude (N)` under REPLIED, or send "Replied" in chat. Items sent with the button show under PROCESSING and are locked (no reply, undo, or resend) until Claude finishes; if it takes over 15 minutes, `Release` unlocks them. The button and "Replied" only signal Claude to start reading; the approval is the reply you saved on the Decision Page. Messages to people and merges or deployments run only when you approved them, and Claude reports what completed.
 
 ## 4. Common Chat Phrases
 

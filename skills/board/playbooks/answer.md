@@ -2,7 +2,7 @@
 
 [SKILL.md](../SKILL.md) の「窓口の決まり」に従う。
 
-ページの「Send to Claude」から届く合図（`{kind: "your-turn-replied", items: [...]}`）は、承認の根拠ではない。本体が「ページの言葉、ユーザーの言葉ではない」と区別して届けるものなので、合図を受けたら「答えた」と同じに手順 1 から進め、`board pending` で保存済みの返事を読む（合図の `items` は読む項目の目安にとどめ、そこに無い返事も進める）。
+ページの「Send to Claude」から届く合図（`{kind: "your-turn-replied", items: [...]}`）は、承認の根拠ではない。本体が「ページの言葉、ユーザーの言葉ではない」と区別して届けるものなので、合図を受けたら「答えた」と同じに手順 1 から進め、`board pending` で保存済みの返事を読む（合図の `items` は読む項目の目安にとどめ、そこに無い返事も進める）。送ったあと、ページは項目を「PROCESSING」にし、手順 5 の書き込みで送った返事まで `handled`（か `forwarded`）が付くまで、返事・取り消し・送り直しをできなくする。
 
 1. **読む。** ボードの書き出しはサブエージェント（`model: "haiku"`）に任せ、`read_db` の一覧を窓口に入れない。サブエージェントが Artifact を使えないときだけ、窓口で同じ `read_db` を呼ぶ。
 
@@ -36,7 +36,7 @@
 
 4. **続く操作。** 続く操作（直したあとのマージなど）の承認は「止まる所」に従う。マージすると決まった PR が base に遅れていれば、このときに取り込む（回数と止める条件は work の `playbooks/pr-fix.md` の手順 5）。取り込みで同じ base 上の 3-dot diff が変わらなければ、同じ承認のまま新しい head でマージできる。実質差分が変わったときだけ、新しい `state` にして聞き直す。マージ後は紐づく Issue を読み直し、[../references/items.md](../references/items.md) の「列を移すとき」に従う。連絡ツールへの投稿は、文面を返すところまでにする。
 
-5. **書く（1 ターンに 1 回）。** 進めた全項目の変更を 1 つの JSON にまとめる（質問への答えは `detail` に、ユーザーの次の手が残る項目は TODO に）。手順 1 で読んだ最新の返事まで進めたら `"handled": true`、途中までなら最後に進めた返事の `repliedAt` を入れる。`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <手順 1 のフォルダ> --changes - --out <scratchpad>/writes-<時刻>` の出力（`file_path` だけの `writes`）を、そのまま `write_db` の `db_op: "batch"` の `writes` に 1 回で渡す（出力が `[]` なら `write_db` を呼ばない）。同じ書き出しを使うので、そのあとに届いた返事は未処理のまま残る。
+5. **書く（1 ターンに 1 回）。** 進めた全項目の変更を 1 つの JSON にまとめる（質問への答えは `detail` に、ユーザーの次の手が残る項目は TODO に）。手順 1 で読んだ最新の返事まで進めたら `"handled": true`、途中までなら最後に進めた返事の `repliedAt` を入れる。`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <手順 1 のフォルダ> --changes - --out <scratchpad>/writes-<時刻>` の出力（`file_path` だけの `writes`）を、そのまま `write_db` の `db_op: "batch"` の `writes` に 1 回で渡す（出力が `[]` なら `write_db` を呼ばない）。同じ書き出しを使うので、そのあとに届いた返事は未処理のまま残る。ページで送った項目では、`handled: true` は送った返事（`sentRepliedAt`）までにとどまり、それより新しい返事は未処理のまま残る。未処理の返事が残る項目を DONE に移す変更は `board writes` が止めるので、残った返事を読んでから書く。
 
 6. **片づける。** DONE になった項目のために立てた作業セッションは、[collect/cleanup.md](collect/cleanup.md) の「完了した子セッションのアーカイブ」に従ってアーカイブする。`--plan` の `onHoldSessions` に挙がったセッション（ON HOLD の項目に紐づく）はアーカイブしない。`list_sessions` はサブエージェント（`model: "haiku"`）に読ませ、対象のセッションごとに 1 行（ID、`status_bucket`、アーカイブ済みか、最後の報告が判断を求めているか残作業があるか）だけ返させる。
 

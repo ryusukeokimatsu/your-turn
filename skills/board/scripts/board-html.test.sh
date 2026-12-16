@@ -432,13 +432,6 @@ __assert("Save reply が選択肢・補足・当時の state/detail/choices/link
   ].join("|"),
   "todo-1|マージする|よろしく|1|true|true|マージする/待つ|true|true");
 __assert("返信保存後は REPLIED に移り TODO 件数が 0 になる", __BY_ID["n-you"].textContent, "0");
-var sendBtns = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude \(\d+\)$/.test(x.textContent); });
-__assert("room で送れる表示では REPLIED に「Send to Claude (N)」を出す", sendBtns.length, "1");
-sendBtns[0].trigger("click");
-var sent = __ROOM_SENT[__ROOM_SENT.length - 1] || {data: {}, opts: {}};
-__assert("「Send to Claude」は返事の中身を運ばず、項目 ID の一覧だけを deliver: send・attachPresence: false で送る",
-  [sent.data.kind, Array.isArray(sent.data.items) && sent.data.items.indexOf("todo-1") >= 0, Object.keys(sent.data).sort().join(","), sent.opts.deliver, sent.opts.attachPresence].join("|"),
-  "your-turn-replied|true|items,kind|send|false");
 
 var holdRow = __BY_ID["col-hold"].children[0];
 __buttons(holdRow, "Back to TODO")[0].trigger("click");
@@ -461,6 +454,14 @@ var pUndo = __PATCHES[__PATCHES.length - 1];
 __assert("Undo reply で処理済みの handledAt まで巻き戻り未処理返信が消える",
   [pUndo.id, pUndo.patch.reply, pUndo.patch.repliedAt, pUndo.patch.replies.length].join("|"),
   "replied-1||2026-12-06T01:00:00Z|1");
+// 送ると処理中になり取り消せなくなるので、取り消しを確かめたあとに送る
+var sendBtns = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude \(\d+\)$/.test(x.textContent); });
+__assert("room で送れる表示では REPLIED に「Send to Claude (N)」を出す", sendBtns.length, "1");
+sendBtns[0].trigger("click");
+var sent = __ROOM_SENT[__ROOM_SENT.length - 1] || {data: {}, opts: {}};
+__assert("「Send to Claude」は返事の中身を運ばず、項目 ID の一覧だけを deliver: send・attachPresence: false で送る",
+  [sent.data.kind, Array.isArray(sent.data.items) && sent.data.items.indexOf("todo-1") >= 0, Object.keys(sent.data).sort().join(","), sent.opts.deliver, sent.opts.attachPresence].join("|"),
+  "your-turn-replied|true|items,kind|send|false");
 // --- WAITING の項目への補足: 保存でき、REPLIED にまとまり、Send to Claude で窓口に届く
 var waitRow = __BY_ID["col-waiting"].children.filter(function(li){ return li.textContent.indexOf("CI 待ち") >= 0; })[0];
 var wta = __walk(waitRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
@@ -869,6 +870,86 @@ var noRecRow = __todoRow("Slack #1");
 __buttons(noRecRow, "OK")[0].trigger("click");
 var noRecChips = __walk(noRecRow, function(x){ return /\breason-chips\b/.test(x.className || ""); });
 __assert("おすすめが無い項目では選択肢押下後も理由チップを作らない", noRecChips.length, "0");
+
+// --- 送った返事の処理中: 描き直しても処理中と見え、操作できず、窓口が書き終えると戻る
+// col-you の中で、見出し（REPLIED・PROCESSING）ごとに、その下の行を集める。
+function __section(label){
+  var kids = __BY_ID["col-you"].children, out = [], on = false;
+  kids.forEach(function(li){
+    if(/\bsep\b/.test(li.className || "")){ on = !!li.children[0] && li.children[0].textContent === label; return; }
+    if(on) out.push(li);
+  });
+  return out;
+}
+function __titles(rows){ return rows.map(function(li){ return __walk(li, function(x){ return /\bwhat\b/.test(x.className || ""); })[0].textContent; }).join(","); }
+function __sendBtn(){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude \(\d+\)$/.test(x.textContent); })[0]; }
+var tReplied = new Date(Date.now() - 60000).toISOString();
+__DOCS = {
+  "p-1": {title: "送る項目", column: "you", ask: "a", choices: ["A", "B"], reply: "A", replyNote: "", repliedAt: tReplied, replyId: "r_p1", handledAt: "",
+    replies: [{replyId: "r_p1", repliedAt: tReplied, reply: "A", replyNote: ""}], updatedAt: nowIso},
+  "q-1": {title: "まだ送らない項目", column: "you", ask: "b", choices: ["A"], updatedAt: nowIso}
+};
+__emitSnap();
+var nSentBefore = __ROOM_SENT.length;
+var origSend = __ROOM.sendToClaudeSession;
+__ROOM.sendToClaudeSession = function(){ return new __SyncThen(null, {code: "offline"}, true); };
+var nPatchFail = __PATCHES.length;
+__sendBtn().trigger("click");
+__assert("send_failure_does_not_mark_processing: 送れなかったときは sentAt を書かず REPLIED のまま",
+  [__PATCHES.length - nPatchFail, __titles(__section("REPLIED")), __section("PROCESSING").length].join("|"), "0|送る項目|0");
+__ROOM.sendToClaudeSession = origSend;
+__sendBtn().trigger("click");
+var pSent = __PATCHES[__PATCHES.length - 1];
+__assert("sent_item_shows_processing_after_rerender: 送れたら sentAt と送った返事の repliedAt（sentRepliedAt）だけを書く",
+  [__ROOM_SENT.length - nSentBefore, pSent.id, Object.keys(pSent.patch).sort().join(","), pSent.patch.sentRepliedAt === tReplied, !isNaN(Date.parse(pSent.patch.sentAt))].join("|"),
+  "1|p-1|sentAt,sentRepliedAt|true|true");
+__emitSnap();
+var procRows = __section("PROCESSING");
+__assert("sent_item_shows_processing_after_rerender: 描き直しても PROCESSING の下に出て、REPLIED から外れ、バッジも PROCESSING",
+  [__titles(procRows), __section("REPLIED").length, procRows.length && __walk(procRows[0], function(x){ return /\bbadge\b/.test(x.className || ""); })[0].textContent].join("|"),
+  "送る項目|0|PROCESSING");
+__assert("send_count_excludes_processing_items: 処理中しか無いときは Send to Claude を出さず、TODO の件数にも数えない",
+  [__sendBtn() === undefined, __BY_ID["n-you"].textContent].join("|"), "true|1");
+var procBtns = __walk(procRows[0], function(x){ return x.tagName === "BUTTON" && /^(A|B|Won't do|Already done|Save reply)$/.test(x.textContent); });
+var procTa = __walk(procRows[0], function(x){ return x.tagName === "TEXTAREA"; })[0];
+__assert("processing_item_disables_reply_undo_and_send: 選択肢・Save reply・補足を押せず、Undo reply と Release（送って間もない）を出さない",
+  [procBtns.length, procBtns.every(function(b){ return b.disabled; }), procTa.disabled, __buttons(procRows[0], "Undo reply").length, __buttons(procRows[0], "Release").length].join("|"),
+  "5|true|true|0|0");
+var nPatchLocked = __PATCHES.length;
+__buttons(procRows[0], "Save reply")[0].trigger("click");
+__assert("processing_item_disables_reply_undo_and_send: 押せたとしても処理中の項目には返事を保存しない", __PATCHES.length - nPatchLocked, "0");
+// 処理中に別の項目へ返事をすると、送るのはその項目だけ
+__DOCS["q-1"].reply = "A"; __DOCS["q-1"].repliedAt = new Date().toISOString(); __DOCS["q-1"].replyId = "r_q1";
+__emitSnap();
+var nSent2 = __ROOM_SENT.length;
+__assert("send_count_excludes_processing_items: 件数は処理中でない返事だけを数える", __sendBtn().textContent, "Send to Claude (1)");
+__sendBtn().trigger("click");
+__assert("send_count_excludes_processing_items: 送る ID にも処理中の項目を入れない", ((__ROOM_SENT[nSent2] || {data: {}}).data.items || []).join(","), "q-1");
+// 窓口が送った返事まで handled を書くと、操作できる状態に戻る
+__DOCS["p-1"].handledAt = tReplied;
+__emitSnap();
+var backRow = __BY_ID["col-you"].children.filter(function(li){ return li.textContent.indexOf("送る項目") >= 0; })[0];
+__assert("handled_releases_processing: handledAt が送った返事に届くと PROCESSING から TODO に戻り、選択肢を押せる",
+  [__titles(__section("PROCESSING")).indexOf("送る項目") < 0, __section("REPLIED").length, __buttons(backRow, "A")[0].disabled].join("|"), "true|0|false");
+// 作業のセッションへ配送した（forwardedAt が送った返事に届いた）項目は、処理中ではなく Dispatched に出す
+__DOCS["q-1"].forwardedAt = __DOCS["q-1"].repliedAt;
+__emitSnap();
+__assert("forwarded_releases_processing: 配送済みは PROCESSING に出さず WAITING の Dispatched に出す",
+  [__section("PROCESSING").length, __BY_ID["col-waiting"].textContent.indexOf("Dispatched") >= 0].join("|"), "0|true");
+// 送ってから時間が経っても窓口が書き終えないときは、Release で REPLIED に戻せる
+var tOld = new Date(Date.now() - 20 * 60000).toISOString();
+__DOCS["s-1"] = {title: "止まった項目", column: "you", ask: "c", choices: ["A"], reply: "A", replyNote: "", repliedAt: tOld, replyId: "r_s1", handledAt: "",
+  replies: [{replyId: "r_s1", repliedAt: tOld, reply: "A", replyNote: ""}], sentAt: tOld, sentRepliedAt: tOld, updatedAt: nowIso};
+__emitSnap();
+var stuckRow = __section("PROCESSING").filter(function(li){ return li.textContent.indexOf("止まった項目") >= 0; })[0];
+var relBtn = stuckRow ? __buttons(stuckRow, "Release")[0] : null;
+__assert("stuck_processing_can_be_released: 15 分を過ぎた処理中には、押せる Release を出す", [!!relBtn, relBtn && relBtn.disabled].join("|"), "true|false");
+if(relBtn) relBtn.trigger("click");
+var pRel = __PATCHES[__PATCHES.length - 1];
+var relRow = __section("REPLIED").filter(function(li){ return li.textContent.indexOf("止まった項目") >= 0; })[0];
+__assert("stuck_processing_can_be_released: Release は sentAt と sentRepliedAt だけを空にし、REPLIED に戻って取り消せる",
+  [pRel.id, JSON.stringify(pRel.patch), !!relRow, relRow ? __buttons(relRow, "Undo reply").length : 0].join("|"),
+  's-1|{"sentAt":"","sentRepliedAt":""}|true|1');
 
 __OUT.push("DONE\tcompleted\tyes\tyes");
 

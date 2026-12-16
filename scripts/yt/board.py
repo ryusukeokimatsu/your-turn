@@ -28,6 +28,8 @@
       handledAt に入れる。文字列なら、その値を handledAt に入れる。無ければ、書き出したときの
       handledAt（新しい項目は空の文字列）を入れる（board-guard が handledAt の無い書き込みを止めるため）。進めた返事を読んだのと同じ書き出しを
       --board に渡す（あとから書き出し直すと、そのあいだに届いた返事を、進めたものと取り違える）。
+      ページの「Send to Claude」で送った項目（sentRepliedAt がある）では、handled: true は送った返事までにし、
+      それより新しい返事は未処理のまま残す。未処理の返事が残る項目を DONE に移す変更は止める。
   board.py receipt --board <フォルダ> --sources <ファイル> [--now <ISO 8601>]
       収集の証跡（レシート: どの発生源をいつ確認し、何件見つけ、何件載せたか、未確認の理由は何か）を、
       ボードの _receipt 文書として書き出す JSON を出力する。
@@ -72,7 +74,9 @@ CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False,
 # push のあとにレビュー・CI の往復がある作業を、窓口やサブエージェントで途切れさせないため（pending --plan の dispatch_session）。
 WORK_PLAYBOOKS = ("build", "decide", "pr-fix")
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
-FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "askVersion", "userAfter", "userMovedAt"}
+FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "askVersion", "userAfter", "userMovedAt",
+             "sentAt", "sentRepliedAt"}
+# sentAt と sentRepliedAt は、ページの「Send to Claude」で送った時刻と送った返事の repliedAt。ページが書き、窓口が書き終えるまで処理中として操作を止める。
 VALID_STOP_REASONS = {"", "irreversible", "external", "policy", "routine"}
 # 並べる順だけの欄。これだけを書く変更では updatedAt を変えない（updatedAt は中身を書いた日時で、待っている長さの目安に使う）。
 ORDER_ONLY = {"rank", "rankReason"}
@@ -879,6 +883,11 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             if not old.get("repliedAt"):
                 sys.exit(f"{item_id}: handled が true だが、書き出しに repliedAt が無い")
             data["handledAt"] = old["repliedAt"]
+            sent, prev = str(old.get("sentRepliedAt") or ""), str(old.get("handledAt") or "")
+            if sent and iso_gt(old["repliedAt"], sent) and not (prev and iso_ge(prev, sent)):
+                # ページで送った返事より新しい返事は、送ったあとに届いた（読んだとは限らない）ので、処理済みにしない
+                data["handledAt"] = sent
+                print(f"{item_id}: 送った返事（{sent}）より新しい返事があるため、handled はそこまでにした（新しい返事は未処理のまま残る）", file=sys.stderr)
         elif isinstance(handled, str):
             data["handledAt"] = handled
         elif not keep_updated_at or "forwarded" in change:
@@ -902,6 +911,13 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             has_handled_adv = handled is True or (isinstance(handled, str) and bool(handled.strip()))
             if old_fwd_s and ((has_handled_adv and iso_ge(str(data.get("handledAt") or ""), old_fwd_s)) or change.get("column") == "done"):
                 data["forwardedAt"] = ""
+        eff_handled = str(data.get("handledAt", old.get("handledAt")) or "")
+        if change.get("column") == "done" and old.get("column") != "done" and old.get("repliedAt") and not (eff_handled and iso_ge(eff_handled, str(old["repliedAt"]))):
+            # DONE の項目は返事の欄を出さないので、未処理の返事を残したまま移すと、その返事が見えなくなる
+            sys.exit(
+                f"{item_id}: 未処理の返事（repliedAt: {old['repliedAt']}）が残ったまま DONE に移せません。"
+                "board pending で残った返事を読んで進めてから、その返事まで handled を付けて書いてください"
+            )
         # DONE のまま ask だけ更新するときは doneReason / doneUncheckedDigest / donePrUrls を CLEAR で消さない
         staying_done = old.get("column") == "done" and change.get("column", "done") == "done"
         if staying_done and moved:

@@ -19,7 +19,7 @@ from yt.approval import (
 from yt.config import board_guard_state_dir, board_items_cache_path, decide_pair_mode, resolve_board_id
 
 SKEW_SECONDS = 120
-FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "replyId", "userAfter", "userMovedAt")
+FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "replyId", "userAfter", "userMovedAt", "sentAt", "sentRepliedAt")
 HEADING_PREFIX = r"(?:^|\n)[ \t>]*(?:(?:#{1,6}|[-*+]|\d+[.)])[ \t]+)?[*_]{0,3}"
 RECOMMEND_RE = re.compile(
     HEADING_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))[*_]{0,3}(?:[ \t]*[:：]|[ \t]*\n(?:[ \t]*\n)*[ \t]*[^\n#\s])"
@@ -363,7 +363,7 @@ def validate_write_docs(
         d = entry["data"]
         if any(k in d for k in FORBIDDEN_USER_FIELDS):
             reply_lines.append(
-                f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies か、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する。書き込みから外す（今ある項目は update で書く。board の scripts/yt.py board writes）"
+                f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies か、手で並べた userAfter・userMovedAt か、窓口に送った sentAt・sentRepliedAt）を書いている。どれもユーザーがページで保存する。書き込みから外す（今ある項目は update で書く。board の scripts/yt.py board writes）"
             )
     if reply_lines:
         return reply_lines, [], []

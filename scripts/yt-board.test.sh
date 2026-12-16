@@ -1150,4 +1150,35 @@ check "board writes は WAITING の項目の返事を進めただけでは updat
   "$(echo '{"pr-acme-app-50": {"handled": true}}' | python3 -B "$YT" board writes --board "$WR" --changes - 2>/dev/null | jq -r '.[0].data | [has("handledAt"), has("updatedAt")] | map(tostring) | join("|")')" \
   "true|false" yes
 
+# --- 送った返事（sentRepliedAt）までだけを処理済みにし、未処理の返事を残したまま DONE に移さない
+SB="$WORK/sent-board"
+mkdir -p "$SB"
+cat >"$SB/sent-1.json" <<'EOF'
+{"title":"送ったあとに答え直した","column":"waiting","waitFor":"2026-12-20","ask":"待ち","reply":"","replyNote":"新しい補足","repliedAt":"2026-12-10T02:00:00Z","handledAt":"","sentAt":"2026-12-10T01:30:00Z","sentRepliedAt":"2026-12-10T01:00:00Z","replies":[{"repliedAt":"2026-12-10T01:00:00Z","reply":"","replyNote":"送った補足"},{"repliedAt":"2026-12-10T02:00:00Z","reply":"","replyNote":"新しい補足"}]}
+EOF
+cat >"$SB/sent-2.json" <<'EOF'
+{"title":"送ったまま","column":"waiting","waitFor":"2026-12-20","ask":"待ち","reply":"","replyNote":"送った補足","repliedAt":"2026-12-10T01:00:00Z","handledAt":"","sentAt":"2026-12-10T01:30:00Z","sentRepliedAt":"2026-12-10T01:00:00Z","replies":[{"repliedAt":"2026-12-10T01:00:00Z","reply":"","replyNote":"送った補足"}]}
+EOF
+cat >"$SB/sent-3.json" <<'EOF'
+{"title":"前に送って処理済み","column":"waiting","waitFor":"2026-12-20","ask":"待ち","reply":"","replyNote":"あとの補足","repliedAt":"2026-12-10T03:00:00Z","handledAt":"2026-12-10T01:00:00Z","sentAt":"2026-12-10T00:30:00Z","sentRepliedAt":"2026-12-10T01:00:00Z","replies":[{"repliedAt":"2026-12-10T01:00:00Z","reply":"","replyNote":"前"},{"repliedAt":"2026-12-10T03:00:00Z","reply":"","replyNote":"あとの補足"}]}
+EOF
+sent_out="$(echo '{"sent-1": {"handled": true}, "sent-2": {"handled": true}, "sent-3": {"handled": true}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>"$WORK/sent-err.txt")"
+check "handled_marks_only_sent_reply: 送った返事より新しい返事があれば、handled: true は送った返事までにする" \
+  "$(jq -r '[.[] | select(.doc_id == "sent-1") | .data.handledAt] | join(",")' <<<"$sent_out")" "2026-12-10T01:00:00Z" yes
+check "handled_marks_only_sent_reply: 新しい返事を処理済みにしなかったことを標準エラーで知らせる" "$(cat "$WORK/sent-err.txt")" "sent-1: 送った返事（2026-12-10T01:00:00Z）より新しい返事がある" yes
+check "handled_marks_only_sent_reply: 送った返事が最新なら、handled: true はそのまま最新の返事まで" \
+  "$(jq -r '[.[] | select(.doc_id == "sent-2") | .data.handledAt] | join(",")' <<<"$sent_out")" "2026-12-10T01:00:00Z" yes
+check "handled_marks_only_sent_reply: 前に送って処理済みの返事（sentRepliedAt が handledAt 以前）は、新しい返事の処理を抑えない" \
+  "$(jq -r '[.[] | select(.doc_id == "sent-3") | .data.handledAt] | join(",")' <<<"$sent_out")" "2026-12-10T03:00:00Z" yes
+check "writes_rejects_done_with_unhandled_reply: 送った返事より新しい返事が残るのに DONE に移す書き込みは止める" \
+  "$(echo '{"sent-1": {"column": "done", "ask": "済んだ", "handled": true}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>&1; echo "exit=$?")" "未処理の返事（repliedAt: 2026-12-10T02:00:00Z）が残ったまま DONE に移せません" yes
+check "writes_rejects_done_with_unhandled_reply: handled に古い返事を書いて DONE に移す書き込みも止める" \
+  "$(echo '{"sent-1": {"column": "done", "ask": "済んだ", "handled": "2026-12-10T01:00:00Z"}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
+check "writes_rejects_done_with_unhandled_reply: 最新の返事まで処理して DONE に移す書き込みは通す" \
+  "$(echo '{"sent-2": {"column": "done", "ask": "済んだ", "handled": true}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>/dev/null | jq -r '.[0].data | [.column, .handledAt] | join("|")')" "done|2026-12-10T01:00:00Z" yes
+check "sentAt と sentRepliedAt はページが書く欄なので、変更に書いても書き込みに入れない" \
+  "$(echo '{"sent-2": {"ask": "まだ待つ", "handled": true, "sentAt": "", "sentRepliedAt": ""}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>/dev/null | jq -c '.[0].data')" '"sent' no
+check "sentAt と sentRepliedAt を外しても、ほかの欄は書く" \
+  "$(echo '{"sent-2": {"ask": "まだ待つ", "handled": true, "sentAt": "", "sentRepliedAt": ""}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>/dev/null | jq -r '.[0].data.ask')" "まだ待つ" yes
+
 exit "$FAILED"
