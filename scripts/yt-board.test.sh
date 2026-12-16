@@ -162,6 +162,12 @@ jq '.[0].data' <<<"$rc_out" >"$B/_receipt.json"
 check "_receipt があっても waiting や pending に混ざらない" "$(python3 -B "$YT" board waiting --board "$B")" "_receipt" no
 rc_out2="$(python3 -B "$YT" board receipt --board "$B" --sources "$WORK/sources.json" --now 2026-12-06T02:00:00Z)"
 check "2 回目以降の receipt 更新は op=update で出力する" "$(jq -c '.[0] | {op, n: (.data.sources | length)}' <<<"$rc_out2")" '{"op":"update","n":2}' yes
+# 窓口がレシートの中身を出力と write_db の writes で 2 回流さない（bootstrap#26 の対策 2）
+rc_slim="$(python3 -B "$YT" board receipt --board "$B" --sources "$WORK/sources.json" --now 2026-12-06T02:00:00Z --out "$WORK/rc-out" 2>&1)"
+check "receipt --out は中身を _receipt.json に置き、write_db に渡す writes には op・doc_id・file_path だけを出す" \
+  "$(jq -c '[.[0].op, .[0].doc_id, (.[0] | has("data")), (.[0].file_path | endswith("/rc-out/_receipt.json"))]' <<<"$rc_slim" 2>&1)" '["update","_receipt",false,true]' yes
+check "receipt --out のファイルの中身は、--out なしの出力の data と同じ" \
+  "$(jq -c --slurpfile f "$WORK/rc-out/_receipt.json" '.[0].data == $f[0]' <<<"$rc_out2" 2>&1)" "true" yes
 
 # Issue #72: 古い書き出しの拒否と column/ask 変更時の detail 消失防止
 B_STALE="$WORK/board-stale"

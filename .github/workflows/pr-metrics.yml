@@ -29,4 +29,9 @@ jobs:
           printf '%s' "$PR_BODY" >"$RUNNER_TEMP/pr-body.md"
           # 移動の元と先の両方を、引用符を付けないパスで、NUL 区切りで出す
           git -c core.quotepath=false diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" >"$RUNNER_TEMP/changed-files.txt"
-          python3 scripts/check-pr-metrics.py --body-file "$RUNNER_TEMP/pr-body.md" --changed-files "$RUNNER_TEMP/changed-files.txt"
+          # 検査・フックを足したかを見るため、足したファイル（対象の場所への移動も足したと数える）と base・head の hooks/hooks.json も渡す
+          git -c core.quotepath=false diff --name-only --no-renames --diff-filter=A -z "$BASE_SHA...$HEAD_SHA" >"$RUNNER_TEMP/added-files.txt"
+          git show "$(git merge-base "$BASE_SHA" "$HEAD_SHA"):hooks/hooks.json" >"$RUNNER_TEMP/hooks-base.json" 2>/dev/null || : >"$RUNNER_TEMP/hooks-base.json"
+          git show "$HEAD_SHA:hooks/hooks.json" >"$RUNNER_TEMP/hooks-head.json" 2>/dev/null || : >"$RUNNER_TEMP/hooks-head.json"
+          python3 scripts/check-pr-metrics.py --body-file "$RUNNER_TEMP/pr-body.md" --changed-files "$RUNNER_TEMP/changed-files.txt" \
+            --added-files "$RUNNER_TEMP/added-files.txt" --hooks-base "$RUNNER_TEMP/hooks-base.json" --hooks-head "$RUNNER_TEMP/hooks-head.json"

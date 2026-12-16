@@ -9,6 +9,12 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 - **`gh release new`（`create` の別名）も承認の対象にしました**: 今までは確認なしで Release を作れました。
 - **互換性**: サブコマンドとタグの無い旧形式の `gh-release:owner/repo` は、ボードへの書き込みと `approval grant` で「target を読めません」と止まります。旧形式で記録済みの承認も通らなくなるので、項目を新しい形式で出し直してください。
 
+### 改善
+- **窓口が同じ中身を何度も文脈に流さないようにしました**（`scripts/yt/board.py`・`skills/board/playbooks/`）:
+  - `yt.py board receipt` に `--out <フォルダ>` を足しました。`board writes --out` と同じく、中身を `<フォルダ>/_receipt.json` に置き、`write_db` の batch に渡す `file_path` だけの `writes` を出します。収集の回は、`board writes --out` とつないだ配列を `write_db` に 1 回で渡し、レシートの中身を出力と `writes` に書き写しません。
+  - 作業のセッションの数を数えるとき（dispatch）と、DONE の項目のセッションを片づけるとき（answer の手順 6）の `list_sessions` を、窓口で読まずに安いサブエージェントに読ませ、セッションごとに 1 行だけ返させるようにしました。
+  - 承認済みの操作をサブエージェントに任せるときの報告を、3 行以内（項目の ID、操作ごとの結果と URL、残ったこと）にしました。`board writes --out` の出力が `[]` のときは `write_db` を呼びません。
+
 ## [4.0.2] - 2026-12-16
 
 ### 修正

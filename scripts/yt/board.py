@@ -972,23 +972,31 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
     sess_health = _inspect_session_health()
     if sess_health and sess_health.get("rotateRecommended"):
         print(f"⚠️ {sess_health['message']}", file=sys.stderr)
-    out_dir = getattr(args, "out", "")
-    if out_dir:
-        # 中身はファイルに置き、write_db の batch には file_path だけを渡す（同じ変更を窓口の文脈に何度も流さないため）
-        os.makedirs(out_dir, exist_ok=True)
-        slim = []
-        for e in out:
-            if os.path.basename(e["doc_id"]) != e["doc_id"] or e["doc_id"].startswith("."):
-                sys.exit(f"{e['doc_id']}: ファイル名にできない項目の ID")
-            fp = os.path.abspath(os.path.join(out_dir, e["doc_id"] + ".json"))
-            with open(fp, "w", encoding="utf-8") as f:
-                json.dump(e["data"], f, ensure_ascii=False)
-            slim.append({"op": e["op"], "collection": e["collection"], "doc_id": e["doc_id"], "file_path": fp})
-        json.dump(slim, sys.stdout, ensure_ascii=False, separators=(",", ":"))
-        print()
+    if _emit_slim_writes(out, getattr(args, "out", "")):
         return
     json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
     print()
+
+
+def _emit_slim_writes(out, out_dir):
+    """out_dir があれば中身を <out_dir>/<項目の ID>.json に置き、write_db の batch に渡す file_path だけの writes を出す。
+
+    同じ変更を窓口の文脈に何度も流さないため（出力と write_db の writes に data を載せない）。
+    """
+    if not out_dir:
+        return False
+    os.makedirs(out_dir, exist_ok=True)
+    slim = []
+    for e in out:
+        if os.path.basename(e["doc_id"]) != e["doc_id"] or e["doc_id"].startswith("."):
+            sys.exit(f"{e['doc_id']}: ファイル名にできない項目の ID")
+        fp = os.path.abspath(os.path.join(out_dir, e["doc_id"] + ".json"))
+        with open(fp, "w", encoding="utf-8") as f:
+            json.dump(e["data"], f, ensure_ascii=False)
+        slim.append({"op": e["op"], "collection": e["collection"], "doc_id": e["doc_id"], "file_path": fp})
+    json.dump(slim, sys.stdout, ensure_ascii=False, separators=(",", ":"))
+    print()
+    return True
 
 
 def receipt(args):
@@ -1025,7 +1033,10 @@ def receipt(args):
         })
     data = {"sources": norm_sources, "updatedAt": now}
     op = "update" if "_receipt" in board else "set"
-    json.dump([{"op": op, "collection": "items", "doc_id": "_receipt", "data": data}], sys.stdout, ensure_ascii=False, indent=1)
+    out = [{"op": op, "collection": "items", "doc_id": "_receipt", "data": data}]
+    if _emit_slim_writes(out, getattr(args, "out", "")):
+        return
+    json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
     print()
 
 
@@ -1049,6 +1060,7 @@ def main(argv=None, github_provider=None):
     rc.add_argument("--board", required=True)
     rc.add_argument("--sources", required=True)
     rc.add_argument("--now", default="")
+    rc.add_argument("--out", default="", help="writes --out と同じく、中身を <フォルダ>/_receipt.json に置き file_path だけの writes を出す")
     a = p.parse_args(argv)
     if a.cmd == "pending":
         pending(a, github_provider=github_provider)
