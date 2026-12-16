@@ -271,10 +271,8 @@ doc_files = [
     "docs/daily-guide.md",
     "docs/daily-guide.en.md",
     "docs/configuration.md",
-    "docs/troubleshooting.md",
     "docs/uninstall.md",
     "docs/faq.md",
-    "docs/internals.md",
     "docs/threat-model.md",
     "docs/output-usage.md",
     "docs/lifecycle.md",
@@ -310,7 +308,7 @@ arch_ptrs="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
 root = sys.argv[1]
 bad = []
-for fn in ("docs/internals.md",):
+for fn in ("docs/threat-model.md",):
     p = os.path.join(root, fn)
     with open(p, encoding="utf-8") as f:
         s = f.read()
@@ -320,15 +318,15 @@ for fn in ("docs/internals.md",):
 print(",".join(bad) if bad else "ok")
 PY
 )"
-check "docs/internals.md の強制手段ポインタがすべて実在する" "$arch_ptrs" "ok"
+check "docs/threat-model.md の強制手段ポインタがすべて実在する" "$arch_ptrs" "ok"
 
 failopen_claim="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
 root = sys.argv[1]
 bad = []
 for fn, pat in (
-    ("docs/internals.md", r"fail-open\s*とし[、,]\s*\x60?(?:self-check|yt\.py\s+setup\s+check)"),
-    ("docs/troubleshooting.md", r"fail-open\s*とし[、,]\s*\x60?(?:self-check|yt\.py\s+setup\s+check)"),
+    ("docs/threat-model.md", r"fail-open\s*とし[、,]\s*\x60?(?:self-check|yt\.py\s+setup\s+check)"),
+    ("docs/faq.md", r"fail-open\s*とし[、,]\s*\x60?(?:self-check|yt\.py\s+setup\s+check)"),
 ):
     txt = open(os.path.join(root, fn), encoding="utf-8").read()
     if re.search(pat, txt, re.I):

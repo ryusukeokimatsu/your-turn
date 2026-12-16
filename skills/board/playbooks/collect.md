@@ -11,7 +11,7 @@
 
 | ファイル | 読む人 | 読む条件 |
 |---|---|---|
-| [collect/github.md](collect/github.md) | GitHub を集めるサブエージェント | `packs.github` が `false` でない回（収集の 1 の GitHub Issues と、2・3） |
+| [collect/github.md](collect/github.md) | GitHub を集めるサブエージェント | `packs.github` が `false` でない回（「収集」の表の GitHub の担当） |
 | [collect/trackers.md](collect/trackers.md) | Issue の置き場を集めるサブエージェント | 収集の 1 で、課題の置き場が GitHub Issues 以外（Linear・Jira・Notion 等）の回 |
 | [collect/chat.md](collect/chat.md) | 連絡ツールを集めるサブエージェント | 収集の 4 で、連絡ツールが `なし`・`none` でない回 |
 | [collect/waiting.md](collect/waiting.md) | 窓口 | `board pending --plan` の `waiting` が空でないとき |
@@ -20,17 +20,27 @@
 
 ## 収集（すべて読み取り専用・並列実行）
 
-窓口には生の出力を入れない（SKILL.md の「窓口の決まり」）。使うツールと読む範囲は `~/.config/your-turn/profile.md` に従う。`~/.config/your-turn/config.json` で `packs.github` が `false`（GitHub を使わない環境）のときは、下の 2 と 3 および 1 の GitHub Issues の収集を飛ばし、GitHub 以外の課題の置き場（Linear・Jira・Notion 等）・連絡ツール・予定・メモから集め、既存の GitHub 項目は状態を保持する。窓口の `Messages` 肥大化を防ぐため、GitHub（1〜3 の検索・`yt.py github inspect-pr`）・WAITING の一覧（`yt.py board waiting`）・メモ走査は 1 つのサブエージェント（`model: "sonnet"`）、Issue トラッカー・連絡ツール・カレンダーもサブエージェント（`model: "sonnet"`）、セッション一覧の全件ページング走査（7）は軽量サブエージェント（`model: "haiku"`）へ並列委譲し、対象ごとに 1 行（ID、題名、状態、URL と、下の各項で取るもの）または scratchpad 上の要約ファイルパスだけを窓口に返させる。サブエージェントには、上の「読むファイル」でそのサブエージェントが読むファイルのパス（`<プラグインのルート>/skills/board/playbooks/collect/<ファイル>`）と、この手順と `profile.md` から写した読む範囲と返す形を渡し、ファイルを読んで従うよう書く。サブエージェントがファイルを読めないときだけ、窓口がそのファイルを読んで中身を写して渡す。
+窓口には生の出力を入れない（SKILL.md の「窓口の決まり」）。使うツールと読む範囲は `~/.config/your-turn/profile.md` に従う。`~/.config/your-turn/config.json` で `packs.github` が `false`（GitHub を使わない環境）のときは、下の 2 と 3 および 1 の GitHub Issues の収集を飛ばし、既存の GitHub 項目は状態を保持する。
+
+だれが何を集めるかは、次の表で決める。先に窓口が 6 の書き出しと `yt.py board waiting` の一覧を得てから、サブエージェントを並列に立てる。サブエージェントには、上の「読むファイル」で読むファイルのパス（`<プラグインのルート>/skills/board/playbooks/collect/<ファイル>`）と、この手順と `profile.md` から写した読む範囲を渡してファイルを読んで従うよう書き、対象ごとに 1 行（ID、題名、状態、URL と、下の各項で取るもの）か scratchpad 上の要約ファイルのパスだけを返させる。サブエージェントがファイルを読めないときだけ、窓口がそのファイルを読んで中身を写して渡す。
+
+| 担当 | 集めるもの |
+|---|---|
+| 窓口 | 6（書き出しはサブエージェントに依頼する）、`yt.py board pending --plan`、`yt.py board waiting` の一覧 |
+| GitHub のサブエージェント（`model: "sonnet"`） | 1 の GitHub Issues と 2・3、WAITING の項目のうち PR・GitHub Issue を待つものの読み直し（窓口が `board waiting` の一覧を渡す）、作業のセッションが作った PR の `yt.py github inspect-pr` |
+| Issue の置き場・連絡ツール・予定のサブエージェント（それぞれ `model: "sonnet"`） | 1 の GitHub Issues 以外、4、5 |
+| メモのサブエージェント（`model: "sonnet"`。GitHub のサブエージェントに兼ねさせてよい） | 8 |
+| セッションのサブエージェント（`model: "haiku"`） | 7 |
 
 1. **Issue**（`profile.md` の「課題の置き場」に従う。`自動`・`auto` または未指定のときは、Linear MCP が使えれば Linear、無ければ GitHub Issues を使う。Jira・Notion 等の指定があればその MCP / CLI で同様に担当分を読む。`なし`・`none` なら飛ばす）:
     - **Linear・Jira・Notion 等**（サブエージェント）: [collect/trackers.md](collect/trackers.md) に従う
     - **GitHub Issues**（ファイルとサブエージェント）: [collect/github.md](collect/github.md) の 1 に従う
 2. **レビュー依頼**（ファイル）: [collect/github.md](collect/github.md) の 2 に従う（人が書いた PR と、bot が書いた PR に分ける）
 3. **自分の open PR**（ファイル）: [collect/github.md](collect/github.md) の 3 に従う
-4. **連絡ツール**（`profile.md` の「連絡ツール」に従う。Slack・Chatwork・Discord・Teams 等のうち使うものをサブエージェントで読む。`なし`・`none` なら飛ばす）: [collect/chat.md](collect/chat.md) に従う。読む範囲は、`profile.md` に調整があればそれに従い、既定では直近 7 日の「①自分宛てのメンション、②DM、③自分が発言・開始したスレッド、④担当 Issue・PR にリンクされたスレッド」の 4 つだけとする（窓口が WAITING の項目の連絡ツールのリンクを開くときも、この範囲を当てる）
+4. **連絡ツール**（`profile.md` の「連絡ツール」に従う。Slack・Chatwork・Discord・Teams 等のうち使うものをサブエージェントで読む。`なし`・`none` なら飛ばす）: [collect/chat.md](collect/chat.md) に従う。読む範囲は chat.md にあり、WAITING の項目の連絡ツールのリンクを開くときも同じ範囲を当てる
 5. **予定**（`profile.md` の「予定ツール」に従う。Google Calendar・Outlook 等が使えればサブエージェントで読む。`なし`・`none` なら飛ばす）: 今日の予定（`profile.md` に先の日数の指定があればそれも含める）
-6. **ボード**: 収集の冒頭で、[answer.md](answer.md) の手順 1 の「読み出しの依頼文」でサブエージェントに `read_db` の `out_dir` 書き出しをさせ、フォルダのパスだけを受け取る（`read_db` の一覧は 1 回 1 万字ほどになるため窓口に入れない。ボードを更新する回では、書く直前にも同じ形で書き出し直す。通常の収集では `collection: "archive"` の一覧 `read_db` は行わない）
-7. **セッション**（Claude Code のデスクトップアプリで `list_sessions` を使えれば）: サブエージェント（`model: "haiku"`）で `ToolSearch` から `mcp__claude-code-remote__list_sessions` を読み込み、`list_sessions(mine: true, limit: 100)` を `has_more == false` まで全件ページング走査させ、①`archived != true` の全セッション（確認待ち・作業中は最後の報告要約付き）＋ ②手順 6 の書き出しボード項目が参照する `session_*` 全件の稼働・アーカイブ状態 ＋ ③`{totalScanned, exhausted: true}` だけを 1 行ずつ窓口へ返させる（生の `list_sessions` 応答を窓口に入れない）。報告がユーザーに判断や答えを求めていて、ボードに項目が無ければ、TODO に載せる。答えはそのセッションでするように書く
+6. **ボード**: 収集の冒頭で、[answer.md](answer.md) の手順 1 の「読み出しの依頼文」でサブエージェントに `read_db` の `out_dir` 書き出しをさせ、フォルダのパスだけを受け取る（`read_db` の一覧は 1 回 1 万字ほどになるため窓口に入れない。通常の収集では `collection: "archive"` の一覧 `read_db` は行わない）
+7. **セッション**（Claude Code のデスクトップアプリで `list_sessions` を使えれば）: サブエージェントで `ToolSearch` から `mcp__claude-code-remote__list_sessions` を読み込み、`list_sessions(mine: true, limit: 100)` を `has_more == false` まで全件ページング走査させ、①`archived != true` の全セッション（確認待ち・作業中は最後の報告要約付き）＋ ②手順 6 の書き出しボード項目が参照する `session_*` 全件の稼働・アーカイブ状態 ＋ ③`{totalScanned, exhausted: true}` だけを 1 行ずつ窓口へ返させる（生の `list_sessions` 応答を窓口に入れない）。報告がユーザーに判断や答えを求めていて、ボードに項目が無ければ、TODO に載せる。答えはそのセッションでするように書く
 8. **メモ**: `profile.md` の「メモの置き場」にフォルダの指定（複数可）があれば、各フォルダ配下（サブフォルダを含む。`archive/` の中は除く）の `.md` 文書の「次にすること」（または `Next actions`）のうち、チェックの付いていないもの。指定が無いか `なし`・`none` なら読まない
 9. （会話中に特定の案件への言及があれば、その Issue/リポジトリを優先的に深掘り）
 
@@ -56,7 +66,7 @@
 - メモの「次にすること」で付いていないものは、TODO に載せる（ID は `note-<文書の名前>-<項目の短い名前>`）。同じものが Issue やボードの項目にあれば載せない
 - Slack で拾ったものが自分宛てかどうかがはっきりしないときは、そう書いて載せる
 - Issue の項目の `detail` には、収集の 1 で取った `blockedBy` と `relatedTo` があれば「つながり: 」で書く。ボードにほかの項目がある Issue は、その項目の ID も書く。窓口や作業のセッションが Linear で関連になっていないつながりに気づいたら、項目の説明に書くだけでなく、ユーザーが担当の Issue の `relatedTo` に足してよい
-- 待たせている日数と、止まっている日数は、事実として説明に書く。何日から古いかの線は引かない。日数で列を移すのは、WAITING の項目の 3 営業日（「ボードの更新」）だけである
+- 待たせている日数と、止まっている日数は、事実として説明に書く。何日から古いかの線は引かない。日数で列を移すのは、WAITING の項目の 3 営業日（「ボードの更新」）と、ON HOLD の項目の 14 日（[collect/waiting.md](collect/waiting.md)）だけである
 
 ## ボードの更新
 
@@ -70,23 +80,19 @@
 | まだ進めていない返事がある（`repliedAt` があり、`handledAt` がそれより前か、ない。`forwardedAt` がある配送済みも含む） | 変えない。返事が残っていること（配送済みで作業セッション未完了ならその旨）を報告に出す |
 | 上のどれでもない | 列か `ask` が変わるときは、今の状態に合わせて聞き方を書き直す。列も `ask` も変わらなければ、変わった内容だけを反映する |
 
-新規・既存の項目は、`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <書き出したフォルダ> --changes - --out <scratchpad>/writes-<時刻>`（標準入力または `--changes <変更のファイル>`）の出力（`file_path` だけの `writes`）と、今回の収集結果を記録した証跡レシート `python3 -B <プラグインのルート>/scripts/yt.py board receipt --board <書き出したフォルダ> --sources - --out <writes と同じフォルダ>`（標準入力または `--sources <レシート JSON>`。各発生源の `name`・`status`［`ok` / `unverified` / `skipped`］・`checkedAt`・`found`・`placed`・失敗時の `reason` を記録）の出力（これも `file_path` だけ）を、1 つの配列につないで `write_db` の batch の `writes` に 1 回で渡す（中身はファイルにあるので、変更とレシートを `writes` に書き写さない）。変更に含める欄は [../references/items.md](../references/items.md) に、返事の扱いは [answer.md](answer.md) の「返事の扱い」に従う。
+新規・既存の項目は、`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <書き出したフォルダ> --changes - --out <scratchpad>/writes-<時刻>`の出力（`file_path` だけの `writes`）と、今回の収集結果を記録した証跡レシート `python3 -B <プラグインのルート>/scripts/yt.py board receipt --board <書き出したフォルダ> --sources - --out <writes と同じフォルダ>`（各発生源の `name`・`status`［`ok` / `unverified` / `skipped`］・`checkedAt`・`found`・`placed`・失敗時の `reason` を記録）の出力（これも `file_path` だけ）を、1 つの配列につないで `write_db` の batch の `writes` に 1 回で渡す（中身はファイルにあるので、変更とレシートを `writes` に書き写さない）。変更に含める欄は [../references/items.md](../references/items.md) に、返事の扱いは [answer.md](answer.md) の「返事の扱い」に従う。
 
 `source` が `board` の項目のうち、対象が集まらなくなったもの（マージされた、閉じられた、返信した、レビューした）は、元の置き場と紐づく Issue の残作業を確かめ、[../references/items.md](../references/items.md)に従って残作業が無ければ DONE に移し（`ask` に理由を書く）、残作業があれば次の TODO または WAITING に更新する。`source` が `board` でない項目（作業のセッションが書いた項目や、元の置き場を持たず会話から直接載せた `chat-*` の項目）は、対象を集めていなければ変えない。ただし、WAITING の項目は次の決まりで読み直す。
 
-WAITING の項目は、作ったのがだれかにかかわらず、毎回すべて読み直す。一覧は `python3 -B <プラグインのルート>/scripts/yt.py board waiting --board <書き出したフォルダ>` で出す（状況を聞かれたときも、これを使う）。
+WAITING の項目は、作ったのがだれかにかかわらず、毎回すべて読み直す。一覧は `python3 -B <プラグインのルート>/scripts/yt.py board waiting --board <書き出したフォルダ>` で出す（状況を聞かれたときも、これを使う。読み直しの担当は「収集」の表）。
 
-- `waitFor`（何が起きたら動かすか）と、元の置き場（`url`、`links`、作業のセッション）を読み、起きていれば、TODO か DONE に移す（連絡ツールのリンクを開く前にも現在の `profile.md` の読む範囲を当て、範囲外にした対象は開かずに今の状態を保つ）
-- `board pending --plan` の `waiting`（ボードを更新する回は書く直前に実行したもの。状況確認だけの回でも 1 回実行して読む）が空でなければ、[collect/waiting.md](collect/waiting.md) に従って、挙がった項目（人の動きがあった待ちと ON HOLD の項目、`yt.py check done` と同じ判定の区分）を TODO か DONE に移す（状況確認だけの回では移さず、報告に出す）
+- `waitFor`（何が起きたら動かすか）と、元の置き場（`url`、`links`、作業のセッション）を読み、起きていれば、TODO か DONE に移す（連絡ツールのリンクは、読む範囲の外なら開かずに今の状態を保つ）
+- `board pending --plan` の `waiting`（ボードを更新する回は書く直前に実行したもの。状況確認だけの回でも 1 回実行して読む）が空でなければ、[collect/waiting.md](collect/waiting.md) に従って、挙がった項目を動かす
 - ボードを更新する回で `packs.github` が有効かつ `subscribe_pr_activity` が使える窓口では、[../references/watch.md](../references/watch.md) に従って、人の動きを待つ WAITING の PR のうちこの窓口でまだ購読していないものを購読する（ほかのセッションが購読中と出たものはそのまま任せる）
 - `waitFor` の無い WAITING の項目には、元の置き場から読み取って書く。読み取れなければ、TODO に出して聞く
 - 元の置き場の最後の動きから 3 営業日たっていれば、止まっていることを書いて、TODO に出す（催促するか、やめるかを聞く）
 
-DONE の項目が画面に出るのは、DONE にした日のあいだだけである。前日以前の DONE の退避と、完了した子セッションの整理は、「今どうなってる？」のような状況確認だけの回では行わず、**「さあやるぞ」「更新して」「ボードを更新して」「整理して」と言われた回**（子セッションの整理は `answer.md` で完了にした直後も含む）で、上の「読むファイル」の条件に当たるときに [collect/cleanup.md](collect/cleanup.md) に従って行う。
-
-### TODO の順番
-
-付け方は [collect/rank.md](collect/rank.md) にある。上の「読むファイル」の条件に当たる回で読む。
+DONE の項目が画面に出るのは、DONE にした日のあいだだけである。前日以前の DONE の退避と、完了した子セッションのアーカイブは、上の「読むファイル」の条件に当たるときに [collect/cleanup.md](collect/cleanup.md) に従って行う。TODO の順番の付け方は [collect/rank.md](collect/rank.md) にある。
 
 ## 載せ漏れの突き合わせ
 
@@ -119,4 +125,4 @@ DONE の項目が画面に出るのは、DONE にした日のあいだだけで�
 <認証エラー等で確認できなかったソース。無ければ「なし」>
 ```
 
-AI に任せられる作業は、手順が明確で判断を含まない作業（ビルドエラー解決、テスト追加、ドラフト作成、整合性チェック等）とする。ボード更新回の「載せ漏れの突き合わせ」の手順 4（`yt.py retro nudge --record`）が 1 行を出力したときだけ、報告末尾にそのまま 1 行添える（空なら何も書かない）。
+AI に任せられる作業は、手順が明確で判断を含まない作業（ビルドエラー解決、テスト追加、ドラフト作成、整合性チェック等）とする。
