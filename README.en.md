@@ -6,7 +6,7 @@
 
 <p align="center"><strong>Open your board in the morning to find the decisions waiting on you — each with sources and options ready to pick.</strong><br><a href="README.md">日本語</a></p>
 
-YOUR TURN!!! is a Claude Code plugin that gathers your pending decisions from parallel worker sessions and connected tools such as GitHub, Linear, and Slack onto one personal browser board. It performs "decision aggregation". You pick an option on the board, save your reply, and press "Send to Claude" on the board (or tell the chat "Replied") to run approved actions or dispatch worker sessions.
+YOUR TURN!!! is a Claude Code plugin that gathers your pending decisions from parallel worker sessions and connected tools such as GitHub, Linear, and Slack onto one personal browser board. It performs "decision aggregation". You pick an option on the board, save your reply, and press "Send to Claude" on the board (or tell the chat "Replied") ; Claude then reads your saved replies and runs approved actions or dispatches worker sessions (the saved reply is the approval; the button only signals Claude to start reading).
 
 Adoptions, deferrals, and later reversals of recommendations are tallied, and the collection rules, stop conditions, and skills keep being revised, so the judgment of what to delegate and where to stop grows. Production measurements are summarized in [this write-up](https://zenn.dev/ryskokmt/articles/db91969413acf9).
 
@@ -14,14 +14,14 @@ Adoptions, deferrals, and later reversals of recommendations are tallied, and th
 
 ## Install
 
-Prerequisite: Claude Code on macOS / Linux.
+Prerequisites: Claude Code on macOS / Linux, `python3`, and `gh` (after `gh auth login`) plus `git` if you use GitHub.
 
 ```bash
 claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-After installing, run `/your-turn:setup` in the Claude Code desktop app. The stop gate that holds merges and external posts does not work until setup creates `~/.config/your-turn/config.json`. To pin a release version, see "版を固定して入れる" (pinning a version) in [docs/configuration.md](docs/configuration.md#版を固定して入れる).
+After installing, run `/your-turn:setup` in the Claude Code desktop app. Setup asks a few questions, creates `~/.config/your-turn/config.json` and `profile.md`, creates your board, and shows its URL (bookmark it). The stop gate that holds merges and external posts does not work until setup creates `~/.config/your-turn/config.json`. To pin a release version, see "版を固定して入れる" (pinning a version) in [docs/configuration.md](docs/configuration.md#版を固定して入れる).
 
 The decision board and parallel worker sessions run in desktop app sessions.
 
