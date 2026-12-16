@@ -205,16 +205,20 @@ def _dispatch_playbook(item, reply, reply_state=None):
     return pb
 
 
+CLOSE_WORDS = ("やらない", "済んだ")
+
+
 def _classify_route(item, pending_replies):
-    if str(item.get("session") or "").strip():
-        return "forward_session"
     latest = pending_replies[-1] if pending_replies else {}
     rep = str(latest.get("reply") or "").strip()
     note = str(latest.get("replyNote") or "").strip()
+    # 終わりの答え（補足なし）は、作業のセッションや choiceWork より先に、窓口が元の置き場を確かめる。
+    if rep in CLOSE_WORDS and not note:
+        return "close_only"
+    if str(item.get("session") or "").strip():
+        return "forward_session"
     if _dispatch_playbook(item, rep, latest.get("state") if "state" in latest else None):
         return "dispatch_session"
-    if rep == "やらない" and not note:
-        return "close_only"
     if rep == "あとで" and not note:
         return "hold"
     return "handle_in_hub"
@@ -797,6 +801,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             )
             if cb_err:
                 sys.exit(f"{item_id}: {cb_err}")
+        if isinstance(eff_cb, dict) and set(strip_tombstones_dict(eff_cb)) & set(CLOSE_WORDS):
+            # ページはどの項目にも「やらない」「済んだ」を足す。これに操作を束ねると、閉じるつもりの返事が承認になる。
+            sys.exit(f"{item_id}: 「やらない」「済んだ」には choiceBindings を付けない（ページが全項目に足す終わりの答えのため）。操作には別の選択肢名を使う")
         if "choiceWork" in cleaned or (("choices" in cleaned or "choiceBindings" in cleaned) and (old or {}).get("choiceWork") and not moved):
             eff_cw = cleaned["choiceWork"] if "choiceWork" in cleaned else (old or {}).get("choiceWork")
             _validate_choice_work(item_id, eff_cw, eff_choices, eff_cb)
@@ -935,7 +942,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             handled_changed = "handledAt" in data and ("handledAt" not in old or old["handledAt"] != data["handledAt"])
             if not eff_changed and not handled_changed:
                 continue
-            if not eff_changed and (old.get("column") or "you") == "waiting":
+            if not (eff_changed - {"forwardedAt"}) and (old.get("column") or "you") == "waiting":
                 # WAITING の項目の返事を進めただけでは updatedAt を進めない（check woken が、その間に届いたレビューを取りこぼすため）。
                 data.pop("updatedAt", None)
             if not handled_changed and eff_changed and eff_changed <= ORDER_ONLY and "handled" not in change and "forwarded" not in change:

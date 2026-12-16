@@ -1111,6 +1111,25 @@ check "pending --plan は WAITING の項目に保存された補足も窓口で�
 check "pending --plan は窓口が待ち先を読めるよう、進める返事の項目に column と waitFor を出す" \
   "$(YOUR_TURN_STATE_DIR="$WORK/wr-state" python3 -B "$YT" board pending --board "$WR" --plan | jq -r '.items[] | select(.id=="pr-acme-app-50") | [.column, .waitFor] | join("|")')" \
   "waiting|acme/app#50 のレビュー" yes
+CW="$WORK/close-word-board"
+mkdir -p "$CW"
+cat >"$CW/pr-acme-app-60.json" <<'EOF'
+{"title":"PR 60","column":"waiting","session":"session_worker60","waitFor":"session_worker60","ask":"作業待ち","reply":"やらない","replyNote":"","repliedAt":"2026-12-01T01:00:00Z","handledAt":"","forwardedAt":"","replies":[{"repliedAt":"2026-12-01T01:00:00Z","reply":"やらない","replyNote":"","state":""}]}
+EOF
+cat >"$CW/issue-acme-61.json" <<'EOF'
+{"title":"Issue 61","column":"you","ask":"始めるか","choices":["始める"],"choiceWork":{"始める":"build"},"reply":"済んだ","replyNote":"","repliedAt":"2026-12-01T01:00:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-01T01:00:00Z","reply":"済んだ","replyNote":"","state":""}]}
+EOF
+cat >"$CW/pr-acme-app-62.json" <<'EOF'
+{"title":"PR 62","column":"waiting","waitFor":"acme/app#62 のレビュー","ask":"待ち","reply":"","replyNote":"催促して","repliedAt":"2026-12-01T01:00:00Z","handledAt":"","forwardedAt":"2026-12-01T01:00:00Z","replies":[{"repliedAt":"2026-12-01T01:00:00Z","reply":"","replyNote":"催促して","state":""}]}
+EOF
+cw_plan="$(YOUR_TURN_STATE_DIR="$WORK/cw-state" python3 -B "$YT" board pending --board "$CW" --plan --include-forwarded)"
+check "pending --plan は補足なしの終わりの答え（やらない・済んだ）を、作業のセッションや choiceWork より先に close_only に回す" \
+  "$(jq -r '[.items[] | select(.id=="pr-acme-app-60" or .id=="issue-acme-61") | .route] | join("|")' <<<"$cw_plan")" "close_only|close_only" yes
+check "board writes は「済んだ」「やらない」に choiceBindings を付けた書き込みを止める（閉じる返事を承認にしない）" \
+  "$(echo '{"pr-acme-app-63": {"column": "you", "url": "https://github.com/acme/app/pull/63", "title": "PR 63", "ask": "どうする", "choices": ["済んだ", "見送る"], "choiceBindings": {"済んだ": {"action": "merge", "target": "acme/app#63"}}, "detail": "おすすめ: 見送る\n根拠: `a.py:1`\n読んだもの: a.py"}}' | python3 -B "$YT" board writes --board "$CW" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
+check "board writes は配送済みの WAITING の項目を進めて配送印を消すときも updatedAt を進めない" \
+  "$(echo '{"pr-acme-app-62": {"handled": true}}' | python3 -B "$YT" board writes --board "$CW" --changes - 2>/dev/null | jq -r '.[0].data | [has("handledAt"), has("updatedAt")] | map(tostring) | join("|")')" \
+  "true|false" yes
 check "board writes は WAITING の項目の返事を進めただけでは updatedAt を進めない（その間のレビューを check woken が取りこぼさない）" \
   "$(echo '{"pr-acme-app-50": {"handled": true}}' | python3 -B "$YT" board writes --board "$WR" --changes - 2>/dev/null | jq -r '.[0].data | [has("handledAt"), has("updatedAt")] | map(tostring) | join("|")')" \
   "true|false" yes

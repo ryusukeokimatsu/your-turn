@@ -477,6 +477,9 @@ __assert("開いたあとに WAITING の待ち先が変わったら、古い画�
 waitRow = __BY_ID["col-waiting"].children.filter(function(li){ return li.textContent.indexOf("CI 待ち") >= 0; })[0];
 wta = __walk(waitRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
 __assert("WAITING の補足欄は窓口への言づてと分かる案内を出す", /^Note for Claude/.test(wta.placeholder), "true");
+var nPatchRedraw = __PATCHES.length;
+__buttons(waitRow, "Save reply")[0].trigger("click");
+__assert("待ち先が変わる前に書いた下書きは、再描画後の新しい画面でも 1 回目は保存せずに読み直しを促す", __PATCHES.length - nPatchRedraw, "0");
 wta.value = "先方に催促して";
 wta.trigger("input");
 __buttons(waitRow, "Save reply")[0].trigger("click");
@@ -490,6 +493,29 @@ __assert("補足を保存した WAITING の項目は REPLIED にまとまり、W
 waitSend[0].trigger("click");
 var sentW = __ROOM_SENT[__ROOM_SENT.length - 1] || {data: {}};
 __assert("Send to Claude が WAITING の項目の ID も運ぶ", Array.isArray(sentW.data.items) && sentW.data.items.indexOf("wait-1") >= 0, "true");
+// --- 終わりの答え: 再描画で消えない・補足だけの「済んだ」も同じ扱い・窓口が DONE にした項目は Back to TODO を出さない
+__DOCS["wait-2"] = {title: "相手の返事待ち", column: "waiting", ask: "返事待ち", waitFor: "2026-12-20", updatedAt: nowIso};
+__emitSnap();
+function __waitRow2(){ return __BY_ID["col-waiting"].children.filter(function(li){ return li.textContent.indexOf("相手の返事待ち") >= 0; })[0]; }
+__buttons(__waitRow2(), "Already done")[0].trigger("click");
+__DOCS["other-x"] = {title: "別の項目", column: "you", ask: "x", updatedAt: nowIso};
+__emitSnap();
+__buttons(__waitRow2(), "Save reply")[0].trigger("click");
+var pW2 = __PATCHES[__PATCHES.length - 1];
+__assert("WAITING で選んだ Already done は、別の項目の更新で再描画されても消えずに保存される", [pW2.id, pW2.patch.reply].join("|"), "wait-2|済んだ");
+__DOCS["note-only"] = {title: "メモだけ", column: "you", ask: "n", choices: ["A"], updatedAt: nowIso};
+__emitSnap();
+var noRow = __BY_ID["col-you"].children.filter(function(li){ return li.textContent.indexOf("メモだけ") >= 0; })[0];
+var nta = __walk(noRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
+nta.value = "済んだ。";
+nta.trigger("input");
+__buttons(noRow, "Save reply")[0].trigger("click");
+var pNo = __PATCHES[__PATCHES.length - 1];
+__assert("補足に「済んだ。」だけを書いた返事は、Already done を選んだのと同じ reply で保存する", [pNo.id, pNo.patch.reply, pNo.patch.replyNote].join("|"), "note-only|済んだ|");
+__DOCS["hub-done"] = {title: "窓口が閉じた", column: "done", ask: "d", doneBy: "user", reply: "やらない", repliedAt: "2026-12-01T00:00:00Z", handledAt: "2026-12-01T00:00:00Z", updatedAt: nowIso};
+__emitSnap();
+var hdRow = __BY_ID["col-done"].children.filter(function(li){ return li.textContent.indexOf("窓口が閉じた") >= 0; })[0];
+__assert("窓口が DONE にした項目（doneUndo なし）には、選び直せない Back to TODO を出さない", __buttons(hdRow, "Back to TODO").length, "0");
 // --- 並べ順: userRank か rank の小さい順、どちらも無い項目はそのあとに updatedAt の新しい順
 function __todoTitles(){
   return __BY_ID["col-you"].children.filter(function(li){ return /\bitem\b/.test(li.className); })

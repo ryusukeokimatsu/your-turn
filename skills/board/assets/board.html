@@ -468,7 +468,8 @@ body.dragging .drop.over{border-color:var(--you)}
       var drow = document.createElement("div");
       drow.className = "row";
       // ページで済みにした項目は、押し間違いを戻せるようにする（ページ即時完了の記録 doneUndo があるときだけその 1 件と handledAt を巻き戻す）。
-      if(d.doneBy === "user" && d.handledAt && isoCmp(d.handledAt, d.repliedAt) === 0){
+      // 窓口が DONE にした項目は、選択肢などの欄が空になっているので、戻しても選び直せない。戻したいときは窓口に頼む。
+      if(d.doneBy === "user" && d.doneUndo && d.handledAt && isoCmp(d.handledAt, d.repliedAt) === 0){
         var back = text("button", "Back to TODO");
         back.type = "button";
         back.addEventListener("click", function(){
@@ -548,7 +549,9 @@ body.dragging .drop.over{border-color:var(--you)}
     // WAITING の項目の返事は、窓口への言づて（補足）だけにする。前の選択を戻すと、同じ操作をもう一度承認できてしまうため。
     var noteOnly = colOf(d) === "waiting";
     var notePh = noteOnly ? WAITING_NOTE_PLACEHOLDER : DEFAULT_NOTE_PLACEHOLDER;
-    var picked = noteOnly ? "" : (draft.reply !== undefined ? draft.reply : (showReply ? (d.reply || "") : ""));
+    var picked = noteOnly
+      ? (CLOSE_WORDS.indexOf(draft.reply) >= 0 ? draft.reply : "")
+      : (draft.reply !== undefined ? draft.reply : (showReply ? (d.reply || "") : ""));
     var rec = noteOnly ? "" : (typeof d.recommendedChoice === "string" && d.recommendedChoice && Array.isArray(d.choices) && d.choices.indexOf(d.recommendedChoice) >= 0)
       ? d.recommendedChoice
       : recommendedChoice(d.detail, d.choices);
@@ -586,7 +589,7 @@ body.dragging .drop.over{border-color:var(--you)}
         // 選んでいる答えをもう一度押すと、選ぶのをやめる。補足だけを返したいときに使う。
         b.addEventListener("click", function(){
           picked = picked === cStr ? "" : cStr;
-          (drafts[id] = drafts[id] || {}).reply = picked;
+          draftFor(id, d).reply = picked;
           Array.prototype.forEach.call(cs.children, function(x){ x.className = x === b && picked ? "on" : ""; });
           syncOverride();
         });
@@ -607,7 +610,7 @@ body.dragging .drop.over{border-color:var(--you)}
           var cur = ta.value ? ta.value.trim() : "";
           if(!noteHasChip(cur, lbl)){
             ta.value = cur ? cur + "; " + lbl : lbl;
-            (drafts[id] = drafts[id] || {}).note = ta.value;
+            draftFor(id, d).note = ta.value;
           }
           syncChips();
         });
@@ -620,7 +623,7 @@ body.dragging .drop.over{border-color:var(--you)}
     ta.setAttribute("aria-label", "Reply or note");
     ta.placeholder = notePh;
     ta.value = draft.note !== undefined ? draft.note : (showReply ? (d.replyNote || "") : "");
-    ta.addEventListener("input", function(){ (drafts[id] = drafts[id] || {}).note = ta.value; syncChips(); });
+    ta.addEventListener("input", function(){ draftFor(id, d).note = ta.value; syncChips(); });
     syncOverride();
     box.appendChild(ta);
     var r = document.createElement("div");
@@ -629,6 +632,9 @@ body.dragging .drop.over{border-color:var(--you)}
     send.type = "button";
     send.addEventListener("click", function(){
       if(!picked && !ta.value.trim()){ say("Pick an answer or write something before saving."); return; }
+      // 書き始めたあとに問いか待ち先が変わっていたら、一度止めて読み直してもらう（もう一度押せば、今の問いへの返事として保存する）。
+      var dr0 = drafts[id];
+      if(dr0 && dr0.base && dr0.base !== askKey(d)){ dr0.base = askKey(d); say("The item changed while you were typing. Check the latest ask, then press Save reply again."); return; }
       saveReply(send, id, d, picked, ta.value.trim());
     });
     r.appendChild(send);
@@ -684,6 +690,9 @@ body.dragging .drop.over{border-color:var(--you)}
     if(Array.isArray(d.replies)) return d.replies;
     return d.repliedAt ? [{repliedAt: d.repliedAt, reply: d.reply || "", replyNote: d.replyNote || "", state: d.state || ""}] : [];
   }
+  // 下書きは、書き始めたときの問い（askKey）を覚えておく。保存の前に、問いが変わっていないかを比べるため。
+  function askKey(d){ return [colOf(d), d.askVersion || "", d.ask || "", d.waitFor || ""].join("\u0001"); }
+  function draftFor(id, d){ var x = drafts[id] = drafts[id] || {}; if(!x.base) x.base = askKey(d); return x; }
   function makeReplyId(){
     return "r_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
   }
@@ -700,6 +709,9 @@ body.dragging .drop.over{border-color:var(--you)}
     }
     var at = new Date().toISOString();
     var rid = makeReplyId();
+    // 補足に終わりの答えだけを書いたときは、選んだのと同じに扱う（決定の記録と振り返りが reply で数えるため）。
+    var bare = String(note || "").replace(/[\s。．.！!]+$/, "").trim();
+    if(!reply && CLOSE_WORDS.indexOf(bare) >= 0){ reply = bare; note = ""; }
     if(colOf(cur) === "waiting" && CLOSE_WORDS.indexOf(reply) < 0) reply = "";
     var entry = {replyId: rid, askVersion: cur.askVersion || "", repliedAt: at, reply: reply, replyNote: note,
       state: cur.state || "", diffSha256: cur.diffSha256 || "", detail: cur.detail || "",
