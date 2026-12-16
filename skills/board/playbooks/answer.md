@@ -27,7 +27,7 @@
     `waiting` に挙がった項目は、[collect/waiting.md](collect/waiting.md) に従って TODO か DONE に移す。
 
 3. **窓口で進める（`handle_in_hub`）。** 1 回で終わる承認済みの操作（マージ、approve、レビュー投稿、base の取り込み）と独立した調査は、項目の `file` と URL を渡したサブエージェントに並列で任せてよい。依頼文には「`yt.py approval grant --from-board <file>` の出力の操作を、1 つずつ単一コマンドで実行する。報告は 3 行以内（項目の ID、操作ごとの結果と URL、残ったこと）にする」とだけ書く。
-    - 返事が `choices` の 1 つを選び補足が無い（設定済みの証跡 URL だけの補足を含む）ときは、`choiceBindings` があれば `python3 -B <プラグインのルート>/scripts/yt.py approval grant --from-board <file>` で記録にし、出力の `ops` を 1 つずつ単一コマンド（先頭の `cd <dir> &&` と `<<'EOF'` は可）で実行する。PR マージは出力の `command` をそのまま使う。通らないときは、返った 1 行の通し方に従う。head が変わって実質差分も変わったなど前提が違うときは、進めずに違いを項目に書いて TODO で聞き直す（`handled` は付ける）。
+    - 返事が `choices` の 1 つを選び補足が無い（設定済みの証跡 URL だけの補足を含む）ときは、`choiceBindings` があれば `python3 -B <プラグインのルート>/scripts/yt.py approval grant --from-board <file>` で記録にする。承認した GitHub 操作（マージ・レビュー・コメント・起票・クローズ・ラベル・レビュアー）は、コマンド構文の揺れや二重承認を避けるため `python3 -B <プラグインのルート>/scripts/yt.py exec <granted>`（複数操作は `--op <番号>` または順に実行）で実行する。それ以外の操作は出力の `ops` を 1 つずつ単一コマンド（先頭の `cd <dir> &&` と `<<'EOF'` は可）で実行する。通らないときは、返った 1 行の通し方に従う。head が変わって実質差分も変わったなど前提が違うときは、進めずに違いを項目に書いて TODO で聞き直す（`handled` は付ける）。
     - 送信先が受け付けなかったと分かる失敗（HTTP の 4xx・503、別のフックの差し止め）はそのまま再実行できる。受け付けたか分からない（タイムアウト・中断）操作は、送信先を読み直し、`yt.py approval resolve <記録> --op <番号> --done`（されていなければ `--not-done`）を実行してから進める。
     - 補足が質問なら、調べて答える。選んだ操作と別の頼みなら、[../references/stop-rules.md](../references/stop-rules.md) の「止まる所」・`profile.md` の優先規則に当たるかを確かめ、当たらなければ進め、当たれば案を出す。
     - WAITING の項目に付いた補足（ページは WAITING の項目にも返事を保存でき、REPLIED にまとめて出す）は、待ち先への言づてか質問として読み、答えるか進めてから、待ちが続くなら WAITING のまま `handled` を付ける。
