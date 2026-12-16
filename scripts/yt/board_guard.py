@@ -19,7 +19,7 @@ from yt.approval import (
     norm_target,
     validate_item_choice_bindings_scope,
 )
-from yt.drafts import op_drafts
+from yt.drafts import _draft_sections, op_drafts
 from yt.config import board_guard_state_dir, board_items_cache_path, decide_pair_mode, resolve_board_id
 
 SKEW_SECONDS = 120
@@ -248,8 +248,7 @@ def _unbound_external_choices(doc_id: str, choices: Any, cb_val: Any, work_val: 
 
 
 # 投稿の文面に付けがちな見出し。停止ゲートは区切りの中の 1 行目を件名、空行のあとを本文として読むため、見出しも文面の一部になる
-DELIM_LINE_RE = re.compile(r"^\s*-{3,}", re.M)
-POST_DRAFT_HEADING_RE = re.compile(r"^[#*_`>\s-]*(?:タイトル|件名|題名|本文|説明|title|subject|body|description)[*_`]*\s*[:：]", re.I)
+POST_DRAFT_HEADING_RE = re.compile(r"^[#*_`+・\s-]*(?:タイトル|件名|題名|本文|説明|title|subject|body|description)[*_`]*\s*[:：]", re.I)
 
 
 def _post_draft_problem(doc_id: str, item: Dict[str, Any]) -> str:
@@ -263,7 +262,8 @@ def _post_draft_problem(doc_id: str, item: Dict[str, Any]) -> str:
             continue
         per = op_drafts(doc_id, detail, choices, reply, ops)
         if isinstance(per, str):
-            return per
+            why = per
+            break
         seen: List[Any] = []
         for op, ent in zip(ops, per):
             if op["action"] != "external_post" or op["kind"] != "post":
@@ -276,7 +276,7 @@ def _post_draft_problem(doc_id: str, item: Dict[str, Any]) -> str:
             # 区切りが無いと、起票先の根拠の行などが件名に混ざる）
             if not drafts:
                 why = f"「{reply}」の文面が取り出せない"
-            elif creates and (not pairs or not DELIM_LINE_RE.search(detail)):
+            elif creates and (not pairs or not _draft_sections(detail)[1]):
                 why = f"「{reply}」は起票なのに、`---` 区切りの中から件名と本文の組が取り出せない"
             elif creates and any(ent is x for x in seen):
                 why = f"「{reply}」の起票が複数あるのに、起票ごとの節（--- 起票 1 --- など）が足りず同じ文面を使う"
@@ -706,8 +706,9 @@ def validate_write_docs(
                         f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（board の「項目の書き方」）"
                     )
         eff_col_pd = eff_item.get("column") if eff_item.get("column") is not None else "you"
-        implied_wait_pd = entry["op"] == "update" and "column" not in d and bool(str(d.get("waitFor") or "").strip())
-        if eff_col_pd not in ("waiting", "done") and not implied_wait_pd and (
+        # 今の項目が分からない update（スナップショットの無い直の write_db）で detail を書かないときは、文面を読めないので見ない
+        unknown_pd = entry["op"] == "update" and old_item is None and "detail" not in d
+        if eff_col_pd not in ("waiting", "done") and not unknown_pd and (
             entry["op"] == "set" or any(k in d for k in ("detail", "choiceBindings", "choices", "column", "ask"))
         ):
             pd_err = _post_draft_problem(doc_id, eff_item)

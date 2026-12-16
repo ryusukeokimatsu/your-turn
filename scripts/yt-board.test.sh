@@ -1205,8 +1205,9 @@ check "writes_rejects_post_draft_missing_second: 2 件目の節が空" \
   "$(pd_writes "$(pd_multi chat-pd-9 $'--- 起票 1 ---\n件名 1\n\n本文 1\n--- 起票 2 ---\n---')")" "exit=1" yes
 check "writes_accepts_post_draft_multi: 2 件の節がどちらも「件名、空行、本文」なら通す" \
   "$(pd_writes "$(pd_multi chat-pd-10 $'--- 起票 1 ---\n件名 1\n\n本文 1\n--- 起票 2 ---\n件名 2\n\n本文 2\n---')")" "exit=0" yes
-check "writes_rejects_post_draft_section_mismatch: 起票 1 件に節が 2 つあり、どれを使うか決まらない" \
-  "$(pd_writes "$(pd_item chat-pd-11 $'--- 案 A ---\n件名 A\n\n本文 A\n--- 案 B ---\n件名 B\n\n本文 B\n---' linear-team:ENG)")" "exit=1" yes
+pd_mis="$(pd_writes "$(pd_item chat-pd-11 $'--- 案 A ---\n件名 A\n\n本文 A\n--- 案 B ---\n件名 B\n\n本文 B\n---' linear-team:ENG)")"
+check "writes_rejects_post_draft_section_mismatch: 起票 1 件に節が 2 つあり、どれを使うか決まらない" "$pd_mis" "exit=1" yes
+check "writes_rejects_post_draft_section_mismatch: 正しい書き方の例を出す" "$pd_mis" "<件名の 1 行>" yes
 check "writes_rejects_post_draft_missing: 起票 1 件でも件名と本文の組が無ければ拒む（項目の題名を件名にする読み方を狙って書かないため）" \
   "$(pd_writes "$(pd_item chat-pd-4b 'linear-team:ENG に立てる' linear-team:ENG)")" "exit=1" yes
 check "writes_rejects_post_draft_undelimited_create: 区切りの無い起票は根拠の行が件名に混ざるため拒む" \
@@ -1228,7 +1229,15 @@ check "writes_accepts_post_draft_comment: コメントは本文だけで通す" 
 echo '{"title":"旧","column":"you","ask":"Issue を立てる？","detail":"linear-team:ENG\nタイトル: 旧い形\n\n本文: 旧い形","choices":["起票する","やらない"],"choiceBindings":{"起票する":{"action":"external_post","target":"linear-team:ENG"}},"reply":"やらない","repliedAt":"2026-12-01T01:00:00Z","handledAt":""}' >"$PD/chat-pd-8.json"
 check "writes_accepts_post_draft_untouched: 文面と束縛に触れない書き込み（返事の処理だけ）は止めない" \
   "$(pd_writes '{"chat-pd-8": {"handled": true}}')" "exit=0" yes
-check "writes_accepts_post_draft_waiting: 列を書かず waitFor だけを書く（WAITING にする）書き込みは止めない" \
-  "$(pd_writes '{"chat-pd-8": {"waitFor": "acme/app#3 のマージ", "choices": ["起票する", "やらない"]}}')" "exit=0" yes
+check "writes_accepts_post_draft_waiting: waitFor だけを書く書き込みは止めない" \
+  "$(pd_writes '{"chat-pd-8": {"waitFor": "acme/app#3 のマージ"}}')" "exit=0" yes
+check "writes_rejects_post_draft_column_omitted: 列を書かず waitFor と見出しつきの文面を書くと、列は TODO のままなので拒む" \
+  "$(pd_writes '{"chat-pd-8": {"handled": true, "waitFor": "acme/app#3 のマージ", "detail": "linear-team:ENG\n--- 起票 ---\n件名\n\n本文: 見出しつき\n---"}}')" "見出しで始まっている" yes
+check "writes_rejects_post_draft_unclosed_delimiter: 閉じの --- を忘れた起票は区切りとして読めないため拒む" \
+  "$(pd_writes "$(pd_item chat-pd-17 $'起票先: linear-team:ENG\n---\n修正する\n\n移行先にも作る。' linear-team:ENG)")" "exit=1" yes
+check "writes_rejects_post_draft_decorated_heading: 箇条書きの + **タイトル**: も拒む" \
+  "$(pd_writes "$(pd_item chat-pd-18 $'--- 起票 ---\n+ **タイトル**: 修正する\n\n移行先にも作る。\n---' linear-team:ENG)")" "exit=1" yes
+check "writes_accepts_post_draft_quoted_subject: 引用の > Subject: で始まるコメントは通す" \
+  "$(pd_writes "$(pd_item chat-pd-19 $'> Subject: リリース日程\n\n上の件、確認しました。' acme/app#3)")" "exit=0" yes
 
 exit "$FAILED"
