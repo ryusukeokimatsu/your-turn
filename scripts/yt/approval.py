@@ -471,7 +471,7 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
     if not _unhandled(item):
         _fail(f"{doc} にまだ進めていない返事（repliedAt が handledAt より後）がありません。ボードで選択肢を選んで保存してもらうと通ります。")
     choices = item.get("choices") if isinstance(item.get("choices"), list) else []
-    ops_raw = expand_choice_binding_ops(strip_tombstones_dict(item.get("choiceBindings")).get(reply)) if reply in choices else None
+    ops_raw = expand_choice_binding_ops(strip_tombstones_dict(item.get("choiceBindings")).get(reply)) if reply in choices and reply not in ("やらない", "済んだ") else None
     if not ops_raw:
         _fail(f"{doc} の返事「{reply or '未選択'}」は操作に結びついていません。choiceBindings に操作を書いた選択肢をボードで選んでもらうと通ります。")
     if note and not is_pure_evidence_note(note):

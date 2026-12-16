@@ -27,7 +27,7 @@ YOUR TURN!!! の日常の頼み方・コマンド・現在の設定状況を 1 �
   - **「整理して」**: 再収集せず、前日以前の DONE 退避と完了済み子セッションのアーカイブ（復元可）だけを行う
   - **リンクや頼まれごとを貼る**: URL 等を貼って「確認して」「メモに残して」と伝えれば、裏取りしてボードやメモへ振り分ける
   - **スマホから回す**: `claude.ai` や Claude アプリからボードに回答でき、Mac の Remote Control（`claude rc` / `claude --rc`）セッションも操作できる
-  - **「答えた」**（またはボードの REPLIED の「送る」ボタン）: ボードで保存した回答をまとめて進める（補足なしの `Won't do` / `Already done` は押すだけで完了）
+  - **「答えた」**（またはボードの REPLIED の「Send to Claude」ボタン）: ボードで保存した回答をまとめて進める（`Won't do` / `Already done` も選択肢として選んで保存し、Claude が元の置き場を確かめてから完了にする）
 - **コマンド**
   - `/your-turn:setup` — 使うツール・読む範囲・既存スキルとの組み合わせを設定・変更する
   - `/your-turn:retro` — 繰り返した訂正の集計・改善案作成と、計測日が来た仕組みの効果測定を行う
@@ -46,7 +46,7 @@ YOUR TURN!!! の日常の頼み方・コマンド・現在の設定状況を 1 �
   - **"Clean up board"**: Skip external scanning and only archive prior-day DONE items and completed worker sessions (restorable anytime)
   - **Paste any link or note in chat**: Share a URL or request ("check this", "save to notes") to investigate and route decisions or notes
   - **Drive from mobile**: Answer the board from `claude.ai` or the Claude app, or control Mac Remote Control (`claude rc` / `claude --rc`) sessions
-  - **"Replied"** (or the "Send" button under REPLIED on the board): Execute saved board replies (`Won't do` / `Already done` without a note complete immediately on click)
+  - **"Replied"** (or the "Send to Claude" button under REPLIED on the board): Execute saved board replies (`Won't do` / `Already done` are choices too; Claude checks the source before moving them to DONE)
 - **Commands**
   - `/your-turn:setup` — Configure or update connectors, reading scopes, and skill coexistence
   - `/your-turn:retro` — Analyze repeated corrections, propose rule/hook improvements, and evaluate due measurement items
