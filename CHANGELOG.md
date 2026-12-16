@@ -4,6 +4,9 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 
 ## [Unreleased]
 
+### 改善
+- **フックが止めた理由を、共有の記録ファイルに 1 行ずつ残すようにしました**（`scripts/yt/stop_log.py`）: 今までは `board-guard`・`path-guard`・`stop-gate`・`stop-check` が止めた理由（`deny`・`ask`・`block`）はトランスクリプトにしか残りませんでした。これからは `{ts, hook, tool, decision, reason, session_id}` の JSON を 1 行、環境変数 `STOP_LOG_FILE`（既定 `~/.local/state/stop-log/stop-log.jsonl`）へ追記します。ほかのツールのフックも同じ形式で追記してよい共有の置き場です。記録はフックの判定と出力を変えず、書けないときは黙って諦めます。
+
 ## [4.0.3] - 2026-12-16
 
 ### 修正
