@@ -12,10 +12,22 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Run script tests
         run: |
+          out="$(mktemp -d)"
+          trap 'rm -rf "$out"' EXIT
+          tests=(skills/*/scripts/*.test.sh scripts/*.test.sh)
+          for i in "${!tests[@]}"; do
+            ( bash "${tests[$i]}" >"$out/$i.log" 2>&1; echo $? >"$out/$i.rc" ) &
+          done
+          wait
           failed=0
-          for t in skills/*/scripts/*.test.sh scripts/*.test.sh; do
-            echo "=== Running $t ==="
-            bash "$t" || failed=1
+          for i in "${!tests[@]}"; do
+            if [ "$(cat "$out/$i.rc")" = 0 ]; then
+              echo "ok   ${tests[$i]}"
+            else
+              echo "FAIL ${tests[$i]}"
+              cat "$out/$i.log"
+              failed=1
+            fi
           done
           exit "$failed"
 
@@ -34,10 +46,22 @@ jobs:
             3.2.*) echo "Using Bash $(bash -c 'echo "$BASH_VERSION"')" ;;
             *) echo "Expected macOS Bash 3.2, got $(bash -c 'echo "$BASH_VERSION"')" >&2; exit 1 ;;
           esac
+          out="$(mktemp -d)"
+          trap 'rm -rf "$out"' EXIT
+          tests=(skills/*/scripts/*.test.sh scripts/*.test.sh)
+          for i in "${!tests[@]}"; do
+            ( /bin/bash "${tests[$i]}" >"$out/$i.log" 2>&1; echo $? >"$out/$i.rc" ) &
+          done
+          wait
           failed=0
-          for t in skills/*/scripts/*.test.sh scripts/*.test.sh; do
-            echo "=== Running $t ==="
-            /bin/bash "$t" || failed=1
+          for i in "${!tests[@]}"; do
+            if [ "$(cat "$out/$i.rc")" = 0 ]; then
+              echo "ok   ${tests[$i]}"
+            else
+              echo "FAIL ${tests[$i]}"
+              cat "$out/$i.log"
+              failed=1
+            fi
           done
           exit "$failed"
 
