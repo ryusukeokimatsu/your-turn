@@ -38,7 +38,7 @@ _TASK_RUNNERS = {"make", "mise", "just", "task", "npm", "pnpm", "yarn", "bun"}
 _MCP_READONLY_RE = re.compile(r"(?:^|__)(?:get|list|search|read|fetch|view|find|check|query|describe|show|inspect)_|(?:^|__)read_db$|(?:^|__)write_db$", re.I)
 _MCP_DRAFT_SAFE_RE = re.compile(r"(?:(?:^|__)(?:create|save|update|make|new)_draft$|_send_message_draft$)", re.I)
 _MCP_REMOTE_SESSION_RE = re.compile(r"^mcp__(?:claude-code-remote|claude_code_remote)__([a-z0-9_]+)$")
-_MCP_EXT_WRITE_RE = re.compile(r"(?:send|post|reply|comment|create_issue|delete_issue|delete_session|create_pull_request_review|pull_request_review_write|forward_message|schedule_message)", re.I)
+_MCP_EXT_WRITE_RE = re.compile(r"(?:send|post|reply|comment|create_issue|delete_issue|delete_session|create_pull_request_review|pull_request_review_write|forward_message|schedule_message|submit_diff_review)", re.I)
 _LINEAR_TERMINAL_STATES = {"done", "canceled", "cancelled", "completed", "duplicate", "wontfix", "won't fix"}
 
 
@@ -644,6 +644,8 @@ def _detect_mcp_hits(tool_name: str, ti: object) -> List[Dict[str, object]]:
         return [{"action": "external_post", "label": tool_name, "targets": [tool_name], "strictAllow": False}]
     if "auto_merge" in tl:
         return [{"action": "merge", "label": tool_name, "targets": ["gh-pr-merge:auto"], "strictAllow": False}]
+    if "merge_diff" in tl:
+        return [{"action": "merge", "label": tool_name, "targets": ["linear-diff-merge:unbound"], "strictAllow": False}]
     if "merge_pull_request" in tl:
         o, r = str(ti.get("owner") or "").strip(), str(ti.get("repo") or "").strip()
         pn, sha = str(ti.get("pullNumber") or ti.get("pull_number") or "").strip(), str(ti.get("sha") or "").strip().lower()
@@ -662,12 +664,12 @@ def _detect_mcp_hits(tool_name: str, ti: object) -> List[Dict[str, object]]:
     elif ("calendar" in tl or "gcal" in tl) and re.search(r"(?:create_event|update_event|patch_event)", tl):
         need_ext, m_kind = bool(ti.get("attendees")), "post"
     else:
-        ev = str(ti.get("event") or "").strip().upper()
-        m_kind = {"": "post", "COMMENT": "post", "APPROVE": "approve", "REQUEST_CHANGES": "request_changes"}.get(ev, "unknown-event") if "review" in tl else "post"
+        ev = str(ti.get("event") or ti.get("decision") or "").strip().upper()
+        m_kind = {"": "post", "COMMENT": "post", "APPROVE": "approve", "REQUEST_CHANGES": "request_changes", "APPROVED": "approve", "CHANGESREQUESTED": "request_changes", "COMMENTED": "post"}.get(ev, "unknown-event") if "review" in tl else "post"
         need_ext = bool(_MCP_EXT_WRITE_RE.search(tl))
     if not need_ext:
         return []
-    tgts, concrete = _extract_mcp_targets(tool_name, ti)
+    tgts, concrete = ([str(ti["urlOrId"]).strip()], True) if ("submit_diff_review" in tl and str(ti.get("urlOrId") or "").strip()) else _extract_mcp_targets(tool_name, ti)
     m_parts = [("T:" if k in ("title", "summary") else "B:") + str(ti[k]) for k in ("text", "body", "message", "comment", "title", "description", "summary") if isinstance(ti.get(k), str) and str(ti.get(k)).strip()] + ([f"S:{st_l}"] if (m_kind == "close" and "linear" in tl) else [])
     return [{"action": "external_post", "label": tool_name, "targets": tgts, "postKind": m_kind, "postParts": m_parts, "strictAllow": concrete}]
 

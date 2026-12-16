@@ -829,6 +829,9 @@ def scenario_14_off_board_operation_stops_and_says_how_to_pass() -> Tuple[bool, 
         ("issue_write", "mcp__github__issue_write", {"method": "create", "owner": "acme", "repo": "webapp", "title": "x", "body": "y"}),
         ("issue_close", "mcp__github__issue_write", {"method": "update", "owner": "acme", "repo": "webapp", "issue_number": 5, "state": "closed"}),
         ("auto_merge", "mcp__github__set_auto_merge", {"owner": "acme", "repo": "webapp", "pullNumber": 170}),
+        ("linear_merge_diff", "mcp__claude_ai_Linear__merge_diff", {"urlOrId": "https://github.com/acme/webapp/pull/170"}),
+        ("linear_diff_approve", "mcp__claude_ai_Linear__submit_diff_review", {"urlOrId": "https://github.com/acme/webapp/pull/170", "decision": "approved"}),
+        ("linear_diff_comment_edit", "mcp__claude_ai_Linear__save_diff_comment", {"urlOrId": "https://github.com/acme/webapp/pull/170", "commentId": "c1", "body": "y"}),
     ):
         dec, rsn = env.run_tool(f"toolu_s14_{tag}", tname, tin)
         if dec != "ask":
