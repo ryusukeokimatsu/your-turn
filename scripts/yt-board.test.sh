@@ -1181,7 +1181,13 @@ check "sentAt と sentRepliedAt はページが書く欄なので、変更に書
 check "sentAt と sentRepliedAt を外しても、ほかの欄は書く" \
   "$(echo '{"sent-2": {"ask": "まだ待つ", "handled": true, "sentAt": "", "sentRepliedAt": ""}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>/dev/null | jq -r '.[0].data.ask')" "まだ待つ" yes
 check "writes_rejects_non_datetime_handled: handled に日時でない文字列（\"true\"）を書くと止める（DONE の拒否を文字列の比較ですり抜けない）" \
-  "$(echo '{"sent-1": {"column": "done", "ask": "済んだ", "handled": "true"}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>&1; echo "exit=$?")" "handled は true か、進めた返事の repliedAt（ISO 8601 の日時）で書く" yes
+  "$(echo '{"sent-1": {"column": "done", "ask": "済んだ", "handled": "true"}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>&1; echo "exit=$?")" "handled は true か、進めた返事の repliedAt（時刻と時差まである ISO 8601 の日時）で書く" yes
+for bad in "2026-12-10X02:00:00Z" "2026-12-11" "2026-12-10T01:00"; do
+  check "writes_rejects_non_datetime_handled: 時刻と時差まで無い handled（${bad}）も止める（ページと読み方が違い、処理中が先に外れる）" \
+    "$(echo "{\"sent-1\": {\"column\": \"done\", \"ask\": \"済んだ\", \"handled\": \"${bad}\"}}" | python3 -B "$YT" board writes --board "$SB" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
+done
+check "writes_rejects_non_datetime_handled: 時差つきの repliedAt（+09:00）は handled に書ける" \
+  "$(echo '{"sent-2": {"ask": "まだ待つ", "handled": "2026-12-10T10:00:00+09:00"}}' | python3 -B "$YT" board writes --board "$SB" --changes - 2>/dev/null | jq -r '.[0].data.handledAt')" "2026-12-10T10:00:00+09:00" yes
 
 # --- 項番（no）。board writes が振り、項目が消えるまで変えない。振った最後の番号は _seq の lastNo に残す
 NB="$WORK/no-board"

@@ -641,7 +641,8 @@ body.dragging .drop.over{border-color:var(--you)}
   function replyBox(id, d){
     var box = document.createElement("div");
     box.className = "reply";
-    var draft = drafts[id] || {};
+    // 処理中は、窓口が読む保存済みの返事を出す（未保存の下書きは消さずに残し、処理が終わってから戻す）。
+    var draft = processing(d) ? {} : (drafts[id] || {});
     // Undo reply が残した補足は、取り消す前（undoFrom。取り消しの反映を待つ間）か取り消した後（undoTo）の repliedAt の間だけ使う。
     // 別の画面で返事を保存し直したなど、どちらでもなくなったら捨てる。取り消しの書き込みに失敗したときは、Undo の処理の中で捨てる。
     if(draft.undoTo !== undefined && draft.undoTo !== (d.repliedAt || "") && draft.undoFrom !== (d.repliedAt || "")){ delete drafts[id]; draft = {}; }
@@ -1043,7 +1044,7 @@ body.dragging .drop.over{border-color:var(--you)}
       if(busy.length){
         var bsep = document.createElement("li"); bsep.className = "sep"; bsep.appendChild(text("span", "PROCESSING", "label")); bsep.appendChild(document.createTextNode(String(busy.length)));
         ul.appendChild(bsep);
-        busy.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
+        busy.forEach(function(p){ put(ul, "you", p); });
       }
       document.getElementById("n-" + c).textContent = String(c === "waiting" ? list.length + dispatched.length : list.length);
     });

@@ -6,11 +6,11 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 
 ### 改善
 - **ボードの「Send to Claude」で送った返事を、窓口が処理している間は「PROCESSING」に分けて出し、操作できないようにしました**（`skills/board/assets/board.html`・`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`skills/board/playbooks/answer.md`）: 今までは、送ってもボタンの文字が「Sent」に変わるだけで、描き直すと REPLIED に戻り、処理中でも答え直し・取り消し・送り直しができました。取り消しは窓口に伝わらず、答え直した返事は窓口が DONE に移すと見えなくなることがありました。
-  - 送れたら、ページが項目に `sentAt`（送った時刻）と `sentRepliedAt`（送った返事の `repliedAt`）を書きます。窓口の書き込みで `handledAt` か `forwardedAt` が送った返事に届くまで、項目は REPLIED の下の「PROCESSING」に出て、選択肢・補足・`Save reply`・`Undo reply` を押せず、送る件数にも数えません。
+  - 送れたら、ページが項目に `sentAt`（送った時刻）と `sentRepliedAt`（送った返事の `repliedAt`）を書きます。窓口の書き込みで `handledAt` か `forwardedAt` が送った返事に届くまで、項目は REPLIED の下の「PROCESSING」に出て、選択肢・補足・`Save reply`・`Undo reply` を押せず、送る件数にも数えません。処理中の欄には、未保存の下書きでなく送った返事を出します。
   - 処理中の印は押した直後からページの手元で付けるので、30 秒ごとに読み直す表示でも、送った直後に取り消し・送り直しはできません。送れなかったときは戻します。
   - 送ってから 15 分を過ぎても終わらないときは「Release」が出て、押すと REPLIED に戻せます（窓口が止まったときの逃げ道。ページを開いたままでも時間が来れば出ます）。
   - DONE に移った項目に未処理の返事が残っているときは、隠さずに REPLIED に出します。
-  - `yt.py board writes` は、未処理の返事が残る項目を DONE に移す書き込みを止めます（DONE の項目は返事を出さないため、その返事が見えなくなっていました）。`handled` に日時でない文字列を書く変更も止めます。`sentAt`・`sentRepliedAt` は窓口が書かない欄で、`board writes` は書き込みから外し、board-guard は止めます。
+  - `yt.py board writes` は、未処理の返事が残る項目を DONE に移す書き込みを止めます（DONE の項目は返事を出さないため、その返事が見えなくなっていました）。`handled` に、時刻と時差（`Z` や `+09:00`）まである日時でない文字列を書く変更も止めます（時差の無い日時は、ページと読み方が違うため）。`sentAt`・`sentRepliedAt` は窓口が書かない欄で、`board writes` は書き込みから外し、board-guard は止めます。
 
 ## [4.0.11] - 2026-12-16
 

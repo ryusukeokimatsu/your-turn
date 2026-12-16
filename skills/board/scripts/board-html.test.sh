@@ -1162,6 +1162,34 @@ var fdRow = __BY_ID["col-done"].children.filter(function(li){ return li.textCont
 __assert("forwarded_done_has_no_reply_box: 配送済みの今日の DONE の項目には、返事の欄（Save reply）を出さない",
   [!!fdRow, fdRow ? __buttons(fdRow, "Save reply").length : -1].join("|"), "true|0");
 
+// 処理中の欄には、窓口が読む保存済みの返事を出す（送る前に別の選択肢と補足を下書きしていても）
+__NO_ECHO = false;
+__DOCS = {"dr": __replied("下書きのある項目", tA, "r_dr")};
+__DOCS["dr"].choices = ["A", "B"]; __DOCS["dr"].reply = "B"; __DOCS["dr"].replyNote = "保存した補足";
+__emitSnap();
+var drRow = __section("REPLIED")[0];
+__buttons(drRow, "A")[0].trigger("click");
+var drTa = __walk(drRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
+drTa.value = "送っていない補足";
+drTa.trigger("input");
+__sendBtn().trigger("click");
+var drBusy = __section("PROCESSING")[0];
+__assert("processing_shows_saved_reply_not_draft: 処理中の欄は、未保存の下書き（A・送っていない補足）でなく、保存して送った返事（B・保存した補足）を出す",
+  [!!drBusy, drBusy && __buttons(drBusy, "B")[0].className, drBusy && __buttons(drBusy, "A")[0].className, drBusy && __walk(drBusy, function(x){ return x.tagName === "TEXTAREA"; })[0].value].join("|"),
+  "true|on||保存した補足");
+
+// #<項番> で処理中の項目を開くと、閉じていた TODO の区分も開く（#217 のリンク）
+__DOCS = {"jp": __replied("処理中に飛ぶ項目", tA, "r_jp")};
+__DOCS["jp"].no = 17; __DOCS["jp"].sentAt = tA; __DOCS["jp"].sentRepliedAt = tA;
+__emitSnap();
+__FOLDS[0].open = false;
+window.location.hash = "#17";
+window.trigger("hashchange");
+var jpRow = __section("PROCESSING")[0];
+__assert("hash_link_opens_processing_item: #17 で処理中の項目を開くと、TODO の区分と行を開く",
+  [!!jpRow, __FOLDS[0].open, jpRow && jpRow.children[0].open].join("|"), "true|true|true");
+window.location.hash = "";
+
 __OUT.push("DONE\tcompleted\tyes\tyes");
 
 if(typeof process !== "undefined" && process.stdout){

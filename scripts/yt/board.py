@@ -83,6 +83,8 @@ FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repli
 # no: 項目の項番。board writes が新しい項目（と項番の無い既存の項目）にだけ振り、変更からは書かない（並べ替えや書き換えで変わらないため）。
 # 振った最後の番号は SEQ_ID の文書の lastNo に残す（DONE の退避で items から消えた項目の番号を振り直さないため）。
 SEQ_ID = "_seq"
+# handled に書ける日時: 返事の repliedAt と同じ、時刻と時差（Z か +09:00 など）まである ISO 8601。
+HANDLED_ISO_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})\Z")
 VALID_STOP_REASONS = {"", "irreversible", "external", "policy", "routine"}
 # 並べる順だけの欄。これだけを書く変更では updatedAt を変えない（updatedAt は中身を書いた日時で、待っている長さの目安に使う）。
 ORDER_ONLY = {"rank", "rankReason"}
@@ -941,9 +943,10 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 sys.exit(f"{item_id}: handled が true だが、書き出しに repliedAt が無い")
             data["handledAt"] = old["repliedAt"]
         elif isinstance(handled, str):
-            if handled.strip() and _parse_iso_epoch(handled) is None:
-                # 日時でない文字列は、比べると文字列の比較になり、未処理の返事を処理済みと取り違える
-                sys.exit(f"{item_id}: handled は true か、進めた返事の repliedAt（ISO 8601 の日時）で書く（{handled!r}）")
+            if handled.strip() and not HANDLED_ISO_RE.match(handled.strip()):
+                # 日時でない文字列は、比べると文字列の比較になり、未処理の返事を処理済みと取り違える。
+                # 時差の無い日時は、ここ（UTC として読む）とページ（現地時刻として読む）で読み方が違い、ページの処理中が先に外れる
+                sys.exit(f"{item_id}: handled は true か、進めた返事の repliedAt（時刻と時差まである ISO 8601 の日時）で書く（{handled!r}）")
             data["handledAt"] = handled
         elif not keep_updated_at or "forwarded" in change:
             # 進めた返事が無いときは、いまの handledAt（新しい項目は空）を入れる。board-guard は、ask・column・choices を
