@@ -270,6 +270,9 @@ var __DOCS = {};
 var __PATCHES = [];
 var __COLLECTIONS = [];
 var __SNAP_CB = null;
+var __FAIL_NEXT_UPDATE = false; // true にすると、次の 1 回の update を失敗させる
+var __DEFER_NEXT_UPDATE = false; // true にすると、次の 1 回の update の反映（snapshot）を __DEFERRED() まで遅らせる
+var __DEFERRED = null;
 function __emitSnap(){
   if(!__SNAP_CB) return;
   var docs = Object.keys(__DOCS).map(function(id){
@@ -288,6 +291,13 @@ var __DB = {
         return {
           update: function(patch){
             if(!isItems) return new __SyncThen(null, {code: "wrong-collection"}, true);
+            if(__FAIL_NEXT_UPDATE){ __FAIL_NEXT_UPDATE = false; return new __SyncThen(null, {code: "unavailable"}, true); }
+            if(__DEFER_NEXT_UPDATE){
+              __DEFER_NEXT_UPDATE = false;
+              __PATCHES.push({id: id, patch: JSON.parse(JSON.stringify(patch))});
+              __DEFERRED = function(){ var c = __DOCS[id] || (__DOCS[id] = {}); Object.keys(patch).forEach(function(k){ c[k] = patch[k]; }); __emitSnap(); };
+              return new __SyncThen(true);
+            }
             __PATCHES.push({id: id, patch: JSON.parse(JSON.stringify(patch))});
             var cur = __DOCS[id] || (__DOCS[id] = {});
             Object.keys(patch).forEach(function(k){ cur[k] = patch[k]; });
@@ -461,6 +471,74 @@ var pUndo = __PATCHES[__PATCHES.length - 1];
 __assert("Undo reply で処理済みの handledAt まで巻き戻り未処理返信が消える",
   [pUndo.id, pUndo.patch.reply, pUndo.patch.repliedAt, pUndo.patch.replies.length].join("|"),
   "replied-1||2026-12-06T01:00:00Z|1");
+// --- 送る前の返事を Undo reply で TODO に戻しても、書いたメモは入力欄に残る（選択は外れる）
+__DOCS["undo-note"] = {title: "メモを残す案件", column: "you", ask: "u", choices: ["A", "B"], updatedAt: nowIso};
+__emitSnap();
+function __undoNoteRow(){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("メモを残す案件") >= 0; })[0]; }
+function __undoNoteTa(){ return __walk(__undoNoteRow(), function(x){ return x.tagName === "TEXTAREA"; })[0]; }
+__buttons(__undoNoteRow(), "A")[0].trigger("click");
+__undoNoteTa().value = "長いメモの文章";
+__undoNoteTa().trigger("input");
+__buttons(__undoNoteRow(), "Save reply")[0].trigger("click");
+__buttons(__undoNoteRow(), "Undo reply")[0].trigger("click");
+var pUndoNote = __PATCHES[__PATCHES.length - 1];
+__assert("Undo reply で TODO に戻すと、返事の欄（reply・replyNote）は空に戻る",
+  [pUndoNote.id, pUndoNote.patch.reply, pUndoNote.patch.replyNote, pUndoNote.patch.replies.length].join("|"), "undo-note|||0");
+__assert("Undo reply で TODO に戻したあとも、直前のメモの文章が入力欄に残り、選んだ選択肢は外れる",
+  [__undoNoteTa().value, __walk(__undoNoteRow(), function(x){ return x.tagName === "BUTTON" && x.className === "on"; }).length].join("|"),
+  "長いメモの文章|0");
+__DOCS["other-undo"] = {title: "別の更新", column: "you", ask: "x", updatedAt: nowIso};
+__emitSnap();
+__assert("Undo reply で残したメモは、別の項目の更新で描き直しても消えない", __undoNoteTa().value, "長いメモの文章");
+__undoNoteTa().value = "長いメモの文章（直した）";
+__undoNoteTa().trigger("input");
+__buttons(__undoNoteRow(), "B")[0].trigger("click");
+__buttons(__undoNoteRow(), "Save reply")[0].trigger("click");
+var pResave = __PATCHES[__PATCHES.length - 1];
+__assert("Undo reply のあとに保存し直すと、直したメモで返事が保存される",
+  [pResave.id, pResave.patch.reply, pResave.patch.replyNote, pResave.patch.replies.length].join("|"), "undo-note|B|長いメモの文章（直した）|1");
+// Undo reply が残したメモは、戻した状態のままの間だけ使う
+__DOCS["undo-other-tab"] = {title: "別タブで答え直す案件", column: "you", ask: "u", choices: ["A"], updatedAt: nowIso};
+__emitSnap();
+function __otRow(){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("別タブで答え直す案件") >= 0; })[0]; }
+function __otTa(){ return __walk(__otRow(), function(x){ return x.tagName === "TEXTAREA"; })[0]; }
+__otTa().value = "前のメモ";
+__otTa().trigger("input");
+__buttons(__otRow(), "Save reply")[0].trigger("click");
+__buttons(__otRow(), "Undo reply")[0].trigger("click");
+var __otHist = __DOCS["undo-other-tab"].replies || [];
+__DOCS["undo-other-tab"].reply = "";
+__DOCS["undo-other-tab"].replyNote = "別タブのメモ";
+__DOCS["undo-other-tab"].repliedAt = "2099-01-01T00:00:00.000Z";
+__DOCS["undo-other-tab"].replyId = "r_other_tab";
+__DOCS["undo-other-tab"].replies = __otHist.concat([{replyId: "r_other_tab", repliedAt: "2099-01-01T00:00:00.000Z", reply: "", replyNote: "別タブのメモ"}]);
+__emitSnap();
+__assert("Undo reply のあとに別の画面で同じ項目へ返事が保存されたら、取り消したメモより保存された返事を出す", __otTa().value, "別タブのメモ");
+__DOCS["undo-fail"] = {title: "取り消しに失敗する案件", column: "you", ask: "u", choices: ["A"], updatedAt: nowIso};
+__emitSnap();
+function __ufRow(){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("取り消しに失敗する案件") >= 0; })[0]; }
+function __ufTa(){ return __walk(__ufRow(), function(x){ return x.tagName === "TEXTAREA"; })[0]; }
+__ufTa().value = "処理されるメモ";
+__ufTa().trigger("input");
+__buttons(__ufRow(), "Save reply")[0].trigger("click");
+__FAIL_NEXT_UPDATE = true;
+__buttons(__ufRow(), "Undo reply")[0].trigger("click");
+__DOCS["undo-fail"].handledAt = __DOCS["undo-fail"].repliedAt;
+__emitSnap();
+__assert("Undo reply の書き込みに失敗したあと窓口が返事を処理したら、処理済みのメモを入力欄に残さない", __ufTa().value === "" ? "empty" : __ufTa().value, "empty");
+__DOCS["undo-late"] = {title: "反映が遅れる案件", column: "you", ask: "u", choices: ["A"], updatedAt: nowIso};
+__emitSnap();
+function __ulRow(){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("反映が遅れる案件") >= 0; })[0]; }
+function __ulTa(){ return __walk(__ulRow(), function(x){ return x.tagName === "TEXTAREA"; })[0]; }
+__ulTa().value = "遅れても残るメモ";
+__ulTa().trigger("input");
+__buttons(__ulRow(), "Save reply")[0].trigger("click");
+__DEFER_NEXT_UPDATE = true;
+__buttons(__ulRow(), "Undo reply")[0].trigger("click");
+__DOCS["other-late"] = {title: "先に届く別の更新", column: "you", ask: "x", updatedAt: nowIso};
+__emitSnap();
+__DEFERRED();
+__assert("Undo reply の反映より先に別の項目の更新が届いても、TODO に戻った入力欄にメモが残る", __ulTa().value, "遅れても残るメモ");
 // --- WAITING の項目への補足: 保存でき、REPLIED にまとまり、Send to Claude で窓口に届く
 var waitRow = __BY_ID["col-waiting"].children.filter(function(li){ return li.textContent.indexOf("CI 待ち") >= 0; })[0];
 var wta = __walk(waitRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
