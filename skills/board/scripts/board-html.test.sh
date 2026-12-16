@@ -426,11 +426,11 @@ __assert("Save reply が選択肢・補足・当時の state/detail/choices/link
   ].join("|"),
   "todo-1|マージする|よろしく|1|true|true|マージする/待つ|true|true");
 __assert("返信保存後は REPLIED に移り TODO 件数が 0 になる", __BY_ID["n-you"].textContent, "0");
-var sendBtns = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^送る（\d+ 件）$/.test(x.textContent); });
-__assert("room で送れる表示では REPLIED に「送る（N 件）」を出す", sendBtns.length, "1");
+var sendBtns = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude \(\d+\)$/.test(x.textContent); });
+__assert("room で送れる表示では REPLIED に「Send to Claude (N)」を出す", sendBtns.length, "1");
 sendBtns[0].trigger("click");
 var sent = __ROOM_SENT[__ROOM_SENT.length - 1] || {data: {}, opts: {}};
-__assert("「送る」は返事の中身を運ばず、項目 ID の一覧だけを deliver: send・attachPresence: false で送る",
+__assert("「Send to Claude」は返事の中身を運ばず、項目 ID の一覧だけを deliver: send・attachPresence: false で送る",
   [sent.data.kind, Array.isArray(sent.data.items) && sent.data.items.indexOf("todo-1") >= 0, Object.keys(sent.data).sort().join(","), sent.opts.deliver, sent.opts.attachPresence].join("|"),
   "your-turn-replied|true|items,kind|send|false");
 
@@ -452,6 +452,23 @@ var pUndo = __PATCHES[__PATCHES.length - 1];
 __assert("Undo reply で処理済みの handledAt まで巻き戻り未処理返信が消える",
   [pUndo.id, pUndo.patch.reply, pUndo.patch.repliedAt, pUndo.patch.replies.length].join("|"),
   "replied-1||2026-12-06T01:00:00Z|1");
+// --- WAITING の項目への補足: 保存でき、REPLIED にまとまり、Send to Claude で窓口に届く
+var waitRow = __BY_ID["col-waiting"].children.filter(function(li){ return li.textContent.indexOf("CI 待ち") >= 0; })[0];
+var wta = __walk(waitRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
+__assert("WAITING の補足欄は窓口への言づてと分かる案内を出す", /^Note for Claude/.test(wta.placeholder), "true");
+wta.value = "先方に催促して";
+wta.trigger("input");
+__buttons(waitRow, "Save reply")[0].trigger("click");
+var pWait = __PATCHES[__PATCHES.length - 1];
+__assert("WAITING の項目で Save reply が補足を保存する（列は WAITING のまま）",
+  [pWait.id, pWait.patch.reply, pWait.patch.replyNote, pWait.patch.column === undefined].join("|"), "wait-1||先方に催促して|true");
+var waitReplied = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("CI 待ち") >= 0; });
+var waitSend = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude \(\d+\)$/.test(x.textContent); });
+__assert("補足を保存した WAITING の項目は REPLIED にまとまり、WAITING 件数から外れる",
+  [waitReplied.length, __BY_ID["n-waiting"].textContent, waitSend.length].join("|"), "1|0|1");
+waitSend[0].trigger("click");
+var sentW = __ROOM_SENT[__ROOM_SENT.length - 1] || {data: {}};
+__assert("Send to Claude が WAITING の項目の ID も運ぶ", Array.isArray(sentW.data.items) && sentW.data.items.indexOf("wait-1") >= 0, "true");
 // --- 並べ順: userRank か rank の小さい順、どちらも無い項目はそのあとに updatedAt の新しい順
 function __todoTitles(){
   return __BY_ID["col-you"].children.filter(function(li){ return /\bitem\b/.test(li.className); })
@@ -799,12 +816,12 @@ run_js_suite() {
   check "${label}: JS テストスイートが最後まで完走した" "$ran_done" "1"
 }
 
-# room で送れない表示（canSendToClaudeSession が available でない）では「送る」を出さない
+# room で送れない表示（canSendToClaudeSession が available でない）では「Send to Claude」を出さない
 { echo 'var __ROOM_CAN = "unavailable";'; cat "$WORK/harness.js" "$WORK/script.js"; cat <<'JS'
 __DOCS = {"r-1": {title: "返事済み", ask: "?", choices: ["A"], reply: "A", repliedAt: new Date(Date.now() - 1000).toISOString(), handledAt: "", updatedAt: new Date().toISOString()}};
 __emitSnap();
-var hiddenSend = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^送る/.test(x.textContent); }).length;
-var hiddenOut = "OK\troom で送れない表示では「送る」を出さない（今までどおり「答えた」と打つ）\t" + hiddenSend + "\t0";
+var hiddenSend = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); }).length;
+var hiddenOut = "OK\troom で送れない表示では「Send to Claude」を出さない（今までどおり「答えた」と打つ）\t" + hiddenSend + "\t0";
 if(hiddenSend !== 0) hiddenOut = hiddenOut.replace(/^OK/, "NG");
 if(typeof process !== "undefined" && process.stdout){ process.stdout.write(hiddenOut + "\nDONE\tcompleted\tyes\tyes\n"); } else { hiddenOut + "\nDONE\tcompleted\tyes\tyes"; }
 JS

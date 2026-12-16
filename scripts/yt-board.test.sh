@@ -1098,4 +1098,15 @@ check "pending --plan は返事のあとに対象の版（state）が変わっ�
 check "pending --plan は進めていない返事が 2 つ以上ある項目では、振り分けにかかわらず全部の返事を返す" \
   "$(jq -r '.items[] | select(.id=="issue-acme-41") | [.route, (.replies | length), .replies[0].replyNote] | join("|")' <<<"$lt2_plan")" "hold|2|これは何？" yes
 
+
+# --- WAITING の項目に保存した補足も窓口の pending に載る（ページ側は skills/board/scripts/board-html.test.sh）---
+WR="$WORK/waiting-reply-board"
+mkdir -p "$WR"
+cat >"$WR/pr-acme-app-50.json" <<'EOF'
+{"title":"PR 50","column":"waiting","waitFor":"acme/app#50 のレビュー","ask":"レビュー待ち","replyNote":"先方に催促して","reply":"","repliedAt":"2026-12-16T01:00:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-16T01:00:00Z","reply":"","replyNote":"先方に催促して","state":""}]}
+EOF
+check "pending --plan は WAITING の項目に保存された補足も窓口で進める返事として返す" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/wr-state" python3 -B "$YT" board pending --board "$WR" --plan | jq -r '.items[] | select(.id=="pr-acme-app-50") | [.route, .replies[0].replyNote] | join("|")')" \
+  "handle_in_hub|先方に催促して" yes
+
 exit "$FAILED"
