@@ -1017,6 +1017,62 @@ __emitSnap();
 __assert("done_item_with_unhandled_reply_stays_visible: DONE でも未処理の返事があれば、日付にかかわらず REPLIED に出して送れる",
   [__titles(__section("REPLIED")), !!__sendBtn(), __BY_ID["n-done"].textContent].join("|"), "DONE に残った返事|true|0");
 
+// 同じタブで続けて別の項目を送っても、先に送った項目の手元の印を消さない（db から印が返る前の古い写しで読み直す）
+function __replied(title, at, id){ return {title: title, column: "you", ask: "a", choices: ["A"], reply: "A", replyNote: "", repliedAt: at, replyId: id, handledAt: "",
+  replies: [{replyId: id, repliedAt: at, reply: "A", replyNote: ""}], updatedAt: nowIso}; }
+var tA = new Date(Date.now() - 50000).toISOString(), tBb = new Date(Date.now() - 40000).toISOString();
+var cleanA = __replied("続けて送る A", tA, "r_ca"), cleanB = {title: "続けて送る B", column: "you", ask: "b", choices: ["A"], updatedAt: nowIso};
+__DOCS = {"ca": JSON.parse(JSON.stringify(cleanA)), "cb": JSON.parse(JSON.stringify(cleanB))};
+__emitSnap();
+__NO_ECHO = true;
+var nSentSeq = __ROOM_SENT.length;
+__sendBtn().trigger("click");
+var keepSeq = __DOCS;
+__DOCS = {"ca": JSON.parse(JSON.stringify(cleanA)), "cb": __replied("続けて送る B", tBb, "r_cb")};
+__emitSnap();
+__sendBtn().trigger("click");
+__DOCS = {"ca": JSON.parse(JSON.stringify(cleanA)), "cb": __replied("続けて送る B", tBb, "r_cb")};
+__emitSnap();
+__DOCS = keepSeq;
+__NO_ECHO = false;
+__assert("sequential_sends_keep_earlier_lock: 続けて送っても、先の項目は処理中のままで、合図は A・B の 1 回ずつ",
+  [__titles(__section("PROCESSING")), __sendBtn() === undefined, __ROOM_SENT.slice(nSentSeq).map(function(x){ return x.data.items.join(","); }).join(">")].join("|"),
+  "続けて送る B,続けて送る A|true|ca>cb");
+
+// 遅れて届いた古い送信の成功で、あとから送った返事の印を上書きしない
+var deferred = null;
+__ROOM.sendToClaudeSession = function(){ var d = {cbs: null, then: function(ok, ng){ d.cbs = [ok, ng]; return d; }}; deferred = d; return d; };
+__DOCS = {"lt": __replied("遅れて届く項目", tA, "r_lt1")};
+__emitSnap();
+__sendBtn().trigger("click");
+var lateFirst = deferred;
+__DOCS["lt"].handledAt = tA; // 窓口が A を書き終えた
+__emitSnap();
+__DOCS["lt"] = __replied("遅れて届く項目", tBb, "r_lt2"); __DOCS["lt"].handledAt = tA;
+__emitSnap();
+__ROOM.sendToClaudeSession = origSend;
+__sendBtn().trigger("click");
+var nPatchLate = __PATCHES.length;
+lateFirst.cbs[0]();
+__assert("late_send_success_keeps_newer_mark: 古い送信の成功が遅れて届いても、新しい送信の印（sentRepliedAt）を上書きしない",
+  [__PATCHES.length - nPatchLate, __DOCS["lt"].sentRepliedAt === tBb, __titles(__section("PROCESSING"))].join("|"), "0|true|遅れて届く項目");
+
+// 作業のセッションへ配送済みの返事は、古い Send からも、DONE に残った返事としても送らない
+__DOCS = {"fw": __replied("配送される項目", tA, "r_fw")};
+__emitSnap();
+var oldSendFw = __sendBtn();
+document.activeElement = typingTa;
+__DOCS["fw"].forwardedAt = tA;
+__emitSnap();
+var nSentFw = __ROOM_SENT.length;
+oldSendFw.trigger("click");
+document.activeElement = null;
+__DOCS = {"fd": __replied("DONE で配送済み", tA, "r_fd")};
+__DOCS["fd"].column = "done"; __DOCS["fd"].handledAt = "2026-01-01T00:00:00Z"; __DOCS["fd"].forwardedAt = tA;
+__emitSnap();
+__assert("forwarded_reply_is_not_resent: 配送済みの返事は古いボタンからも送らず、DONE の項目なら REPLIED にも出さない",
+  [__ROOM_SENT.length - nSentFw, __section("REPLIED").length].join("|"), "0|0");
+
 __OUT.push("DONE\tcompleted\tyes\tyes");
 
 if(typeof process !== "undefined" && process.stdout){

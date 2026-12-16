@@ -345,6 +345,8 @@ body.dragging .drop.over{border-color:var(--you)}
   function waitingForClaude(d){ return !!(d.repliedAt && (!d.handledAt || isoCmp(d.handledAt, d.repliedAt) < 0)); }
   // 返事を窓口が作業セッションへ配送し、実行・報告を待っている項目。
   // forwardedAt >= repliedAt の間は、誤って handledAt が付いていても done に移るまで未回答 TODO に戻さず Dispatched として出す。
+  // 最新の返事を作業のセッションへ配送済み（列を問わない）。送る対象にしない。
+  function fwdLatest(d){ return !!(d.forwardedAt && d.repliedAt && isoCmp(d.forwardedAt, d.repliedAt) >= 0); }
   function isDispatched(d){ return colOf(d) !== "done" && !!(d.forwardedAt && d.repliedAt && isoCmp(d.forwardedAt, d.repliedAt) >= 0); }
   // 未完了の配送（forwardedAt > handledAt）が進行中かどうか。上書き返信後も Undo で実行中の配送を消せないようにする。
   function hasActiveDispatch(d){ return !!(d.forwardedAt && (!d.handledAt || isoCmp(d.forwardedAt, d.handledAt) > 0)); }
@@ -917,7 +919,7 @@ body.dragging .drop.over{border-color:var(--you)}
       var d = items[id];
       var c = colOf(d);
       // DONE でも未処理の返事が残っていれば、日付にかかわらず TODO の下の REPLIED（か PROCESSING）に出す。
-      if(c === "done" && waitingForClaude(d)) c = "you";
+      if(c === "done" && waitingForClaude(d) && !fwdLatest(d)) c = "you";
       if(c === "done" && !isToday(d.updatedAt)) return;
       groups[c].push([id, d]);
     });
@@ -994,24 +996,32 @@ body.dragging .drop.over{border-color:var(--you)}
     b.type = "button";
     b.addEventListener("click", function(){
       var sentFor = {};
-      ids.forEach(function(id){ var cur = items && items[id]; if(cur && waitingForClaude(cur) && !processing(cur)) sentFor[id] = cur.repliedAt; });
+      ids.forEach(function(id){ var cur = items && items[id]; if(cur && waitingForClaude(cur) && !processing(cur) && !fwdLatest(cur)) sentFor[id] = cur.repliedAt; });
       var send = Object.keys(sentFor);
       if(!send.length){ say("Nothing new to send."); refresh(); return; }
       b.disabled = true;
       var at = new Date().toISOString();
-      send.forEach(function(id){ var cur = items[id]; sentLocal[id] = {sentAt: at, sentRepliedAt: sentFor[id], prev: [cur.sentAt, cur.sentRepliedAt]}; });
-      applySent();
+      // 手元の項目に直接書く（applySent は読み直した直後の項目にだけ使う。手元で書いた印を db から届いた印と取り違えないため）。
+      send.forEach(function(id){
+        var cur = items[id];
+        sentLocal[id] = {sentAt: at, sentRepliedAt: sentFor[id], prev: [cur.sentAt, cur.sentRepliedAt]};
+        cur.sentAt = at; cur.sentRepliedAt = sentFor[id];
+      });
       refresh();
       room.sendToClaudeSession({kind: "your-turn-replied", items: send}, {deliver: "send", attachPresence: false})
         .then(function(){
           b.textContent = "Sent";
           send.forEach(function(id){
+            // 返事が遅れて届くあいだに、同じ項目をあとから送り直していたら、古い印で上書きしない。
+            var s = sentLocal[id], cur = items && items[id];
+            if((s && s.sentAt !== at) || (cur && cur.sentRepliedAt && isoCmp(cur.sentRepliedAt, sentFor[id]) > 0)) return;
             col.doc(id).update({sentAt: at, sentRepliedAt: sentFor[id]}).then(null, function(err){ say("Sent, but could not save the processing mark (" + ((err && err.code) || "unknown") + ")."); });
           });
         }, function(err){
           send.forEach(function(id){
             var s = sentLocal[id], cur = items && items[id];
-            if(s && cur){ cur.sentAt = s.prev[0]; cur.sentRepliedAt = s.prev[1]; }
+            if(!s || s.sentAt !== at) return;
+            if(cur){ cur.sentAt = s.prev[0]; cur.sentRepliedAt = s.prev[1]; }
             delete sentLocal[id];
           });
           b.disabled = false;
