@@ -243,8 +243,8 @@ class GitHubBoardProvider:
     def human_pushes_and_review_requests(self, owner: str, repo: str, num: str, me: str, since_head: str = "") -> Optional[List[Dict[str, Any]]]:
         """PR への人の push と、自分（かチーム）への人のレビュー依頼。bot と自分は除く。
         head の変化を版の違いとみなすと、Renovate などの bot の rebase だけで済みの項目が戻るため。
-        since_head（項目を書いたときの head の SHA の先頭）があれば、push はその版より後に積まれた commit で数え（fresh）、
-        force push は timeline の実行者で数える。commit の時刻は push の時刻ではなく、rebase では作者が元の人のまま残るため。"""
+        通常の push は起点の版より後に積まれた commit の committer（web-flow なら author）で、force push は timeline の実行者で数える。
+        commit の時刻は push の時刻ではなく、rebase では作者が元の人のまま残るため。fresh は項目の版より後、after はその時刻より後に積まれたこと。"""
         cjq = ('.[] | {sha: (.sha // ""), a: (.author.login // ""), at: (.author.type // ""), c: (.committer.login // ""), ct: (.committer.type // ""), '
                'name: (.commit.author.name // ""), cname: (.commit.committer.name // ""), date: (.commit.committer.date // ""), url: (.html_url // "")} | tojson')
         tjq = ('.[] | select(.event == "review_requested" or .event == "head_ref_force_pushed") | {event, login: (.actor.login // ""), type: (.actor.type // ""), '
@@ -256,16 +256,25 @@ class GitHubBoardProvider:
         commits = [json.loads(line) for line in commits_out.splitlines() if line.strip()]
         tl = [json.loads(line) for line in timeline.splitlines() if line.strip()]
         head = since_head.strip().lower()
-        fresh = bool(head)
-        # 項目の版と最後の force push の版のうち後ろにあるほうより後が、通常の push で新しく積まれた commit。
-        # どちらも残っていなければ、新しい commit は force push で入っており、その実行者は timeline にある。
-        # 版の無い項目（state 無し）は、最後の force push より後の commit を時刻で数える（fresh にしない）
-        last_fp = next((str(e.get("sha") or "").lower() for e in reversed(tl) if e.get("event") == "head_ref_force_pushed" and e.get("sha")), "")
-        marks = [i for i, c in enumerate(commits) for ref in (head, last_fp) if ref and str(c.get("sha") or "").lower().startswith(ref)]
-        if marks:
-            commits = commits[max(marks) + 1:]
-        elif head or last_fp:
-            commits = []
+
+        def _at(ref: str) -> Optional[int]:
+            return next((i for i, c in enumerate(commits) if ref and str(c.get("sha") or "").lower().startswith(ref)), None)
+
+        # 起点は、項目の版が残っていればその版（後ろは版を書いたあとに積まれた commit。force push で bot が差し替えた末尾は作者が bot）。
+        # 残っていなければ最後の force push の版（その前は書き換えられたので作者で数えない。後ろはその force push より後に積まれた）。
+        # どちらも無い（版の無い項目で force push も無い）ときは、すべての commit を時刻で数える。
+        fps = [e for e in tl if e.get("event") == "head_ref_force_pushed" and e.get("sha")]
+        idx, fresh, after = _at(head), bool(head), ""
+        if idx is None:
+            fresh = False
+            fp = fps[-1] if fps else None
+            fidx = _at(str(fp.get("sha") or "").lower()) if fp else None
+            if fidx is not None:
+                idx, after = fidx, str(fp.get("at") or "")
+            elif head or fps:
+                commits = []
+        if idx is not None:
+            commits = commits[idx + 1:]
         events: List[Dict[str, Any]] = []
         for c in commits:
             if c.get("c") and c.get("c") != "web-flow":
@@ -275,7 +284,7 @@ class GitHubBoardProvider:
             who = login or name
             if utype == "Bot" or who == me or who.endswith("[bot]") or not c.get("date"):
                 continue
-            events.append({"kind": "push", "login": who or "ghost", "at": c["date"], "url": c.get("url") or "", "fresh": fresh})
+            events.append({"kind": "push", "login": who or "ghost", "at": c["date"], "url": c.get("url") or "", "fresh": fresh, "after": after})
         for e in tl:
             login = e.get("login") or ""
             if e.get("type") == "Bot" or login == me or login.endswith("[bot]") or not e.get("at"):

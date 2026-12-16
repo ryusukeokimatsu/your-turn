@@ -529,7 +529,8 @@ def woken_sections(board, github_provider=None):
                     continue
                 for e in sorted(events, key=lambda e: e["at"]):
                     at = parse_time(e["at"])
-                    if at and (e.get("fresh") or at > since):
+                    after = parse_time(e.get("after") or "")
+                    if at and (e.get("fresh") or at > since or (after is not None and after > since)):
                         done_found.append(f"- {item_id}: {url} {e['kind']} {e['login']} {e['at']} {e['url']}".rstrip())
             continue
         is_waiting = col == "waiting"
