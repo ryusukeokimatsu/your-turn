@@ -545,6 +545,14 @@ body.dragging .drop.over{border-color:var(--you)}
     }
     return false;
   }
+  // チップの部分と、その前の区切りだけを外す。手で書いた部分の字下げ・改行・区切りは変えない。
+  function noteWithoutChip(val, label){
+    var parts = String(val).split(";");
+    var keep = parts.filter(function(p){ return p.replace(/^\s+|\s+$/g, "") !== label; });
+    // 先頭のチップを外したときは、次の部分の前に付いていた区切りの空白 1 つ（"; " の空白）を落とす。
+    if(keep.length && parts[0] !== keep[0]) keep[0] = keep[0].replace(/^ /, "");
+    return keep.join(";");
+  }
 
   // 返事の欄。選んだ選択肢（reply）と補足（replyNote）を、その項目の文書に保存する。Claude はこれを読んで進める。
   function replyBox(id, d){
@@ -615,12 +623,12 @@ body.dragging .drop.over{border-color:var(--you)}
       REASON_CHIPS.forEach(function(lbl){
         var cb = text("button", lbl, "chip");
         cb.type = "button";
+        // 押すと補足の末尾に足し、もう一度押すと補足から外す（手で書いた部分と区切りはそのまま残す）。
         cb.addEventListener("click", function(){
-          var cur = ta.value ? ta.value.trim() : "";
-          if(!noteHasChip(cur, lbl)){
-            ta.value = cur ? cur + "; " + lbl : lbl;
-            draftFor(id, d).note = ta.value;
-          }
+          var raw = ta.value || "";
+          var cur = raw.trim();
+          ta.value = noteHasChip(raw, lbl) ? noteWithoutChip(raw, lbl) : (cur ? cur + "; " + lbl : lbl);
+          draftFor(id, d).note = ta.value;
           syncChips();
         });
         chipButtons.push({el: cb, label: lbl});
