@@ -26,7 +26,7 @@
 
     `waiting` に挙がった項目は、[collect.md](collect.md) の「ボードの更新」の WAITING の扱いで TODO か DONE に移す。
 
-3. **窓口で進める（`handle_in_hub`）。** 1 回で終わる承認済みの操作（マージ、approve、レビュー投稿、base の取り込み）と独立した調査は、項目の `file` と URL を渡したサブエージェントに並列で任せてよい。依頼文には「`yt.py approval grant --from-board <file>` の出力の操作を、1 つずつ単一コマンドで実行する」とだけ書く。
+3. **窓口で進める（`handle_in_hub`）。** 1 回で終わる承認済みの操作（マージ、approve、レビュー投稿、base の取り込み）と独立した調査は、項目の `file` と URL を渡したサブエージェントに並列で任せてよい。依頼文には「`yt.py approval grant --from-board <file>` の出力の操作を、1 つずつ単一コマンドで実行する。報告は 3 行以内（項目の ID、操作ごとの結果と URL、残ったこと）にする」とだけ書く。
     - 返事が `choices` の 1 つを選び補足が無い（設定済みの証跡 URL だけの補足を含む）ときは、`choiceBindings` があれば `python3 -B <プラグインのルート>/scripts/yt.py approval grant --from-board <file>` で記録にし、出力の `ops` を 1 つずつ単一コマンド（先頭の `cd <dir> &&` と `<<'EOF'` は可）で実行する。PR マージは出力の `command` をそのまま使う。通らないときは、返った 1 行の通し方に従う。head が変わって実質差分も変わったなど前提が違うときは、進めずに違いを項目に書いて TODO で聞き直す（`handled` は付ける）。
     - 送信先が受け付けなかったと分かる失敗（HTTP の 4xx・503、別のフックの差し止め）はそのまま再実行できる。受け付けたか分からない（タイムアウト・中断）操作は、送信先を読み直し、`yt.py approval resolve <記録> --op <番号> --done`（されていなければ `--not-done`）を実行してから進める。
     - 補足が質問なら、調べて答える。選んだ操作と別の頼みなら、[../references/stop-rules.md](../references/stop-rules.md) の「止まる所」・`profile.md` の優先規則に当たるかを確かめ、当たらなければ進め、当たれば案を出す。
@@ -36,9 +36,9 @@
 
 4. **続く操作。** 続く操作（直したあとのマージなど）の承認は「止まる所」に従う。マージすると決まった PR が base に遅れていれば、このときに取り込む（回数と止める条件は work の `playbooks/pr-fix.md` の手順 5）。取り込みで同じ base 上の 3-dot diff が変わらなければ、同じ承認のまま新しい head でマージできる。実質差分が変わったときだけ、新しい `state` にして聞き直す。マージ後は紐づく Issue を読み直し、[../references/items.md](../references/items.md) の「列を移すとき」に従う。連絡ツールへの投稿は、文面を返すところまでにする。
 
-5. **書く（1 ターンに 1 回）。** 進めた全項目の変更を 1 つの JSON にまとめる（質問への答えは `detail` に、ユーザーの次の手が残る項目は TODO に）。手順 1 で読んだ最新の返事まで進めたら `"handled": true`、途中までなら最後に進めた返事の `repliedAt` を入れる。`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <手順 1 のフォルダ> --changes - --out <scratchpad>/writes-<時刻>` の出力（`file_path` だけの `writes`）を、そのまま `write_db` の `db_op: "batch"` の `writes` に 1 回で渡す。同じ書き出しを使うので、そのあとに届いた返事は未処理のまま残る。
+5. **書く（1 ターンに 1 回）。** 進めた全項目の変更を 1 つの JSON にまとめる（質問への答えは `detail` に、ユーザーの次の手が残る項目は TODO に）。手順 1 で読んだ最新の返事まで進めたら `"handled": true`、途中までなら最後に進めた返事の `repliedAt` を入れる。`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <手順 1 のフォルダ> --changes - --out <scratchpad>/writes-<時刻>` の出力（`file_path` だけの `writes`）を、そのまま `write_db` の `db_op: "batch"` の `writes` に 1 回で渡す（出力が `[]` なら `write_db` を呼ばない）。同じ書き出しを使うので、そのあとに届いた返事は未処理のまま残る。
 
-6. **片づける。** DONE になった項目のために立てた作業セッションは、`list_sessions` と `--plan` の `onHoldSessions` で作業中でも確認待ちでもないと確かめてから、並列 `archive_session` でアーカイブする（使えない環境では飛ばす。`delete_session` は使わない。やり直すときは新しく立てる）。
+6. **片づける。** DONE になった項目のために立てた作業セッションは、`--plan` の `onHoldSessions` と、サブエージェント（`model: "haiku"`）に `list_sessions` を読ませて対象のセッションごとに 1 行（ID、`status_bucket`、アーカイブ済みか、最後の報告が判断を求めているか残作業があるか）だけ返させた結果で、作業中でも確認待ちでもないと確かめてから、並列 `archive_session` でアーカイブする（使えない環境では飛ばす。`delete_session` は使わない。やり直すときは新しく立てる）。
 
 7. **報告する。** 進めた結果（アーカイブしたセッションの名前を含む）を項目ごとに会話で出す。返事のない項目には触れない。返事で決まったことは、principles スキルの `references/records.md` に従って置き場に残す案を出す（ボードの返事は置き場の代わりにしない）。
 

@@ -2,6 +2,14 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。
 
+## [Unreleased]
+
+### 改善
+- **窓口が同じ中身を何度も文脈に流さないようにしました**（`scripts/yt/board.py`・`skills/board/playbooks/`）:
+  - `yt.py board receipt` に `--out <フォルダ>` を足しました。`board writes --out` と同じく、中身を `<フォルダ>/_receipt.json` に置き、`write_db` の batch に渡す `file_path` だけの `writes` を出します。収集の回は、`board writes --out` とつないだ配列を `write_db` に 1 回で渡し、レシートの中身を出力と `writes` に書き写しません。
+  - 作業のセッションの数を数えるとき（dispatch）と、DONE の項目のセッションを片づけるとき（answer の手順 6）の `list_sessions` を、窓口で読まずに安いサブエージェントに読ませ、セッションごとに 1 行だけ返させるようにしました。
+  - 承認済みの操作をサブエージェントに任せるときの報告を、3 行以内（項目の ID、操作ごとの結果と URL、残ったこと）にしました。`board writes --out` の出力が `[]` のときは `write_db` を呼びません。
+
 ## [4.0.2] - 2026-12-16
 
 ### 修正
