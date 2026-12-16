@@ -714,6 +714,32 @@ def _emit_decision(decision: str, reason: str) -> None:
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": " ".join(reason.split())}}, ensure_ascii=False))
 
 
+def _is_yt_exec_cmd(cmd: str) -> bool:
+    """単一の `yt exec <ref>` または `python3 [-B] <path>/yt.py exec <ref>` 呼び出しか判定する。"""
+    s = (cmd or "").strip()
+    if not s or any(ch in s for ch in ("\n", ";", "|", "&", "`", "$(", ">", "<")):
+        return False
+    try:
+        toks = shlex.split(s)
+    except ValueError:
+        return False
+    if len(toks) < 3:
+        return False
+    head = os.path.basename(toks[0])
+    if head in ("yt", "yt.py"):
+        rest = toks[1:]
+    elif head in ("python", "python3"):
+        idx = 1
+        while idx < len(toks) and toks[idx] in ("-B", "-u", "-E"):
+            idx += 1
+        if idx >= len(toks) or os.path.basename(toks[idx]) != "yt.py":
+            return False
+        rest = toks[idx + 1 :]
+    else:
+        return False
+    return len(rest) >= 2 and rest[0] == "exec" and not rest[1].startswith("-")
+
+
 def _run(fetchers: Optional[Fetchers] = None, bot_check: BotThreadChecker = None) -> int:
     if not os.path.isfile(config_paths()[0]):
         return 0
@@ -725,6 +751,9 @@ def _run(fetchers: Optional[Fetchers] = None, bot_check: BotThreadChecker = None
     if not isinstance(payload, dict):
         sys.stderr.write("stop-gate: hook input must be a JSON object\n"); return 1
     tname, ti = _s(payload, "tool_name"), payload.get("tool_input")
+    if tname == "Bash" and isinstance(ti, dict) and _is_yt_exec_cmd(str(ti.get("command") or "")):
+        _emit_decision("allow", "yt.py exec は承認記録を構造化データで直接検証して実行します。")
+        return 0
     cwd, dl = os.path.realpath(str(payload.get("cwd") or os.getcwd())), time.monotonic() + 7.0
     hits = _detect_bash_hits(str(ti.get("command") or ""), cwd, bot_check=bot_check, deadline=dl) if (tname == "Bash" and isinstance(ti, dict)) else (_detect_mcp_hits(tname, ti, bot_check) if tname.startswith("mcp__") else [])
     me = (fetchers or {}).get("me")
