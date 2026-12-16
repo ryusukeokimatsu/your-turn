@@ -330,6 +330,9 @@ def _classify_gh(
     toks: List[str], eff_cwd: str, single_clean: bool, hds: Optional[List[HDoc]] = None,
     bot_check: BotThreadChecker = None, deadline: Optional[float] = None, wrap: bool = False,
 ) -> Optional[Hit]:
+    k = next((k for k, t in enumerate(toks) if t in ("--help", "-h", "--")), 0)
+    if k and toks[k] != "--" and toks[k - 1][:1] != "-" and not wrap and all(re.fullmatch(r"[\w./:#@=+,-]*", t) for t in toks[:k]):
+        return None  # help の表示（値の位置・-- の後ろ・展開・ラッパーは除く）
     repos, rest, has_web, has_host, i = [], [], False, False, 1
     while i < len(toks):
         t = toks[i]
