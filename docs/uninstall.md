@@ -35,7 +35,4 @@ python3 -B <your-turnのパス>/scripts/yt.py retro collect --replies-only --boa
      ```bash
      rm -rf ~/.config/your-turn ~/.local/state/your-turn ~/.local/state/board-guard
      ```
-   - `stop-log.jsonl` から `your-turn` の行だけを消すとき:
-     ```bash
-     f=~/.local/state/stop-log/stop-log.jsonl; [ -f "$f" ] && grep -v '"hook": *"your-turn:' "$f" >"$f.tmp"; [ -f "$f.tmp" ] && mv "$f.tmp" "$f"
-     ```
+   - `~/.local/state/stop-log/stop-log.jsonl` はほかのツールと共有の置き場なので、your-turn だけを外すときは消さずに残す（your-turn の行は `hook` が `your-turn:` で始まる）。
