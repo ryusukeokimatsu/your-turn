@@ -24,7 +24,7 @@
     | `hold` | TODO のまま `hold: true` にする |
     | `handle_in_hub` | 手順 3 |
 
-    `waiting` に挙がった項目は、[collect.md](collect.md) の「ボードの更新」の WAITING の扱いで TODO か DONE に移す。
+    `waiting` に挙がった項目は、[collect/waiting.md](collect/waiting.md) に従って TODO か DONE に移す。
 
 3. **窓口で進める（`handle_in_hub`）。** 1 回で終わる承認済みの操作（マージ、approve、レビュー投稿、base の取り込み）と独立した調査は、項目の `file` と URL を渡したサブエージェントに並列で任せてよい。依頼文には「`yt.py approval grant --from-board <file>` の出力の操作を、1 つずつ単一コマンドで実行する。報告は 3 行以内（項目の ID、操作ごとの結果と URL、残ったこと）にする」とだけ書く。
     - 返事が `choices` の 1 つを選び補足が無い（設定済みの証跡 URL だけの補足を含む）ときは、`choiceBindings` があれば `python3 -B <プラグインのルート>/scripts/yt.py approval grant --from-board <file>` で記録にし、出力の `ops` を 1 つずつ単一コマンド（先頭の `cd <dir> &&` と `<<'EOF'` は可）で実行する。PR マージは出力の `command` をそのまま使う。通らないときは、返った 1 行の通し方に従う。head が変わって実質差分も変わったなど前提が違うときは、進めずに違いを項目に書いて TODO で聞き直す（`handled` は付ける）。
