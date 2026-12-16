@@ -26,7 +26,6 @@ This repository includes content adapted from the following third-party project:
   - `skills/principles/references/subtract-before-you-add.md`
   - `skills/principles/references/test-first.md`
   - `skills/retro/SKILL.md`
-  - `skills/review/SKILL.md`
   - `skills/setup/SKILL.md`
   - `skills/work/playbooks/build.md`
   - `skills/work/playbooks/decide.md`
