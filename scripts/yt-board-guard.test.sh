@@ -431,9 +431,9 @@ check "v3.4.0: スナップショット連動で直 write_db の古いキー残�
   "$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_STALE_CB")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_WIPE_DET")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_SET_EXISTING")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_NO_CHOICES_CB")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_CLEAN_CB")")" \
   "deny|deny|deny|deny|none"
 
-D_EXT_NO_CB='{"column":"you","handledAt":"","url":"https://github.com/acme/app/pull/2","ask":"マージする？","choices":["マージする","やらない"],"detail":"ok"}'
-D_EXT_CB='{"column":"you","handledAt":"","url":"https://github.com/acme/app/pull/2","ask":"マージする？","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#2"}},"detail":"ok"}'
-D_REPORT_NO_CB='{"column":"you","handledAt":"","ask":"送った？","choices":["送った","やらない"],"detail":"ok"}'
+D_EXT_NO_CB='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/2","ask":"マージする？","choices":["マージする","やらない"],"detail":"ok"}'
+D_EXT_CB='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/2","ask":"マージする？","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#2"}},"detail":"ok"}'
+D_REPORT_NO_CB='{"column":"you","rank":1,"rankReason":"r","handledAt":"","ask":"送った？","choices":["送った","やらない"],"detail":"ok"}'
 check "guard_rejects_external_choice_without_binding: 直 write_db でも外への操作の選択肢に束縛が無ければ止め、束縛つきと報告の選択肢は通す" \
   "$(decision "$(run "$(call s29 "$(one set "$D_EXT_NO_CB")")")")|$(decision "$(run "$(call s29 "$(one set "$D_EXT_CB")")")")|$(decision "$(run "$(call s29 "$(one set "$D_REPORT_NO_CB")")")")" "deny|none|none"
 

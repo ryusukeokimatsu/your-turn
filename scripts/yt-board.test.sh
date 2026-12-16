@@ -1154,24 +1154,24 @@ check "board writes は WAITING の項目の返事を進めただけでは updat
 XB="$WORK/ext-choice-board"
 mkdir -p "$XB"
 xb_writes() { printf '%s' "$1" | python3 -B "$YT" board writes --board "$XB" --changes - 2>&1; echo "exit=$?"; }
-xb_rej="$(xb_writes '{"chat-x-1": {"column": "you", "title": "起票", "ask": "Issue を立てる？", "detail": "linear-team:ENG に立てる", "choices": ["Linear に Issue を立てて進める", "やらない"]}}')"
+xb_rej="$(xb_writes '{"chat-x-1": {"column": "you", "rank": 1, "rankReason": "r", "title": "起票", "ask": "Issue を立てる？", "detail": "linear-team:ENG に立てる", "choices": ["Linear に Issue を立てて進める", "やらない"]}}')"
 check "writes_rejects_external_choice_without_binding" "$xb_rej" "exit=1" yes
 check "writes_rejects_external_choice_without_binding: 付ける束縛の形（action・target）を例で出す" "$xb_rej" '"Linear に Issue を立てて進める": {"action": "external_post", "target":' yes
 check "writes_accepts_external_choice_with_binding" \
-  "$(xb_writes '{"chat-x-2": {"column": "you", "title": "起票", "ask": "Issue を立てる？", "detail": "linear-team:ENG に立てる", "choices": ["Linear に Issue を立てて進める", "やらない"], "choiceBindings": {"Linear に Issue を立てて進める": {"action": "external_post", "target": "linear-team:ENG"}}}}')" \
+  "$(xb_writes '{"chat-x-2": {"column": "you", "rank": 1, "rankReason": "r", "title": "起票", "ask": "Issue を立てる？", "detail": "linear-team:ENG に立てる", "choices": ["Linear に Issue を立てて進める", "やらない"], "choiceBindings": {"Linear に Issue を立てて進める": {"action": "external_post", "target": "linear-team:ENG"}}}}')" \
   "exit=0" yes
 check "writes_accepts_user_report_choice_without_binding" \
-  "$(xb_writes '{"chat-x-3": {"column": "you", "title": "報告", "ask": "送った？", "choices": ["送った", "マージした", "やらない", "まだ残す", "見送る", "マージを待つ", "自分で投稿する", "投稿済み（Slack）"]}}')" \
+  "$(xb_writes '{"chat-x-3": {"column": "you", "rank": 1, "rankReason": "r", "title": "報告", "ask": "送った？", "choices": ["送った", "マージした", "やらない", "まだ残す", "見送る", "マージを待つ", "自分で投稿する", "投稿済み（Slack）"]}}')" \
   "exit=0" yes
 check "writes_accepts_work_session_choice_without_binding: choiceWork の選択肢は作業のセッションが聞き直すため束縛を求めない" \
-  "$(xb_writes '{"issue-acme-app-9": {"column": "you", "title": "着手", "ask": "始める？", "url": "https://github.com/acme/app/issues/9", "choices": ["直して PR を出してマージまで進める", "やらない"], "choiceWork": {"直して PR を出してマージまで進める": "build"}}}')" \
+  "$(xb_writes '{"issue-acme-app-9": {"column": "you", "rank": 1, "rankReason": "r", "title": "着手", "ask": "始める？", "url": "https://github.com/acme/app/issues/9", "choices": ["直して PR を出してマージまで進める", "やらない"], "choiceWork": {"直して PR を出してマージまで進める": "build"}}}')" \
   "exit=0" yes
 check "writes_rejects_close_choice_without_binding: 閉じる選択肢には kind close の例を出す" \
-  "$(xb_writes '{"issue-acme-app-8": {"column": "you", "title": "閉じる", "ask": "閉じる？", "url": "https://github.com/acme/app/issues/8", "choices": ["Issue を閉じる", "やらない"]}}')" \
+  "$(xb_writes '{"issue-acme-app-8": {"column": "you", "rank": 1, "rankReason": "r", "title": "閉じる", "ask": "閉じる？", "url": "https://github.com/acme/app/issues/8", "choices": ["Issue を閉じる", "やらない"]}}')" \
   '"kind": "close"' yes
 echo '{"title":"PR 7","column":"waiting","waitFor":"acme/app#7 の CI","ask":"CI 待ち","url":"https://github.com/acme/app/pull/7","choices":["マージする","やらない"],"reply":"やらない","repliedAt":"2026-12-01T01:00:00Z","handledAt":""}' >"$XB/pr-acme-app-7.json"
 check "writes_rejects_external_choice_without_binding: WAITING から TODO に戻すときも束縛の無いマージの選択肢を止める" \
-  "$(xb_writes '{"pr-acme-app-7": {"column": "you", "ask": "マージする？", "choices": ["マージする", "やらない"], "handled": true}}')" \
+  "$(xb_writes '{"pr-acme-app-7": {"column": "you", "rank": 1, "rankReason": "r", "ask": "マージする？", "choices": ["マージする", "やらない"], "handled": true}}')" \
   '"マージする": {"action": "merge", "target": "owner/repo#番号"}' yes
 check "writes_accepts_handled_only_without_binding: 返事を処理するだけの書き込みは前からある束縛の無い選択肢で止めない" \
   "$(xb_writes '{"pr-acme-app-7": {"handled": true}}')" \
