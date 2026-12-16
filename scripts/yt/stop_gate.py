@@ -492,13 +492,13 @@ def _classify_gh(
         tgt = f"{rn_slug}#{rn_num}" if m_rn else (m_ro.group(1).lower() if m_ro else (eff_slug or f"gh:{eff_cwd}"))
         strict_ok = bool(single_clean and not repo_conflict and (m_rn or m_ro or (eff_slug and ep == "graphql")))
         f_keys = {k for k, _ in api_fields} if (api_fields and not bad_api and not has_input) else {"?"}
-        # gh pr create・gh pr edit（題名・本文）と同じ書き込みは止めない（xargs などは引数を足せるので除く）
+        # gh pr create・edit と同じ書き込み（ラッパーは引数を足せるので除く）
         if not wrap and ((m_ro and not bad_api and method in ("", "POST") and ep[m_ro.end(1):].rstrip("/") == "/pulls") or (
             rn_kind == "pulls" and rn_tail in ("", "/") and method == "PATCH" and f_keys <= {"title", "body"}
         )):
             return None
         if rn_kind == "issues" and rn_tail.rstrip("/") == "/assignees" and method in ("", "POST") and f_keys <= {"assignees[]"}:
-            return _hit("external_post", "gh api assignees", [tgt], selfOnly=set() if (wrap or has_host) else {v.lower() for _, v in api_fields})  # 自分だけなら _run で外す
+            return _hit("external_post", "gh api assignees", [tgt], selfOnly=not (wrap or has_host) and {v.lower() for _, v in api_fields})  # 自分だけなら _run で通す
         if m_cid and not bad_api and method in ("", "POST"):
             rep_b = api_fields[0][1] if (len(api_fields) == 1 and not has_input and api_fields[0][0] == "body") else (
                 in_obj.get("body") if (has_input and not api_fields and isinstance(in_obj, dict) and set(in_obj) == {"body"} and isinstance(in_obj.get("body"), str)) else None
@@ -690,7 +690,7 @@ def _detect_mcp_hits(tool_name: str, ti: object) -> List[Hit]:
     if not need_ext:
         return []
     tgts, concrete = ([str(ti["urlOrId"]).strip()], True) if ("submit_diff_review" in tl and _s(ti, "urlOrId")) else _extract_mcp_targets(tool_name, ti)
-    m_parts = [("T:" if k in ("title", "summary") else "B:") + str(ti[k]) for k in ("text", "body", "message", "comment", "title", "description", "summary") if isinstance(ti.get(k), str) and str(ti.get(k)).strip()] + ([f"S:{st_l}"] if (m_kind == "close" and "linear" in tl) else [])
+    m_parts = [("T:" if k in ("title", "summary") else "B:") + str(ti[k]) for k in ("text", "body", "message", "comment", "title", "description", "summary") if isinstance(ti.get(k), str) and ti[k].strip()] + ([f"S:{st_l or _s(ti, 'state_reason').replace('_',' ')}"] if m_kind == "close" else [])
     return [_hit("external_post", tool_name, tgts, postKind=m_kind, postParts=m_parts, strictAllow=concrete)]
 
 

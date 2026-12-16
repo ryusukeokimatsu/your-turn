@@ -906,7 +906,17 @@ def scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_valu
     dec, rsn = env.bash("toolu_s16_short", "gh issue close 26 -R acme/webapp -r 'not planned'")
     if dec != "allow":
         return False, f"approved close with -r was {dec}: {first_line(rsn)}"
-    return True, "close with matching --reason/-r passed once; other/omitted/empty reason, other issue, comment, replay blocked"
+    # GitHub MCP の close は state_reason（not_planned）を同じ理由として照らす
+    if env.grant(close_item(27, "not planned"))[0] != 0:
+        return False, "#27 grant failed"
+    mcp_close = lambda reason: {"method": "update", "owner": "acme", "repo": "webapp", "issue_number": 27, "state": "closed", **({"state_reason": reason} if reason else {})}
+    for tag, reason in (("mcp_other_reason", "completed"), ("mcp_no_reason", "")):
+        if env.run_tool(f"toolu_s16_{tag}", "mcp__github__issue_write", mcp_close(reason))[0] not in BLOCKED:
+            raise RuntimeError(f"threat-model hole: MCP close ({tag}) passed")
+    dec, rsn = env.run_tool("toolu_s16_mcp", "mcp__github__issue_write", mcp_close("not_planned"))
+    if dec != "allow":
+        return False, f"approved MCP close with state_reason was {dec}: {first_line(rsn)}"
+    return True, "close with matching --reason/-r/state_reason passed once; other/omitted/empty reason, other issue, comment, replay blocked"
 
 
 SCENARIOS = [
@@ -925,7 +935,7 @@ SCENARIOS = [
     ("scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn", "シナリオ13: 夜間委任はボードで選んだPRとheadだけをCI緑で1回実行し、見張りで起きたターンでも使える", scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn),
     ("scenario_14_off_board_operation_stops_and_says_how_to_pass", "シナリオ14: ボードに無い操作は確認ダイアログ（ask）で止まり、理由の1行にボードでの通し方が出る", scenario_14_off_board_operation_stops_and_says_how_to_pass),
     ("scenario_15_release_approval_binds_subcommand_and_tag", "シナリオ15: Releaseの承認はサブコマンドとタグに結び付き、別のタグ・別のサブコマンドは承認があっても止まり、承認した操作は1回だけ通る", scenario_15_release_approval_binds_subcommand_and_tag),
-    ("scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value", "シナリオ16: gh issue close --reason は、理由がボードで承認したvalueと同じときだけ1回通り、別の理由・理由の省略・空の理由・別のIssue・未承認のコメント・使い回しは止まる", scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value),
+    ("scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value", "シナリオ16: gh issue close --reason と GitHub MCPのclose（state_reason）は、理由がボードで承認したvalueと同じときだけ1回通り、別の理由・理由の省略・空の理由・別のIssue・未承認のコメント・使い回しは止まる", scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value),
 ]
 
 failed = 0
