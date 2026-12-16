@@ -10,7 +10,8 @@ BotThreadChecker = Optional[Callable[..., bool]]
 from yt.config import config_paths, personal_repos
 from yt.stop_check import record_commit_from_post
 
-Fetchers = Dict[str, object]
+Hit = Dict[str, object]
+Fetchers = Hit
 
 _SLUG_P = r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"
 _PR_REF_NUM_RE = re.compile(r"^\d+$")
@@ -55,6 +56,10 @@ def _resolve_origin_slug(repo_dir: str, multi: str = "") -> str:
         return multi
     m = re.fullmatch(r"(?:https://github\.com/|(?:ssh://)?(?:[^@/\s]+@)?github\.com[:/])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?", next(iter(urls))) if len(urls) == 1 else None
     return m.group(1).lower() if m else ""
+
+
+def _hit(action: str, label: str, targets: List[str], **kw: object) -> Hit:
+    return dict({"action": action, "label": label, "targets": targets, "strictAllow": False}, **kw)
 
 
 def _merge_key(slug: str, num: str, sha: str) -> str:
@@ -323,7 +328,7 @@ def _opt_val(seq: List[str], idx: int) -> Tuple[str, str, int, bool]:
 def _classify_gh(
     toks: List[str], eff_cwd: str, single_clean: bool, hds: Optional[List[HDoc]] = None,
     bot_thread_checker: BotThreadChecker = None, deadline: Optional[float] = None,
-) -> Optional[Dict[str, object]]:
+) -> Optional[Hit]:
     repos, rest, has_web, has_host, i = [], [], False, False, 1
     while i < len(toks):
         t = toks[i]
@@ -374,10 +379,10 @@ def _classify_gh(
         repo_conflict = repo_conflict or bool(url_slug and explicit_slug and url_slug != explicit_slug)
         f_slug = url_slug or eff_slug
         if has_auto or not num or not FULL_HEX_OID_RE.fullmatch(sha):
-            return {"action": "merge", "label": "gh pr merge", "targets": ["gh-pr-merge:invalid"], "strictAllow": False}
+            return _hit("merge", "gh pr merge", ["gh-pr-merge:invalid"])
         if not f_slug or repo_conflict or unk or has_web:
-            return {"action": "merge", "label": "gh pr merge", "targets": ["gh-pr-merge:non-standard"], "strictAllow": False}
-        return {"action": "merge", "label": f"gh pr merge {f_slug}#{num}", "targets": [_merge_key(f_slug, num, sha)], "displayHint": f"{f_slug}#{num}", "prSlug": f_slug, "prNum": num, "mergeFlag": mflag, "strictAllow": single_clean}
+            return _hit("merge", "gh pr merge", ["gh-pr-merge:non-standard"])
+        return _hit("merge", f"gh pr merge {f_slug}#{num}", [_merge_key(f_slug, num, sha)], displayHint=f"{f_slug}#{num}", prSlug=f_slug, prNum=num, mergeFlag=mflag, strictAllow=single_clean)
 
     if (cat == "pr" and sub in ("comment", "review", "close", "edit")) or (cat == "issue" and sub in ("create", "comment", "edit", "close", "delete")):
         if cat == "pr" and sub == "edit" and not any(a in ("--add-reviewer", "--add-label") or a.startswith(("--add-reviewer=", "--add-label=")) for a in rest[2:]):
@@ -420,7 +425,7 @@ def _classify_gh(
         if cat == "issue" and sub in ("create", "comment", "edit") and strict_ok and (explicit_slug or url_slug) in personal_repos() and not lbls:
             return None
         if cat == "issue" and sub == "delete":
-            return {"action": "deploy", "label": "gh issue delete", "targets": [tgt], "displayHint": tgt, "strictAllow": strict_ok}
+            return _hit("deploy", "gh issue delete", [tgt], displayHint=tgt, strictAllow=strict_ok)
         if sub == "edit" and lbls:
             p_kind, p_parts = "label", (None if (body_bad or parts or revs or edit_o) else lbls)
         elif cat == "pr" and sub == "edit":
@@ -428,12 +433,12 @@ def _classify_gh(
         else:
             p_kind = "close" if sub == "close" else ("approve" if is_apr else ("request_changes" if is_rc else "post"))
             p_parts = None if body_bad else parts
-        return {"action": "external_post", "label": f"gh {cat} {sub}", "targets": [tgt], "displayHint": tgt, "postKind": p_kind, "postParts": p_parts, "strictAllow": strict_ok}
+        return _hit("external_post", f"gh {cat} {sub}", [tgt], displayHint=tgt, postKind=p_kind, postParts=p_parts, strictAllow=strict_ok)
 
     if cat == "release" and sub in ("create", "new", "delete", "edit", "upload", "delete-asset"):
         # 対象はサブコマンド（new は create の別名）とタグ（サブコマンドの直後の語）まで。タグがその位置に無ければ確認で止める
         tgt = f"gh-release:{eff_slug or eff_cwd}:{'create' if sub == 'new' else sub}:{rest[2] if len(rest) > 2 else ''}"
-        return {"action": "deploy", "label": f"gh release {sub}", "targets": [tgt], "displayHint": tgt, "strictAllow": bool(single_clean and eff_slug and GH_RELEASE_RE.fullmatch(tgt) and not repo_conflict and not has_web)}
+        return _hit("deploy", f"gh release {sub}", [tgt], displayHint=tgt, strictAllow=bool(single_clean and eff_slug and GH_RELEASE_RE.fullmatch(tgt) and not repo_conflict and not has_web))
 
     if cat == "api":
         method = ep = input_arg = ""
@@ -463,7 +468,7 @@ def _classify_gh(
                 bad_api, ep, j = (bad_api or t.startswith("-") or bool(ep)), (ep or ("" if t.startswith("-") else t)), j + 1
         ep = ep.replace("{owner}/{repo}", eff_slug) if eff_slug else ep
         if re.search(r"/pulls/\d+/merge\b", ep) or re.search(r"\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b", joined):
-            return {"action": "merge", "label": "gh api merge", "targets": ["gh-pr-merge:missing-match-head-commit"], "strictAllow": False}
+            return _hit("merge", "gh api merge", ["gh-pr-merge:missing-match-head-commit"])
         if not (method in ("POST", "PUT", "PATCH", "DELETE") or (method != "GET" and (has_field or has_input))):
             return None
         if (ep == "graphql" and "mutation" not in joined and not has_input and "@" not in joined) or (
@@ -492,7 +497,7 @@ def _classify_gh(
                     o_r, r_r = m_rn.group(1).split("/", 1)  # type: ignore[union-attr]
                     if bot_thread_checker(o_r, r_r, rn_num, m_cid.group(1), timeout=min(4.0, max(0.2, (deadline or time.monotonic() + 4.0) - time.monotonic()))):
                         return None
-                return {"action": "external_post", "label": "gh api reply", "targets": [tgt], "displayHint": tgt, "postKind": "post", "postParts": [f"C:{m_cid.group(1)}", f"B:{rep_b}"], "strictAllow": strict_ok}
+                return _hit("external_post", "gh api reply", [tgt], displayHint=tgt, postKind="post", postParts=[f"C:{m_cid.group(1)}", f"B:{rep_b}"], strictAllow=strict_ok)
         if m_rn and re.fullmatch(r"/labels/?", rn_tail, re.I) and method in ("", "POST"):
             lbls = [v for k, v in api_fields if k in ("labels[]", "labels") and v and not v.startswith(("[", "@"))]
             ok_l = not bad_api and len(lbls) == len(api_fields)
@@ -500,12 +505,12 @@ def _classify_gh(
                 al = in_obj.get("labels") if (isinstance(in_obj, dict) and set(in_obj) == {"labels"}) else (in_obj if isinstance(in_obj, list) else None)
                 ok_l = isinstance(al, list) and bool(al) and all(isinstance(x, str) and x.strip() for x in al)
                 lbls.extend(x.strip() for x in (al or []) if ok_l)
-            return {"action": "external_post", "label": "gh api labels", "targets": [tgt], "displayHint": tgt, "postKind": "label", "postParts": (lbls if (ok_l and lbls) else None), "strictAllow": strict_ok}
-        return {"action": "external_post", "label": "gh api", "targets": [tgt], "displayHint": tgt, "postKind": ("close" if ("state" in joined and "closed" in joined) else "opaque"), "postParts": None, "strictAllow": strict_ok}
+            return _hit("external_post", "gh api labels", [tgt], displayHint=tgt, postKind="label", postParts=lbls if (ok_l and lbls) else None, strictAllow=strict_ok)
+        return _hit("external_post", "gh api", [tgt], displayHint=tgt, postKind="close" if ("state" in joined and "closed" in joined) else "opaque", postParts=None, strictAllow=strict_ok)
     return None
 
 
-def _classify_git(toks: List[str], eff_cwd: str, single_clean: bool) -> Optional[Dict[str, object]]:
+def _classify_git(toks: List[str], eff_cwd: str, single_clean: bool) -> Optional[Hit]:
     repo_dir, had_other_global, i = eff_cwd, False, 1
     while i < len(toks) and toks[i].startswith("-"):
         opt = toks[i]
@@ -535,8 +540,8 @@ def _classify_git(toks: List[str], eff_cwd: str, single_clean: bool) -> Optional
             # origin が GitHub なら宛先リポジトリで照合する（作業フォルダのパスでの承認は、origin を読めないときだけ使う）
             tgts = [] if slug == "?" else [f"{slug}@{br}"] if slug else ([f"{os.path.realpath(repo_dir)}@{br}"] if repo_dir else [])
             if tgts:
-                return {"action": "force_push", "label": f"git push --force-with-lease origin {br}", "targets": tgts, "displayHint": tgts[0], "strictAllow": True}
-    return {"action": "force_push", "label": "git push --force", "targets": [f"git-force-push:{repo_dir}"], "strictAllow": False}
+                return _hit("force_push", f"git push --force-with-lease origin {br}", tgts, displayHint=tgts[0], strictAllow=True)
+    return _hit("force_push", "git push --force", [f"git-force-push:{repo_dir}"])
 
 
 def _is_deploy_argv(argv0: str, prog: str, args: List[str]) -> bool:
@@ -561,19 +566,19 @@ def _is_deploy_argv(argv0: str, prog: str, args: List[str]) -> bool:
     return False
 
 
-def _deploy_hit(label: str, cur_cwd: str, strict_ok: bool) -> Dict[str, object]:
+def _deploy_hit(label: str, cur_cwd: str, strict_ok: bool) -> Hit:
     slug = _resolve_origin_slug(cur_cwd)
-    return {"action": "deploy", "label": label, "targets": [slug, cur_cwd] if slug else [cur_cwd], "displayHint": slug or cur_cwd, "strictAllow": strict_ok}
+    return _hit("deploy", label, [slug, cur_cwd] if slug else [cur_cwd], displayHint=slug or cur_cwd, strictAllow=strict_ok)
 
 
 def _detect_bash_hits(
     cmd: str, cwd: str, depth: int = 0, ext_hdocs: Optional[List[HDoc]] = None,
     bot_thread_checker: BotThreadChecker = None, deadline: Optional[float] = None,
-) -> List[Dict[str, object]]:
+) -> List[Hit]:
     if not cmd or not cmd.strip():
         return []
     if depth > 4:
-        return [{"action": "deploy", "label": "nested-shell", "targets": ["shell:max-depth"], "strictAllow": False}]
+        return [_hit("deploy", "nested-shell", ["shell:max-depth"])]
     segs, cmd_subs, malformed, hdocs = _split_shell(cmd, ext_hdocs)
     non_empty = [s for s in segs if s[0] or s[2] or s[3] or s[4]]
     main_idx = -1
@@ -585,7 +590,7 @@ def _detect_bash_hits(
         if main_idx >= 0 and (non_empty[main_idx][2] or non_empty[main_idx][3] or len(non_empty[main_idx][4]) > 1 or (non_empty[main_idx][4] and not non_empty[main_idx][4][0][2])):
             main_idx = -1
 
-    hits: List[Dict[str, object]] = []
+    hits: List[Hit] = []
     cur_cwd = cwd
     for idx, (raw_argv, _, _, hs, hds) in enumerate(non_empty):
         if raw_argv[:1] == ["cd"] and len(raw_argv) == 2 and not hs:
@@ -632,26 +637,26 @@ def _extract_mcp_targets(tool_name: str, ti: dict) -> Tuple[List[str], bool]:
     return (tgts, True) if tgts else ([tool_name], False)
 
 
-def _detect_mcp_hits(tool_name: str, ti: object) -> List[Dict[str, object]]:
+def _detect_mcp_hits(tool_name: str, ti: object) -> List[Hit]:
     m_rem = _MCP_REMOTE_SESSION_RE.fullmatch(tool_name)
     if m_rem:
         tgts, concrete = _extract_mcp_targets(tool_name, ti if isinstance(ti, dict) else {})
-        return [] if m_rem.group(1) != "delete_session" else [{"action": "deploy", "label": tool_name, "targets": tgts, "strictAllow": concrete}]
+        return [] if m_rem.group(1) != "delete_session" else [_hit("deploy", tool_name, tgts, strictAllow=concrete)]
     tl, st_l = tool_name.lower(), ""
     if _MCP_READONLY_RE.search(tl) or _MCP_DRAFT_SAFE_RE.search(tl) or "add_comment_to_pending_review" in tl:
         return []
     if not isinstance(ti, dict):
-        return [{"action": "external_post", "label": tool_name, "targets": [tool_name], "strictAllow": False}]
+        return [_hit("external_post", tool_name, [tool_name])]
     if "auto_merge" in tl:
-        return [{"action": "merge", "label": tool_name, "targets": ["gh-pr-merge:auto"], "strictAllow": False}]
+        return [_hit("merge", tool_name, ["gh-pr-merge:auto"])]
     if "merge_diff" in tl:
-        return [{"action": "merge", "label": tool_name, "targets": ["linear-diff-merge:unbound"], "strictAllow": False}]
+        return [_hit("merge", tool_name, ["linear-diff-merge:unbound"])]
     if "merge_pull_request" in tl:
         o, r = str(ti.get("owner") or "").strip(), str(ti.get("repo") or "").strip()
         pn, sha = str(ti.get("pullNumber") or ti.get("pull_number") or "").strip(), str(ti.get("sha") or "").strip().lower()
         if not FULL_HEX_OID_RE.fullmatch(sha):
-            return [{"action": "merge", "label": tool_name, "targets": ["gh-pr-merge:missing-match-head-commit"], "strictAllow": False}]
-        return [{"action": "merge", "label": tool_name, "targets": [_merge_key(f"{o}/{r}", pn, sha)], "displayHint": f"{o}/{r}#{pn}", "strictAllow": True}] if (o and r and pn.isdigit()) else [{"action": "merge", "label": tool_name, "targets": ["gh-pr-merge:non-standard"], "strictAllow": False}]
+            return [_hit("merge", tool_name, ["gh-pr-merge:missing-match-head-commit"])]
+        return [_hit("merge", tool_name, [_merge_key(f"{o}/{r}", pn, sha)], displayHint=f"{o}/{r}#{pn}", strictAllow=True)] if (o and r and pn.isdigit()) else [_hit("merge", tool_name, ["gh-pr-merge:non-standard"])]
     if "linear" in tl and re.search(r"(?:save_issue|update_issue)", tl):
         has_id = bool(ti.get("id") or ti.get("issueId") or ti.get("issue_id"))
         st_l = str(ti.get("state") or ti.get("status") or ti.get("stateName") or "").strip().lower()
@@ -671,7 +676,7 @@ def _detect_mcp_hits(tool_name: str, ti: object) -> List[Dict[str, object]]:
         return []
     tgts, concrete = ([str(ti["urlOrId"]).strip()], True) if ("submit_diff_review" in tl and str(ti.get("urlOrId") or "").strip()) else _extract_mcp_targets(tool_name, ti)
     m_parts = [("T:" if k in ("title", "summary") else "B:") + str(ti[k]) for k in ("text", "body", "message", "comment", "title", "description", "summary") if isinstance(ti.get(k), str) and str(ti.get(k)).strip()] + ([f"S:{st_l}"] if (m_kind == "close" and "linear" in tl) else [])
-    return [{"action": "external_post", "label": tool_name, "targets": tgts, "postKind": m_kind, "postParts": m_parts, "strictAllow": concrete}]
+    return [_hit("external_post", tool_name, tgts, postKind=m_kind, postParts=m_parts, strictAllow=concrete)]
 
 
 def _invocation_key(payload: dict, fallback_cwd: str = "") -> str:
