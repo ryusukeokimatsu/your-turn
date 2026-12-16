@@ -289,7 +289,7 @@ check "Issue#125: column/ask を変えない handled: true でも既存の forwa
   "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/handled-only-clear-fwd.json" | jq -r '.[0].data | "\(.handledAt)|\(.forwardedAt)"')" \
   "2026-12-10T01:00:00Z|" yes
 
-echo '{"pr-acme-1": {"column": "you", "ask": "古い返事だけ部分処理", "handled": "2026-12-10T00:30:00Z"}}' >"$WORK/partial-handled-keep-fwd.json"
+echo '{"pr-acme-1": {"column": "you", "ask": "古い返事だけ部分処理", "handled": "2026-12-10T00:30:00Z", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/partial-handled-keep-fwd.json"
 check "Issue#125: 部分処理（handledAt < forwardedAt）では column/ask 変更時でも進行中の forwardedAt を消さない" \
   "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/partial-handled-keep-fwd.json" | jq -r '.[0].data | "\(.handledAt)|\(has("forwardedAt"))"')" \
   "2026-12-10T00:30:00Z|false" yes
@@ -436,7 +436,7 @@ check "Issue#122: DONE のまま ask だけ変えても doneReason/doneUnchecked
   "false|false|false" yes
 
 # --- P1: board writes の board-guard 事前検査・check missing --changes・github inspect-pr ---
-echo '{"pr-99": {"title": "テスト", "column": "you", "ask": "どうする？", "detail": "おすすめ: A"}}' >"$WORK/preguard-fail.json"
+echo '{"pr-99": {"title": "テスト", "column": "you", "ask": "どうする？", "detail": "おすすめ: A", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/preguard-fail.json"
 pg_fail="$(python3 -B "$YT" board writes --board "$PR_E2E" --changes "$WORK/preguard-fail.json" 2>&1; echo "exit=$?")"
 check "P1: board writes が原典・根拠なしのおすすめを Artifact 前に事前停止する" "$pg_fail" "exit=1" yes
 
@@ -808,7 +808,7 @@ EOF
 check "v3.4.0: 別 PR 番号への merge choiceBindings 相乗りを board writes が上流で拒否する" "$v340_piggy" "exit=1" yes
 
 v340_ext_nodraft="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF' 2>&1; echo "exit=$?"
-{"pr-acme-app-12": {"column": "you", "url": "https://github.com/acme/app/pull/12", "title": "PR 12", "ask": "どう進める？", "choices": ["コメントする", "やらない"], "choiceBindings": {"コメントする": {"action": "external_post", "target": "acme/app#12"}}, "detail": "/tmp/draft.md"}}
+{"pr-acme-app-12": {"column": "you", "url": "https://github.com/acme/app/pull/12", "title": "PR 12", "ask": "どう進める？", "choices": ["コメントする", "やらない"], "choiceBindings": {"コメントする": {"action": "external_post", "target": "acme/app#12"}}, "detail": "/tmp/draft.md", "rank": 1, "rankReason": "期限が 12/10"}}
 EOF
 )"
 check "v3.4.0: ask に投稿語が無くても external_post choiceBindings で detail がパスのみなら board writes が拒否する" "$v340_ext_nodraft" "exit=1" yes
@@ -1156,11 +1156,14 @@ mkdir -p "$RQ"
 echo '{"title":"待ち","column":"waiting","ask":"レビュー待ち","waitFor":"https://github.com/o/a/pull/9","repliedAt":"2026-12-02T01:00:00Z","handledAt":"","reply":"戻す","replyNote":"","updatedAt":"2026-12-02T00:00:00Z"}' >"$RQ/pr-w-9.json"
 echo '{"title":"TODO","column":"you","ask":"直すか","detail":"d","choices":["直す"],"rank":1,"rankReason":"期限が 12/10","repliedAt":"2026-12-02T01:00:00Z","handledAt":"","reply":"直す","replyNote":"","updatedAt":"2026-12-02T00:00:00Z"}' >"$RQ/pr-t-1.json"
 echo '{"title":"保留","column":"you","ask":"直すか","hold":true,"holdAt":"2026-12-02T00:00:00Z","updatedAt":"2026-12-02T00:00:00Z"}' >"$RQ/pr-h-8.json"
+echo '{"title":"順位なし","column":"you","ask":"直すか","repliedAt":"2026-12-02T01:00:00Z","handledAt":"","reply":"直す","replyNote":"","updatedAt":"2026-12-02T00:00:00Z"}' >"$RQ/pr-u-2.json"
+echo '{"title":"待ち","column":"waiting","ask":"CI 待ち","waitFor":"https://github.com/o/a/pull/11","repliedAt":"2026-12-02T01:00:00Z","handledAt":"","reply":"戻す","replyNote":"","replies":[{"repliedAt":"2026-12-02T00:30:00Z","reply":"待つ","replyNote":""},{"repliedAt":"2026-12-02T01:00:00Z","reply":"戻す","replyNote":""}],"updatedAt":"2026-12-02T00:00:00Z"}' >"$RQ/pr-w-11.json"
+echo '{"title":"列の無い古い項目","ask":"直すか","rank":1,"rankReason":"期限が 12/10","updatedAt":"2026-12-02T00:00:00Z"}' >"$RQ/pr-l-3.json"
 rq() { python3 -B "$YT" board writes --board "$RQ" --changes - --now 2026-12-02T06:00:00Z 2>&1; echo "exit=$?"; }
 check "WAITING から TODO に戻した項目に rank が無いと止まる" \
-  "$(echo '{"pr-w-9": {"column": "you", "ask": "マージするか", "detail": "", "handled": true}}' | rq)" "exit=1" yes
+  "$(echo '{"pr-w-9": {"column": "you", "ask": "レビュー待ち", "detail": "", "handled": true}}' | rq)" "exit=1" yes
 check "WAITING から TODO に戻した項目に rank と rankReason があれば通る" \
-  "$(echo '{"pr-w-9": {"column": "you", "ask": "マージするか", "detail": "", "handled": true, "rank": 1, "rankReason": "#9 のマージ待ちで、リリースが止まっている"}}' | rq)" "exit=0" yes
+  "$(echo '{"pr-w-9": {"column": "you", "ask": "レビュー待ち", "detail": "", "handled": true, "rank": 1, "rankReason": "#9 のマージ待ちで、リリースが止まっている"}}' | rq)" "exit=0" yes
 check "TODO に新しく置いた項目に rankReason が無いと止まる" \
   "$(echo '{"issue-n-1": {"title": "新規", "column": "you", "ask": "始めるか", "rank": 1}}' | rq)" "exit=1" yes
 check "TODO に新しく置いた項目に rank も rankReason も無いと止まる" \
@@ -1171,6 +1174,12 @@ check "TODO の項目の ask を変える書き込みに rank が無いと止ま
   "$(echo '{"pr-t-1": {"ask": "マージするか", "detail": "", "handled": true}}' | rq)" "exit=1" yes
 check "返事を処理するだけの書き込みは通る" \
   "$(echo '{"pr-t-1": {"handled": true}}' | rq)" "exit=0" yes
+check "rank の無い TODO の項目でも、返事を処理するだけの書き込みは通って handledAt が進む" \
+  "$(echo '{"pr-u-2": {"handled": true}}' | rq)" '"handledAt": "2026-12-02T01:00:00Z"' yes
+check "進めていない返事が残っていても、TODO に戻すなら rank が無いと止まる" \
+  "$(echo '{"pr-w-11": {"column": "you", "ask": "CI 待ち", "detail": "", "handled": "2026-12-02T00:30:00Z"}}' | rq)" "exit=1" yes
+check "列の無い古い項目に you を書いて rank が消える書き込みは止まる" \
+  "$(echo '{"pr-l-3": {"column": "you", "ask": "直すか"}}' | rq)" "exit=1" yes
 check "DONE に移す書き込みは通る" \
   "$(echo '{"pr-t-1": {"column": "done", "ask": "直した", "doneBy": "user", "handled": true}}' | rq)" "exit=0" yes
 check "WAITING に新しく置く書き込みは rank が無くても通る" \

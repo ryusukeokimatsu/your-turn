@@ -362,20 +362,20 @@ def _missing_todo_rank(
     """TODO に置く（新しく置く・ほかの列から戻す・ask を変える）項目に rank と rankReason が無ければ理由を返す。
 
     rank の無い項目はページで rank のある全項目のあとに出るため、人を止めている項目が一番下に埋もれる。
-    今の項目が分からない update（スナップショットが無い生の write_db）は判定しない。
+    今の項目が分からない update（スナップショットが無い生の write_db）は、列も実効の rank も分からないので判定しない。
     """
     if op != "set" and not isinstance(old_item, dict):
         return ""
     # ページ（board.html の colOf）は waiting・done 以外の列（未指定を含む）を TODO に出す
     if eff_item.get("column") in ("waiting", "done"):
         return ""
-    enters_todo = op == "set" or old_item.get("column") in ("waiting", "done")
+    # 列を書く update は、今の列と違えば戻したものとして見る（列の無い古い項目に you を書くと board writes は rank を空にする）
+    enters_todo = op == "set" or old_item.get("column") in ("waiting", "done") or (
+        "column" in d and d["column"] != old_item.get("column")
+    )
     ask_changed = isinstance(old_item, dict) and "ask" in d and d["ask"] != old_item.get("ask")
+    # 進めていない返事が残っていても止める（あとの handled だけの書き込みは見ないので、rank の無いまま TODO に出るため）
     if not (enters_todo or ask_changed) or eff_item.get("hold") is True:
-        return ""
-    replied = str(eff_item.get("repliedAt") or "").strip()
-    handled = str(eff_item.get("handledAt") or "").strip()
-    if replied and (not handled or iso_gt(replied, handled)):
         return ""
     r = eff_item.get("rank")
     rank_ok = r is not None and not isinstance(r, bool) and isinstance(r, (int, float)) and math.isfinite(r)

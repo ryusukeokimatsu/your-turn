@@ -364,11 +364,11 @@ bg_null_rc="$(BOARD_GUARD_BOARD_ID="board-test" BOARD_GUARD_STATE_DIR="$WORK/bg-
 check "Issue#143: 不正 JSON・空入力・null 入力時は fail-closed（exit 1）になる" "${bg_bad_rc}|${bg_empty_rc}|${bg_null_rc}" "1|1|1"
 
 # --- Step 1: recommendedChoice 解決ガード ---
-D_REC_UNMATCHED='{"column":"you","handledAt":"","choices":["案A","案B"],"detail":"おすすめ: 曖昧な表現\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
+D_REC_UNMATCHED='{"column":"you","rank":1,"rankReason":"r","handledAt":"","choices":["案A","案B"],"detail":"おすすめ: 曖昧な表現\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
 check "Step1: choices あり・おすすめ未解決で recommendedChoice 未指定なら hard deny" "$(decision "$(run "$(call s24 "$(one set "$D_REC_UNMATCHED")")")")" deny
 D_REC_WITH_CHOICE='{"column":"you","rank":1,"rankReason":"r","handledAt":"","choices":["案A","案B"],"recommendedChoice":"案A","detail":"おすすめ: 曖昧な表現\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
 check "Step1: recommendedChoice が choices と一致していれば通す" "$(decision "$(run "$(call s24 "$(one set "$D_REC_WITH_CHOICE")")")")" none
-D_REC_BAD_CHOICE='{"column":"you","handledAt":"","choices":["案A","案B"],"recommendedChoice":"存在しない","detail":"おすすめ: 案A\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
+D_REC_BAD_CHOICE='{"column":"you","rank":1,"rankReason":"r","handledAt":"","choices":["案A","案B"],"recommendedChoice":"存在しない","detail":"おすすめ: 案A\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
 check "Step1: recommendedChoice が choices に含まれなければ hard deny" "$(decision "$(run "$(call s24 "$(one set "$D_REC_BAD_CHOICE")")")")" deny
 D_REC_EXPLICIT_NONE='{"column":"you","rank":1,"rankReason":"r","handledAt":"","choices":["案A","案B"],"detail":"おすすめ: なし\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
 check "Step1: おすすめ: なし は recommendedChoice 未指定でも通す" "$(decision "$(run "$(call s24 "$(one set "$D_REC_EXPLICIT_NONE")")")")" none
@@ -411,8 +411,8 @@ Req_EXT_LINK_PIGGY="$(call s27 "$(jq -nc --arg u "$BOARD" '{action:"write_db",ur
 check "v3.4.0: pr-*-381 項目への別 PR (#383) merge および参考 links 経由の external_post 相乗りを hard deny する" \
   "$(decision "$(run "$Req_PR_PIGGY")")|$(decision "$(run "$Req_EXT_LINK_PIGGY")")" "deny|deny"
 
-D_CB_EXT_NOPATH='{"column":"you","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"/tmp/body.md"}'
-D_CB_EXT_WAIT_BYPASS='{"column":"you","waitFor":"2026-12-20","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"/tmp/body.md"}'
+D_CB_EXT_NOPATH='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"/tmp/body.md"}'
+D_CB_EXT_WAIT_BYPASS='{"column":"you","rank":1,"rankReason":"r","waitFor":"2026-12-20","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"/tmp/body.md"}'
 D_CB_EXT_OK='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"投稿する本文の全文です。"}'
 check "v3.4.0: external_post choiceBindings で detail がパスのみ（waitFor 残存の column=you 含む）なら hard deny し全文なら通す" \
   "$(decision "$(run "$(call s27 "$(one set "$D_CB_EXT_NOPATH")")")")|$(decision "$(run "$(call s27 "$(one set "$D_CB_EXT_WAIT_BYPASS")")")")|$(decision "$(run "$(call s27 "$(one set "$D_CB_EXT_OK")")")")" "deny|deny|none"
@@ -442,6 +442,8 @@ D_RANK_NONE="{\"column\":\"you\",\"ask\":\"始めるか\",\"handledAt\":\"\",\"u
 D_RANK_OK="{\"column\":\"you\",\"ask\":\"始めるか\",\"handledAt\":\"\",\"updatedAt\":\"$PAST\",\"rank\":1,\"rankReason\":\"期限が 12/10\"}"
 check "board-guard は TODO に新しく置く項目に rank が無ければ止める" "$(decision "$(run "$(call s40 "$(one set "$D_RANK_NONE")")")")" deny
 check "board-guard は TODO に新しく置く項目に rank が無ければ再送しても止める" "$(decision "$(run "$(call s40 "$(one set "$D_RANK_NONE")")")")" deny
+D_RANK_ONLY="{\"column\":\"you\",\"ask\":\"始めるか\",\"handledAt\":\"\",\"updatedAt\":\"$PAST\",\"rank\":1}"
+check "board-guard は TODO に新しく置く項目に rankReason が無ければ止める" "$(decision "$(run "$(call s42 "$(one set "$D_RANK_ONLY")")")")" deny
 check "board-guard は TODO に新しく置く項目に rank と rankReason があれば通す" "$(decision "$(run "$(call s41 "$(one set "$D_RANK_OK")")")")" none
 
 exit "$FAILED"
