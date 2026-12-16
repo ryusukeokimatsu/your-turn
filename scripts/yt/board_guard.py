@@ -424,8 +424,9 @@ def _missing_todo_rank(
         or (old_item.get("hold") is True and eff_item.get("hold") is not True)
     )
     ask_changed = isinstance(old_item, dict) and "ask" in d and d["ask"] != old_item.get("ask")
-    # 進めていない返事が残っていても止める（あとの handled だけの書き込みは見ないので、rank の無いまま TODO に出るため）
-    if not (enters_todo or ask_changed) or eff_item.get("hold") is True:
+    # 保留のままの項目も、進めていない返事が残る項目も止める（置く時点で求めないと、あとで保留を外す・
+    # 返事を処理するだけの書き込みのあと、rank の無いまま TODO の本体に出るため）
+    if not (enters_todo or ask_changed):
         return ""
     r = eff_item.get("rank")
     rank_ok = r is not None and not isinstance(r, bool) and isinstance(r, (int, float)) and math.isfinite(r)

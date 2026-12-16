@@ -1190,8 +1190,14 @@ check "WAITING に新しく置く書き込みは rank が無くても通る" \
   "$(echo '{"pr-w-10": {"title": "待ち", "column": "waiting", "ask": "CI 待ち", "waitFor": "https://github.com/o/a/pull/10"}}' | rq)" "exit=0" yes
 check "既に rank がある TODO の項目の、ask を変えない書き込みは通る" \
   "$(echo '{"pr-t-1": {"detail": "CI が通った", "handled": true}}' | rq)" "exit=0" yes
-check "保留のままの TODO の項目は、rank が無くても ask を変えられる" \
-  "$(echo '{"pr-h-8": {"ask": "あとで直すか", "detail": "", "hold": true}}' | rq)" "exit=0" yes
+check "保留のままでも、TODO の項目の ask を変える書き込みに rank が無いと止まる" \
+  "$(echo '{"pr-h-8": {"ask": "あとで直すか", "detail": "", "hold": true}}' | rq)" "exit=1" yes
+check "保留のまま WAITING から TODO に戻す書き込みに rank が無いと止まる" \
+  "$(echo '{"pr-w-9": {"column": "you", "ask": "レビュー待ち", "detail": "", "handled": true, "hold": true}}' | rq)" "exit=1" yes
+check "保留のまま TODO に新しく置く書き込みに rank が無いと止まる" \
+  "$(echo '{"issue-n-3": {"title": "新規", "column": "you", "ask": "始めるか", "hold": true}}' | rq)" "exit=1" yes
+check "保留のまま TODO に置く書き込みも、rank と rankReason があれば通る" \
+  "$(echo '{"issue-n-3": {"title": "新規", "column": "you", "ask": "始めるか", "hold": true, "rank": 1, "rankReason": "期限が 12/10"}}' | rq)" "exit=0" yes
 
 # --- 外への操作の選択肢に choiceBindings が無い書き込みを拒む（選んでも approval grant が結びつかず確認が出るため） ---
 XB="$WORK/ext-choice-board"
