@@ -559,6 +559,8 @@ body.dragging .drop.over{border-color:var(--you)}
     var box = document.createElement("div");
     box.className = "reply";
     var draft = drafts[id] || {};
+    // Undo reply が残した補足は、戻した状態（undoTo の repliedAt）のままの間だけ使う。取り消しの書き込みに失敗したときや、別の画面で返事を保存し直したときは捨てる。
+    if(draft.undoTo !== undefined && draft.undoTo !== (d.repliedAt || "")){ delete drafts[id]; draft = {}; }
     // 前の返事を欄に入れておくのは、Claude がまだ進めていないか配送中のあいだだけ。進めたあとの項目は、空の欄から答える。
     var unhandled = waitingForClaude(d);
     var dispatched = isDispatched(d);
@@ -682,8 +684,8 @@ body.dragging .drop.over{border-color:var(--you)}
           ? {reply: last.reply || "", replyNote: last.replyNote || "", repliedAt: last.repliedAt, replyId: last.replyId || "", replies: kept}
           : {reply: "", replyNote: "", repliedAt: cur.handledAt || "", replyId: "", replies: kept};
         // 返事の無い状態に戻すときは、取り消した補足だけを下書きに残す（選択だけ直したいときに、補足を書き直さずに済むように）。
-        // 選択は下書きに入れない。戻したあとは返事が無いので外れ、書き込みに失敗したときは保存済みの選択のまま出る。
-        if(!last && cur.replyNote) drafts[id] = {note: cur.replyNote, base: askKey(cur)};
+        // 選択は下書きに入れないので外れる。undoTo は戻した先の repliedAt で、項目がこの状態のときだけ下書きを使う（replyBox）。
+        if(!last && cur.replyNote) drafts[id] = {note: cur.replyNote, base: askKey(cur), undoTo: patch.repliedAt};
         write(undo, id, patch, "Reply undone.");
       });
       r.appendChild(undo);
@@ -712,7 +714,8 @@ body.dragging .drop.over{border-color:var(--you)}
   }
   // 下書きは、書き始めたときの問い（askKey）を覚えておく。保存の前に、問いが変わっていないかを比べるため。
   function askKey(d){ return [colOf(d), d.askVersion || "", d.ask || "", d.waitFor || ""].join("\u0001"); }
-  function draftFor(id, d){ var x = drafts[id] = drafts[id] || {}; if(!x.base) x.base = askKey(d); return x; }
+  // 手で触った下書きは、Undo reply が残したものでも、ふつうの書きかけとして扱う（undoTo を外す）。
+  function draftFor(id, d){ var x = drafts[id] = drafts[id] || {}; if(!x.base) x.base = askKey(d); delete x.undoTo; return x; }
   function makeReplyId(){
     return "r_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
   }
