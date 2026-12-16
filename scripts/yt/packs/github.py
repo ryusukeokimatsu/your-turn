@@ -241,11 +241,12 @@ class GitHubBoardProvider:
         return events
 
     def human_pushes_and_review_requests(self, owner: str, repo: str, num: str, me: str) -> Optional[List[Dict[str, Any]]]:
-        """PR への人の push（commit の committer。GitHub が代わりに署名した web-flow なら author）と、人のレビュー依頼。
+        """PR への人の push（commit の committer。GitHub が代わりに署名した web-flow なら author。force push はその実行者）と、自分への人のレビュー依頼。
         bot と自分は除く。head の変化を版の違いとみなすと、Renovate などの bot の rebase だけで済みの項目が戻るため。"""
         cjq = ('.[] | {a: (.author.login // ""), at: (.author.type // ""), c: (.committer.login // ""), ct: (.committer.type // ""), '
                'name: (.commit.author.name // ""), cname: (.commit.committer.name // ""), date: (.commit.committer.date // ""), url: (.html_url // "")} | tojson')
-        tjq = '.[] | select(.event == "review_requested") | {login: (.actor.login // ""), type: (.actor.type // ""), at: (.created_at // "")} | tojson'
+        tjq = ('.[] | select(.event == "review_requested" or .event == "head_ref_force_pushed") | {event, login: (.actor.login // ""), type: (.actor.type // ""), '
+               'at: (.created_at // ""), reviewer: (.requested_reviewer.login // ""), team: (.requested_team.slug // "")} | tojson')
         commits = gh(["api", f"repos/{owner}/{repo}/pulls/{num}/commits?per_page=100", "--paginate", "--jq", cjq])
         timeline = gh(["api", f"repos/{owner}/{repo}/issues/{num}/timeline?per_page=100", "--paginate", "--jq", tjq])
         if commits is None or timeline is None:
@@ -270,7 +271,12 @@ class GitHubBoardProvider:
             login = e.get("login") or ""
             if e.get("type") == "Bot" or login == me or login.endswith("[bot]") or not e.get("at"):
                 continue
-            events.append({"kind": "review-requested", "login": login or "ghost", "at": e["at"], "url": ""})
+            if e.get("event") == "head_ref_force_pushed":
+                # bot のコミットをそのまま force push しても、commit の作者と署名は bot のまま変わらない
+                events.append({"kind": "push", "login": login or "ghost", "at": e["at"], "url": ""})
+            elif e.get("reviewer") == me or e.get("team"):
+                # 自分か、自分の入りうるチームへの依頼だけを数える（人がほかの人に頼んだだけでは戻さない）
+                events.append({"kind": "review-requested", "login": login or "ghost", "at": e["at"], "url": ""})
         return events
 
     def pull_status(self, owner: str, repo: str, num: str) -> Optional[Dict[str, Any]]:

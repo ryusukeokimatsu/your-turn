@@ -469,10 +469,12 @@ def _hold_since_for_woken(item):
 
 
 def _last_reply(item):
+    """最新の返事。reply が最新で、replies は保存のたびに末尾に足す（時刻の文字列は桁が揃わないので比べない）。"""
+    latest = str(item.get("reply") or "").strip()
+    if latest:
+        return latest
     reps = [r for r in item.get("replies") or [] if isinstance(r, dict)]
-    if reps:
-        return str(max(reps, key=lambda r: str(r.get("repliedAt") or "")).get("reply") or "").strip()
-    return str(item.get("reply") or "").strip()
+    return str(reps[-1].get("reply") or "").strip() if reps else ""
 
 
 def _done_since(item):
@@ -516,7 +518,10 @@ def woken_sections(board, github_provider=None):
                 if me is None:
                     me = github_provider.current_login()
                 url = f"https://github.com/{owner}/{repo}/pull/{num}"
-                events = github_provider.human_pushes_and_review_requests(owner, repo, num, me) if me else None
+                pr = github_provider.pull_status(owner, repo, num)
+                if pr is not None and pr.get("state") == "closed":
+                    continue
+                events = github_provider.human_pushes_and_review_requests(owner, repo, num, me) if me and pr is not None else None
                 if events is None:
                     failed.append(f"{item_id} の {url}")
                     continue

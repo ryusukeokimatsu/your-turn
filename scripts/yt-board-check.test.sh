@@ -359,6 +359,12 @@ for n in 301 302 303 304 306; do
   echo '[]' >"$WORK/fx/repos_o_r_pulls_${n}_commits.json"
   echo '[]' >"$WORK/fx/repos_o_r_issues_${n}_timeline.json"
 done
+for n in 301 302 303 304 306 307 308 309 310; do echo '{"state":"open","merged_at":null,"body":""}' >"$WORK/fx/repos_o_r_pulls_${n}.json"; done
+for n in 307 308 309 310; do
+  echo "{\"column\":\"done\",\"doneBy\":\"user\",\"reply\":\"済んだ\",\"url\":\"$D31/$n\",\"repliedAt\":\"2026-12-15T05:00:00Z\",\"handledAt\":\"2026-12-15T05:00:00Z\",\"updatedAt\":\"2026-12-15T05:10:00Z\"}" >"$WORK/board31/items/pr-o-r-$n.json"
+  echo '[]' >"$WORK/fx/repos_o_r_pulls_${n}_commits.json"
+  echo '[]' >"$WORK/fx/repos_o_r_issues_${n}_timeline.json"
+done
 cat >"$WORK/board31/items/pr-o-r-304.json" <<EOF
 {"column":"done","doneBy":"user","reply":"やらない","replyNote":"Scope or timing","replies":[{"repliedAt":"2026-12-14T05:00:00Z","reply":"やらない"},{"repliedAt":"2026-12-15T05:00:00Z","reply":"やらない","replyNote":"Scope or timing"}],"url":"$D31/304","state":"aaaaaaa:main:ready","repliedAt":"2026-12-15T05:00:00Z","handledAt":"2026-12-15T05:00:00Z","updatedAt":"2026-12-15T05:10:00Z"}
 EOF
@@ -392,6 +398,25 @@ EOF
 cat >"$WORK/fx/repos_o_r_issues_306_timeline.json" <<'EOF'
 [{"event":"review_requested","actor":{"login":"me","type":"User"},"requested_reviewer":{"login":"carol"},"created_at":"2026-12-16T03:01:00Z"}]
 EOF
+# 307: 人が bot のコミットのまま force push した（commit は bot の作者・web-flow の署名のまま）
+cat >"$WORK/fx/repos_o_r_pulls_307_commits.json" <<'EOF'
+[{"html_url":"https://h/c307","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T04:00:00Z"}}}]
+EOF
+cat >"$WORK/fx/repos_o_r_issues_307_timeline.json" <<'EOF'
+[{"event":"head_ref_force_pushed","actor":{"login":"alice","type":"User"},"created_at":"2026-12-16T04:00:05Z"}]
+EOF
+# 308: 人がほかの人にレビューを頼んだだけ（自分への依頼ではない）
+cat >"$WORK/fx/repos_o_r_issues_308_timeline.json" <<'EOF'
+[{"event":"review_requested","actor":{"login":"bob","type":"User"},"requested_reviewer":{"login":"carol"},"created_at":"2026-12-16T02:00:00Z"}]
+EOF
+# 309: 人のレビュー依頼のあとに閉じた PR
+cp "$WORK/fx/repos_o_r_issues_303_timeline.json" "$WORK/fx/repos_o_r_issues_309_timeline.json"
+echo '{"state":"closed","merged_at":null,"body":""}' >"$WORK/fx/repos_o_r_pulls_309.json"
+# 310: 同じ秒のうちに「済んだ」のあと「やらない」と返した（最新の返事は reply の「やらない」）
+cat >"$WORK/board31/items/pr-o-r-310.json" <<EOF
+{"column":"done","doneBy":"user","reply":"やらない","replies":[{"repliedAt":"2026-12-15T05:00:00Z","reply":"済んだ"},{"repliedAt":"2026-12-15T05:00:00.500Z","reply":"やらない"}],"url":"$D31/310","repliedAt":"2026-12-15T05:00:00.500Z","handledAt":"2026-12-15T05:00:00.500Z"}
+EOF
+cp "$WORK/fx/repos_o_r_issues_303_timeline.json" "$WORK/fx/repos_o_r_issues_310_timeline.json"
 out31="$(python3 -B "$YT" check woken --board "$WORK/board31")"
 check "bootstrap#31: ユーザーの DONE の PR は、bot の push だけで head が変わっても挙げない" "$out31" "pr-o-r-301" no
 check "bootstrap#31: ユーザーの DONE の PR に DONE のあとの人の push があれば挙げる" "$out31" "pr-o-r-302: $D31/302 push alice 2026-12-16T01:00:00Z https://h/c302" yes
@@ -399,6 +424,10 @@ check "bootstrap#31: ユーザーの DONE の PR に DONE のあとの人のレ�
 check "bootstrap#31: やらないで DONE にした PR は、人の push やレビュー依頼があっても挙げない" "$out31" "pr-o-r-304" no
 check "bootstrap#31: ユーザーが DONE にしていない DONE の PR は見ない" "$out31" "pr-o-r-305" no
 check "bootstrap#31: 自分の push とレビュー依頼では挙げない" "$out31" "pr-o-r-306" no
+check "bootstrap#31: bot のコミットのままでも、人の force push を挙げる" "$out31" "pr-o-r-307: $D31/307 push alice 2026-12-16T04:00:05Z" yes
+check "bootstrap#31: 人がほかの人に頼んだレビュー依頼では挙げない" "$out31" "pr-o-r-308" no
+check "bootstrap#31: 閉じた PR は、人のレビュー依頼があっても挙げない" "$out31" "pr-o-r-309" no
+check "bootstrap#31: 最新の返事が「やらない」なら、同じ秒の前の返事が「済んだ」でも挙げない" "$out31" "pr-o-r-310" no
 check "bootstrap#31: 人の動きは専用の区分に出す" "$out31" "## 人の動きがあったユーザーの DONE の PR" yes
 plan31="$(python3 -B "$YT" board pending --board "$WORK/board31" --plan)"
 check "bootstrap#31: board pending --plan の waiting に人の動きがあった DONE の PR が出る" "$plan31" "pr-o-r-302" yes
