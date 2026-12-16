@@ -163,7 +163,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   doneReason: 紐づく PR の本文に未チェックの確認項目を意図して残したまま DONE にする理由。ページは使わない。
   //   handledAt: 進めた返事の repliedAt の値。updatedAt: 書いた日時（ISO 8601）。
   // scripts/yt.py board writes が書く欄（Claude は直接書かない）:
-  //   no: 項番（1 からの整数）。新しい項目と、項番の無い項目にだけ振り、項目が消えるまで変えない。振った最後の番号は文書 _seq の lastNo に残し、消えた項目の番号は使い直さない。
+  //   no: 項番（1 からの整数）。窓口の board writes だけが、新しい項目と、項番の無い項目にだけ振り、項目が消えるまで変えない（作業のセッションは書かない）。振った最後の番号は文書 _seq の lastNo に残し、消えた項目の番号は使い直さない。
   //       行の頭に「#<項番>」で出す。ページを URL の #<項番>（または #<項目の ID>）で開くと、その項目の区分と行を開いて、そこまで送る。
   //   forwardedAt: 返事を作業のセッションへ送った時刻（変更に forwarded: true を入れると、そのときの repliedAt を写す）。forwardedAt が repliedAt 以降のあいだは「Dispatched」と出す。
   //   askVersion: 聞き方（detail・choices・choiceBindings）の版。ページは、返事を保存する直前に版が変わっていないかを確かめ、replies にも写す。
