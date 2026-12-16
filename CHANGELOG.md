@@ -5,7 +5,7 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 ## [4.2.1] - 2026-12-17
 
 ### 修正
-- **返事で DONE にした PR が、bot の push のたびに TODO に戻らないようにしました**（`scripts/yt/board_check.py`・`scripts/yt/packs/github.py`・`skills/board/playbooks/collect.md`）: 今までは head の SHA が変わると「版が違う」として戻していたため、Renovate などの bot が rebase するたびに戻っていました。これからは、DONE にしたあとに人（bot でも自分でもない人）の push か、自分またはチームへのレビュー依頼があったときだけ、`board pending --plan` の `waiting`（と `check woken`）に挙げて戻します。「やらない」で DONE にした PR は閉じるまで戻しません。DONE 時点の版が履歴から消えて人の commit が履歴にある PR や commit が 250 件以上ある PR は「取得できなかったもの」に出して確認を促します。
+- **DONE にした PR を head SHA（`state`）の変化で TODO に戻していた旧規則を廃止しました**（`skills/board/playbooks/collect.md`）: 今までは PR の `state` が変わると戻していたため、「やらない」にした Renovate などの PR が rebase のたびに TODO に戻っていました。これからは、「やらない」で DONE にした項目はそのまま保ち、それ以外の PR は GitHub の収集対象（再レビュー依頼など）に挙がったときだけ載せ直します。
 - **TODO に置く項目に `rank` と `rankReason` が無い書き込みを止めるようにしました**（`scripts/yt/board_guard.py`・`skills/board/references/items.md`・`skills/board/worker.md`）: `rank` の無い項目はページで `rank` のある全項目のあとに出て、人を止めている項目が埋もれていました。これからは、TODO に新しく置く書き込み、WAITING・DONE・保留から TODO へ戻す書き込み、TODO 項目の `ask` を変える書き込みに有限数の `rank` と 1 行の `rankReason` が無ければ、`yt.py board writes` と `board-guard` が止めます（返事を処理するだけの書き込みや、WAITING・DONE・項番 `_seq` の書き込みは止めません）。
 
 ## [4.2.0] - 2026-12-17
