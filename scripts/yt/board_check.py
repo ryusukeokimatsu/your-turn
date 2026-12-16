@@ -521,13 +521,15 @@ def woken_sections(board, github_provider=None):
                 pr = github_provider.pull_status(owner, repo, num)
                 if pr is not None and pr.get("state") == "closed":
                     continue
-                events = github_provider.human_pushes_and_review_requests(owner, repo, num, me) if me and pr is not None else None
+                head = str(item.get("state") or "").split(":", 1)[0].strip()
+                head = head if re.fullmatch(r"[0-9a-fA-F]{7,40}", head) else ""
+                events = github_provider.human_pushes_and_review_requests(owner, repo, num, me, head) if me and pr is not None else None
                 if events is None:
                     failed.append(f"{item_id} の {url}")
                     continue
                 for e in sorted(events, key=lambda e: e["at"]):
                     at = parse_time(e["at"])
-                    if at and at > since:
+                    if at and (e.get("fresh") or at > since):
                         done_found.append(f"- {item_id}: {url} {e['kind']} {e['login']} {e['at']} {e['url']}".rstrip())
             continue
         is_waiting = col == "waiting"

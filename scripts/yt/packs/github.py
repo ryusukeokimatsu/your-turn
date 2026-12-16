@@ -240,22 +240,31 @@ class GitHubBoardProvider:
                 events.append(e)
         return events
 
-    def human_pushes_and_review_requests(self, owner: str, repo: str, num: str, me: str) -> Optional[List[Dict[str, Any]]]:
-        """PR への人の push（commit の committer。GitHub が代わりに署名した web-flow なら author。force push はその実行者）と、自分への人のレビュー依頼。
-        bot と自分は除く。head の変化を版の違いとみなすと、Renovate などの bot の rebase だけで済みの項目が戻るため。"""
-        cjq = ('.[] | {a: (.author.login // ""), at: (.author.type // ""), c: (.committer.login // ""), ct: (.committer.type // ""), '
+    def human_pushes_and_review_requests(self, owner: str, repo: str, num: str, me: str, since_head: str = "") -> Optional[List[Dict[str, Any]]]:
+        """PR への人の push と、自分（かチーム）への人のレビュー依頼。bot と自分は除く。
+        head の変化を版の違いとみなすと、Renovate などの bot の rebase だけで済みの項目が戻るため。
+        since_head（項目を書いたときの head の SHA の先頭）があれば、push はその版より後に積まれた commit で数え（fresh）、
+        force push は timeline の実行者で数える。commit の時刻は push の時刻ではなく、rebase では作者が元の人のまま残るため。"""
+        cjq = ('.[] | {sha: (.sha // ""), a: (.author.login // ""), at: (.author.type // ""), c: (.committer.login // ""), ct: (.committer.type // ""), '
                'name: (.commit.author.name // ""), cname: (.commit.committer.name // ""), date: (.commit.committer.date // ""), url: (.html_url // "")} | tojson')
         tjq = ('.[] | select(.event == "review_requested" or .event == "head_ref_force_pushed") | {event, login: (.actor.login // ""), type: (.actor.type // ""), '
-               'at: (.created_at // ""), reviewer: (.requested_reviewer.login // ""), team: (.requested_team.slug // "")} | tojson')
-        commits = gh(["api", f"repos/{owner}/{repo}/pulls/{num}/commits?per_page=100", "--paginate", "--jq", cjq])
+               'at: (.created_at // ""), reviewer: (.requested_reviewer.login // ""), team: (.requested_team.slug // ""), sha: (.commit_id // "")} | tojson')
+        commits_out = gh(["api", f"repos/{owner}/{repo}/pulls/{num}/commits?per_page=100", "--paginate", "--jq", cjq])
         timeline = gh(["api", f"repos/{owner}/{repo}/issues/{num}/timeline?per_page=100", "--paginate", "--jq", tjq])
-        if commits is None or timeline is None:
+        if commits_out is None or timeline is None:
             return None
+        commits = [json.loads(line) for line in commits_out.splitlines() if line.strip()]
+        tl = [json.loads(line) for line in timeline.splitlines() if line.strip()]
+        head = since_head.strip().lower()
+        fresh = bool(head)
+        if head:
+            # 項目の版と最後の force push の版のうち後ろにあるほうより後が、通常の push で新しく積まれた commit。
+            # どちらも残っていなければ、新しい commit は force push で入っており、その実行者は timeline にある
+            last_fp = next((str(e.get("sha") or "").lower() for e in reversed(tl) if e.get("event") == "head_ref_force_pushed" and e.get("sha")), "")
+            marks = [i for i, c in enumerate(commits) for ref in (head, last_fp) if ref and str(c.get("sha") or "").lower().startswith(ref)]
+            commits = commits[max(marks) + 1:] if marks else []
         events: List[Dict[str, Any]] = []
-        for line in commits.splitlines():
-            if not line.strip():
-                continue
-            c = json.loads(line)
+        for c in commits:
             if c.get("c") and c.get("c") != "web-flow":
                 login, utype, name = c["c"], c.get("ct") or "", c.get("cname") or ""
             else:
@@ -263,11 +272,8 @@ class GitHubBoardProvider:
             who = login or name
             if utype == "Bot" or who == me or who.endswith("[bot]") or not c.get("date"):
                 continue
-            events.append({"kind": "push", "login": who or "ghost", "at": c["date"], "url": c.get("url") or ""})
-        for line in timeline.splitlines():
-            if not line.strip():
-                continue
-            e = json.loads(line)
+            events.append({"kind": "push", "login": who or "ghost", "at": c["date"], "url": c.get("url") or "", "fresh": fresh})
+        for e in tl:
             login = e.get("login") or ""
             if e.get("type") == "Bot" or login == me or login.endswith("[bot]") or not e.get("at"):
                 continue
@@ -275,7 +281,7 @@ class GitHubBoardProvider:
                 # bot のコミットをそのまま force push しても、commit の作者と署名は bot のまま変わらない
                 events.append({"kind": "push", "login": login or "ghost", "at": e["at"], "url": ""})
             elif e.get("reviewer") == me or e.get("team"):
-                # 自分か、自分の入りうるチームへの依頼だけを数える（人がほかの人に頼んだだけでは戻さない）
+                # 自分か、チームへの依頼だけを数える（人がほかの人に頼んだだけでは戻さない。チームの顔ぶれは read:org が無いと読めない）
                 events.append({"kind": "review-requested", "login": login or "ghost", "at": e["at"], "url": ""})
         return events
 
