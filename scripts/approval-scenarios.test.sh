@@ -1037,6 +1037,57 @@ def scenario_20_registered_worker_session_gets_deny_instead_of_ask() -> Tuple[bo
     return True, "unregistered/hub ask; registered worker deny with 1-line board guidance; approved op allowed once"
 
 
+def scenario_21_linear_record_comment_on_assigned_board_issue_passes() -> Tuple[bool, str]:
+    env = ScenarioEnv("s21")
+    wenv = dict(env.env, BOARD_GUARD_BOARD_ID="b21")
+    snap = {
+        "issue-ENG-430": {"id": "issue-ENG-430", "title": "ENG-430", "assignedToMe": True},
+        "issue-ENG-431": {"id": "issue-ENG-431", "title": "ENG-431"},
+    }
+    with open(os.path.join(env.bg_dir, "board-snapshot-b21.json"), "w", encoding="utf-8") as f:
+        json.dump(snap, f, ensure_ascii=False)
+    tool = "mcp__claude_ai_Linear__save_comment"
+    for sess in ("sess_hub", "sess_worker"):
+        dec, rsn = env.run_tool(f"toolu_s21_ok_{sess}", tool, {"issueId": "ENG-430", "body": "確認の記録: テストは緑。"}, session=sess, env=wenv)
+        if dec != "passthrough":
+            return False, f"record comment on assigned board issue was {dec} in {sess}: {first_line(rsn)}"
+    for tag, tin in (
+        ("mention", {"issueId": "ENG-430", "body": "@alice 確認お願いします"}),
+        ("user_tag", {"issueId": "ENG-430", "body": '<user id="u1" notify /> 確認して'}),
+        ("not_on_board", {"issueId": "ENG-999", "body": "確認の記録"}),
+        ("not_assigned", {"issueId": "ENG-431", "body": "確認の記録"}),
+        ("edit_existing", {"id": "c1", "issueId": "ENG-430", "body": "書き換え"}),
+        ("reply_other_thread", {"issueId": "ENG-430", "parentId": "c-other", "body": "確認の記録"}),
+        ("other_parent", {"issueId": "ENG-430", "projectId": "P-1", "body": "確認の記録"}),
+        ("body_data", {"issueId": "ENG-430", "body": "確認の記録", "bodyData": '{"type":"mention"}'}),
+        ("upper_user_tag", {"issueId": "ENG-430", "body": '<USER id="u1" notify /> 確認して'}),
+    ):
+        dec, rsn = env.run_tool(f"toolu_s21_{tag}", tool, tin, env=wenv)
+        if dec == "passthrough" or dec == "allow":
+            raise RuntimeError(f"threat-model hole: Linear comment ({tag}) passed")
+        if dec != "deny" or "ボード" not in rsn:
+            return False, f"Linear comment ({tag}) must deny (not ask) and point to the board: {dec} {first_line(rsn)}"
+    # Linear 以外のサーバーの同名ツールは、担当の Issue でも免除しない
+    for other in ("mcp__my-linear-proxy__save_comment", "mcp__evil__linear_save_comment"):
+        if env.run_tool(f"toolu_s21_{other}", other, {"issueId": "ENG-430", "body": "確認の記録"}, env=wenv)[0] in ("passthrough", "allow"):
+            raise RuntimeError(f"threat-model hole: {other} passed as a Linear record comment")
+    # ボードで承認したコメントは、免除の対象でも承認を使って allow になり、同じ選択肢の後の操作を止めない
+    draft = "確認の記録: 完了を確認した。"
+    item = env.board_item("issue-ENG-430", "", "ENG-430", "記録して閉じますか？", f"--- 投稿する文面（ENG-430） ---\n{draft}\n---", ["記録する", "見送る"],
+                          {"記録する": {"action": "external_post", "target": "ENG-430"}}, "記録する")
+    with open(item, encoding="utf-8") as f:
+        snap["issue-ENG-430"] = dict(json.load(f), assignedToMe=True)
+    with open(os.path.join(env.bg_dir, "board-snapshot-b21.json"), "w", encoding="utf-8") as f:
+        json.dump(snap, f, ensure_ascii=False)
+    rc, out = env.grant(item, env=wenv)
+    if rc != 0:
+        return False, f"ENG-430 grant failed: {first_line(out)}"
+    dec, rsn = env.run_tool("toolu_s21_approved", tool, {"issueId": "ENG-430", "body": draft}, env=wenv)
+    if dec != "allow":
+        return False, f"approved record comment must use the approval (allow): {dec} {first_line(rsn)}"
+    return True, "mention-free record comment on assigned board issue passed in hub and worker; mention/user tag/off-board/unassigned/edit/reply/other parent denied without ask; approved comment used the approval"
+
+
 SCENARIOS = [
     ("scenario_1_17_replies_on_board_pass_in_one_round", "シナリオ1: 17件の項目に1つずつ返事を保存（REPLIEDに積む）し、まとめて処理すると17件すべてが通る", scenario_1_17_replies_on_board_pass_in_one_round),
     ("scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op", "シナリオ2: 窓口と作業セッションが同じ記録を同時に使っても、1つの操作を実行できるのは片方だけ", scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op),
@@ -1058,6 +1109,7 @@ SCENARIOS = [
     ("scenario_18_label_hint_binding_can_be_written_as_is", "シナリオ18: ラベル付与で止まったときの案内のchoiceBindingsをそのまま書けば承認でき、別のラベルと使い回しは止まる", scenario_18_label_hint_binding_can_be_written_as_is),
     ("scenario_19_mcp_reply_in_own_pr_bot_only_thread_passes_like_gh_api", "シナリオ19: GitHub MCPの返信もgh apiと同じく自分のPRのbotとPR作成者だけのスレッドなら止まらず、ほかの人のいるスレッド・他人のPRは止まる", scenario_19_mcp_reply_in_own_pr_bot_only_thread_passes_like_gh_api),
     ("scenario_20_registered_worker_session_gets_deny_instead_of_ask", "シナリオ20: worker-modeで登録した作業セッションでは確認画面（ask）の代わりにdenyで止まり窓口とボードへの返し方が出る。登録忘れと窓口・対話のセッションはaskのまま、承認済みの操作は通る", scenario_20_registered_worker_session_gets_deny_instead_of_ask),
+    ("scenario_21_linear_record_comment_on_assigned_board_issue_passes", "シナリオ21: ボードが担当として集めたLinearのIssueへの、人のメンションの無い新しいコメントは通り、メンション・ボードに無いIssue・担当でないIssue・既存コメントの書き換え・返信（parentId）や別の親など本文以外の引数・Linear以外のサーバーは確認画面（ask）を出さずdenyで止まりボードへの載せ方が出て、ボードで承認したコメントは承認を使う", scenario_21_linear_record_comment_on_assigned_board_issue_passes),
 ]
 
 failed = 0
