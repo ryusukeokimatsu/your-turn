@@ -137,7 +137,7 @@ body.dragging .drop.over{border-color:var(--you)}
 </main>
 <script>
 (function(){
-  // 項目は db の collection "items" に 1 件 1 文書で置く。ここには、欄の形、画面の出し方、読み書きに使う道具を書く。いつ、何を、どう書くかの決まりは、board スキルの SKILL.md にある。
+  // 項目は db の collection "items" に 1 件 1 文書で置く。ここには、欄の一覧と形、画面の出し方、読み書きに使う道具を書く（欄の正本）。いつ、何を、どう書くかの決まりは、board スキルの references/items.md にある。
   // Claude が書く欄:
   //   title: 対象の名前。url: 対象の URL（https://）。links: ほかのリンク [{label, url}] か、URL の文字列の配列。work: Issue の ID や「リポジトリ#番号」。
   //   column: "you"（TODO）| "waiting"（WAITING）| "done"（DONE）。
@@ -145,15 +145,23 @@ body.dragging .drop.over{border-color:var(--you)}
   //   detail: 開いたときに出す説明（改行つきの文）。簡単なマークダウン（# 見出し、- と 1. の箇条書き、**太字**、`コード`、[文字](https://...)）で描く。
   //   pair: decide でのペアレビュー結果（{peer, verdict[, unreached]} または {exempt}）。
   //           行の頭の「おすすめ:」「判断:」「根拠:」「読んだもの:」「リスク:」「影響:」「つながり:」（英語の Recommended: / Decision: / Evidence: / Risk: 等も可）などは、色を付けて出す。
-  //   choices: 選べる答え（文字列の配列）。
+  //   choices: 選べる答え（文字列の配列）。recommendedChoice: おすすめの答え（choices の 1 つ）。無ければ detail の「おすすめ:」の行から読む。
+  //   stopReason: 止めた理由の区分（"irreversible" | "external" | "policy" | "routine"）。
+  //   choiceBindings: 選ぶと停止ゲート・設定保護の操作を行う選択肢と、その操作（{"<選択肢>": {action, target, ...} か、その配列}）。ページは使わない。
+  //   choiceWork: 選ぶと作業のセッションで進める選択肢と、work スキルの手順書（{"<選択肢>": "build" | "decide" | "pr-fix"}）。ページは使わない。
   //   state: 項目を書いたときの対象の版。PR は「head のコミットの SHA の先頭 7 桁:base のブランチ名:draft か ready」、
   //          Issue は updatedAt、Slack は問いかけの発言の ts。
   //   waitFor: 待ちの項目で、待つ対象（URL、Issue の ID、セッションの ID、日付）と、それに何が起きたら動かすか。
   //   hold: TODO の項目を ON HOLD に出すときは true。ユーザーも画面で切り替える（ドラッグか、ボタン）。
-  //   rank: TODO の中のおすすめの順番（数。小さいほど上）。集める手順で、TODO の項目すべてに 1 から付け直す。付けない項目は、順番のある項目のあとに updatedAt の新しい順で出す。
+  //   rank: TODO の中のおすすめの順番（数。小さいほど上）。付け方は board スキルの playbooks/collect/rank.md（新しく置く項目と、前後関係が変わる項目に付ける）。付けない項目は、順番のある項目のあとに updatedAt の新しい順で出す。
   //   rankReason: その順番にした理由を、どの事実で上にしたかで 1 行（改行なし）。することの下に薄く出す。rank を書くときは必ず書く。
   //   source: 集める手順で作った項目では "board"。ほかの手順とセッションが作った項目では入れない。session: 作業のセッションが自分の仕事について聞く項目では、そのセッションの ID（返事はそのセッションが読む）。doneBy: ユーザーの返事で済みにした項目では "user"。
+  //   doneReason: 紐づく PR の本文に未チェックの確認項目を意図して残したまま DONE にする理由。ページは使わない。
   //   handledAt: 進めた返事の repliedAt の値。updatedAt: 書いた日時（ISO 8601）。
+  // scripts/yt.py board writes が書く欄（Claude は直接書かない）:
+  //   forwardedAt: 返事を作業のセッションへ送った時刻（変更に forwarded: true を入れると、そのときの repliedAt を写す）。forwardedAt が repliedAt 以降のあいだは「Dispatched」と出す。
+  //   askVersion: 聞き方（detail・choices・choiceBindings）の版。ページは、返事を保存する直前に版が変わっていないかを確かめ、replies にも写す。
+  //   holdAt: ON HOLD にした時刻。ページで出し入れしたときはページが書く。
   // ユーザーが画面で書く欄（Claude は書かない。書くと scripts/yt.py hook board-guard が止める）:
   //   reply: 選んだ答え。replyNote: 補足。repliedAt: 返事を保存した日時。この 3 つは最新の返事である。Claude が進めた返事（handledAt が repliedAt 以降）は、返事の欄に出さない。返事の保存では updatedAt を変えない（並び順を動かさないため）。
   //   userAfter: ユーザーが TODO の中で手で動かした項目の、すぐ上に置いた項目の ID（いちばん上なら空の文字列）。userMovedAt: 手で動かした日時。
