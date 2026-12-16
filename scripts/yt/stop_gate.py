@@ -327,7 +327,7 @@ def _opt_val(seq: List[str], idx: int) -> Tuple[str, str, int, bool]:
 
 def _classify_gh(
     toks: List[str], eff_cwd: str, single_clean: bool, hds: Optional[List[HDoc]] = None,
-    bot_check: BotThreadChecker = None, deadline: Optional[float] = None,
+    bot_check: BotThreadChecker = None, deadline: Optional[float] = None, wrap: bool = False,
 ) -> Optional[Hit]:
     repos, rest, has_web, has_host, i = [], [], False, False, 1
     while i < len(toks):
@@ -424,7 +424,7 @@ def _classify_gh(
         f_slug = url_slug or eff_slug
         tgt = (f_slug or f"gh:{eff_cwd}") if sub == "create" else (f"{f_slug}#{num}" if (f_slug and num) else (f_slug or f"gh:{eff_cwd}"))
         strict_ok = bool(f_slug and (sub == "create" or num) and not repo_conflict and not has_web and not unk)
-        if cat == "issue" and sub in ("create", "comment", "edit") and strict_ok and (explicit_slug or url_slug) in personal_repos() and not lbls:
+        if cat == "issue" and sub in ("create", "comment", "edit") and strict_ok and (explicit_slug or url_slug) in personal_repos() and not lbls and not wrap:
             return None  # 読むだけの処理と並べても通す
         strict_ok = strict_ok and single_clean
         if cat == "issue" and sub == "delete":
@@ -492,13 +492,13 @@ def _classify_gh(
         tgt = f"{rn_slug}#{rn_num}" if m_rn else (m_ro.group(1).lower() if m_ro else (eff_slug or f"gh:{eff_cwd}"))
         strict_ok = bool(single_clean and not repo_conflict and (m_rn or m_ro or (eff_slug and ep == "graphql")))
         f_keys = {k for k, _ in api_fields} if (api_fields and not bad_api and not has_input) else {"?"}
-        # gh pr create・gh pr edit（題名・本文）と同じ書き込みは止めない
-        if (m_ro and not bad_api and method in ("", "POST") and ep[m_ro.end(1):].rstrip("/") == "/pulls") or (
+        # gh pr create・gh pr edit（題名・本文）と同じ書き込みは止めない（xargs などは引数を足せるので除く）
+        if not wrap and ((m_ro and not bad_api and method in ("", "POST") and ep[m_ro.end(1):].rstrip("/") == "/pulls") or (
             rn_kind == "pulls" and rn_tail in ("", "/") and method == "PATCH" and f_keys <= {"title", "body"}
-        ):
+        )):
             return None
         if rn_kind == "issues" and rn_tail.rstrip("/") == "/assignees" and method in ("", "POST") and f_keys <= {"assignees[]"}:
-            return _hit("external_post", "gh api assignees", [tgt], selfOnly={v.lower() for _, v in api_fields})  # 自分だけなら _run で外す
+            return _hit("external_post", "gh api assignees", [tgt], selfOnly=set() if (wrap or has_host) else {v.lower() for _, v in api_fields})  # 自分だけなら _run で外す
         if m_cid and not bad_api and method in ("", "POST"):
             rep_b = api_fields[0][1] if (len(api_fields) == 1 and not has_input and api_fields[0][0] == "body") else (
                 in_obj.get("body") if (has_input and not api_fields and isinstance(in_obj, dict) and set(in_obj) == {"body"} and isinstance(in_obj.get("body"), str)) else None
@@ -626,7 +626,7 @@ def _detect_bash_hits(
                         hits.append(_deploy_hit(f"{prog} {s_pos[0]}", cur_cwd, bool(single_clean and not hds)))
             hits.extend(dict(sh_hit, strictAllow=False) for nc in nested for sh_hit in _detect_bash_hits(nc, cur_cwd, depth + 1))
             continue
-        h = _classify_gh(argv, cur_cwd, single_clean, hds, (bot_check if depth == 0 else None), deadline) if prog == "gh" else (_classify_git(argv, cur_cwd, single_clean) if prog == "git" else None)
+        h = _classify_gh(argv, cur_cwd, single_clean, hds, (bot_check if depth == 0 else None), deadline, had_prefix) if prog == "gh" else (_classify_git(argv, cur_cwd, single_clean) if prog == "git" else None)
         if h is not None:
             hits.append(h)
         elif _is_deploy_argv(argv0, prog, args):
@@ -722,7 +722,7 @@ def _run(fetchers: Optional[Fetchers] = None, bot_check: BotThreadChecker = None
     cwd, dl = os.path.realpath(str(payload.get("cwd") or os.getcwd())), time.monotonic() + 7.0
     hits = _detect_bash_hits(str(ti.get("command") or ""), cwd, bot_check=bot_check, deadline=dl) if (tname == "Bash" and isinstance(ti, dict)) else (_detect_mcp_hits(tname, ti) if tname.startswith("mcp__") else [])
     me = (fetchers or {}).get("me")
-    hits = [h for h in hits if not (h.get("selfOnly") and me and h["selfOnly"] == {str(me()).lower()})]
+    hits = [h for h in hits if not (h.get("selfOnly") and me and h["selfOnly"] == {str(me()).lower()} - {""})]
     if not hits:
         return 0
     if len(hits) != 1 or not hits[0].get("strictAllow"):

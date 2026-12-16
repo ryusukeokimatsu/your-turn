@@ -33,7 +33,7 @@
 次の操作は承認なしで通ります。
 
 - `config.json` の `personalRepos` に書いた自分専用リポジトリへの `gh issue create|comment|edit`（`gh issue view > file`・`cat` など読むだけの処理と同じコマンドに並べても通る。承認の要る操作を並べれば、その操作で止まる）
-- `gh` のサブコマンドなら止まらない書き込みを `gh api` で行うもの: PR の作成（番号の無い `repos/<owner>/<repo>/pulls` への POST。`gh pr create` と同じ）、PR の題名と本文だけの更新（`repos/<owner>/<repo>/pulls/<番号>` への PATCH で、フィールドが `title`・`body` だけ。`gh pr edit` と同じ）、自分（gh の認証ユーザー）だけを担当者に足す `repos/<owner>/<repo>/issues/<番号>/assignees` への POST（ほかの人を足すときは止まる）
+- `gh` のサブコマンドなら止まらない書き込みを `gh api` で行うもの: PR の作成（番号の無い `repos/<owner>/<repo>/pulls` への POST。`gh pr create` と同じ）、PR の題名と本文だけの更新（`repos/<owner>/<repo>/pulls/<番号>` への PATCH で、フィールドが `title`・`body` だけ。`gh pr edit` と同じ）、自分（gh の認証ユーザー）だけを担当者に足す `repos/<owner>/<repo>/issues/<番号>/assignees` への POST（ほかの人を足すとき、`--hostname` で別のホストを指すとき、どれも `xargs` などのラッパー越しのときは止まる）
 - 自分の PR で、bot だけが発言しているレビュースレッドへの返信
 
 ## 承認記録

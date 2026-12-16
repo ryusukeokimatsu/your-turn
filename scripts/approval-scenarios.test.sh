@@ -891,6 +891,8 @@ def scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_valu
         ("other_reason", "gh issue close 24 -R acme/webapp --reason completed"),
         ("other_issue", 'gh issue close 25 -R acme/webapp --reason "not planned"'),
         ("with_comment", 'gh issue close 24 -R acme/webapp --reason "not planned" -c "未承認のコメント"'),
+        ("no_reason", "gh issue close 24 -R acme/webapp"),
+        ("empty_reason", 'gh issue close 24 -R acme/webapp --reason ""'),
     ):
         if env.bash(f"toolu_s16_{tag}", cmd)[0] not in BLOCKED:
             raise RuntimeError(f"threat-model hole: close ({tag}) passed")
@@ -904,7 +906,7 @@ def scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_valu
     dec, rsn = env.bash("toolu_s16_short", "gh issue close 26 -R acme/webapp -r 'not planned'")
     if dec != "allow":
         return False, f"approved close with -r was {dec}: {first_line(rsn)}"
-    return True, "close with matching --reason/-r passed once; other reason/issue/comment/replay blocked"
+    return True, "close with matching --reason/-r passed once; other/omitted/empty reason, other issue, comment, replay blocked"
 
 
 SCENARIOS = [
@@ -923,7 +925,7 @@ SCENARIOS = [
     ("scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn", "シナリオ13: 夜間委任はボードで選んだPRとheadだけをCI緑で1回実行し、見張りで起きたターンでも使える", scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn),
     ("scenario_14_off_board_operation_stops_and_says_how_to_pass", "シナリオ14: ボードに無い操作は確認ダイアログ（ask）で止まり、理由の1行にボードでの通し方が出る", scenario_14_off_board_operation_stops_and_says_how_to_pass),
     ("scenario_15_release_approval_binds_subcommand_and_tag", "シナリオ15: Releaseの承認はサブコマンドとタグに結び付き、別のタグ・別のサブコマンドは承認があっても止まり、承認した操作は1回だけ通る", scenario_15_release_approval_binds_subcommand_and_tag),
-    ("scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value", "シナリオ16: gh issue close --reason は、理由がボードで承認したvalueと同じときだけ1回通り、別の理由・別のIssue・未承認のコメント・使い回しは止まる", scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value),
+    ("scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value", "シナリオ16: gh issue close --reason は、理由がボードで承認したvalueと同じときだけ1回通り、別の理由・理由の省略・空の理由・別のIssue・未承認のコメント・使い回しは止まる", scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value),
 ]
 
 failed = 0

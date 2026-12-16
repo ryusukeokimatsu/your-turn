@@ -194,6 +194,8 @@ check "gh api でも、PR 作成・題名本文の更新・自分の担当以外
 check "ローカルの git merge は止めない" "$(run_bash_gate "git merge origin/main")" "passthrough"
 check "cat クォート付きヒアドキュメント内の git push --force は止めない" \
   "$(run_bash_gate $'cat <<\'EOF\'\ngit push --force\nEOF')" "passthrough"
+check "gh api の PR の作成・題名と本文の更新・担当者の追加も、xargs などのラッパー越しや --hostname 付きでは ask で止める" \
+  "$(run_bash_gate "xargs gh api -X PATCH repos/acme/app/pulls/42 -f title=t")-$(run_bash_gate "xargs gh api repos/acme/app/pulls -f title=t -f head=b -f base=main")-$(run_bash_gate "xargs gh api repos/acme/app/issues/42/assignees -f 'assignees[]=me-bot-free'")-$(run_bash_gate "gh api --hostname ghe.example.com repos/acme/app/issues/42/assignees -f 'assignees[]=me-bot-free'")" "ask-ask-ask-ask"
 check "REST で担当 Issue の本文を直す PATCH は止めない" \
   "$(run_bash_gate "gh api -X PATCH repos/acme/app/issues/5 -f body=updated")" "passthrough"
 check "読取系 MCP・write_db・下書き作成 MCP・担当 Issue 通常更新・参加者なし予定・セッション間 send_message は止めない" \
@@ -245,9 +247,9 @@ cat >"$YOUR_TURN_CONFIG" <<'EOF'
   "personalRepos": ["me/private-notes"]
 }
 EOF
-check "personalRepos 明示指定の gh issue create/comment/edit は止めず、引数偽装（--title -R）・他リポ issue edit・宛先省略・PR コメント・承認の要る操作との抱き合わせは ask で止める" \
-  "$(run_bash_gate 'gh issue comment 23 -R me/private-notes --body "memo https://github.com/acme/app/issues/1"')-$(run_bash_gate 'gh issue create --repo https://github.com/ME/Private-Notes -t "todo" -b "body"')-$(run_bash_gate 'gh issue edit https://github.com/me/private-notes/issues/5 --body "upd"')-$(run_bash_gate 'gh issue create --title -R --body me/private-notes')-$(run_bash_gate 'gh issue edit 23 -R acme/app --body "ext"')-$(run_bash_gate 'gh issue edit 23 --body "no-repo"')-$(run_bash_gate 'gh pr comment 1 -R me/private-notes --body "pr"')-$(run_bash_gate 'gh issue comment 23 -R me/private-notes --body "a" && gh pr merge 42 -R acme/app --squash')" \
-  "passthrough-passthrough-passthrough-ask-ask-ask-ask-ask"
+check "personalRepos 明示指定の gh issue create/comment/edit は止めず、引数偽装（--title -R）・他リポ issue edit・宛先省略・PR コメント・承認の要る操作との抱き合わせ・xargs などのラッパー越しは ask で止める" \
+  "$(run_bash_gate 'gh issue comment 23 -R me/private-notes --body "memo https://github.com/acme/app/issues/1"')-$(run_bash_gate 'gh issue create --repo https://github.com/ME/Private-Notes -t "todo" -b "body"')-$(run_bash_gate 'gh issue edit https://github.com/me/private-notes/issues/5 --body "upd"')-$(run_bash_gate 'gh issue create --title -R --body me/private-notes')-$(run_bash_gate 'gh issue edit 23 -R acme/app --body "ext"')-$(run_bash_gate 'gh issue edit 23 --body "no-repo"')-$(run_bash_gate 'gh pr comment 1 -R me/private-notes --body "pr"')-$(run_bash_gate 'gh issue comment 23 -R me/private-notes --body "a" && gh pr merge 42 -R acme/app --squash')-$(run_bash_gate 'xargs gh issue comment 23 -R me/private-notes --body "a"')" \
+  "passthrough-passthrough-passthrough-ask-ask-ask-ask-ask-ask"
 
 memo_cmd=$'gh issue view 23 -R me/private-notes --json body -q .body > "$WORK/memo.md" && cat >> "$WORK/memo.md" <<\'EOF\'\n追記\nEOF\ngh issue edit 23 -R me/private-notes -F "$WORK/memo.md"'
 memo_ext_cmd=$'gh issue view 23 -R me/private-notes --json body -q .body > "$WORK/memo.md" && cat >> "$WORK/memo.md" <<\'EOF\'\n追記\nEOF\ngh issue edit 23 -R acme/app -F "$WORK/memo.md"'
