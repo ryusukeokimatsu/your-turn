@@ -5,6 +5,9 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 ## [Unreleased]
 
 ### 修正
+- **`gh` のサブコマンドなら止まらない書き込みを、`gh api` で行うと止めていたのを直しました**（`scripts/yt/stop_gate.py`）: PR の作成（`POST repos/<owner>/<repo>/pulls`）、PR の題名と本文だけの更新（`PATCH repos/<owner>/<repo>/pulls/<番号>`）、自分だけを担当者に足す（`POST repos/<owner>/<repo>/issues/<番号>/assignees`）を止めません。ほかの人を担当者に足す、PR を閉じる、base を変えるなど、ほかの書き込みと、`--hostname` 付き、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中での実行は今までどおり止めます。
+- **ボードで承認した `gh issue close --reason <理由>` が、承認と照合されずに確認で止まっていたのを直しました**（`scripts/yt/stop_gate.py`）: `--reason`（`-r`）の値を、選択肢の `choiceBindings` の `value`（`kind: "close"`）と照らし、同じときだけ通します。GitHub MCP の close は `state_reason`（`not_planned` は `not planned` と同じ）を照らします。違う理由で閉じるとき、承認に理由があるのに理由を省いたり空にしたりしたときは止めます（理由を省くと既定の理由で閉じるため）。
+- **`personalRepos` の Issue への書き込みを、読むだけの処理と同じコマンドに並べると止めていたのを直しました**（`scripts/yt/stop_gate.py`）: `gh issue view > file && cat >> file <<'EOF' … && gh issue edit -F file` のように並べても止めません。承認の要る操作を並べたとき、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中のときは止めます。
 - **返事で DONE にした PR が、bot の push のたびに TODO に戻らないようにしました**（`scripts/yt/board_check.py`・`skills/board/playbooks/collect.md`）: 今までは head の SHA が変わると「版が違う」として戻していたため、Renovate などの bot が rebase するたびに戻っていました。
   - DONE にしたあとに人（bot でも自分でもない人）の push か、自分かチームへのレビュー依頼があったときだけ、`board pending --plan` の `waiting`（と `check woken`）の「人の動きがあったユーザーの DONE の PR」に挙がり、戻します。
   - 「やらない」で DONE にした PR は、閉じるまで戻しません。
