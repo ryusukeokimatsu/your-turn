@@ -240,6 +240,39 @@ class GitHubBoardProvider:
                 events.append(e)
         return events
 
+    def human_pushes_and_review_requests(self, owner: str, repo: str, num: str, me: str) -> Optional[List[Dict[str, Any]]]:
+        """PR への人の push（commit の committer。GitHub が代わりに署名した web-flow なら author）と、人のレビュー依頼。
+        bot と自分は除く。head の変化を版の違いとみなすと、Renovate などの bot の rebase だけで済みの項目が戻るため。"""
+        cjq = ('.[] | {a: (.author.login // ""), at: (.author.type // ""), c: (.committer.login // ""), ct: (.committer.type // ""), '
+               'name: (.commit.author.name // ""), cname: (.commit.committer.name // ""), date: (.commit.committer.date // ""), url: (.html_url // "")} | tojson')
+        tjq = '.[] | select(.event == "review_requested") | {login: (.actor.login // ""), type: (.actor.type // ""), at: (.created_at // "")} | tojson'
+        commits = gh(["api", f"repos/{owner}/{repo}/pulls/{num}/commits?per_page=100", "--paginate", "--jq", cjq])
+        timeline = gh(["api", f"repos/{owner}/{repo}/issues/{num}/timeline?per_page=100", "--paginate", "--jq", tjq])
+        if commits is None or timeline is None:
+            return None
+        events: List[Dict[str, Any]] = []
+        for line in commits.splitlines():
+            if not line.strip():
+                continue
+            c = json.loads(line)
+            if c.get("c") and c.get("c") != "web-flow":
+                login, utype, name = c["c"], c.get("ct") or "", c.get("cname") or ""
+            else:
+                login, utype, name = c.get("a") or "", c.get("at") or "", c.get("name") or ""
+            who = login or name
+            if utype == "Bot" or who == me or who.endswith("[bot]") or not c.get("date"):
+                continue
+            events.append({"kind": "push", "login": who or "ghost", "at": c["date"], "url": c.get("url") or ""})
+        for line in timeline.splitlines():
+            if not line.strip():
+                continue
+            e = json.loads(line)
+            login = e.get("login") or ""
+            if e.get("type") == "Bot" or login == me or login.endswith("[bot]") or not e.get("at"):
+                continue
+            events.append({"kind": "review-requested", "login": login or "ghost", "at": e["at"], "url": ""})
+        return events
+
     def pull_status(self, owner: str, repo: str, num: str) -> Optional[Dict[str, Any]]:
         jq = '{state, merged_at, body: (.body // ""), reviewers: ((.requested_reviewers // []) + (.requested_teams // []) | length)} | tojson'
         out = gh(["api", f"repos/{owner}/{repo}/pulls/{num}", "--jq", jq])

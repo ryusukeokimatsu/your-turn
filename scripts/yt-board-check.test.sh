@@ -351,4 +351,57 @@ check "Issue#176: 14 日以上動きのない ON HOLD 項目を長期保留と�
 check "Issue#176: 14 日未満の ON HOLD 項目は長期保留に挙げない" "$out176_d" "issue-o-r-177: 2026-12-10 から" no
 check "Issue#176: ON HOLD に紐づくセッション ID を確認対象として挙げる" "$out176_d" "pr-o-r-176: session_hold_176" yes
 
+# bootstrap#31: ユーザーが DONE にした PR は、bot の push では戻さず、人の push・レビュー依頼で戻す。「やらない」は閉じるまで戻さない
+mkdir -p "$WORK/board31/items"
+D31=https://github.com/o/r/pull
+for n in 301 302 303 304 306; do
+  echo "{\"column\":\"done\",\"doneBy\":\"user\",\"reply\":\"済んだ\",\"url\":\"$D31/$n\",\"state\":\"aaaaaaa:main:ready\",\"repliedAt\":\"2026-12-15T05:00:00Z\",\"handledAt\":\"2026-12-15T05:00:00Z\",\"updatedAt\":\"2026-12-15T05:10:00Z\"}" >"$WORK/board31/items/pr-o-r-$n.json"
+  echo '[]' >"$WORK/fx/repos_o_r_pulls_${n}_commits.json"
+  echo '[]' >"$WORK/fx/repos_o_r_issues_${n}_timeline.json"
+done
+cat >"$WORK/board31/items/pr-o-r-304.json" <<EOF
+{"column":"done","doneBy":"user","reply":"やらない","replyNote":"Scope or timing","replies":[{"repliedAt":"2026-12-14T05:00:00Z","reply":"やらない"},{"repliedAt":"2026-12-15T05:00:00Z","reply":"やらない","replyNote":"Scope or timing"}],"url":"$D31/304","state":"aaaaaaa:main:ready","repliedAt":"2026-12-15T05:00:00Z","handledAt":"2026-12-15T05:00:00Z","updatedAt":"2026-12-15T05:10:00Z"}
+EOF
+echo "{\"column\":\"done\",\"doneBy\":\"\",\"url\":\"$D31/305\",\"updatedAt\":\"2026-12-15T05:10:00Z\"}" >"$WORK/board31/items/pr-o-r-305.json"
+# 301: DONE のあとは bot（Renovate・別の bot）の commit とレビュー依頼だけ。人の commit は DONE より前
+cat >"$WORK/fx/repos_o_r_pulls_301_commits.json" <<'EOF'
+[{"html_url":"https://h/c301a","author":{"login":"alice","type":"User"},"committer":{"login":"alice","type":"User"},"commit":{"author":{"name":"alice"},"committer":{"name":"alice","date":"2026-12-14T00:00:00Z"}}},
+ {"html_url":"https://h/c301b","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T00:41:00Z"}}},
+ {"html_url":"https://h/c301c","author":{"login":"token-generator[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"token-generator[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T00:42:00Z"}}}]
+EOF
+cat >"$WORK/fx/repos_o_r_issues_301_timeline.json" <<'EOF'
+[{"event":"head_ref_force_pushed","actor":{"login":"renovate[bot]","type":"Bot"},"created_at":"2026-12-16T00:41:01Z"},
+ {"event":"review_requested","actor":{"login":"renovate[bot]","type":"Bot"},"requested_reviewer":{"login":"me"},"created_at":"2026-12-16T00:41:02Z"},
+ {"event":"commented","actor":{"login":"github-actions[bot]","type":"Bot"},"created_at":"2026-12-16T00:43:00Z","html_url":"https://h/x"}]
+EOF
+# 302: DONE のあとに人の push（rebase で committer が人になる形）
+cat >"$WORK/fx/repos_o_r_pulls_302_commits.json" <<'EOF'
+[{"html_url":"https://h/c302","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"alice","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"alice","date":"2026-12-16T01:00:00Z"}}}]
+EOF
+# 303: DONE のあとに人がレビューを依頼
+cat >"$WORK/fx/repos_o_r_issues_303_timeline.json" <<'EOF'
+[{"event":"review_requested","actor":{"login":"bob","type":"User"},"requested_reviewer":{"login":"me"},"created_at":"2026-12-16T02:00:00Z"}]
+EOF
+# 304: 「やらない」で DONE。人の push とレビュー依頼があっても戻さない
+cp "$WORK/fx/repos_o_r_pulls_302_commits.json" "$WORK/fx/repos_o_r_pulls_304_commits.json"
+cp "$WORK/fx/repos_o_r_issues_303_timeline.json" "$WORK/fx/repos_o_r_issues_304_timeline.json"
+# 306: DONE のあとの自分の push とレビュー依頼
+cat >"$WORK/fx/repos_o_r_pulls_306_commits.json" <<'EOF'
+[{"html_url":"https://h/c306","author":{"login":"me","type":"User"},"committer":{"login":"me","type":"User"},"commit":{"author":{"name":"me"},"committer":{"name":"me","date":"2026-12-16T03:00:00Z"}}}]
+EOF
+cat >"$WORK/fx/repos_o_r_issues_306_timeline.json" <<'EOF'
+[{"event":"review_requested","actor":{"login":"me","type":"User"},"requested_reviewer":{"login":"carol"},"created_at":"2026-12-16T03:01:00Z"}]
+EOF
+out31="$(python3 -B "$YT" check woken --board "$WORK/board31")"
+check "bootstrap#31: ユーザーの DONE の PR は、bot の push だけで head が変わっても挙げない" "$out31" "pr-o-r-301" no
+check "bootstrap#31: ユーザーの DONE の PR に DONE のあとの人の push があれば挙げる" "$out31" "pr-o-r-302: $D31/302 push alice 2026-12-16T01:00:00Z https://h/c302" yes
+check "bootstrap#31: ユーザーの DONE の PR に DONE のあとの人のレビュー依頼があれば挙げる" "$out31" "pr-o-r-303: $D31/303 review-requested bob 2026-12-16T02:00:00Z" yes
+check "bootstrap#31: やらないで DONE にした PR は、人の push やレビュー依頼があっても挙げない" "$out31" "pr-o-r-304" no
+check "bootstrap#31: ユーザーが DONE にしていない DONE の PR は見ない" "$out31" "pr-o-r-305" no
+check "bootstrap#31: 自分の push とレビュー依頼では挙げない" "$out31" "pr-o-r-306" no
+check "bootstrap#31: 人の動きは専用の区分に出す" "$out31" "## 人の動きがあったユーザーの DONE の PR" yes
+plan31="$(python3 -B "$YT" board pending --board "$WORK/board31" --plan)"
+check "bootstrap#31: board pending --plan の waiting に人の動きがあった DONE の PR が出る" "$plan31" "pr-o-r-302" yes
+check "bootstrap#31: board pending --plan の waiting に bot の push だけの DONE の PR は出ない" "$plan31" "pr-o-r-301" no
+
 exit "$FAILED"
