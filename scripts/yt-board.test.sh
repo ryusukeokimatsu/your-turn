@@ -84,7 +84,7 @@ echo '{"pr-d-4": {"ask": "CI を待つ"}}' >"$WORK/nocolumn.json"
 out="$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/nocolumn.json")"
 check "列を変えない書き込みには column を入れない（書き出しのあとにユーザーが変えた列を戻さないため）" "$out" '"column"' no
 check "列を変えない待ちの項目では、waitFor を空にしない" "$out" '"waitFor"' no
-echo '{"pr-a-1": {"ask": "まだ決めない", "handled": "2026-12-02T02:00:00Z"}}' >"$WORK/nocolumn-todo.json"
+echo '{"pr-a-1": {"ask": "まだ決めない", "handled": "2026-12-02T02:00:00Z", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/nocolumn-todo.json"
 out_todo="$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/nocolumn-todo.json")"
 check "列を変えない TODO の項目でも、waitFor を書き込みに入れない" "$out_todo" '"waitFor"' no
 # 生成した書き込みを board-guard に通す（TODO と WAITING の両方）
@@ -1178,6 +1178,10 @@ check "rank の無い TODO の項目でも、返事を処理するだけの書�
   "$(echo '{"pr-u-2": {"handled": true}}' | rq)" '"handledAt": "2026-12-02T01:00:00Z"' yes
 check "進めていない返事が残っていても、TODO に戻すなら rank が無いと止まる" \
   "$(echo '{"pr-w-11": {"column": "you", "ask": "CI 待ち", "detail": "", "handled": "2026-12-02T00:30:00Z"}}' | rq)" "exit=1" yes
+check "保留を外して TODO に戻す書き込みに rank が無いと止まる" \
+  "$(echo '{"pr-h-8": {"hold": false}}' | rq)" "exit=1" yes
+check "保留を外して TODO に戻す書き込みも、rank と rankReason があれば通る" \
+  "$(echo '{"pr-h-8": {"hold": false, "rank": 1, "rankReason": "保留から 14 日たった"}}' | rq)" "exit=0" yes
 check "列の無い古い項目に you を書いて rank が消える書き込みは止まる" \
   "$(echo '{"pr-l-3": {"column": "you", "ask": "直すか"}}' | rq)" "exit=1" yes
 check "DONE に移す書き込みは通る" \

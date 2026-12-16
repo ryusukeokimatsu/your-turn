@@ -5,7 +5,7 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 ## [Unreleased]
 
 ### 修正
-- **TODO に置く項目に `rank` と `rankReason` が無い書き込みを止めるようにしました**（`scripts/yt/board_guard.py`・`skills/board/playbooks/collect/rank.md`・`skills/board/references/items.md`）: 今までは、返事を処理して WAITING から TODO に戻した項目などに `rank` が付いていなくても書き込みを通していました。`rank` の無い項目はページで `rank` のある全項目のあとに出るため、ほかの人を止めている項目が一番下に埋もれていました。これからは、TODO に新しく置く・WAITING や DONE から戻す・TODO の項目の `ask` を変える書き込みで、書き込んだあとの項目に `rank`（数）と `rankReason` が無ければ、`yt.py board writes` と board-guard が止めます。返事を処理するだけ（`handled` だけ）の書き込み、WAITING・DONE への書き込み、TODO にある項目の `ask` を変えない書き込み、保留の項目は止めません。今の項目が分からない生の `write_db`（スナップショットの無い `update`）も、判定せずに通します。
+- **TODO に置く項目に `rank` と `rankReason` が無い書き込みを止めるようにしました**（`scripts/yt/board_guard.py`・`skills/board/playbooks/collect/rank.md`・`skills/board/references/items.md`・`skills/board/worker.md`）: 今までは、返事を処理して WAITING から TODO に戻した項目などに `rank` が付いていなくても書き込みを通していました。`rank` の無い項目はページで `rank` のある全項目のあとに出るため、ほかの人を止めている項目が一番下に埋もれていました。これからは、TODO に新しく置く・WAITING や DONE や保留から戻す・TODO の項目の `ask` を変える書き込みで、書き込んだあとの項目に `rank`（数）と `rankReason` が無ければ、`yt.py board writes` と board-guard が止めます。返事を処理するだけ（`handled` だけ）の書き込み、WAITING・DONE への書き込み、TODO にある項目の `ask` を変えない書き込み、保留のままの項目は止めません。今の項目が分からない生の `write_db`（スナップショットの無い `update`）も、判定せずに通します。
 
 ## [4.0.9] - 2026-12-16
 

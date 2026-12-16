@@ -162,8 +162,8 @@ D_POST_NOPATH='{"column":"you","handledAt":"","ask":"PR にレビューを投稿
 D_POST_FULL='{"column":"you","handledAt":"","ask":"PR にレビューを投稿してよいか","detail":"LGTM です！CI 通過を確認しました。"}'
 check "投稿承認項目で detail がファイルパスだけなら止める" "$(decision "$(run "$(call s14 "$(one update "$D_POST_NOPATH")")")")" deny
 check "投稿承認項目で detail がファイルパスだけなら再送しても止め続ける" "$(decision "$(run "$(call s14 "$(one update "$D_POST_NOPATH")")")")" deny
-D_POST_NODETAIL='{"column":"you","handledAt":"","ask":"PR にレビューを投稿してよいか"}'
-D_POST_LBLPATH='{"column":"you","handledAt":"","ask":"Slack に送信してよいか","detail":"下書きファイル: /tmp/draft.md"}'
+D_POST_NODETAIL='{"column":"you","rank":1,"rankReason":"r","handledAt":"","ask":"PR にレビューを投稿してよいか"}'
+D_POST_LBLPATH='{"column":"you","rank":1,"rankReason":"r","handledAt":"","ask":"Slack に送信してよいか","detail":"下書きファイル: /tmp/draft.md"}'
 D_BOT_OK='{"column":"you","handledAt":"","ask":"bot のコメントに対応してよいか"}'
 D_REC_EMPTY_WAIT='{"column":"you","waitFor":"","handledAt":"","detail":"おすすめ: マージする"}'
 D_FUT_OFFSET='{"detail":"d","updatedAt":"2999-01-01T00:00:00+09:00"}'
@@ -312,7 +312,7 @@ dcheck "最初の欄の前の余分な「/」を止める" "$DEC_BASE\nペア: /
 # 検査の入口（判定 8c605fc の指摘）
 dcheck "点のない ı の「Paır:」をペアの行と読まない" "$EN_BASE\nPaır: peer=Codex / verdict=no findings" deny
 dcheck "コロンの前に全角空白のあるおすすめも見る" 'おすすめ　: B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue' deny
-D_DEC_NULLCOL='{"column":null,"handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
+D_DEC_NULLCOL='{"column":null,"rank":1,"rankReason":"r","handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
 check "decide: column が null の set は、ボードが TODO に出すので見る" "$(decision "$(run "$(call s20 "$(one set "$D_DEC_NULLCOL")")")")" deny
 # decide の見分けと、見ない項目
 dcheck "英語の Record to: で decide と見分ける" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc' deny
@@ -325,7 +325,7 @@ dcheck "バッククォート付き \`残す先\`: でも decide と見分ける
 dcheck "残す先の無い項目（build・PR）は見ない" 'おすすめ: マージする\n根拠: CI 通過、PR #3\n読んだもの: PR #3' none
 D_DEC_WAIT='{"column":"waiting","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n残す先: Issue"}'
 D_DEC_YOU_WAITFOR='{"column":"you","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
-D_DEC_NOCOL='{"handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
+D_DEC_NOCOL='{"rank":1,"rankReason":"r","handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
 check "decide: 同じ項目は再送しても止め続ける" "$(decision "$(run "$(call s20 "$(one update "$(dec "$DEC_BASE")")")")")" deny
 check "decide: column が you なら waitFor が残っていても見る" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_YOU_WAITFOR")")")")" deny
 check "decide: 列を書かない update は、WAITING かもしれないので見ない" "$(decision "$(run "$(call s21 "$(one update "$D_DEC_NOCOL")")")")" none

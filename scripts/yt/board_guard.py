@@ -359,7 +359,7 @@ def _missing_todo_rank(
     old_item: Optional[Dict[str, Any]],
     eff_item: Dict[str, Any],
 ) -> str:
-    """TODO に置く（新しく置く・ほかの列から戻す・ask を変える）項目に rank と rankReason が無ければ理由を返す。
+    """TODO に置く（新しく置く・ほかの列や保留から戻す・ask を変える）項目に rank と rankReason が無ければ理由を返す。
 
     rank の無い項目はページで rank のある全項目のあとに出るため、人を止めている項目が一番下に埋もれる。
     今の項目が分からない update（スナップショットが無い生の write_db）は、列も実効の rank も分からないので判定しない。
@@ -370,8 +370,12 @@ def _missing_todo_rank(
     if eff_item.get("column") in ("waiting", "done"):
         return ""
     # 列を書く update は、今の列と違えば戻したものとして見る（列の無い古い項目に you を書くと board writes は rank を空にする）
-    enters_todo = op == "set" or old_item.get("column") in ("waiting", "done") or (
-        "column" in d and d["column"] != old_item.get("column")
+    # 保留を外すと、ページは保留の欄から TODO の本体に移す
+    enters_todo = (
+        op == "set"
+        or old_item.get("column") in ("waiting", "done")
+        or ("column" in d and d["column"] != old_item.get("column"))
+        or (old_item.get("hold") is True and eff_item.get("hold") is not True)
     )
     ask_changed = isinstance(old_item, dict) and "ask" in d and d["ask"] != old_item.get("ask")
     # 進めていない返事が残っていても止める（あとの handled だけの書き込みは見ないので、rank の無いまま TODO に出るため）
@@ -382,7 +386,7 @@ def _missing_todo_rank(
     if rank_ok and isinstance(eff_item.get("rankReason"), str) and eff_item["rankReason"].strip():
         return ""
     return (
-        f"- {doc_id}: TODO に置く項目（新しく置く・WAITING や DONE から戻す・ask を変える）に rank（数）と rankReason が無い。"
+        f"- {doc_id}: TODO に置く項目（新しく置く・WAITING や DONE や保留から戻す・ask を変える）に rank（数）と rankReason が無い。"
         "rank の無い項目はページで一番下に出て、人を止めている項目が埋もれる。"
         "board の playbooks/collect/rank.md の根拠で rank と、どの事実で上にしたかを 1 行で rankReason に書く"
     )
