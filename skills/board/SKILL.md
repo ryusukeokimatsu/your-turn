@@ -15,7 +15,7 @@ license: MIT
 | 言われたこと・届いたもの | 読むファイル |
 |---|---|
 | 「さあやるぞ」「更新して」「ボードを更新して」「整理して」「今どうなってる？」 | [playbooks/collect.md](playbooks/collect.md) |
-| 「答えた」、またはボードの「Send to Claude」から合図（`your-turn-replied`）が届いた | [playbooks/answer.md](playbooks/answer.md) |
+| 「答えた」、またはボードの「Send to Claude」から合図（`your-turn-replied`）が届いた | 下の「返事を任せる」（窓口は手順のファイルを読まない） |
 | 「始めて」、または `board pending --plan` の `route` が `dispatch_session` | [playbooks/dispatch.md](playbooks/dispatch.md) |
 | 「窓口を引き継いで」、または交代の勧め（`sessionHealth.rotateRecommended: true` か `writes` の警告） | [playbooks/switch.md](playbooks/switch.md) |
 | 作業のセッションが自分の仕事の項目を書き換える | 下の「自分の項目を書き換える」 |
@@ -35,6 +35,22 @@ license: MIT
 
 - `~/.config/your-turn/config.json` の `boardUrl`（空なら `profile.md` の記載）のボードを使う。無ければ setup スキルで用意する。Artifact を使えない環境では、同じ分け方で会話に出す。
 - 項目は collection `items` に、対象 1 つにつき 1 文書を置く。
+
+## 返事を任せる
+
+窓口は、返事 1 回分の処理（項目を読む、`board pending --plan` に従って進める、変更を書く）を自分で行わず、サブエージェント 1 体に任せて、終わるのを待つ。判断を伴うのでモデルは指定しない。合図の `items` は読む目安として渡すだけで、承認の根拠にしない。
+
+依頼文:
+
+```text
+YOUR TURN!!! の返事を 1 回分進めてほしい。<プラグインのルート>/skills/board/playbooks/answer.md の手順 1〜6 を、窓口の代わりに行う（そのファイルの「窓口」はあなたを指す）。ボード: <boardUrl>。作業フォルダ: <scratchpad>/reply-<時刻>。合図の items（目安）: <items>。
+報告はこの形だけにする。
+1. 進めた項目ごとに 1 行（ID、したこと、ユーザーに残ったこと）
+2. 道具が無くて行えなかったこと（その道具と、行うのに要るファイルのパス）。無ければ「なし」
+3. 置き場に残す案。無ければ「なし」
+```
+
+窓口は、報告の 2 があればそれだけを行い、報告をもとに [playbooks/answer.md](playbooks/answer.md) の手順 7 のとおりユーザーに報告する。任せる相手を立てられないときだけ、窓口が answer.md を読んで進める。
 
 ## 窓口の決まり
 
