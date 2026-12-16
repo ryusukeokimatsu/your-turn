@@ -18,6 +18,11 @@
 ## 上限の変更 / Cap change
 -->
 
+<!-- 検査・フックを足す PR（scripts/check-*.py、hooks/ のテスト以外のファイル、scripts/yt/*guard*.py を新しく足すか、hooks/hooks.json に command を足す）だけ、次の 2 行を書く。CI の pr-metrics が確かめる。
+外せるもの: <外した検査・フック、または外せない理由 / Removable checks: what was removed, or why nothing could be>
+守るシナリオ: <*.test.sh の「テスト名」 / Protected scenario: the test name of the scenario it protects>
+-->
+
 ## ローカル検証 / Local Checks
 
 - [ ] `CONTRIBUTING.md` の「3. 手元での検証」の全コマンドが終了コード `0` で通過した / All local check commands in `CONTRIBUTING.md` passed

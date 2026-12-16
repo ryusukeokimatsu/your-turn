@@ -109,4 +109,55 @@ check "「上限の変更:」が強調記号だけで中身が無ければ止め
 **上限の変更:**" "scripts/check-approval-complexity.py")" "1"
 check "上限のファイルを変えない PR では「上限の変更」を求めない" "$(run "$na" "scripts/yt/stop_gate.py")" "0"
 
+# 検査・フックを足す PR の「外せるもの」「守るシナリオ」
+# $1: 本文, $2: 足したファイル（改行区切り）, $3: base の hooks.json, $4: head の hooks.json。終了コードを返す
+run_added() {
+  printf '%s' "$1" >"$WORK/body.md"
+  printf '%s\n' "$2" >"$WORK/added.txt"
+  printf '%s' "${3:-}" >"$WORK/hooks-base.json"
+  printf '%s' "${4:-}" >"$WORK/hooks-head.json"
+  python3 -B "$CHECK" --body-file "$WORK/body.md" --changed-files "$WORK/added.txt" --added-files "$WORK/added.txt" \
+    --hooks-base "$WORK/hooks-base.json" --hooks-head "$WORK/hooks-head.json" >/dev/null 2>&1
+  echo $?
+}
+BOTH="$na
+外せるもの: 同じ操作を止める検査は無く、外せるものは無い
+守るシナリオ: scripts/x.test.sh の「止める」"
+HOOKS1='{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "a"}]}]}}'
+HOOKS2='{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "a"}, {"type": "command", "command": "b"}]}]}}'
+check "新しい検査を足す PR で外せるもの・守るシナリオが無ければ止める" "$(run_added "$na" "scripts/check-new.py")" "1"
+check "外せるもの・守るシナリオの行があれば新しい検査を足せる" "$(run_added "$BOTH" "scripts/check-new.py")" "0"
+check "新しい guard を足す PR も止める" "$(run_added "$na" "scripts/yt/new_guard.py")" "1"
+check "hooks.json に新しい command を足す PR は、行が無ければ止める" "$(run_added "$na" "" "$HOOKS1" "$HOOKS2")" "1"
+check "hooks.json の command が増えなければ求めない" "$(run_added "$na" "" "$HOOKS1" "$HOOKS1")" "0"
+check "外せるもの: が空なら止める" "$(run_added "$na
+外せるもの:
+守るシナリオ: scripts/x.test.sh" "scripts/check-new.py")" "1"
+check "守るシナリオ: にテスト名が無ければ止める" "$(run_added "$na
+外せるもの: 無し（理由）
+守るシナリオ: なんとなく" "scripts/check-new.py")" "1"
+check "見出しの「外せるもの」「守るシナリオ」でも通す" "$(run_added "$na
+## 外せるもの
+無し（理由）
+## 守るシナリオ
+\`stop-gate.test.sh\` の「承認した操作は通す」" "scripts/check-new.py")" "0"
+printf '%s' "$na" >"$WORK/body.md"; printf 'scripts/check-pr-metrics.py\n' >"$WORK/changed.txt"; : >"$WORK/none.txt"
+python3 -B "$CHECK" --body-file "$WORK/body.md" --changed-files "$WORK/changed.txt" --added-files "$WORK/none.txt" >/dev/null 2>&1
+check "今ある検査を直すだけの PR は求めない" "$?" "0"
+check "テンプレートの記入例の 2 行を書き換えずに出すと止める" "$(run_added "$na
+$(grep -E '^(外せるもの|守るシナリオ):' "$TEMPLATE")" "scripts/check-new.py")" "1"
+check "記入例の <…> を書き換えれば通す" "$(run_added "$na
+$(grep -E '^(外せるもの|守るシナリオ):' "$TEMPLATE" | sed 's/<[^>]*>/scripts\/x.test.sh の「止める」/')" "scripts/check-new.py")" "0"
+check "テストだけを足す PR は求めない" "$(run_added "$na" $'scripts/new.test.sh\nhooks/x.test.sh')" "0"
+check "中身が子の見出しだけの「外せるもの」見出しは数えない" "$(run_added "$na
+## 外せるもの
+### 守るシナリオ
+scripts/x.test.sh の「止める」" "scripts/check-new.py")" "1"
+check "空白を含む名前の検査を足す PR も止める" "$(run_added "$na" "scripts/check-new rule.py")" "1"
+check "日本語の名前の検査を足す PR も止める" "$(run_added "$na" "scripts/check-検査.py")" "1"
+HOOKS_NEW_MATCHER='{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "a"}]}, {"matcher": "Edit", "hooks": [{"type": "command", "command": "a"}]}]}}'
+check "今ある command を新しい matcher に足す PR も、行が無ければ止める" "$(run_added "$na" "" "$HOOKS1" "$HOOKS_NEW_MATCHER")" "1"
+check "hooks.json が JSON として読めなければ止める" "$(run_added "$BOTH" "" "$HOOKS1" '{')" "1"
+check "hooks.json の最上位が配列なら止める" "$(run_added "$BOTH" "" "$HOOKS1" '[]')" "1"
+
 exit "$FAILED"
