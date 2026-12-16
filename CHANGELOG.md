@@ -7,6 +7,11 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 ### 改善
 - **「答えた」で、窓口が返事の処理をサブエージェント 1 体に任せるようにしました**（`skills/board/SKILL.md`・`skills/board/playbooks/answer.md`）: 項目の読み出し、`board pending --plan` に従った操作（承認済みの操作、Linear などの更新、作業セッションへの中継・立ち上げ）、変更の書き込みを任せた側が行い、窓口は項目ごと 1 行の報告だけを受けます。窓口は `answer.md` を読みません。返事 67 件の回で窓口の文脈が 1 時間足らずで溢れたための対策です。
 
+### 修正
+- **`gh` のサブコマンドなら止まらない書き込みを、`gh api` で行うと止めていたのを直しました**（`scripts/yt/stop_gate.py`）: PR の作成（`POST repos/<owner>/<repo>/pulls`）、PR の題名と本文だけの更新（`PATCH repos/<owner>/<repo>/pulls/<番号>`）、自分だけを担当者に足す（`POST repos/<owner>/<repo>/issues/<番号>/assignees`）を止めません。ほかの人を担当者に足す、PR を閉じる、base を変えるなど、ほかの書き込みと、`--hostname` 付き、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中での実行は今までどおり止めます。
+- **ボードで承認した `gh issue close --reason <理由>` が、承認と照合されずに確認で止まっていたのを直しました**（`scripts/yt/stop_gate.py`）: `--reason`（`-r`）の値を、選択肢の `choiceBindings` の `value`（`kind: "close"`）と照らし、同じときだけ通します。GitHub MCP の close は `state_reason`（`not_planned` は `not planned` と同じ）を照らします。違う理由で閉じるとき、承認に理由があるのに理由を省いたり空にしたりしたときは止めます（理由を省くと既定の理由で閉じるため）。
+- **`personalRepos` の Issue への書き込みを、読むだけの処理と同じコマンドに並べると止めていたのを直しました**（`scripts/yt/stop_gate.py`）: `gh issue view > file && cat >> file <<'EOF' … && gh issue edit -F file` のように並べても止めません。承認の要る操作を並べたとき、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中のときは止めます。
+
 ## [4.0.9] - 2026-12-16
 
 ### 改善

@@ -264,7 +264,7 @@ def _content_matches(op: Dict[str, object], kind: str, parts: Optional[List[str]
         want = {x.strip().lstrip("@").lower() for x in str(op["value"]).split(",") if x.strip()}
         got = {x.strip().lstrip("@").lower() for b in split["B"] for x in b.split(",") if x.strip()}
         return not split["T"] and got == want
-    if split["S"] and (not op["value"] or {s.lower() for s in split["S"]} != {str(op["value"]).lower()}):
+    if (split["S"] or (kind == "close" and op["value"])) and (not op["value"] or {s.lower() for s in split["S"]} != {str(op["value"]).lower()}):
         return False
     texts = split["T"] + split["B"]
     if not texts:
