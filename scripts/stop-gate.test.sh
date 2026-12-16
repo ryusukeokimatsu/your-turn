@@ -207,8 +207,8 @@ check "SHA 省略の gh pr merge は ask で止める" "$(run_bash_gate "gh pr m
 check "--auto 付き gh pr merge は ask で止める" "$(run_bash_gate "gh pr merge 42 -R acme/app --auto --match-head-commit $SHA_42")" "ask"
 check "gh の書き込みサブコマンドの help 表示（gh pr merge --help・-h、gh help pr merge）は止めない" \
   "$(run_bash_gate 'gh pr merge --help')-$(run_bash_gate 'gh pr merge 42 -R acme/app -h')-$(run_bash_gate 'gh help pr merge')-$(run_bash_gate 'gh issue comment 1 --body x --help')" "passthrough-passthrough-passthrough-passthrough"
-check "引数の値・-- の後ろ・展開やラッパーの後ろ・オプションの直後にある --help・-h は help 表示とみなさず ask で止める" \
-  "$(run_bash_gate 'gh pr merge 1 --body --help')-$(run_bash_gate 'gh issue comment 1 -b -h')-$(run_bash_gate 'gh pr merge 1 -R acme/app -- --help')-$(run_bash_gate 'gh pr merge --help && gh pr merge 42 -R acme/app')-$(run_bash_gate 'gh pr merge 1 $X --help')-$(run_bash_gate 'echo --body | xargs -I{} gh pr merge 1 {} --help')-$(run_bash_gate 'gh pr merge 1 --squash --help')" "ask-ask-ask-ask-ask-ask-ask"
+check "引数の値・-- の後ろ・展開やラッパーのある・オプションの直後・後ろで help を偽に戻す --help・-h は help 表示とみなさず ask で止める" \
+  "$(run_bash_gate 'gh pr merge 1 --body --help')-$(run_bash_gate 'gh issue comment 1 -b -h')-$(run_bash_gate 'gh pr merge 1 -R acme/app -- --help')-$(run_bash_gate 'gh pr merge --help && gh pr merge 42 -R acme/app')-$(run_bash_gate 'gh pr merge 1 $X --help')-$(run_bash_gate 'echo --body | xargs -I{} gh pr merge 1 {} --help')-$(run_bash_gate 'gh pr merge 1 --squash --help')-$(run_bash_gate 'gh issue close 1 --help --help=false')-$(run_bash_gate 'gh pr merge 1 -h -dh=false')-$(run_bash_gate 'gh pr merge 1 --help $X')" "ask-ask-ask-ask-ask-ask-ask-ask-ask-ask"
 check "SHA あり未承認の gh pr merge も ask で止める" "$(run_bash_gate "gh pr merge 42 -R acme/app --squash --match-head-commit $SHA_42")" "ask"
 check "gh api の merge / GraphQL mergePullRequest は ask で止める" \
   "$(run_bash_gate "gh api -X PUT repos/acme/app/pulls/42/merge")-$(run_bash_gate "gh api graphql -f query='mutation{mergePullRequest(input:{}){pullRequest{id}}}'")" "ask-ask"

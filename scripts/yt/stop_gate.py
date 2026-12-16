@@ -331,8 +331,8 @@ def _classify_gh(
     bot_check: BotThreadChecker = None, deadline: Optional[float] = None, wrap: bool = False,
 ) -> Optional[Hit]:
     k = next((k for k, t in enumerate(toks) if t in ("--help", "-h", "--")), 0)
-    if k and toks[k] != "--" and toks[k - 1][:1] != "-" and not wrap and all(re.fullmatch(r"[\w./:#@=+,-]*", t) for t in toks[:k]):
-        return None  # help の表示（値の位置・-- の後ろ・展開・ラッパーは除く）
+    if k and toks[k] != "--" and toks[k - 1][:1] != "-" and not wrap and all(re.fullmatch(r"[\w./:#@=+,-]*", t) and not re.match(r"-(-help|[^-]*h)=", t) for t in toks):
+        return None  # help の表示（値の位置・-- の後ろ・展開・ラッパー・help=偽 は除く）
     repos, rest, has_web, has_host, i = [], [], False, False, 1
     while i < len(toks):
         t = toks[i]
