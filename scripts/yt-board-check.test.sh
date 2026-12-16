@@ -441,7 +441,18 @@ EOF
 cat >"$WORK/fx/repos_o_r_issues_315_timeline.json" <<'EOF'
 [{"event":"head_ref_force_pushed","actor":{"login":"renovate[bot]","type":"Bot"},"commit_id":"e315","created_at":"2026-12-16T07:00:01Z"}]
 EOF
-for n in 311 312 313 314 315; do echo '{"state":"open","merged_at":null,"body":""}' >"$WORK/fx/repos_o_r_pulls_${n}.json"; done
+# 316: bot の rebase で項目の版が消えたあと人が push し、そのあと bot が末尾だけ force push で差し替えた
+echo "{\"column\":\"done\",\"doneBy\":\"user\",\"reply\":\"済んだ\",\"url\":\"$D31/316\",\"state\":\"aaaaaaa:main:ready\",\"repliedAt\":\"2026-12-15T05:00:00Z\",\"handledAt\":\"2026-12-15T05:00:00Z\"}" >"$WORK/board31/items/pr-o-r-316.json"
+cat >"$WORK/fx/repos_o_r_pulls_316_commits.json" <<'EOF'
+[{"sha":"x316","html_url":"https://h/c316x","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T06:00:00Z"}}},
+ {"sha":"b316","html_url":"https://h/c316b","author":{"login":"alice","type":"User"},"committer":{"login":"alice","type":"User"},"commit":{"author":{"name":"alice"},"committer":{"name":"alice","date":"2026-12-16T06:30:00Z"}}},
+ {"sha":"e316","html_url":"https://h/c316e","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T07:00:00Z"}}}]
+EOF
+cat >"$WORK/fx/repos_o_r_issues_316_timeline.json" <<'EOF'
+[{"event":"head_ref_force_pushed","actor":{"login":"renovate[bot]","type":"Bot"},"commit_id":"x316","created_at":"2026-12-16T06:00:01Z"},
+ {"event":"head_ref_force_pushed","actor":{"login":"renovate[bot]","type":"Bot"},"commit_id":"e316","created_at":"2026-12-16T07:00:01Z"}]
+EOF
+for n in 311 312 313 314 315 316; do echo '{"state":"open","merged_at":null,"body":""}' >"$WORK/fx/repos_o_r_pulls_${n}.json"; done
 # 307: 人が bot のコミットのまま force push した（commit は bot の作者・web-flow の署名のまま）
 cat >"$WORK/fx/repos_o_r_pulls_307_commits.json" <<'EOF'
 [{"html_url":"https://h/c307","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T04:00:00Z"}}}]
@@ -477,6 +488,7 @@ check "bootstrap#31: bot が人のコミットのまま rebase した push は�
 check "bootstrap#31: bot の force push のあとに人が積んだ通常の push も挙げる" "$out31" "pr-o-r-313: $D31/313 push alice" yes
 check "bootstrap#31: state の無い項目でも、bot が人のコミットのまま rebase した push は挙げない" "$out31" "pr-o-r-314" no
 check "bootstrap#31: 人の push のあとに bot が末尾だけ force push で差し替えても、人の push を挙げる" "$out31" "pr-o-r-315: $D31/315 push alice" yes
+check "bootstrap#31: 項目の版が消えたあとの人の push は、bot が末尾を force push で差し替えたあとも挙げる" "$out31" "pr-o-r-316: $D31/316 push alice" yes
 check "bootstrap#31: 人の動きは専用の区分に出す" "$out31" "## 人の動きがあったユーザーの DONE の PR" yes
 plan31="$(python3 -B "$YT" board pending --board "$WORK/board31" --plan)"
 check "bootstrap#31: board pending --plan の waiting に人の動きがあった DONE の PR が出る" "$plan31" "pr-o-r-302" yes

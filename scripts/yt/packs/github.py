@@ -273,18 +273,24 @@ class GitHubBoardProvider:
                 idx, after = fidx, str(fp.get("at") or "")
             elif head or fps:
                 commits = []
+        # 人が committer の commit（web-flow でない）は、committer の時刻より後に push されたので、どの起点より前にあっても時刻で数える。
+        # 起点の版が force push で消えたあと、さらに force push をまたいで残った人の commit を落とさないため
+        all_commits = commits
         if idx is not None:
             commits = commits[idx + 1:]
         events: List[Dict[str, Any]] = []
-        for c in commits:
+        seen: Set[str] = set()
+        for c, ev_fresh, ev_after in [(c, fresh, after) for c in commits] + [(c, False, "") for c in all_commits if c.get("c") and c.get("c") != "web-flow"]:
             if c.get("c") and c.get("c") != "web-flow":
                 login, utype, name = c["c"], c.get("ct") or "", c.get("cname") or ""
             else:
                 login, utype, name = c.get("a") or "", c.get("at") or "", c.get("name") or ""
             who = login or name
-            if utype == "Bot" or who == me or who.endswith("[bot]") or not c.get("date"):
+            key = str(c.get("sha") or c.get("url") or "")
+            if utype == "Bot" or who == me or who.endswith("[bot]") or not c.get("date") or (key and key in seen):
                 continue
-            events.append({"kind": "push", "login": who or "ghost", "at": c["date"], "url": c.get("url") or "", "fresh": fresh, "after": after})
+            seen.add(key)
+            events.append({"kind": "push", "login": who or "ghost", "at": c["date"], "url": c.get("url") or "", "fresh": ev_fresh, "after": ev_after})
         for e in tl:
             login = e.get("login") or ""
             if e.get("type") == "Bot" or login == me or login.endswith("[bot]") or not e.get("at"):
