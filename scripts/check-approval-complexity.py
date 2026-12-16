@@ -7,8 +7,8 @@ import os
 import re
 import sys
 
-MAX_APPROVAL_CHARS = 40257
-MAX_STOP_GATE_CHARS = 42890
+MAX_APPROVAL_CHARS = 40236
+MAX_STOP_GATE_CHARS = 42839
 MAX_REJECTION_REASONS = 43
 
 # 拒否・確認の理由 1 つを 1 件と数える: sys.exit("…")・_fail("…")・日本語の理由を返す return・("deny"|"ask", …) を返す return・
