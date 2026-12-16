@@ -2,6 +2,11 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は [docs/changelog-v3.md](docs/changelog-v3.md) にあります。
 
+## [4.0.11] - 2026-12-16
+
+### 修正
+- **自分が担当の Linear の Issue に記録のコメントを書くと、停止ゲートの確認で止まっていたのを直しました**（`scripts/yt/stop_gate.py`・`skills/board/playbooks/collect.md`・`skills/board/references/stop-rules.md`）: ボードが自分の担当として集めた Issue（項目に `assignedToMe: true`）への、人のメンション（`@`・`<user …>`・プロフィールの URL）の無い新しいコメントは止めません。集める手順は、自分が assignee の Linear の Issue の項目にこの印を付け、担当から外れた Issue からは外します。メンションがあるとき、ボードに無い・印の無い Issue、既存のコメントの書き換え、`issueId` と `body` 以外の引数（返信の `parentId` など）があるとき、Linear 以外のサーバーの同名ツールは今までどおり止めます。そのとき、確認画面（`ask`）は出さず `deny` で止め、窓口がボードの TODO に載せるよう案内します。ボードで承認したコメントは、今までどおり承認を使います。
+
 ## [4.0.10] - 2026-12-16
 
 ### 改善
