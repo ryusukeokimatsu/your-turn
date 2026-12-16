@@ -11,6 +11,7 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 - **返事で DONE にした PR が、bot の push のたびに TODO に戻らないようにしました**（`scripts/yt/board_check.py`・`skills/board/playbooks/collect.md`）: 今までは head の SHA が変わると「版が違う」として戻していたため、Renovate などの bot が rebase するたびに戻っていました。
   - DONE にしたあとに人（bot でも自分でもない人）の push か、自分かチームへのレビュー依頼があったときだけ、`board pending --plan` の `waiting`（と `check woken`）の「人の動きがあったユーザーの DONE の PR」に挙がり、戻します。
   - 「やらない」で DONE にした PR は、閉じるまで戻しません。
+  - DONE にしたときの版が履歴から消え、人の commit が履歴にある PR は、人の push がいつだったかを見分けられないため、「取得できなかったもの」に「判定できない」として出し、確かめるよう TODO に戻します。
 
 ## [4.0.9] - 2026-12-16
 

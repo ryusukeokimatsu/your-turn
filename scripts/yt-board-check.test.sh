@@ -369,10 +369,9 @@ cat >"$WORK/board31/items/pr-o-r-304.json" <<EOF
 {"column":"done","doneBy":"user","reply":"やらない","replyNote":"Scope or timing","replies":[{"repliedAt":"2026-12-14T05:00:00Z","reply":"やらない"},{"repliedAt":"2026-12-15T05:00:00Z","reply":"やらない","replyNote":"Scope or timing"}],"url":"$D31/304","state":"aaaaaaa:main:ready","repliedAt":"2026-12-15T05:00:00Z","handledAt":"2026-12-15T05:00:00Z","updatedAt":"2026-12-15T05:10:00Z"}
 EOF
 echo "{\"column\":\"done\",\"doneBy\":\"\",\"url\":\"$D31/305\",\"updatedAt\":\"2026-12-15T05:10:00Z\"}" >"$WORK/board31/items/pr-o-r-305.json"
-# 301: DONE のあとは bot（Renovate・別の bot）の commit とレビュー依頼だけ。人の commit は DONE より前
+# 301: bot だけの PR。DONE のあとは bot（Renovate・別の bot）の commit とレビュー依頼だけ
 cat >"$WORK/fx/repos_o_r_pulls_301_commits.json" <<'EOF'
-[{"html_url":"https://h/c301a","author":{"login":"alice","type":"User"},"committer":{"login":"alice","type":"User"},"commit":{"author":{"name":"alice"},"committer":{"name":"alice","date":"2026-12-14T00:00:00Z"}}},
- {"html_url":"https://h/c301b","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T00:41:00Z"}}},
+[{"html_url":"https://h/c301b","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T00:41:00Z"}}},
  {"html_url":"https://h/c301c","author":{"login":"token-generator[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"token-generator[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T00:42:00Z"}}}]
 EOF
 cat >"$WORK/fx/repos_o_r_issues_301_timeline.json" <<'EOF'
@@ -452,7 +451,24 @@ cat >"$WORK/fx/repos_o_r_issues_316_timeline.json" <<'EOF'
 [{"event":"head_ref_force_pushed","actor":{"login":"renovate[bot]","type":"Bot"},"commit_id":"x316","created_at":"2026-12-16T06:00:01Z"},
  {"event":"head_ref_force_pushed","actor":{"login":"renovate[bot]","type":"Bot"},"commit_id":"e316","created_at":"2026-12-16T07:00:01Z"}]
 EOF
-for n in 311 312 313 314 315 316; do echo '{"state":"open","merged_at":null,"body":""}' >"$WORK/fx/repos_o_r_pulls_${n}.json"; done
+# 317: 項目の版が消え、DONE より前に作った人の commit を bot の force push のあとに push し、そのあと bot が末尾だけ差し替えた（見分けられない）
+echo "{\"column\":\"done\",\"doneBy\":\"user\",\"reply\":\"済んだ\",\"url\":\"$D31/317\",\"state\":\"aaaaaaa:main:ready\",\"repliedAt\":\"2026-12-15T05:00:00Z\",\"handledAt\":\"2026-12-15T05:00:00Z\"}" >"$WORK/board31/items/pr-o-r-317.json"
+cat >"$WORK/fx/repos_o_r_pulls_317_commits.json" <<'EOF'
+[{"sha":"x317","html_url":"https://h/c317x","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T06:00:00Z"}}},
+ {"sha":"b317","html_url":"https://h/c317b","author":{"login":"alice","type":"User"},"committer":{"login":"alice","type":"User"},"commit":{"author":{"name":"alice"},"committer":{"name":"alice","date":"2026-12-15T04:00:00Z"}}},
+ {"sha":"e317","html_url":"https://h/c317e","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T07:00:00Z"}}}]
+EOF
+cat >"$WORK/fx/repos_o_r_issues_317_timeline.json" <<'EOF'
+[{"event":"head_ref_force_pushed","actor":{"login":"renovate[bot]","type":"Bot"},"commit_id":"x317","created_at":"2026-12-16T06:00:01Z"},
+ {"event":"head_ref_force_pushed","actor":{"login":"renovate[bot]","type":"Bot"},"commit_id":"e317","created_at":"2026-12-16T07:00:01Z"}]
+EOF
+# 318: DONE のあとに人が commit して push し、そのあと PR の base を変えて項目の版が履歴から消えた（force push は無い）
+echo "{\"column\":\"done\",\"doneBy\":\"user\",\"reply\":\"済んだ\",\"url\":\"$D31/318\",\"state\":\"aaaaaaa:main:ready\",\"repliedAt\":\"2026-12-15T05:00:00Z\",\"handledAt\":\"2026-12-15T05:00:00Z\"}" >"$WORK/board31/items/pr-o-r-318.json"
+cat >"$WORK/fx/repos_o_r_pulls_318_commits.json" <<'EOF'
+[{"sha":"b318","html_url":"https://h/c318b","author":{"login":"alice","type":"User"},"committer":{"login":"alice","type":"User"},"commit":{"author":{"name":"alice"},"committer":{"name":"alice","date":"2026-12-16T06:00:00Z"}}}]
+EOF
+echo '[]' >"$WORK/fx/repos_o_r_issues_318_timeline.json"
+for n in 311 312 313 314 315 316 317 318; do echo '{"state":"open","merged_at":null,"body":""}' >"$WORK/fx/repos_o_r_pulls_${n}.json"; done
 # 307: 人が bot のコミットのまま force push した（commit は bot の作者・web-flow の署名のまま）
 cat >"$WORK/fx/repos_o_r_pulls_307_commits.json" <<'EOF'
 [{"html_url":"https://h/c307","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T04:00:00Z"}}}]
@@ -484,11 +500,16 @@ check "bootstrap#31: 人がほかの人に頼んだレビュー依頼では挙�
 check "bootstrap#31: 閉じた PR は、人のレビュー依頼があっても挙げない" "$out31" "pr-o-r-309" no
 check "bootstrap#31: 最新の返事が「やらない」なら、同じ秒の前の返事が「済んだ」でも挙げない" "$out31" "pr-o-r-310" no
 check "bootstrap#31: DONE より前に commit して DONE のあとに push した人の push も挙げる" "$out31" "pr-o-r-311: $D31/311 push alice" yes
-check "bootstrap#31: bot が人のコミットのまま rebase した push は、人の push として挙げない" "$out31" "pr-o-r-312" no
+check "bootstrap#31: bot が人のコミットのまま rebase した push は、人の push として挙げない" "$out31" "pr-o-r-312: $D31/312 push" no
+check "bootstrap#31: 項目の版が消えて人の commit が履歴にある PR は、判定できないとして出す（人のコミットのまま rebase）" "$out31" "pr-o-r-312 の $D31/312（判定できない" yes
 check "bootstrap#31: bot の force push のあとに人が積んだ通常の push も挙げる" "$out31" "pr-o-r-313: $D31/313 push alice" yes
 check "bootstrap#31: state の無い項目でも、bot が人のコミットのまま rebase した push は挙げない" "$out31" "pr-o-r-314" no
 check "bootstrap#31: 人の push のあとに bot が末尾だけ force push で差し替えても、人の push を挙げる" "$out31" "pr-o-r-315: $D31/315 push alice" yes
 check "bootstrap#31: 項目の版が消えたあとの人の push は、bot が末尾を force push で差し替えたあとも挙げる" "$out31" "pr-o-r-316: $D31/316 push alice" yes
+check "bootstrap#31: 項目の版が消えて人の commit が履歴にある PR は、判定できないとして出す（末尾の差し替え）" "$out31" "pr-o-r-317 の $D31/317（判定できない" yes
+check "bootstrap#31: 判定できない PR は、DONE の PR の区分には出さない" "$out31" "pr-o-r-317: " no
+check "bootstrap#31: base を変えて項目の版が消えても、DONE のあとに作った人の commit は挙げる" "$out31" "pr-o-r-318: $D31/318 push alice" yes
+check "bootstrap#31: 人の push を挙げた PR は、判定できないには出さない" "$out31" "pr-o-r-316 の" no
 check "bootstrap#31: 人の動きは専用の区分に出す" "$out31" "## 人の動きがあったユーザーの DONE の PR" yes
 plan31="$(python3 -B "$YT" board pending --board "$WORK/board31" --plan)"
 check "bootstrap#31: board pending --plan の waiting に人の動きがあった DONE の PR が出る" "$plan31" "pr-o-r-302" yes

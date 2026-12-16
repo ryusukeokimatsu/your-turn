@@ -264,6 +264,17 @@ class GitHubBoardProvider:
         # 残っていなければ最後の force push の版（その前は書き換えられたので作者で数えない。後ろはその force push より後に積まれた）。
         # どちらも無い（版の無い項目で force push も無い）ときは、すべての commit を時刻で数える。
         fps = [e for e in tl if e.get("event") == "head_ref_force_pushed" and e.get("sha")]
+        all_commits = commits
+
+        def _pusher(c: Dict[str, Any]) -> Tuple[str, bool]:
+            """commit を積んだ人の候補（committer。GitHub が署名した web-flow なら author）と、人か。"""
+            if c.get("c") and c.get("c") != "web-flow":
+                login, utype, name = c["c"], c.get("ct") or "", c.get("cname") or ""
+            else:
+                login, utype, name = c.get("a") or "", c.get("at") or "", c.get("name") or ""
+            who = login or name
+            return who, not (utype == "Bot" or who == me or who.endswith("[bot]"))
+
         idx, fresh, after = _at(head), bool(head), ""
         if idx is None:
             fresh = False
@@ -273,24 +284,24 @@ class GitHubBoardProvider:
                 idx, after = fidx, str(fp.get("at") or "")
             elif head or fps:
                 commits = []
-        # 人が committer の commit（web-flow でない）は、committer の時刻より後に push されたので、どの起点より前にあっても時刻で数える。
-        # 起点の版が force push で消えたあと、さらに force push をまたいで残った人の commit を落とさないため
-        all_commits = commits
         if idx is not None:
             commits = commits[idx + 1:]
         events: List[Dict[str, Any]] = []
         seen: Set[str] = set()
+        # 人が committer の commit（web-flow でない）は、committer の時刻より後に push されたので、どの起点より前にあっても時刻で数える。
+        # 起点の版が消えたあと force push をまたいで残った人の commit や、base の変更で版が消えたあとの人の commit を落とさないため
         for c, ev_fresh, ev_after in [(c, fresh, after) for c in commits] + [(c, False, "") for c in all_commits if c.get("c") and c.get("c") != "web-flow"]:
-            if c.get("c") and c.get("c") != "web-flow":
-                login, utype, name = c["c"], c.get("ct") or "", c.get("cname") or ""
-            else:
-                login, utype, name = c.get("a") or "", c.get("at") or "", c.get("name") or ""
-            who = login or name
+            who, human = _pusher(c)
             key = str(c.get("sha") or c.get("url") or "")
-            if utype == "Bot" or who == me or who.endswith("[bot]") or not c.get("date") or (key and key in seen):
+            if not human or not c.get("date") or (key and key in seen):
                 continue
             seen.add(key)
             events.append({"kind": "push", "login": who or "ghost", "at": c["date"], "url": c.get("url") or "", "fresh": ev_fresh, "after": ev_after})
+        if head and _at(head) is None:
+            # 項目の版が履歴に無く、人の commit が履歴にあると、その commit がいつ積まれたかを見分けられない。黙って落とさず、判定できないとして返す
+            humans = sorted({w for w, h in (_pusher(c) for c in all_commits) if h and w})
+            if humans:
+                events.append({"kind": "undetermined", "login": ",".join(humans), "at": "", "url": ""})
         for e in tl:
             login = e.get("login") or ""
             if e.get("type") == "Bot" or login == me or login.endswith("[bot]") or not e.get("at"):

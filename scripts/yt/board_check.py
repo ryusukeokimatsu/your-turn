@@ -527,11 +527,16 @@ def woken_sections(board, github_provider=None):
                 if events is None:
                     failed.append(f"{item_id} の {url}")
                     continue
+                hits = []
                 for e in sorted(events, key=lambda e: e["at"]):
                     at = parse_time(e["at"])
                     after = parse_time(e.get("after") or "")
-                    if at and (e.get("fresh") or at > since or (after is not None and after > since)):
-                        done_found.append(f"- {item_id}: {url} {e['kind']} {e['login']} {e['at']} {e['url']}".rstrip())
+                    if e["kind"] != "undetermined" and at and (e.get("fresh") or at > since or (after is not None and after > since)):
+                        hits.append(f"- {item_id}: {url} {e['kind']} {e['login']} {e['at']} {e['url']}".rstrip())
+                done_found.extend(hits)
+                unknown = [e for e in events if e["kind"] == "undetermined"]
+                if unknown and not hits:
+                    failed.append(f"{item_id} の {url}（判定できない: 項目の版が履歴に無く、人の commit がある［{unknown[0]['login']}］。DONE のあとに積まれたかを PR で確かめる）")
             continue
         is_waiting = col == "waiting"
         is_hold = col == "you" and bool(item.get("hold"))
