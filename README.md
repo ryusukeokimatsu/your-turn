@@ -8,7 +8,7 @@
 
 GitHub・Linear・Slack などの手元の連携ツールと並列の作業セッションから、自分の判断待ちをブラウザ上の個人用ボード 1 枚に集める、「判断の集約」を行う Claude Code プラグインです。ボードで選択肢を選んで保存し、ボードの「Send to Claude」ボタンを押す（またはチャットで「答えた」と伝える）と、承認した操作や作業セッションが進みます。
 
-推奨の採用・見送り・撤回が集計され、収集条件・止める条件・スキルが見直されていくことで、「何を任せ、どこで止めるかの判断」が育ちます。実運用での計測結果を [2026-12-03 公開の記録](https://zenn.dev/ryskokmt/articles/db91969413acf9) にまとめています。
+推奨の採用・見送り・撤回が集計され、収集条件・止める条件・スキルが見直されていくことで、「何を任せ、どこで止めるかの判断」が育ちます。実運用での計測結果を[記事](https://zenn.dev/ryskokmt/articles/db91969413acf9)にまとめています。
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! のボード画面"></p>
 
@@ -29,16 +29,15 @@ claude plugin install your-turn@your-turn
 
 ## 文書
 
-- [docs/daily-guide.md](docs/daily-guide.md) — 一枚ガイド：日常操作
-- [docs/configuration.md](docs/configuration.md) — 参照ガイド：設定
-- [docs/troubleshooting.md](docs/troubleshooting.md) — 参照ガイド：トラブル対処
-- [docs/uninstall.md](docs/uninstall.md) — 参照ガイド：更新・持ち出し・外し方
-- [docs/faq.md](docs/faq.md) — 参照ガイド：よくある質問
-- [docs/internals.md](docs/internals.md) — 詳細ガイド：仕組みの内訳
-- [docs/threat-model.md](docs/threat-model.md) — 詳細ガイド：承認の脅威モデル
-- [docs/output-usage.md](docs/output-usage.md) — 詳細ガイド：出力形式とデータの活用法
-- [docs/lifecycle.md](docs/lifecycle.md) — 詳細ガイド：1 件のライフサイクル
-- [docs/skills.md](docs/skills.md) — スキル一覧：同梱スキルと役割
+- [docs/daily-guide.md](docs/daily-guide.md) — 毎日の使い方
+- [docs/configuration.md](docs/configuration.md) — 設定
+- [docs/faq.md](docs/faq.md) — よくある質問とトラブル対処
+- [docs/uninstall.md](docs/uninstall.md) — 更新・持ち出し・外し方
+- [docs/output-usage.md](docs/output-usage.md) — 判断履歴の活用
+- [docs/threat-model.md](docs/threat-model.md) — 仕組みと承認の境界
+- [docs/lifecycle.md](docs/lifecycle.md) — 1 件のライフサイクル
+- [docs/skills.md](docs/skills.md) — スキル一覧
+- [CONTRIBUTING.md](CONTRIBUTING.md) — 開発に参加する
 
 ## ライセンス
 
