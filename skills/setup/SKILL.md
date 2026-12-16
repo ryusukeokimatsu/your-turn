@@ -45,7 +45,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
 
 3. **ボードを用意する。**
    - 既存のボード URL が見つかった場合は、手順 2 で自分専用の個人ボードとして確認・承認されたものだけを `config.json` の `boardUrl` に引き継ぐ。`board.html` の画面更新が必要なときは、同じ `boardUrl` の Artifact に対して `board` スキルの `assets/board.html` で HTML 本体のみを上書き更新（in-place 更新）し、URL と保存済みアイテムを維持する（capabilities に `room` が無い既存のボードは、同じ更新で `{"db": {}, "user": {}, "room": {}}` にする）。
-   - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}, "room": {}}` 付きで自分だけが見られる Artifact として公開する（`room` は、ページの「送る」ボタンが窓口へ合図を送るために使う）。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
+   - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}, "room": {}}` 付きで自分だけが見られる Artifact として公開する（`room` は、ページの「Send to Claude」ボタンが窓口へ合図を送るために使う）。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
 
 4. **設定を書き出し、自己点検を実行して完了を伝える。**
    - **既存の設定ファイルがある更新時の反映と保護**: `path-guard` は `~/.config/your-turn/` の設定ファイルの作成・編集をその場の確認（`ask`）で止める。手順 2 で利用者の合意を得た書き込みは、その確認で利用者に Yes を選んでもらって書く（ボードで選んだ `config_edit` の記録があれば確認なしで通る）。すでに `~/.config/your-turn/config.json` や `profile.md` が存在する場合は、下のテンプレートでファイルを丸ごと上書き（`Write`）しない。まず `yt.py setup migrate` に未反映の移行がある場合は `python3 -B <プラグインのルート>/scripts/yt.py setup migrate ~/.config/your-turn/profile.md --apply`（旧既定口調の選択を行った場合は `--tone gal` または `--tone standard` を付与）を実行して、置換・補完・保持された内容をそのまま報告し、続けて手順 2 で利用者が追加で変更すると合意した項目だけを差分編集（`Edit`）する。既存ファイルにある独自の見出し構造・スキル別の個人拡張・その他の個人運用ルールを勝手に削除・要約しない。
@@ -83,7 +83,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
      1. `python3 -B <プラグインのルート>/scripts/yt.py setup check --project "$PWD" --active-mcp "<このセッションで利用可能な MCP 名のカンマ区切り。無ければ none>"` を実行し、必須ツール（`python3` / `gh` と認証状態）・使う連携ごとの前提・`config.json`・`profile.md`・フック登録と `yt.py hook session-start` 単体実行・ボード URL の点検結果を取得する。
      2. ボード URL（`config.json` の `boardUrl`、または旧 `profile.md` から引き継いだ URL）を使う環境では、その URL に対して Artifact ツールの `read_db`（`db_op: "list"`, `collection: "items"`）を 1 回実行し、ボード DB に実際に到達できるかも確かめる。
      3. 完了報告には、**前提条件の確認結果の要約**（必須ツール 2 件と今回使う連携ごとの確認結果）、点検結果（`[NG]` が無いか。ボード利用時は全項目 `[OK]`、会話出力モードや単体スキル導入時は該当項目のみ `[WARN]`）、現在の実行環境での **保護レベル**（停止ゲートとフックが実際に効いているか、Codex・Antigravity 単体ではフック不在であること、実行時 fail-open の検知は `setup check` の範囲外であること）、およびボード到達確認の結果を含めてユーザーに表示する（手順 2 で既存スキルの散文棚卸し TODO 追加が承認された場合は、ここでボードの `you` 列に TODO 1 件を作成する）。`[NG]` があれば原因と直し方をその場で案内し、`[承認後実行可]` は承認を経て実行・`[本人操作・完了待ち]` は本人の完了を待って解消を確認してから完了とする。
-   - **日常運用のターミナル不要確認**: 完了案内では、以降の日常運用は **ボード画面（ブラウザまたはスマホアプリ）で選択肢に答えてボードの「送る」ボタンを押す（またはチャットで「さあやるぞ」「答えた」と伝える）だけで完結し、ターミナル操作を日常に要求しない** こと（非エンジニア利用者には `docs/daily-guide.md` の 1 枚案内を渡せること）、後から変えたい項目は `~/.config/your-turn/profile.md` の該当行の編集または `/your-turn:setup` の再実行でいつでも変えられること、一時停止は `/plugin disable your-turn` で行えることを伝えて基本設定を完了する。
+   - **日常運用のターミナル不要確認**: 完了案内では、以降の日常運用は **ボード画面（ブラウザまたはスマホアプリ）で選択肢に答えてボードの「Send to Claude」ボタンを押す（またはチャットで「さあやるぞ」「答えた」と伝える）だけで完結し、ターミナル操作を日常に要求しない** こと（非エンジニア利用者には `docs/daily-guide.md` の 1 枚案内を渡せること）、後から変えたい項目は `~/.config/your-turn/profile.md` の該当行の編集または `/your-turn:setup` の再実行でいつでも変えられること、一時停止は `/plugin disable your-turn` で行えることを伝えて基本設定を完了する。
 
 5. **最後に会話の口調を任意の 1 問として案内する（setup の完了は妨げない）。**
    - 新規作成時および（手順 2 で口調を変更しなかった）更新時の最後に、手順 4 の完了案内に添えて、任意の 1 問として会話の口調（`標準` / `ギャル口調`［IQ が高くて明るい技術好きギャル。日本語ではタメ口・一人称「うち」、英語でも明るくフランクで結論ファーストにし絵文字を使う。コード・PR・Issue・連絡ツール・文書・他エージェント依頼文は標準文体］ / `カスタム（好みの口調）`）を提示する。
