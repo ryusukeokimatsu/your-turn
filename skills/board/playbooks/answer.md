@@ -20,7 +20,7 @@
     |---|---|
     | `forward_session` | 返事の中身を読まず、該当する全セッションへ 1 応答内の並列 `send_message` で「YOUR TURN!!! の `<ID>` に返事がある（書き出しファイル: `<file>`）」と送る。送れた項目は手順 5 の変更に `{"forwarded": true}` だけを入れる。宛先不在で失敗したか、`list_sessions` でアーカイブ済み・エラー停止と確かめたときだけ、`handle_in_hub` と同じに窓口が引き取る |
     | `dispatch_session` | [dispatch.md](dispatch.md) に従って作業のセッションを立てる。依頼文の対象は `url`（と `work`）、手順書は `playbook`、補足は `replyNote`、項目は `file`。立てたら項目を WAITING（`waitFor` にセッションの ID）にして `handled` を付ける |
-    | `close_only` | 補足の無い「やらない」「済んだ」（`reply`・`session`・`url` が出る）。元の置き場を読み直し、DONE に移すと決めてから、`session` があればそのセッションに止めてよいと `send_message` で伝える。「済んだ」は、元の置き場で済んでいなければ違いを書いて TODO で聞き直す。閉じている（マージ・クローズ済み）か元の置き場の無い項目（`chat-`・`note-`）なら DONE に移す（`doneBy: "user"`）。ユーザーが閉じられるもの（自分の Issue・PR）が開いたままなら、DONE にせず、閉じる（Issue は Canceled）かを TODO で聞き直す（`choiceBindings` で操作を束ねる）。ほかの人のもの（レビュー依頼、連絡ツールの頼まれごと）は DONE に移し、`doneReason` に「やらない（元は開いたまま）」と書く |
+    | `close_only` | 補足の無い「やらない」「済んだ」（`reply`・`session`・`url` が出る）。元の置き場を読み直し、DONE に移すと決めてから、`session` があればそのセッションに止めてよいと `send_message` で伝える。「済んだ」は、元の置き場で済んでいなければ違いを書いて TODO で聞き直す。閉じている（マージ・クローズ済み）か元の置き場の無い項目（`chat-`・`note-`）なら DONE に移す（`doneBy: "user"`）。ユーザーが閉じられるもの（自分の Issue・PR）が開いたままなら、DONE にせず、閉じる（Issue は Canceled）かを TODO で聞き直す（`choiceBindings` で操作を束ねる）。ほかの人のもの（レビュー依頼、連絡ツールの頼まれごと）は DONE に移し、`ask` に「やらない（元は開いたまま）」と書く（DONE の列に出て、翌日以降の退避先 `archive` にも残る。`doneReason` は PR 本文の未完了チェックを意図して残す理由の欄なので使わない） |
     | `hold` | TODO のまま `hold: true` にする |
     | `handle_in_hub` | 手順 3 |
 
