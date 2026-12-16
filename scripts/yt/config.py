@@ -127,7 +127,7 @@ def external_pair_enabled(config_file: Optional[str] = None) -> bool:
 
 
 def decide_pair_mode(config_file: Optional[str] = None) -> str:
-    """config.json の decidePairReview（"auto" | "all" | "off" または真偽値）から実効値（"all" | "off"）を返す。"""
+    """config.json の decidePairReview（"off"［既定］| "all" | "auto" または真偽値）から実効値（"all" | "off"）を返す。"""
     cfg = load_config(config_file)
     if cfg:
         val = cfg.get("decidePairReview")
@@ -135,9 +135,11 @@ def decide_pair_mode(config_file: Optional[str] = None) -> str:
             return "all" if val else "off"
         if isinstance(val, str):
             norm = val.strip().lower()
-            if norm in ("all", "off"):
-                return norm
-    return "all" if external_pair_enabled(config_file=config_file) else "off"
+            if norm == "all":
+                return "all"
+            if norm == "auto":
+                return "all" if external_pair_enabled(config_file=config_file) else "off"
+    return "off"
 
 
 _PERSONAL_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")

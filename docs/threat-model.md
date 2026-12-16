@@ -82,7 +82,7 @@
 
 | 決まり | 守るファイル | 手順に任せる部分 |
 |---|---|---|
-| 承認の無いマージ・強制 push・反映・外部投稿を止め、ボードの返事で 1 回だけ通す | `scripts/yt/stop_gate.py` · `scripts/yt/approval.py` · `scripts/yt/packs/github.py` · `scripts/stop-gate.test.sh` · `scripts/approval-scenarios.test.sh` | 未登録のコマンド、方針変更や範囲逸脱の判断: [stop-rules.md](../skills/board/references/stop-rules.md) |
+| 承認の無いマージ・強制 push・反映・外部投稿を止め、ボードの返事で 1 回だけ通す | `scripts/yt/exec_op.py` · `scripts/yt/stop_gate.py` · `scripts/yt/approval.py` · `scripts/yt/packs/github.py` · `scripts/yt-exec.test.sh` · `scripts/stop-gate.test.sh` · `scripts/approval-scenarios.test.sh` | 未登録のコマンド、方針変更や範囲逸脱の判断: [stop-rules.md](../skills/board/references/stop-rules.md) |
 | 内部状態の直接編集を止め、設定ファイルの編集はボードで選んだ `config_edit` の記録が有効なあいだ（返事を進めるか、取り消し・書き換えまで）だけ、承認したパス（ディレクトリなら配下）に何度でも許す。未 push のコミットを知らせる | `scripts/yt/path_guard.py` · `scripts/yt/stop_check.py` · `scripts/yt-path-guard.test.sh` · `scripts/yt-stop-check.test.sh` | 追跡外のブランチや作業外の変更 |
 | ボードの返事欄の偽造、根拠の無い推奨、下書きの無い投稿の承認、ペアに当てていない `decide` の推奨を止める | `scripts/yt/board_guard.py` · `scripts/yt-board-guard.test.sh` | 根拠の妥当性・読みやすさ: `skills/board/SKILL.md` |
 | 収集の証跡、未確認の発生源と計測日超過の検出 | `scripts/yt/board.py` · `scripts/yt/board_check.py` · `skills/board/assets/board.html` | 発生源ごとの収集手順: `skills/board/playbooks/collect.md` |
@@ -90,4 +90,3 @@
 | フックが止めた理由の記録（`~/.local/state/stop-log/stop-log.jsonl`、`hook` は `your-turn:<フック名>`） | `scripts/yt/stop_log.py` · `scripts/yt-stop-log.test.sh` | 集計は記録を読む側のツール |
 | プロフィールの注入と既定値の移行 | `scripts/yt/session_start.py` · `scripts/yt/setup_migrate.py` | 個人ルールの遵守: `skills/setup/SKILL.md` |
 | 初期設定の構文・配線・到達性の点検 | `scripts/yt/setup_check.py` · `scripts/yt-setup-check.test.sh` | セッション内の `read_db` 疎通: `skills/setup/SKILL.md` |
-| 手順変更の盲検 A/B 評価 | `evals/decide-pair-review/run.py` | 採点の妥当性: `evals/decide-pair-review/README.md` |

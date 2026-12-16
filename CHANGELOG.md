@@ -2,6 +2,15 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は [docs/changelog-v3.md](docs/changelog-v3.md) にあります。
 
+## [4.2.0] - 2026-12-17
+
+### 改善
+- **`work`・`board`・`review` に残っていた全件ペア判定強制と「証明の階段」を撤廃し、`yt.py exec` への案内を統一しました**（`skills/work/`・`skills/board/`・`skills/review/SKILL.md`・`scripts/yt/config.py`・`docs/`）: `build.md` 手順 9 の全 PR での別エージェント判定必須および `diffSha256` 変化ごとの取り直しループ、`items.md` のマージ推奨前提、`decidePairReview` の既定強制（既定を `"off"` に変更）、および `review`・`items.md`・`lifecycle.md` に残っていた「証明の階段」を撤廃し、大きい変更・戻しにくい変更のみ原則 1 往復のレビューへ統一しました。また `worker.md`・`review`・`docs/` の承認済み GitHub 操作の実行案内を `yt.py exec` に揃えました。
+- **`principles` スキルの一般論 10 本を間引きました**（`skills/principles/`）: 現行モデルが既知の一般原則を除き、実際の判断と検証手順を変える 15 原則＋記録規則（`records.md`）に絞りました。
+
+### 開発者向け
+- 人工ベンチマーク `evals/decide-pair-review/` を削除し、ルール・スキルの効果測定を実運用ログに基づく `yt.py retro insights` / `retro watch` に一本化しました。`setup check` と `docs/configuration.md` に `execPreflight` 設定キーを追加しました。
+
 ## [4.1.0] - 2026-12-16
 
 ### 新機能

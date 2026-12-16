@@ -34,7 +34,8 @@
 | **スキルの基準** | `config.json` の `requiredSkills` と `profile.md` | 同梱の `principles`・`pair` を読ませる | 併用は `["your-turn:principles", "my-plugin:principles"]` のように実在スキル名を並べて追加フォルダを `profile.md` に書く。差し替えは自前スキル名のみを指定し、外部 CLI を禁止する環境では `pair` を空配列にしない |
 | **任意機能パック** | `config.json` の `packs`（`github`・`pair`） | `github: true`、`pair: false` | `packs.github` を `false` にすると GitHub の収集・PR 操作・`gh` の検査を省く。`packs.pair` は外部モデル CLI の有効・無効で、真偽値を書けば `profile.md` の `外部モデル（pair）` より優先する |
 | **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | `packs.pair` が未指定のときに使う。Codex や `agy` を呼ぶなら `使う` と書き、`agy --settings` に渡す許可 JSON のパスがあれば併記する |
-| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `"auto"` | 既定 `"auto"` は外部モデル（`pair`）が有効な環境でのみ設計・方針決定（`decide`）項目に `pair` 欄を要求し、外部モデル無効の既定環境では強制しない。`"all"`（または `true`）で常時強制、`"off"`（または `false`）で常時無効化できる |
+| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `"off"` | 既定 `"off"` は `decide` 項目の書き込みに `pair` 欄を強制しない。`"all"`（または `true`）で常時強制、`"auto"` で外部モデル（`pair`）有効時のみ強制できる |
+| **構造化実行の事前検査** | `config.json` の `execPreflight` | `""`（なし） | `yt.py exec` の実行直前に呼ぶコマンド文字列。標準入力に操作の構造化 JSON（`action`・`target`・`body`・`evidenceNote`・`argv` 等）を渡し、非 0 終了時は実行を止める |
 | **個人専用メモリポジトリ** | `config.json` の `personalRepos` | `[]` | `["owner/my-private-notes"]` のように自分専用の非公開リポジトリを書くと、そこへの `gh issue create\|comment\|edit` を停止ゲートで止めない |
 | **承認証跡 URL 接頭辞** | `config.json` の `approvalEvidenceUrlPrefixes` | `[]` | `https://...` の接頭辞の配列。補足（`replyNote`）がこの URL だけの返事は、補足なしの承認として扱う |
 | **撤回判定ウィンドウ** | `profile.md` の `- 撤回判定ウィンドウ:` | `7日` | 採用した推奨への撤回チェック期間を `14日` のように日数で指定する |

@@ -544,18 +544,23 @@ for base in ("skills", "docs"):
                 if "応答 80 回" in open(p, encoding="utf-8").read():
                     errs.append("stale-80:" + os.path.relpath(p, root))
 cfg_md = open(os.path.join(root, "docs", "configuration.md"), encoding="utf-8").read()
-if "| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `\"auto\"` |" not in cfg_md:
+if "| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `\"off\"` |" not in cfg_md:
     errs.append("configuration.md:decidePairReview-default")
 d_off = os.path.join(work, "dpr-off")
 d_on = os.path.join(work, "dpr-on")
+d_all = os.path.join(work, "dpr-all")
 os.makedirs(d_off, exist_ok=True)
 os.makedirs(d_on, exist_ok=True)
+os.makedirs(d_all, exist_ok=True)
 open(os.path.join(d_off, "config.json"), "w", encoding="utf-8").write(json.dumps({"boardUrl": "https://claude.ai/code/artifact/1"}))
 open(os.path.join(d_on, "config.json"), "w", encoding="utf-8").write(json.dumps({"boardUrl": "https://claude.ai/code/artifact/1", "packs": {"pair": True}}))
+open(os.path.join(d_all, "config.json"), "w", encoding="utf-8").write(json.dumps({"boardUrl": "https://claude.ai/code/artifact/1", "decidePairReview": "all"}))
 if decide_pair_mode(os.path.join(d_off, "config.json")) != "off":
     errs.append("decide_pair_mode:default-not-off")
-if decide_pair_mode(os.path.join(d_on, "config.json")) != "all":
-    errs.append("decide_pair_mode:pair-true-not-all")
+if decide_pair_mode(os.path.join(d_on, "config.json")) != "off":
+    errs.append("decide_pair_mode:pair-true-default-not-off")
+if decide_pair_mode(os.path.join(d_all, "config.json")) != "all":
+    errs.append("decide_pair_mode:explicit-all-not-all")
 print(",".join(errs) if errs else "ok")
 PY
 )"
