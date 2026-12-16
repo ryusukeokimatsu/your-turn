@@ -14,7 +14,6 @@ This repository includes content adapted from the following third-party project:
   - `skills/board/references/stop-rules.md`
   - `skills/board/worker.md`
   - `skills/help/SKILL.md`
-  - `skills/pair/SKILL.md`
   - `skills/principles/references/attack-the-premise.md`
   - `skills/principles/references/build-the-lever.md`
   - `skills/principles/references/choose-by-numbers.md`
@@ -27,7 +26,6 @@ This repository includes content adapted from the following third-party project:
   - `skills/principles/references/subtract-before-you-add.md`
   - `skills/principles/references/test-first.md`
   - `skills/retro/SKILL.md`
-  - `skills/review/SKILL.md`
   - `skills/setup/SKILL.md`
   - `skills/work/playbooks/build.md`
   - `skills/work/playbooks/decide.md`

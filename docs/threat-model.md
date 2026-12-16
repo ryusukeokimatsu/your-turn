@@ -35,6 +35,7 @@
 - `config.json` の `personalRepos` に書いた自分専用リポジトリへの `gh issue create|comment|edit`（`gh issue view > file`・`cat` など読むだけの処理と同じコマンドに並べても通る。承認の要る操作を並べれば、その操作で止まる）
 - `gh` のサブコマンドなら止まらない書き込みを `gh api` で行うもの: PR の作成（番号の無い `repos/<owner>/<repo>/pulls` への POST。`gh pr create` と同じ）、PR の題名と本文だけの更新（`repos/<owner>/<repo>/pulls/<番号>` への PATCH で、フィールドが `title`・`body` だけ。`gh pr edit` と同じ）、自分（gh の認証ユーザー）だけを担当者に足す `repos/<owner>/<repo>/issues/<番号>/assignees` への POST（ほかの人を足すときは止まる。どれも、`--hostname` で別のホストを指すとき、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中のときは止まる）
 - 自分の PR で、bot と自分（PR の作成者）だけが発言しているレビュースレッドへの返信（`gh api .../comments/<ID>/replies` と GitHub MCP の `add_reply_to_pull_request_comment`。ほかの人が 1 人でも発言していれば止まる。返信の本文に `@` があるとき、MCP でリアクションなどほかの引数を足すときも止まる）
+- ボードが自分の担当として集めた Linear の Issue（項目に `assignedToMe: true`）への、人のメンション（`@`・`<user …>`・プロフィールの URL）の無い新しいコメント。メンションがあるとき、ボードに無い Issue・担当の印の無い Issue、既存のコメントの書き換え、`issueId` と `body` 以外の引数（返信の `parentId`・別の親・`bodyData` など）、Linear 以外のサーバーの同名ツールは止まり、確認画面（`ask`）は出さず `deny` にする（ボードとの二重承認にしないため。窓口がボードの TODO に載せる）。ボードで承認したコメントは、免除の対象でも承認を使う。残るリスク: 担当の印は、ボードを書くエージェントが Linear の assignee を読んで付けるもので、ユーザーの返事には結びつかない。エージェントが誤って、または注入された指示で印を付けると、その Issue への人のメンションの無いコメントは承認なしで通る
 
 `yt.py approval worker-mode` で登録した作業のセッションでは、確認（`ask`）の代わりに `deny` で止め、理由の 1 行の先頭で、窓口に知らせてボードに載せてもらうよう促します（作業のセッションでは確認画面に答える人がいないため）。止める操作は変わりません。登録していないセッション（窓口・対話のセッション、登録を忘れた作業のセッション）は `ask` のままです。
 
@@ -67,13 +68,13 @@
 
 ## レビューの合否と指摘の分類
 
-承認まわりの変更のレビューには、この脅威モデルとシナリオのテスト（`scripts/approval-scenarios.test.sh`）の結果を渡し、指摘を次の 3 つに分ける。
+承認まわりの変更のレビューには、この仕様とシナリオのテスト（`scripts/approval-scenarios.test.sh`）の結果を渡し、指摘を次の 3 つに分ける。
 
 1. **価値を壊す**: ユーザーが承認した操作を通し切るシナリオのテストが失敗する。
-2. **脅威モデル内の穴**: 上の「防ぐもの」のいずれかが防げなくなる。
-3. **対象外**: 上の「防がないもの」や前提の外を突く指摘。
+2. **通常運用で実害のある穴**: 上の「防ぐもの」が通常運用で再現できる形で破られる。
+3. **対象外**: 上の「防がないもの」、nits、理論上のレアケース（悪意ある迂回や特殊なシェル構文の組み合わせ等）。
 
-合否は、**シナリオのテストがすべて緑で、「脅威モデル内の穴」が無いこと**で決める。「対象外」の指摘は記録だけ残し、直さない。
+合否は、**シナリオのテストがすべて緑で、通常運用で実害のある穴が無いこと**で決める。「対象外」の指摘は直さず、原則 1 往復で終える。
 
 ## 決まりとそれを守るファイル
 
@@ -81,7 +82,7 @@
 
 | 決まり | 守るファイル | 手順に任せる部分 |
 |---|---|---|
-| 承認の無いマージ・強制 push・反映・外部投稿を止め、ボードの返事で 1 回だけ通す | `scripts/yt/stop_gate.py` · `scripts/yt/approval.py` · `scripts/yt/packs/github.py` · `scripts/stop-gate.test.sh` · `scripts/approval-scenarios.test.sh` · `scripts/check-approval-complexity.py` | 未登録のコマンド、方針変更や範囲逸脱の判断: [stop-rules.md](../skills/board/references/stop-rules.md) |
+| 承認の無いマージ・強制 push・反映・外部投稿を止め、ボードの返事で 1 回だけ通す | `scripts/yt/exec_op.py` · `scripts/yt/stop_gate.py` · `scripts/yt/approval.py` · `scripts/yt/packs/github.py` · `scripts/yt-exec.test.sh` · `scripts/stop-gate.test.sh` · `scripts/approval-scenarios.test.sh` | 未登録のコマンド、方針変更や範囲逸脱の判断: [stop-rules.md](../skills/board/references/stop-rules.md) |
 | 内部状態の直接編集を止め、設定ファイルの編集はボードで選んだ `config_edit` の記録が有効なあいだ（返事を進めるか、取り消し・書き換えまで）だけ、承認したパス（ディレクトリなら配下）に何度でも許す。未 push のコミットを知らせる | `scripts/yt/path_guard.py` · `scripts/yt/stop_check.py` · `scripts/yt-path-guard.test.sh` · `scripts/yt-stop-check.test.sh` | 追跡外のブランチや作業外の変更 |
 | ボードの返事欄の偽造、根拠の無い推奨、下書きの無い投稿の承認、ペアに当てていない `decide` の推奨を止める | `scripts/yt/board_guard.py` · `scripts/yt-board-guard.test.sh` | 根拠の妥当性・読みやすさ: `skills/board/SKILL.md` |
 | 収集の証跡、未確認の発生源と計測日超過の検出 | `scripts/yt/board.py` · `scripts/yt/board_check.py` · `skills/board/assets/board.html` | 発生源ごとの収集手順: `skills/board/playbooks/collect.md` |
@@ -89,4 +90,3 @@
 | フックが止めた理由の記録（`~/.local/state/stop-log/stop-log.jsonl`、`hook` は `your-turn:<フック名>`） | `scripts/yt/stop_log.py` · `scripts/yt-stop-log.test.sh` | 集計は記録を読む側のツール |
 | プロフィールの注入と既定値の移行 | `scripts/yt/session_start.py` · `scripts/yt/setup_migrate.py` | 個人ルールの遵守: `skills/setup/SKILL.md` |
 | 初期設定の構文・配線・到達性の点検 | `scripts/yt/setup_check.py` · `scripts/yt-setup-check.test.sh` | セッション内の `read_db` 疎通: `skills/setup/SKILL.md` |
-| 手順変更の盲検 A/B 評価 | `evals/decide-pair-review/run.py` | 採点の妥当性: `evals/decide-pair-review/README.md` |

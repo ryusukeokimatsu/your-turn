@@ -521,7 +521,12 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
         if os.path.isfile(path[: -len(".json")] + ".used"):
             _fail(f"{doc} のこの返事は、使い終わったか項目の書き換え・取り消しで失効しています。もう一度行うなら、ボードで選び直してもらうと通ります。")
         if not os.path.isfile(path):
-            _write(path, {"id": rid, "item": doc, "reply": rid_reply, "digest": item_digest(item), "createdAt": time.time(), "ops": ops})
+            rec_data: Obj = {"id": rid, "item": doc, "reply": rid_reply, "digest": item_digest(item), "createdAt": time.time(), "ops": ops}
+            if str(item.get("url") or "").strip():
+                rec_data["url"] = str(item.get("url") or "").strip()
+            if note and is_pure_evidence_note(note):
+                rec_data["evidenceNote"] = note
+            _write(path, rec_data)
         rec = next((r for p, r in _records(adir) if p == path), {"ops": ops})
     out = {"granted": rid, "item": doc, "ops": [{k: op.get(k) for k in ("n", "action", "target", "kind", "value", "when", "state", "command") if op.get(k)} for op in rec["ops"]]}  # type: ignore[union-attr]
     print(json.dumps(out, ensure_ascii=False))

@@ -33,6 +33,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/receipt)", add_help=False)
     sub.add_parser("check", help="ボードと発生源の突き合わせ (missing/woken/done)", add_help=False)
     sub.add_parser("approval", help="ボードの返事からの 1 回きりの承認記録 (grant/status/resolve/revoke)", add_help=False)
+    sub.add_parser("exec", help="ボードで承認済みの操作を承認記録から直接実行", add_help=False)
     sub.add_parser("watch-pr", help="PR の動きと CI を監視", add_help=False)
     sub.add_parser("github", help="GitHub PR 状態・patch-id 一括照会 (inspect-pr)", add_help=False)
 
@@ -118,6 +119,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         from yt.packs import github as github_pack
 
         return approval.main(rest, pr_meta_fetcher=github_pack.fetch_pr_meta if pack_enabled("github", default=True) else None)
+    if group == "exec":
+        from yt import exec_op
+
+        fetchers = None
+        if pack_enabled("github", default=True):
+            from yt.packs import github as github_pack
+
+            fetchers = {
+                "meta": github_pack.fetch_pr_meta,
+                "diff": github_pack.pr_diff_unchanged,
+                "ci": github_pack.pr_ci_green,
+            }
+        return exec_op.main(rest, fetchers=fetchers)
     if group == "watch-pr":
         return _watch_pr_main(rest)
     if group == "github":

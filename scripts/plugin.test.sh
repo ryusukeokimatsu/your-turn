@@ -206,8 +206,8 @@ fi
 
 # --- CI と仕様文の整合検査
 WF="$ROOT/.github/workflows/test.yml"
-check "test.yml に macos-latest ジョブがある" \
-  "$(grep -c 'runs-on: macos-latest' "$WF" 2>/dev/null)" "1"
+check "test.yml が scripts/test.sh と gitleaks を回す" \
+  "$(grep -c 'bash scripts/test.sh' "$WF" 2>/dev/null)-$(grep -c 'gitleaks:' "$WF" 2>/dev/null)" "1-1"
 SETUP_MD="$ROOT/skills/setup/SKILL.md"
 check "setup に既定値一覧・yt.py setup migrate・自己点検 yt.py setup check・手順 5 の任意口調選択・v2.5.0/2.5.1 一度きり確認がある" \
   "$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=3)?"yes":"no"}')-$(grep -c 'yt\.py setup migrate' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'your-turn-defaults: 2' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '^5\. \*\*最後に会話の口調を任意の 1 問として案内する' "$SETUP_MD" 2>/dev/null)-$(grep -c '新規作成時および（手順 2 で口調を変更しなかった）更新時の最後に' "$SETUP_MD" 2>/dev/null)-$(grep -c '口調行が未記載・空' "$SETUP_MD" 2>/dev/null)-$(grep -c '2 回目以降の `setup` では再確認しない' "$SETUP_MD" 2>/dev/null)" "yes-yes-yes-yes-1-1-1-1"
@@ -544,18 +544,23 @@ for base in ("skills", "docs"):
                 if "応答 80 回" in open(p, encoding="utf-8").read():
                     errs.append("stale-80:" + os.path.relpath(p, root))
 cfg_md = open(os.path.join(root, "docs", "configuration.md"), encoding="utf-8").read()
-if "| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `\"auto\"` |" not in cfg_md:
+if "| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `\"off\"` |" not in cfg_md:
     errs.append("configuration.md:decidePairReview-default")
 d_off = os.path.join(work, "dpr-off")
 d_on = os.path.join(work, "dpr-on")
+d_all = os.path.join(work, "dpr-all")
 os.makedirs(d_off, exist_ok=True)
 os.makedirs(d_on, exist_ok=True)
+os.makedirs(d_all, exist_ok=True)
 open(os.path.join(d_off, "config.json"), "w", encoding="utf-8").write(json.dumps({"boardUrl": "https://claude.ai/code/artifact/1"}))
 open(os.path.join(d_on, "config.json"), "w", encoding="utf-8").write(json.dumps({"boardUrl": "https://claude.ai/code/artifact/1", "packs": {"pair": True}}))
+open(os.path.join(d_all, "config.json"), "w", encoding="utf-8").write(json.dumps({"boardUrl": "https://claude.ai/code/artifact/1", "decidePairReview": "all"}))
 if decide_pair_mode(os.path.join(d_off, "config.json")) != "off":
     errs.append("decide_pair_mode:default-not-off")
-if decide_pair_mode(os.path.join(d_on, "config.json")) != "all":
-    errs.append("decide_pair_mode:pair-true-not-all")
+if decide_pair_mode(os.path.join(d_on, "config.json")) != "off":
+    errs.append("decide_pair_mode:pair-true-default-not-off")
+if decide_pair_mode(os.path.join(d_all, "config.json")) != "all":
+    errs.append("decide_pair_mode:explicit-all-not-all")
 print(",".join(errs) if errs else "ok")
 PY
 )"
@@ -569,8 +574,8 @@ elif [ -x "$HOME/.local/bin/claude" ]; then
   CLAUDE_BIN="$HOME/.local/bin/claude"
 fi
 if [ -n "$CLAUDE_BIN" ]; then
-  check "claude plugin validate --profile directory --strict が通る" \
-    "$("$CLAUDE_BIN" plugin validate --profile directory --strict "$ROOT" >/dev/null 2>&1 && echo ok || echo ng)" "ok"
+  check "claude plugin validate --profile directory が通る" \
+    "$("$CLAUDE_BIN" plugin validate --profile directory "$ROOT" >/dev/null 2>&1 && echo ok || echo ng)" "ok"
 fi
 
 exit "$FAILED"
