@@ -28,8 +28,7 @@
       handledAt に入れる。文字列なら、その値を handledAt に入れる。無ければ、書き出したときの
       handledAt（新しい項目は空の文字列）を入れる（board-guard が handledAt の無い書き込みを止めるため）。進めた返事を読んだのと同じ書き出しを
       --board に渡す（あとから書き出し直すと、そのあいだに届いた返事を、進めたものと取り違える）。
-      ページの「Send to Claude」で送った項目（sentRepliedAt がある）では、handled: true は送った返事までにし、
-      それより新しい返事は未処理のまま残す。未処理の返事が残る項目を DONE に移す変更は止める。
+      未処理の返事が残る項目を DONE に移す変更は止める（DONE の項目は返事の欄を出さないため）。
   board.py receipt --board <フォルダ> --sources <ファイル> [--now <ISO 8601>]
       収集の証跡（レシート: どの発生源をいつ確認し、何件見つけ、何件載せたか、未確認の理由は何か）を、
       ボードの _receipt 文書として書き出す JSON を出力する。
@@ -883,12 +882,6 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             if not old.get("repliedAt"):
                 sys.exit(f"{item_id}: handled が true だが、書き出しに repliedAt が無い")
             data["handledAt"] = old["repliedAt"]
-            sent, prev, fwd = (str(old.get(k) or "") for k in ("sentRepliedAt", "handledAt", "forwardedAt"))
-            # 送った返事の処理が終わった（handledAt か forwardedAt が届いた）あとの印は使わない（ページの処理中と同じ判定）
-            if sent and iso_gt(old["repliedAt"], sent) and not any(v and iso_ge(v, sent) for v in (prev, fwd)):
-                # ページで送った返事より新しい返事は、送ったあとに届いた（読んだとは限らない）ので、処理済みにしない
-                data["handledAt"] = sent
-                print(f"{item_id}: 送った返事（{sent}）より新しい返事があるため、handled はそこまでにした（新しい返事は未処理のまま残る）", file=sys.stderr)
         elif isinstance(handled, str):
             data["handledAt"] = handled
         elif not keep_updated_at or "forwarded" in change:
