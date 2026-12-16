@@ -113,6 +113,10 @@ body.dragging .drop.over{border-color:var(--you)}
 .why .mine{font-weight:700;color:var(--you)}
 .order-bar{font-size:12px;color:var(--sub);display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;padding:4px 0}
 .order-bar[hidden]{display:none}
+/* 項番。押すと URL が #<項番> になり、その項目を開く。URL の #<項番> で開いた項目は枠で示す */
+.no{color:var(--sub);text-decoration:none;margin-right:6px;font-weight:400}
+.no:hover{text-decoration:underline}
+.item.target{outline:2px solid var(--link);outline-offset:-2px}
 </style>
 <main>
 <header>
@@ -159,6 +163,8 @@ body.dragging .drop.over{border-color:var(--you)}
   //   doneReason: 紐づく PR の本文に未チェックの確認項目を意図して残したまま DONE にする理由。ページは使わない。
   //   handledAt: 進めた返事の repliedAt の値。updatedAt: 書いた日時（ISO 8601）。
   // scripts/yt.py board writes が書く欄（Claude は直接書かない）:
+  //   no: 項番（1 からの整数）。新しい項目と、項番の無い項目にだけ振り、項目が消えるまで変えない。振った最後の番号は文書 _seq の lastNo に残し、消えた項目の番号は使い直さない。
+  //       行の頭に「#<項番>」で出す。ページを URL の #<項番>（または #<項目の ID>）で開くと、その項目の区分と行を開いて、そこまで送る。
   //   forwardedAt: 返事を作業のセッションへ送った時刻（変更に forwarded: true を入れると、そのときの repliedAt を写す）。forwardedAt が repliedAt 以降のあいだは「Dispatched」と出す。
   //   askVersion: 聞き方（detail・choices・choiceBindings）の版。ページは、返事を保存する直前に版が変わっていないかを確かめ、replies にも写す。
   //   holdAt: ON HOLD にした時刻。ページで出し入れしたときはページが書く。
@@ -226,6 +232,8 @@ body.dragging .drop.over{border-color:var(--you)}
   var col = null;
   var room = null, roomCan = false; // 窓口へ合図を送る room（送れない表示では roomCan が false で「送る」を出さない）
   var opened = {}; // 開いている行。描き直しても開いたままにする。
+  var rowAt = {}; // 描いた行 {ID: {li, det, fold}}。URL の #<項番> で開く行を探すのに使う。
+  var jumpKey = null; // まだ開いていない URL の # の行き先（項番か項目の ID）。開いたら null に戻し、更新のたびに送り直さない。
   var drafts = {}; // 保存する前の返事。ほかの項目が変わって描き直しても、書きかけを残す。
   var pending = false; // 入力の途中に届いた更新。入力を終えたときに描き直す。
   // 補足を書いている途中か。途中で描き直すと、入力欄が作り直されて、カーソルと変換中の文字が消える。
@@ -235,6 +243,7 @@ body.dragging .drop.over{border-color:var(--you)}
     pending = false;
     render();
     say("Updated " + new Date().toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}));
+    jump();
   }
   document.addEventListener("focusout", function(){ setTimeout(function(){ if(pending && items) refresh(); }, 0); });
   // focusout が届かない表示に備えて、定期にも確かめる。
@@ -312,6 +321,37 @@ body.dragging .drop.over{border-color:var(--you)}
   function isToday(iso){
     var t = new Date(iso);
     return !isNaN(t) && t.toDateString() === new Date().toDateString();
+  }
+  function isNo(v){ return typeof v === "number" && isFinite(v) && v > 0 && Math.floor(v) === v; }
+  function hashKey(){
+    var h = "";
+    try { h = String((window.location && window.location.hash) || ""); } catch(e){}
+    h = h.replace(/^#/, "");
+    try { h = decodeURIComponent(h); } catch(e){}
+    return h;
+  }
+  // URL の # の行き先を項目の ID にする。数字だけなら項番、それ以外は項目の ID として探す。
+  function targetId(key){
+    if(!key || !items) return "";
+    var ids = Object.keys(items).filter(function(k){ return k.charAt(0) !== "_"; });
+    if(/^\d+$/.test(key)){
+      var n = parseInt(key, 10);
+      for(var i = 0; i < ids.length; i++) if(items[ids[i]].no === n) return ids[i];
+      return "";
+    }
+    return ids.indexOf(key) >= 0 ? key : "";
+  }
+  function jump(){
+    if(jumpKey === null || !items) return;
+    var key = jumpKey, id = targetId(key), at = id && rowAt[id];
+    jumpKey = null;
+    if(!at){ if(key) say("Item #" + key + " is not on the board."); return; }
+    Array.prototype.forEach.call(document.querySelectorAll(".fold[data-key]"), function(f){ if(f.getAttribute("data-key") === at.fold) f.open = true; });
+    opened[id] = true;
+    at.det.open = true;
+    Object.keys(rowAt).forEach(function(k){ rowAt[k].li.classList.remove("target"); });
+    at.li.classList.add("target");
+    if(typeof at.li.scrollIntoView === "function") at.li.scrollIntoView({block: "start"});
   }
   function safeUrl(u){ return typeof u === "string" && /^https:\/\//.test(u) ? u : ""; }
   function text(tag, s, cls){ var e = document.createElement(tag); e.textContent = s; if(cls) e.className = cls; return e; }
@@ -442,7 +482,10 @@ body.dragging .drop.over{border-color:var(--you)}
       });
     }
     var head = document.createElement("div");
-    var what = text("div", d.title || d.work || id, "what");
+    var what = text("div", "", "what");
+    // 項番を押すと URL が #<項番> になる（窓口の報告のリンクと同じ）。summary の中のリンクなので、押しても行は開閉しない。
+    if(isNo(d.no)){ var no = text("a", "#" + d.no, "no"); no.href = "#" + d.no; what.appendChild(no); }
+    what.appendChild(document.createTextNode(d.title || d.work || id));
     var ask = text("div", d.ask || "", "ask");
     if(waitingForClaude(d) && !isDispatched(d)) ask.appendChild(text("span", "REPLIED", "badge"));
     // TODO は、することを大きく出す。ほかの列は、対象の名前を先に出す。
@@ -508,8 +551,11 @@ body.dragging .drop.over{border-color:var(--you)}
     else body.appendChild(replyBox(id, d));
     det.appendChild(body);
     li.appendChild(det);
+    rowAt[id] = {li: li, det: det, fold: ""};
     return li;
   }
+  // 行を描いて ul に足し、どの区分（fold）に出したかを覚える。
+  function put(ul, fold, p){ var li = row(p[0], p[1]); rowAt[p[0]].fold = fold; ul.appendChild(li); }
 
   var REC_LINE_RE = /^[ \t\x1f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\-*]*(?:おすすめ|推奨|Recommended|Recommendation)[* \t\x1f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*[:：]/i;
   function recommendedChoice(detail, choices){
@@ -847,12 +893,15 @@ body.dragging .drop.over{border-color:var(--you)}
 
   function render(){
     renderReceipt();
+    rowAt = {};
+    // URL の # が指す項目は、前の日に済みにした DONE でも出す（報告のリンクから開けるように）。
+    var focus = targetId(hashKey());
     var groups = {you: [], waiting: [], done: []};
     Object.keys(items).forEach(function(id){
       if(id.charAt(0) === "_") return;
       var d = items[id];
       var c = colOf(d);
-      if(c === "done" && !isToday(d.updatedAt)) return;
+      if(c === "done" && !isToday(d.updatedAt) && id !== focus) return;
       groups[c].push([id, d]);
     });
     // WAITING の項目に保存した未通知の返事も、TODO の下の REPLIED にまとめる（窓口が進めると WAITING に戻る）。
@@ -884,7 +933,7 @@ body.dragging .drop.over{border-color:var(--you)}
         list = groups[c] = arrange(list.filter(function(p){ return !p[1].hold; }));
         var hul = document.getElementById("col-hold");
         hul.textContent = "";
-        held.forEach(function(p){ hul.appendChild(row(p[0], p[1])); });
+        held.forEach(function(p){ put(hul, "you", p); });
         if(!held.length) hul.appendChild(text("li", "None", "empty"));
         document.getElementById("n-hold").textContent = String(held.length);
       }
@@ -897,15 +946,15 @@ body.dragging .drop.over{border-color:var(--you)}
         bar.hidden = !moved;
       }
       if(c === "waiting" && dispatched.length){
-        dispatched.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
+        dispatched.forEach(function(p){ put(ul, "waiting", p); });
       }
-      list.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
+      list.forEach(function(p){ put(ul, c, p); });
       if(!list.length && !(c === "waiting" && dispatched.length)) ul.appendChild(text("li", c === "you" ? "Nothing for you right now." : "None", "empty"));
       if(answered.length){
         var sep = document.createElement("li"); sep.className = "sep"; sep.appendChild(text("span", "REPLIED", "label")); sep.appendChild(document.createTextNode(String(answered.length)));
         if(roomCan) sep.appendChild(sendButton(answered.map(function(p){ return p[0]; })));
         ul.appendChild(sep);
-        answered.forEach(function(p){ ul.appendChild(row(p[0], p[1])); });
+        answered.forEach(function(p){ put(ul, "you", p); });
       }
       document.getElementById("n-" + c).textContent = String(c === "waiting" ? list.length + dispatched.length : list.length);
     });
@@ -930,6 +979,9 @@ body.dragging .drop.over{border-color:var(--you)}
     f.addEventListener("toggle", function(){ try { localStorage.setItem(k, f.open ? "1" : "0"); } catch(e){} });
   });
 
+  // 最初に開いた URL の # と、あとで変わった # の項目を開く（Artifact のページに届くのは # だけで、クエリは届かない）。
+  jumpKey = hashKey() || null;
+  if(window.addEventListener) window.addEventListener("hashchange", function(){ jumpKey = hashKey() || null; if(items) refresh(); });
   var timer = setTimeout(function(){ if(!items) say("Could not connect to the data."); }, 10000);
   if(!window.claude || !window.claude.use){ clearTimeout(timer); say("This view cannot read the data."); return; }
   // room は capabilities に無い・使えない表示では null か失敗になる。そのときは「送る」を出さない。

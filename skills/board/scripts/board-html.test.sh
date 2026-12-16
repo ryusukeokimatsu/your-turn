@@ -144,6 +144,8 @@ function __El(tag){
   this._text = "";
   this._focusCount = 0;
   this.focus = function(){ this._focusCount++; };
+  this._scrolled = 0;
+  this.scrollIntoView = function(){ this._scrolled++; };
   var self = this;
   this.classList = {
     add: function(c){
@@ -305,7 +307,11 @@ var __ROOM = {
   sendToClaudeSession: function(data, opts){ __ROOM_SENT.push({data: JSON.parse(JSON.stringify(data)), opts: JSON.parse(JSON.stringify(opts))}); return new __SyncThen(true); }
 };
 __GLOBAL.window = {
-  claude: { use: function(cap){ return new __SyncThen(cap === "db" ? __DB : (cap === "room" ? __ROOM : null)); } }
+  claude: { use: function(cap){ return new __SyncThen(cap === "db" ? __DB : (cap === "room" ? __ROOM : null)); } },
+  location: {hash: typeof __HASH !== "undefined" ? __HASH : ""},
+  listeners: {},
+  addEventListener: function(ev, fn){ (this.listeners[ev] = this.listeners[ev] || []).push(fn); },
+  trigger: function(ev){ (this.listeners[ev] || []).slice().forEach(function(fn){ fn({}); }); }
 };
 JS
 
@@ -903,6 +909,50 @@ if(typeof process !== "undefined" && process.stdout){ process.stdout.write(hidde
 JS
 } >"$WORK/runner-noroom.js"
 
+# URL の #<項番> で開くと、その項目の区分と行を開いて送る（前の日の DONE でも出す）
+{ echo 'var __HASH = "#3";'; cat "$WORK/harness.js" "$WORK/script.js"; cat <<'JS'
+var __R = [];
+function __a(name, actual, expected){ __R.push((String(actual) === String(expected) ? "OK\t" : "NG\t") + name + "\t" + actual + "\t" + expected); }
+function __rowOf(ulId, label){
+  return __BY_ID[ulId].children.filter(function(li){ return li.tagName === "LI" && li.textContent.indexOf(label) >= 0; })[0];
+}
+var now = new Date().toISOString();
+__DOCS = {
+  "todo-a": {no: 1, title: "TODO A", column: "you", ask: "?", choices: ["A"], updatedAt: now},
+  "wait-b": {no: 2, title: "待ち B", column: "waiting", ask: "待つ", waitFor: "https://github.com/o/r/pull/2", updatedAt: now},
+  "done-c": {no: 3, title: "前の日に済んだ C", column: "done", ask: "済み", updatedAt: "2020-01-01T00:00:00Z"},
+  "_seq": {lastNo: 3}
+};
+__emitSnap();
+var doneRow = __rowOf("col-done", "前の日に済んだ C");
+__a("hash_link_opens_and_scrolls_to_item: #3 で前の日の DONE の項目を出し、DONE の区分と行を開いて送り、枠を付ける",
+  [!!doneRow, __FOLDS[2].open, doneRow && doneRow.children[0].open, doneRow && /\btarget\b/.test(doneRow.className), doneRow && doneRow._scrolled].join("|"),
+  "true|true|true|true|1");
+var noLinks = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "A" && /\bno\b/.test(x.className); });
+__a("各カードの行の頭に #<項番> のリンクを出す（_seq は項目として出さない）",
+  noLinks.map(function(x){ return x.textContent + ">" + x.href; }).join(",") + "|" + __BY_ID["n-you"].textContent + "|" + __rowOf("col-you", "TODO A").textContent.indexOf("#1TODO A"),
+  "#1>#1|1|0");
+window.location.hash = "#2";
+window.trigger("hashchange");
+var waitRow = __rowOf("col-waiting", "待ち B");
+__a("hash_link_opens_and_scrolls_to_item: # が変わると、その項目を開いて送り、前の日の DONE はもう出さない",
+  [waitRow.children[0].open, waitRow._scrolled, /\btarget\b/.test(waitRow.className), !!__rowOf("col-done", "前の日に済んだ C")].join("|"),
+  "true|1|true|false");
+__emitSnap();
+var waitRow2 = __rowOf("col-waiting", "待ち B");
+__a("hash_link_opens_and_scrolls_to_item: 開いたあとの更新では送り直さず、開いたままにする",
+  [waitRow2.children[0].open, waitRow2._scrolled].join("|"), "true|0");
+window.location.hash = "#todo-a";
+window.trigger("hashchange");
+__a("hash_link_opens_and_scrolls_to_item: #<項目の ID> でも開く", __rowOf("col-you", "TODO A")._scrolled, "1");
+window.location.hash = "#99";
+window.trigger("hashchange");
+__a("hash_link_opens_and_scrolls_to_item: ボードに無い項番は、無いと出す", __BY_ID["status"].textContent, "Item #99 is not on the board.");
+__R.push("DONE\tcompleted\tyes\tyes");
+if(typeof process !== "undefined" && process.stdout){ process.stdout.write(__R.join("\n") + "\n"); } else { __R.join("\n"); }
+JS
+} >"$WORK/runner-hash.js"
+
 ran_any=0
 if command -v node >/dev/null 2>&1; then
   ran_any=1
@@ -910,6 +960,8 @@ if command -v node >/dev/null 2>&1; then
   run_js_suite "node" "${node_out:-}"
   noroom_out="$(node "$WORK/runner-noroom.js")" || FAILED=1
   run_js_suite "node(room なし)" "${noroom_out:-}"
+  hash_out="$(node "$WORK/runner-hash.js")" || FAILED=1
+  run_js_suite "node(#項番)" "${hash_out:-}"
 fi
 if command -v osascript >/dev/null 2>&1; then
   ran_any=1
@@ -917,6 +969,8 @@ if command -v osascript >/dev/null 2>&1; then
   run_js_suite "osascript" "${jxa_out:-}"
   jxa_noroom="$(osascript -l JavaScript "$WORK/runner-noroom.js")" || FAILED=1
   run_js_suite "osascript(room なし)" "${jxa_noroom:-}"
+  jxa_hash="$(osascript -l JavaScript "$WORK/runner-hash.js")" || FAILED=1
+  run_js_suite "osascript(#項番)" "${jxa_hash:-}"
 fi
 if [ "$ran_any" -eq 0 ]; then
   if [ "${CI:-}" = "true" ]; then
