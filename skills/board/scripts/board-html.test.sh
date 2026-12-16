@@ -145,6 +145,8 @@ function __El(tag){
   this._text = "";
   this._focusCount = 0;
   this.focus = function(){ this._focusCount++; };
+  this._scrolled = 0;
+  this.scrollIntoView = function(){ this._scrolled++; };
   var self = this;
   this.classList = {
     add: function(c){
@@ -271,6 +273,9 @@ var __DOCS = {};
 var __PATCHES = [];
 var __COLLECTIONS = [];
 var __SNAP_CB = null;
+var __FAIL_NEXT_UPDATE = false; // true にすると、次の 1 回の update を失敗させる
+var __DEFER_NEXT_UPDATE = false; // true にすると、次の 1 回の update の反映（snapshot）を __DEFERRED() まで遅らせる
+var __DEFERRED = null;
 function __emitSnap(){
   if(!__SNAP_CB) return;
   var docs = Object.keys(__DOCS).map(function(id){
@@ -289,6 +294,13 @@ var __DB = {
         return {
           update: function(patch){
             if(!isItems) return new __SyncThen(null, {code: "wrong-collection"}, true);
+            if(__FAIL_NEXT_UPDATE){ __FAIL_NEXT_UPDATE = false; return new __SyncThen(null, {code: "unavailable"}, true); }
+            if(__DEFER_NEXT_UPDATE){
+              __DEFER_NEXT_UPDATE = false;
+              __PATCHES.push({id: id, patch: JSON.parse(JSON.stringify(patch))});
+              __DEFERRED = function(){ var c = __DOCS[id] || (__DOCS[id] = {}); Object.keys(patch).forEach(function(k){ c[k] = patch[k]; }); __emitSnap(); };
+              return new __SyncThen(true);
+            }
             __PATCHES.push({id: id, patch: JSON.parse(JSON.stringify(patch))});
             var cur = __DOCS[id] || (__DOCS[id] = {});
             Object.keys(patch).forEach(function(k){ cur[k] = patch[k]; });
@@ -306,7 +318,11 @@ var __ROOM = {
   sendToClaudeSession: function(data, opts){ __ROOM_SENT.push({data: JSON.parse(JSON.stringify(data)), opts: JSON.parse(JSON.stringify(opts))}); return new __SyncThen(true); }
 };
 __GLOBAL.window = {
-  claude: { use: function(cap){ return new __SyncThen(cap === "db" ? __DB : (cap === "room" ? __ROOM : null)); } }
+  claude: { use: function(cap){ return new __SyncThen(cap === "db" ? __DB : (cap === "room" ? __ROOM : null)); } },
+  location: {hash: typeof __HASH !== "undefined" ? __HASH : ""},
+  listeners: {},
+  addEventListener: function(ev, fn){ (this.listeners[ev] = this.listeners[ev] || []).push(fn); },
+  trigger: function(ev){ (this.listeners[ev] || []).slice().forEach(function(fn){ fn({}); }); }
 };
 JS
 
@@ -455,6 +471,74 @@ var pUndo = __PATCHES[__PATCHES.length - 1];
 __assert("Undo reply で処理済みの handledAt まで巻き戻り未処理返信が消える",
   [pUndo.id, pUndo.patch.reply, pUndo.patch.repliedAt, pUndo.patch.replies.length].join("|"),
   "replied-1||2026-12-06T01:00:00Z|1");
+// --- 送る前の返事を Undo reply で TODO に戻しても、書いたメモは入力欄に残る（選択は外れる）
+__DOCS["undo-note"] = {title: "メモを残す案件", column: "you", ask: "u", choices: ["A", "B"], updatedAt: nowIso};
+__emitSnap();
+function __undoNoteRow(){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("メモを残す案件") >= 0; })[0]; }
+function __undoNoteTa(){ return __walk(__undoNoteRow(), function(x){ return x.tagName === "TEXTAREA"; })[0]; }
+__buttons(__undoNoteRow(), "A")[0].trigger("click");
+__undoNoteTa().value = "長いメモの文章";
+__undoNoteTa().trigger("input");
+__buttons(__undoNoteRow(), "Save reply")[0].trigger("click");
+__buttons(__undoNoteRow(), "Undo reply")[0].trigger("click");
+var pUndoNote = __PATCHES[__PATCHES.length - 1];
+__assert("Undo reply で TODO に戻すと、返事の欄（reply・replyNote）は空に戻る",
+  [pUndoNote.id, pUndoNote.patch.reply, pUndoNote.patch.replyNote, pUndoNote.patch.replies.length].join("|"), "undo-note|||0");
+__assert("Undo reply で TODO に戻したあとも、直前のメモの文章が入力欄に残り、選んだ選択肢は外れる",
+  [__undoNoteTa().value, __walk(__undoNoteRow(), function(x){ return x.tagName === "BUTTON" && x.className === "on"; }).length].join("|"),
+  "長いメモの文章|0");
+__DOCS["other-undo"] = {title: "別の更新", column: "you", ask: "x", updatedAt: nowIso};
+__emitSnap();
+__assert("Undo reply で残したメモは、別の項目の更新で描き直しても消えない", __undoNoteTa().value, "長いメモの文章");
+__undoNoteTa().value = "長いメモの文章（直した）";
+__undoNoteTa().trigger("input");
+__buttons(__undoNoteRow(), "B")[0].trigger("click");
+__buttons(__undoNoteRow(), "Save reply")[0].trigger("click");
+var pResave = __PATCHES[__PATCHES.length - 1];
+__assert("Undo reply のあとに保存し直すと、直したメモで返事が保存される",
+  [pResave.id, pResave.patch.reply, pResave.patch.replyNote, pResave.patch.replies.length].join("|"), "undo-note|B|長いメモの文章（直した）|1");
+// Undo reply が残したメモは、戻した状態のままの間だけ使う
+__DOCS["undo-other-tab"] = {title: "別タブで答え直す案件", column: "you", ask: "u", choices: ["A"], updatedAt: nowIso};
+__emitSnap();
+function __otRow(){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("別タブで答え直す案件") >= 0; })[0]; }
+function __otTa(){ return __walk(__otRow(), function(x){ return x.tagName === "TEXTAREA"; })[0]; }
+__otTa().value = "前のメモ";
+__otTa().trigger("input");
+__buttons(__otRow(), "Save reply")[0].trigger("click");
+__buttons(__otRow(), "Undo reply")[0].trigger("click");
+var __otHist = __DOCS["undo-other-tab"].replies || [];
+__DOCS["undo-other-tab"].reply = "";
+__DOCS["undo-other-tab"].replyNote = "別タブのメモ";
+__DOCS["undo-other-tab"].repliedAt = "2099-01-01T00:00:00.000Z";
+__DOCS["undo-other-tab"].replyId = "r_other_tab";
+__DOCS["undo-other-tab"].replies = __otHist.concat([{replyId: "r_other_tab", repliedAt: "2099-01-01T00:00:00.000Z", reply: "", replyNote: "別タブのメモ"}]);
+__emitSnap();
+__assert("Undo reply のあとに別の画面で同じ項目へ返事が保存されたら、取り消したメモより保存された返事を出す", __otTa().value, "別タブのメモ");
+__DOCS["undo-fail"] = {title: "取り消しに失敗する案件", column: "you", ask: "u", choices: ["A"], updatedAt: nowIso};
+__emitSnap();
+function __ufRow(){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("取り消しに失敗する案件") >= 0; })[0]; }
+function __ufTa(){ return __walk(__ufRow(), function(x){ return x.tagName === "TEXTAREA"; })[0]; }
+__ufTa().value = "処理されるメモ";
+__ufTa().trigger("input");
+__buttons(__ufRow(), "Save reply")[0].trigger("click");
+__FAIL_NEXT_UPDATE = true;
+__buttons(__ufRow(), "Undo reply")[0].trigger("click");
+__DOCS["undo-fail"].handledAt = __DOCS["undo-fail"].repliedAt;
+__emitSnap();
+__assert("Undo reply の書き込みに失敗したあと窓口が返事を処理したら、処理済みのメモを入力欄に残さない", __ufTa().value === "" ? "empty" : __ufTa().value, "empty");
+__DOCS["undo-late"] = {title: "反映が遅れる案件", column: "you", ask: "u", choices: ["A"], updatedAt: nowIso};
+__emitSnap();
+function __ulRow(){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("反映が遅れる案件") >= 0; })[0]; }
+function __ulTa(){ return __walk(__ulRow(), function(x){ return x.tagName === "TEXTAREA"; })[0]; }
+__ulTa().value = "遅れても残るメモ";
+__ulTa().trigger("input");
+__buttons(__ulRow(), "Save reply")[0].trigger("click");
+__DEFER_NEXT_UPDATE = true;
+__buttons(__ulRow(), "Undo reply")[0].trigger("click");
+__DOCS["other-late"] = {title: "先に届く別の更新", column: "you", ask: "x", updatedAt: nowIso};
+__emitSnap();
+__DEFERRED();
+__assert("Undo reply の反映より先に別の項目の更新が届いても、TODO に戻った入力欄にメモが残る", __ulTa().value, "遅れても残るメモ");
 // 送ると処理中になり取り消せなくなるので、取り消しを確かめたあとに送る
 var sendBtns = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude \(\d+\)$/.test(x.textContent); });
 __assert("room で送れる表示では REPLIED に「Send to Claude (N)」を出す", sendBtns.length, "1");
@@ -1111,6 +1195,61 @@ if(typeof process !== "undefined" && process.stdout){ process.stdout.write(hidde
 JS
 } >"$WORK/runner-noroom.js"
 
+# URL の #<項番> で開くと、その項目の区分と行を開いて送る（前の日の DONE でも出す）
+{ echo 'var __HASH = "#3";'; cat "$WORK/harness.js" "$WORK/script.js"; cat <<'JS'
+var __R = [];
+function __a(name, actual, expected){ __R.push((String(actual) === String(expected) ? "OK\t" : "NG\t") + name + "\t" + actual + "\t" + expected); }
+function __rowOf(ulId, label){
+  return __BY_ID[ulId].children.filter(function(li){ return li.tagName === "LI" && li.textContent.indexOf(label) >= 0; })[0];
+}
+var now = new Date().toISOString();
+__DOCS = {};
+__emitSnap();
+__DOCS = {
+  "todo-a": {no: 1, title: "TODO A", column: "you", ask: "?", choices: ["A"], updatedAt: now},
+  "wait-b": {no: 2, title: "待ち B", column: "waiting", ask: "待つ", waitFor: "https://github.com/o/r/pull/2", updatedAt: now},
+  "done-c": {no: 3, title: "前の日に済んだ C", column: "done", ask: "済み", doneBy: "user", choices: ["A"], reply: "やらない", repliedAt: "2020-01-01T00:00:00Z", handledAt: "2020-01-01T00:00:00Z", doneUndo: {repliedAt: "2020-01-01T00:00:00Z", prevHandledAt: ""}, updatedAt: "2020-01-01T00:00:00Z"},
+  "_seq": {lastNo: 3}
+};
+__emitSnap();
+var doneRow = __rowOf("col-done", "前の日に済んだ C");
+__a("hash_link_opens_and_scrolls_to_item: 最初の空の通知のあとに届いた #3 の、前の日の DONE の項目を出し、DONE の区分と行を開いて送り、枠を付ける",
+  [!!doneRow, __FOLDS[2].open, doneRow && doneRow.children[0].open, doneRow && /\btarget\b/.test(doneRow.className), doneRow && doneRow._scrolled].join("|"),
+  "true|true|true|true|1");
+__a("hash_link_opens_and_scrolls_to_item: # で出した前の日の DONE には「Back to TODO」を出さない（戻せるのは今日済みにした項目だけ）",
+  __walk(doneRow, function(x){ return x.tagName === "BUTTON" && x.textContent === "Back to TODO"; }).length, "0");
+var noLinks = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "A" && /\bno\b/.test(x.className); });
+__a("各カードの行の頭に #<項番> のリンクを出す（_seq は項目として出さない）",
+  noLinks.map(function(x){ return x.textContent + ">" + x.href; }).join(",") + "|" + __BY_ID["n-you"].textContent + "|" + __rowOf("col-you", "TODO A").textContent.indexOf("#1TODO A"),
+  "#1>#1|1|0");
+window.location.hash = "#2";
+window.trigger("hashchange");
+var waitRow = __rowOf("col-waiting", "待ち B");
+__a("hash_link_opens_and_scrolls_to_item: # が変わると、その項目を開いて送り、前の日の DONE はもう出さない",
+  [waitRow.children[0].open, waitRow._scrolled, /\btarget\b/.test(waitRow.className), !!__rowOf("col-done", "前の日に済んだ C")].join("|"),
+  "true|1|true|false");
+__emitSnap();
+var waitRow2 = __rowOf("col-waiting", "待ち B");
+__a("hash_link_opens_and_scrolls_to_item: 開いたあとの更新では送り直さず、開いたままにする",
+  [waitRow2.children[0].open, waitRow2._scrolled].join("|"), "true|0");
+window.location.hash = "#todo-a";
+window.trigger("hashchange");
+__a("hash_link_opens_and_scrolls_to_item: #<項目の ID> でも開く", __rowOf("col-you", "TODO A")._scrolled, "1");
+window.location.hash = "#99";
+window.trigger("hashchange");
+__a("hash_link_opens_and_scrolls_to_item: ボードに無い項番は、まだ無いと出す", __BY_ID["status"].textContent, "Item #99 is not on the board yet.");
+__DOCS["late-d"] = {title: "あとから番号が付いた D", column: "you", ask: "?", choices: ["A"], updatedAt: now};
+__emitSnap();
+__DOCS["late-d"].no = 99;
+__emitSnap();
+var lateRow = __rowOf("col-you", "あとから番号が付いた D");
+__a("hash_link_opens_and_scrolls_to_item: ほかのカードがある通知のあとに項番が付いて届いた行き先も開いて送る",
+  [lateRow.children[0].open, lateRow._scrolled].join("|"), "true|1");
+__R.push("DONE\tcompleted\tyes\tyes");
+if(typeof process !== "undefined" && process.stdout){ process.stdout.write(__R.join("\n") + "\n"); } else { __R.join("\n"); }
+JS
+} >"$WORK/runner-hash.js"
+
 ran_any=0
 if command -v node >/dev/null 2>&1; then
   ran_any=1
@@ -1118,6 +1257,8 @@ if command -v node >/dev/null 2>&1; then
   run_js_suite "node" "${node_out:-}"
   noroom_out="$(node "$WORK/runner-noroom.js")" || FAILED=1
   run_js_suite "node(room なし)" "${noroom_out:-}"
+  hash_out="$(node "$WORK/runner-hash.js")" || FAILED=1
+  run_js_suite "node(#項番)" "${hash_out:-}"
 fi
 if command -v osascript >/dev/null 2>&1; then
   ran_any=1
@@ -1125,6 +1266,8 @@ if command -v osascript >/dev/null 2>&1; then
   run_js_suite "osascript" "${jxa_out:-}"
   jxa_noroom="$(osascript -l JavaScript "$WORK/runner-noroom.js")" || FAILED=1
   run_js_suite "osascript(room なし)" "${jxa_noroom:-}"
+  jxa_hash="$(osascript -l JavaScript "$WORK/runner-hash.js")" || FAILED=1
+  run_js_suite "osascript(#項番)" "${jxa_hash:-}"
 fi
 if [ "$ran_any" -eq 0 ]; then
   if [ "${CI:-}" = "true" ]; then

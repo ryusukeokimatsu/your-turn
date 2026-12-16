@@ -29,6 +29,10 @@
       handledAt（新しい項目は空の文字列）を入れる（board-guard が handledAt の無い書き込みを止めるため）。進めた返事を読んだのと同じ書き出しを
       --board に渡す（あとから書き出し直すと、そのあいだに届いた返事を、進めたものと取り違える）。
       未処理の返事が残る項目を DONE に移す変更は止める（DONE の項目は返事の欄を出さないため）。
+      項番（no）は、新しい項目と、項番の無い既存の項目（updatedAt の古い順）にだけ、_seq の lastNo と今ある最大の項番の
+      大きいほうの次から振り、_seq の lastNo も書く（振らない回でも、lastNo が今ある最大の項番より小さければ書く）。
+      同じ項番が 2 つ以上の項目にあれば、ID の順で最初の項目に残し、ほかは振り直す。変更に書いた no は書き込みに入れない。振った項番は標準エラーに
+      「項番: <ID>=#<番号>, ...」で出す。
   board.py receipt --board <フォルダ> --sources <ファイル> [--now <ISO 8601>]
       収集の証跡（レシート: どの発生源をいつ確認し、何件見つけ、何件載せたか、未確認の理由は何か）を、
       ボードの _receipt 文書として書き出す JSON を出力する。
@@ -74,8 +78,11 @@ CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False,
 WORK_PLAYBOOKS = ("build", "decide", "pr-fix")
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
 FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "askVersion", "userAfter", "userMovedAt",
-             "sentAt", "sentRepliedAt"}
+             "sentAt", "sentRepliedAt", "no"}
 # sentAt と sentRepliedAt は、ページの「Send to Claude」で送った時刻と送った返事の repliedAt。ページが書き、窓口が書き終えるまで処理中として操作を止める。
+# no: 項目の項番。board writes が新しい項目（と項番の無い既存の項目）にだけ振り、変更からは書かない（並べ替えや書き換えで変わらないため）。
+# 振った最後の番号は SEQ_ID の文書の lastNo に残す（DONE の退避で items から消えた項目の番号を振り直さないため）。
+SEQ_ID = "_seq"
 VALID_STOP_REASONS = {"", "irreversible", "external", "policy", "routine"}
 # 並べる順だけの欄。これだけを書く変更では updatedAt を変えない（updatedAt は中身を書いた日時で、待っている長さの目安に使う）。
 ORDER_ONLY = {"rank", "rankReason"}
@@ -93,6 +100,49 @@ def check_rank(item_id, change):
         reason = change["rankReason"]
         if not isinstance(reason, str) or "\n" in reason or "\r" in reason:
             sys.exit(f"{item_id}: rankReason は改行の無い 1 行の文字列で書く")
+
+
+def _valid_no(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
+def _assign_numbers(board, out):
+    """項番の無い項目に、振った最後の番号の次から順に項番を振り、out の書き込みに足す。振った {ID: 番号} を返す。
+
+    既存の項目は updatedAt の古い順、新しく作る項目は変更に書いた順に振る。2 つのセッションが同じ番号を振って重なった
+    項目は、ID の順で最初の 1 つに番号を残し、ほかは振り直す（重なった番号のリンクがどれを開くか定まらないため）。
+    _seq の lastNo は、今ある最大の項番より小さければ、振らない回でも書き直す（消えた項目の番号を使い直さないため）。
+    """
+    seq = board.get(SEQ_ID) if isinstance(board.get(SEQ_ID), dict) else {}
+    seq_last = seq.get("lastNo") if _valid_no(seq.get("lastNo")) else 0
+    last = seq_last
+    owner = {}
+    for iid in sorted(k for k in board if not str(k).startswith("_")):
+        item = board[iid]
+        if isinstance(item, dict) and _valid_no(item.get("no")):
+            last = max(last, item["no"])
+            owner.setdefault(item["no"], iid)
+    existing = sorted(
+        (iid for iid, item in board.items()
+         if not str(iid).startswith("_") and isinstance(item, dict)
+         and (not _valid_no(item.get("no")) or owner.get(item["no"]) != iid)),
+        key=lambda iid: (_iso_sort_key(board[iid].get("updatedAt")), iid),
+    )
+    new = [e["doc_id"] for e in out if e["op"] == "set" and not str(e["doc_id"]).startswith("_")]
+    assigned = {}
+    for iid in existing + new:
+        if iid not in assigned:
+            last += 1
+            assigned[iid] = last
+    by_id = {e["doc_id"]: e for e in out}
+    for iid, n in assigned.items():
+        if iid in by_id:
+            by_id[iid]["data"]["no"] = n
+        else:
+            out.append({"op": "update", "collection": "items", "doc_id": iid, "data": {"no": n}})
+    if last > seq_last:
+        out.append({"op": "update" if SEQ_ID in board else "set", "collection": "items", "doc_id": SEQ_ID, "data": {"lastNo": last}})
+    return assigned
 
 
 def _walk_json_files(folder):
@@ -388,6 +438,8 @@ def pending(args, github_provider=None):
                 # 判断の要らない項目は、次の一手に要る欄だけを返す（窓口の文脈を小さく保つ）
                 slim = {"id": item_id, "firstRepliedAt": str(uh[0].get("repliedAt") or ""), "route": route,
                         "file": paths_map.get(item_id, "")}
+                if _valid_no(item.get("no")):
+                    slim["no"] = item["no"]
                 if route == "close_only":
                     slim.update({"reply": str(latest.get("reply") or ""), "session": str(item.get("session") or ""),
                                  "url": str(item.get("url") or "")})
@@ -434,6 +486,8 @@ def pending(args, github_provider=None):
             }
             if isinstance(item.get("choiceBindings"), dict) and item.get("choiceBindings"):
                 plan_entry["choiceBindings"] = item["choiceBindings"]
+            if _valid_no(item.get("no")):
+                plan_entry["no"] = item["no"]
             if not full_detail and len(detail_full) > detail_limit:
                 plan_entry["detailTruncated"] = True
             if route == "dispatch_session":
@@ -729,6 +783,10 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         sys.exit(f"変更のファイルを読めない: {e}")
     if not isinstance(changes, dict) or not all(isinstance(v, dict) for v in changes.values()):
         sys.exit('変更のファイルは {"<項目の ID>": {欄: 値}} の形で書く')
+    for item_id in changes:
+        if str(item_id).startswith("_"):
+            # _seq（項番の最後の番号）と _receipt は board writes と board receipt だけが書く（巻き戻すと消えた番号を使い直すため）
+            sys.exit(f"{item_id}: _ で始まる文書は変更に書かない（_seq は board writes が、_receipt は board receipt が書く）")
     _check_board_freshness(args.board, changes, getattr(args, "max_age_minutes", 30.0))
     changes = _stabilize_todo_ranks(board, changes)
     now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -965,6 +1023,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 data.pop("updatedAt", None)
                 data.pop("handledAt", None)
         out.append({"op": op, "collection": "items", "doc_id": item_id, "data": data})
+    assigned = _assign_numbers(board, out)
     if out:
         now_ep = _parse_iso_epoch(now) if args.now else None
         existing_items = {k: v for k, v in board.items() if isinstance(v, dict)}
@@ -985,6 +1044,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
     sess_health = _inspect_session_health()
     if sess_health and sess_health.get("rotateRecommended"):
         print(f"⚠️ {sess_health['message']}", file=sys.stderr)
+    if assigned:
+        # 報告で項目を項番のリンクで指すため、この書き込みで振った項番を出す（--out では書き込みの中身を出さないため）。
+        print("項番: " + ", ".join(f"{iid}=#{n}" for iid, n in assigned.items()), file=sys.stderr)
     if _emit_slim_writes(out, getattr(args, "out", "")):
         return
     json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
