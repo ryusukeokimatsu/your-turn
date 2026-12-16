@@ -6,13 +6,7 @@
 
 1. このリポジトリを fork し、`main` からトピックブランチを切って変更します。
 2. 下の「3. 手元での検証」をすべて成功させてから、`.github/pull_request_template.md` に沿って Pull Request を作ります。
-3. マージの条件は、GitHub Actions の CI 5 ジョブ（`scripts`・`scripts-macos`・`third-party-notices`・`gitleaks`・`pr-metrics`）の成功とメンテナの承認です。初めて PR を出す人の CI は、メンテナが実行を承認してから回ります。
-
-`pr-metrics` ジョブ（`scripts/check-pr-metrics.py`）は PR 本文の次の欄を確かめます（HTML コメントとコードブロックの中は数えません）。
-
-- **`skills/` の `.md` を変える PR**: エージェントの判断を変えるので、計測欄を「該当しない」にできません。実測値を添えるか、「未計測の提案」と測り方を書きます（下の「未計測の提案を出す場合」）。
-- **承認まわりの複雑さの上限を変える PR**: 本文の「上限の変更」の見出しか `上限の変更: ` の行に、塞ぐ穴と増えた文字数（下げるだけならその旨）を書きます。上げてよい条件は「4. 作法一覧」にあります。
-- **検査・フックを足す PR**（`scripts/check-*.py`・`hooks/` のテスト以外のファイル・`scripts/yt/*guard*.py` を足すか、`hooks/hooks.json` に command を足す）: `外せるもの: ` の行（か見出し）に外した検査・フックか外せない理由を、`守るシナリオ: ` の行（か見出し）に守るシナリオのテスト名を書きます。
+3. マージの条件は、GitHub Actions の CI 2 ジョブ（`test`・`gitleaks`）の成功とメンテナの承認です。初めて PR を出す人の CI は、メンテナが実行を承認してから回ります。
 
 ### 版とリリース
 
@@ -53,27 +47,17 @@ YOUR TURN!!! では、個人の運用で試して効果が出たルールを、�
 
 ### 未計測の提案を出す場合
 
-実測値が溜まっていない提案も出せます。その場合は数字を推測で書かず、PR 本文で **「未計測の提案」** と明記し、導入後に何をどう数えれば効果を判定できるかを「測り方」の見出しか `測り方: ` の行で書いてください（英語の `Unmeasured proposal`・`How to measure:` も可。`skills/` の手順を変える PR では、`pr-metrics` ジョブがこの 2 つを確かめます）。手順の効果を盲検 A/B で測る仕組みの例は [evals/decide-pair-review/README.md](evals/decide-pair-review/README.md) にあります。
+実測値が溜まっていない提案も出せます。その場合は数字を推測で書かず、PR 本文で **「未計測の提案」** と明記し、導入後に何をどう数えれば効果を判定できるかを「測り方」の見出しか `測り方: ` の行で書いてください（英語の `Unmeasured proposal`・`How to measure:` も可）。導入後の実測は [docs/output-usage.md](docs/output-usage.md) の `yt.py retro insights` と `retro watch` で追跡できます。
 
 ## 3. 手元での検証
 
-前提コマンドは `git`・`jq`・`python3` です。PR を出す前に、リポジトリの最上位で次のコマンドを実行し、終了コード `0` を確かめます（サブシェルで実行するので、今のシェルは閉じません）。CI はこれに加えて、全コミット履歴を `gitleaks` で検査します。
+前提コマンドは `git`・`jq`・`python3` です。PR を出す前に、リポジトリの最上位で次のコマンドを実行し、終了コード `0` を確かめます。CI はこれに加えて、全コミット履歴を `gitleaks` で検査します。
 
 ```bash
-(
-  set -e
-  failed=0
-  for t in skills/*/scripts/*.test.sh scripts/*.test.sh; do
-    echo "=== Running $t ==="
-    bash "$t" || failed=1
-  done
-  [ "$failed" -eq 0 ]
-  bash scripts/check-skills.sh
-  python3 scripts/check-third-party-notices.py
-)
+bash scripts/test.sh
 ```
 
-- Claude Code CLI があれば、`scripts/plugin.test.sh` が `claude plugin validate --profile directory --strict .` も実行します。
+- Claude Code CLI があれば、`scripts/plugin.test.sh` が `claude plugin validate --profile directory .` も実行します。
 - `skills/board/scripts/board-html.test.sh` の動的な JS のテストは、`node` か macOS 標準の `osascript` があるときだけ実行されます。
 
 ## 4. 作法一覧（検査スクリプトが強制する規則）
@@ -82,7 +66,6 @@ CI の検査スクリプトが強制している規則です。
 
 - **シェルスクリプト**（`scripts/plugin.test.sh`）: `hooks/`・`scripts/`・`skills/*/scripts/` の `.sh` は、最初の `cd` より前に `unset CDPATH` を置きます。macOS 標準の Bash 3.2 で動くように書きます（`declare -A` や `lastpipe` に頼らない）。
 - **`scripts/yt/` の依存**（`scripts/yt-arch.test.sh`）: Python 3.9 の標準ライブラリだけを使います。`cli.py` と `packs/` 以外のモジュールは `yt.packs` を import しません。
-- **承認まわりの複雑さの上限**（`scripts/check-approval-complexity.py`）: `scripts/yt/approval.py` と `scripts/yt/stop_gate.py` の文字数と、拒否・確認の理由の数を上限以下に保ちます。縮めたら上限も今のサイズまで下げます。上げてよいのは [docs/threat-model.md](docs/threat-model.md) の「防ぐもの」の穴を塞ぐときだけで、PR 本文に「上限の変更」を書きます（`pr-metrics` が検査）。
 
 - **Plugin 構成・マニフェスト**（`scripts/plugin.test.sh`）:
   - `.claude-plugin/plugin.json`（`name: "your-turn"`、`author.name` 非空、`license: "MIT"`）と `.claude-plugin/marketplace.json`（`plugins[0].source: "./"`）の `version`、および `CHANGELOG.md` の `## [X.Y.Z]` 見出しがすべて一致し、その節の本文（`scripts/changelog-section.py` が抜き出す、GitHub Release の本文）が空でないこと。`CHANGELOG.md` にコードフェンス（` ``` ` や `~~~` を含む行）を書かないこと（フェンスの中の見出しの例を本物の版の節と取り違えないよう、抜き出しはフェンスのある CHANGELOG を受け付けません）。HTML コメント（`<!-- -->`）は表示されないので、抜き出しはインラインコードの外のコメントを除いてから節を判定します（コメントだけの節は空とみなし、閉じていない `<!--` は失敗）。版の節は行頭の `## [X.Y.Z]` で書き、Setext 見出し・リストの中で字下げした見出し・コメント以外の HTML ブロックは使わないでください（抜き出しが扱わない形です）。

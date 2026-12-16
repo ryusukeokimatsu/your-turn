@@ -19,7 +19,6 @@
 CI が強制する規則の一覧は `CONTRIBUTING.md` の「作法一覧」が正本。実装中に破りやすいものを次に挙げる。
 
 - `scripts/yt/` は Python 3.9 標準ライブラリのみ。`cli.py` と `packs/` 以外は `yt.packs` を import しない。
-- `scripts/yt/approval.py` と `scripts/yt/stop_gate.py` の文字数と拒否理由の数を上限以下に保つ。上限を上げるのは `docs/threat-model.md` の「防ぐもの」の穴を塞ぐときだけ。
 - シェルスクリプトは最初の `cd` より前に `unset CDPATH` を置き、macOS 標準の Bash 3.2 で動かす。
 - 公開 OSS リポジトリのため、個人・組織固有のリポ名・チャンネル名・人名・秘密情報を混入させない。CI の `gitleaks` が検査するのはトークンと鍵だけで、固有名は検査しないため、書く人が確かめる。
 

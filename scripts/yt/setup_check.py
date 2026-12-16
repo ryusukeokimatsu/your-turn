@@ -651,6 +651,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 dpr = cfg_data["decidePairReview"]
                 if not isinstance(dpr, bool) and not (isinstance(dpr, str) and dpr.strip().lower() in ("auto", "all", "off")):
                     bad_decide_pair = True
+            bad_exec_preflight = False
+            if "execPreflight" in cfg_data:
+                epf = cfg_data["execPreflight"]
+                if not isinstance(epf, str) or not epf.strip():
+                    bad_exec_preflight = True
             cfg_has_err = False
             if bad_url_type:
                 ng(f"config.json の boardUrl は文字列で指定してください（現在: {bad_url_type}）")
@@ -668,7 +673,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 ng("config.json の approvalEvidenceUrlPrefixes は 'https://' で始まる URL 接頭辞の文字列配列で指定してください")
                 cfg_has_err = True
             if bad_decide_pair:
-                ng("config.json の decidePairReview は \"auto\"・\"all\"・\"off\" または true/false で指定してください")
+                ng("config.json の decidePairReview は \"off\"・\"all\"・\"auto\" または true/false で指定してください")
+                cfg_has_err = True
+            if bad_exec_preflight:
+                ng("config.json の execPreflight は非空のコマンド文字列で指定してください")
                 cfg_has_err = True
             if not cfg_has_err:
                 cfg_valid = True

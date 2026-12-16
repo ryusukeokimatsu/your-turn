@@ -469,7 +469,7 @@ def validate_write_docs(
             hard_problems.append(
                 f"- {doc_id}: op=set の書き込みには削除指定 {{\"__delete__\": true}} を使えません（Artifact write_db が拒否するため、不要なキーは最初から省いて書いてください）"
             )
-        if doc_id == "_receipt":
+        if doc_id in ("_receipt", "_seq"):
             continue
         if entry["op"] == "set" and isinstance(working_existing, dict) and doc_id in working_existing:
             hard_problems.append(
@@ -710,6 +710,8 @@ def validate_write_docs(
         if doc_id == "_receipt":
             if "sources" not in d or not isinstance(d.get("sources"), list):
                 problems.append("- _receipt: sources 配列が無い（scripts/yt.py board receipt で生成する）")
+        elif doc_id == "_seq":
+            continue
         else:
             if any(k in d for k in ("ask", "column", "choices", "choiceBindings")) and "handledAt" not in d:
                 problems.append(
@@ -735,7 +737,7 @@ def _revoke_stale_approvals(docs: List[Dict[str, Any]]) -> None:
     """write_db が許可される直前に、質問・本文・選択肢・束縛を書き換える（または消す）項目の承認記録を消す。"""
     doc_ids = [
         str(e.get("doc_id") or "") for e in docs
-        if e.get("doc_id") != "_receipt" and (e.get("op") == "delete" or (isinstance(e.get("data"), dict) and any(k in e["data"] for k in ("ask", "detail", "choices", "choiceBindings"))))
+        if e.get("doc_id") not in ("_receipt", "_seq") and (e.get("op") == "delete" or (isinstance(e.get("data"), dict) and any(k in e["data"] for k in ("ask", "detail", "choices", "choiceBindings"))))
     ]
     if doc_ids:
         try:
