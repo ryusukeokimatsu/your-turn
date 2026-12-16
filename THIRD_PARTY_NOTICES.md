@@ -14,7 +14,6 @@ This repository includes content adapted from the following third-party project:
   - `skills/board/references/stop-rules.md`
   - `skills/board/worker.md`
   - `skills/help/SKILL.md`
-  - `skills/pair/SKILL.md`
   - `skills/principles/references/attack-the-premise.md`
   - `skills/principles/references/build-the-lever.md`
   - `skills/principles/references/choose-by-numbers.md`
