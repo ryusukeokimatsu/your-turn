@@ -1158,7 +1158,7 @@ xb_rej="$(xb_writes '{"chat-x-1": {"column": "you", "rank": 1, "rankReason": "r"
 check "writes_rejects_external_choice_without_binding" "$xb_rej" "exit=1" yes
 check "writes_rejects_external_choice_without_binding: 付ける束縛の形（action・target）を例で出す" "$xb_rej" '"Linear に Issue を立てて進める": {"action": "external_post", "target":' yes
 check "writes_accepts_external_choice_with_binding" \
-  "$(xb_writes '{"chat-x-2": {"column": "you", "rank": 1, "rankReason": "r", "title": "起票", "ask": "Issue を立てる？", "detail": "linear-team:ENG に立てる", "choices": ["Linear に Issue を立てて進める", "やらない"], "choiceBindings": {"Linear に Issue を立てて進める": {"action": "external_post", "target": "linear-team:ENG"}}}}')" \
+  "$(xb_writes '{"chat-x-2": {"column": "you", "rank": 1, "rankReason": "r", "title": "起票", "ask": "Issue を立てる？", "detail": "起票先: linear-team:ENG\n--- 起票 ---\nENG に起票する件名\n\n起票する本文\n---", "choices": ["Linear に Issue を立てて進める", "やらない"], "choiceBindings": {"Linear に Issue を立てて進める": {"action": "external_post", "target": "linear-team:ENG"}}}}')" \
   "exit=0" yes
 check "writes_accepts_user_report_choice_without_binding" \
   "$(xb_writes '{"chat-x-3": {"column": "you", "rank": 1, "rankReason": "r", "title": "報告", "ask": "送った？", "choices": ["送った", "マージした", "やらない", "まだ残す", "見送る", "マージを待つ", "自分で投稿する", "投稿済み（Slack）"]}}')" \
@@ -1182,5 +1182,31 @@ check "writes_accepts_handled_only_without_binding: 返事を処理するだけ�
 check "writes_accepts_done_without_binding: DONE に移す書き込みは束縛の無い選択肢で止めない" \
   "$(xb_writes '{"pr-acme-app-7": {"column": "done", "ask": "マージ済み", "doneBy": "user", "handled": true}}')" \
   "exit=0" yes
+
+# --- 起票・コメントの承認つき選択肢（external_post の kind post）の文面を、停止ゲートと同じ読み方（approval._drafts_of）で検査する ---
+# 見出しつきの文面は件名・本文の一部として記録され、ボードで選ばれたあとの起票が停止ゲートで止まるため、書き込みの時点で拒む。
+PD="$WORK/post-draft-board"
+mkdir -p "$PD"
+pd_writes() { printf '%s' "$1" | python3 -B "$YT" board writes --board "$PD" --changes - 2>&1; echo "exit=$?"; }
+# 区切りのある文面には、区切りの外に起票先の根拠（linear-team:<KEY>）を添える
+pd_item() { jq -nc --arg id "$1" --arg d "$2" --arg t "$3" '{($id): {column: "you", rank: 1, rankReason: "r", title: "起票", ask: "Issue を立てる？", detail: (if ($d | test("^---|\n---")) and ($t | startswith("linear-team:")) then "起票先: " + $t + "\n" + $d else $d end), choices: ["起票する", "やらない"], choiceBindings: {"起票する": {action: "external_post", target: $t}}}}'; }
+pd_rej="$(pd_writes "$(pd_item chat-pd-1 $'--- 起票 ---\nタイトル: KMS のエイリアスをコピーする\n\n移行先にも同じエイリアスを作る。\n---' linear-team:ENG)")"
+check "writes_rejects_post_draft_title_heading" "$pd_rej" "exit=1" yes
+check "writes_rejects_post_draft_title_heading: 正しい書き方の例を出す" "$pd_rej" "<件名の 1 行>" yes
+check "writes_rejects_post_draft_title_heading_en: Title: の見出しも拒む" \
+  "$(pd_writes "$(pd_item chat-pd-2 $'---\nTitle: Copy the KMS alias\n\nCreate the same alias.\n---' acme/app)")" "exit=1" yes
+check "writes_rejects_post_draft_body_heading" \
+  "$(pd_writes "$(pd_item chat-pd-3 $'--- 起票 ---\nKMS のエイリアスをコピーする\n\n本文: 移行先にも同じエイリアスを作る。\n---' linear-team:ENG)")" "exit=1" yes
+check "writes_rejects_post_draft_missing: 起票なのに件名と本文の組を取り出せない" \
+  "$(pd_writes "$(pd_item chat-pd-4 'linear-team:ENG に立てる' linear-team:ENG)")" "exit=1" yes
+check "writes_rejects_post_draft_missing: 補足の行しかなく文面を取り出せない" \
+  "$(pd_writes "$(pd_item chat-pd-5 '理由: 返事が要る' acme/app#3)")" "exit=1" yes
+check "writes_accepts_post_draft_plain: 区切りの中が「件名、空行、本文」なら通す" \
+  "$(pd_writes "$(pd_item chat-pd-6 $'理由: 移行に要る\n--- 起票 ---\nKMS のエイリアスをコピーする\n\n移行先にも同じエイリアスを作る。\n---' linear-team:ENG)")" "exit=0" yes
+check "writes_accepts_post_draft_comment: コメントは本文だけで通す" \
+  "$(pd_writes "$(pd_item chat-pd-7 'レビューありがとうございます。直しました。' acme/app#3)")" "exit=0" yes
+echo '{"title":"旧","column":"you","ask":"Issue を立てる？","detail":"タイトル: 旧い形\n\n本文: 旧い形","choices":["起票する","やらない"],"choiceBindings":{"起票する":{"action":"external_post","target":"linear-team:ENG"}},"reply":"やらない","repliedAt":"2026-12-01T01:00:00Z","handledAt":""}' >"$PD/chat-pd-8.json"
+check "writes_accepts_post_draft_untouched: 文面と束縛に触れない書き込み（返事の処理だけ）は止めない" \
+  "$(pd_writes '{"chat-pd-8": {"handled": true}}')" "exit=0" yes
 
 exit "$FAILED"

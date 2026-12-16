@@ -417,6 +417,11 @@ D_CB_EXT_OK='{"column":"you","handledAt":"","url":"https://github.com/acme/app/p
 check "v3.4.0: external_post choiceBindings で detail がパスのみ（waitFor 残存の column=you 含む）なら hard deny し全文なら通す" \
   "$(decision "$(run "$(call s27 "$(one set "$D_CB_EXT_NOPATH")")")")|$(decision "$(run "$(call s27 "$(one set "$D_CB_EXT_WAIT_BYPASS")")")")|$(decision "$(run "$(call s27 "$(one set "$D_CB_EXT_OK")")")")" "deny|deny|none"
 
+D_CB_POST_HEAD='{"column":"you","handledAt":"","ask":"Issue を立てる？","choices":["起票する","やらない"],"choiceBindings":{"起票する":{"action":"external_post","target":"linear-team:ENG"}},"detail":"起票先: linear-team:ENG\n--- 起票 ---\nタイトル: 件名\n\n本文: 本文\n---"}'
+D_CB_POST_PLAIN='{"column":"you","handledAt":"","ask":"Issue を立てる？","choices":["起票する","やらない"],"choiceBindings":{"起票する":{"action":"external_post","target":"linear-team:ENG"}},"detail":"起票先: linear-team:ENG\n--- 起票 ---\n件名\n\n本文\n---"}'
+check "guard_rejects_post_draft_heading: 直の write_db でも見出しつきの文面を拒み、正しい形は通す" \
+  "$(decision "$(run "$(call s27 "$(one set "$D_CB_POST_HEAD")")")")|$(decision "$(run "$(call s27 "$(one set "$D_CB_POST_PLAIN")")")")" "deny|none"
+
 mkdir -p "$WORK/snap-board/items" "$WORK/snap-state"
 cat >"$WORK/snap-board/items/pr-acme-app-50.json" <<'EOF'
 {"column":"you","url":"https://github.com/acme/app/pull/50","ask":"PR にコメントを投稿してよいか","choices":["旧案","やらない"],"choiceBindings":{"旧案":{"action":"external_post","target":"acme/app#50"}},"detail":"元の投稿文全文です。","handledAt":""}
