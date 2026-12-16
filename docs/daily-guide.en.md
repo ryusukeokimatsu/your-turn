@@ -20,7 +20,7 @@ Click any item in the top section to open everything needed to decide on the spo
 ## 3. How to Reply
 
 1. **Approve an option**: Click an option button, optionally type a short note in the text box, and press `Save reply`.
-2. **Skip or mark already handled**: Leave the note box empty and press `Won't do` or `Already done`. The item closes immediately without needing a chat message.
+2. **Skip or mark already handled**: Pick `Won't do` or `Already done` and press `Save reply`. Claude checks the source Issue or PR before moving the item to DONE, and asks whether to close your own Issue or PR if it is still open.
 3. **Defer for later**: Press `Put on hold` to move the item out of your active list until you are ready.
 4. **Say something about a WAITING item**: Open the item, type in the box, and press `Save reply` (for example, "please nudge them" or "this changed"). The note moves under REPLIED, and the item goes back to WAITING after Claude handles it.
 5. **Execute saved replies**: Press `Send to Claude (N)` under REPLIED, or return to Claude Code chat and send "Replied" once. Outbound messages to people and merges or deployments run only when you have approved them, and Claude reports back what completed.

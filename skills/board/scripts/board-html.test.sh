@@ -446,11 +446,14 @@ var pHold = __PATCHES[__PATCHES.length - 1];
 __assert("保留解除で updatedAt を変えず hold=false と holdAt クリアのみを書き込む", pHold.id + ":" + pHold.patch.hold + ":" + pHold.patch.holdAt + ":" + Object.keys(pHold.patch).join(","), "hold-1:false::hold,holdAt");
 
 var unheldRow = __BY_ID["col-you"].children[0];
+var nBeforeWont = __PATCHES.length;
 __buttons(unheldRow, "Won't do")[0].trigger("click");
+__assert("Won't do は選択肢の 1 つで、押しただけでは保存しない", __PATCHES.length - nBeforeWont, "0");
+__buttons(unheldRow, "Save reply")[0].trigger("click");
 var pClose = __PATCHES[__PATCHES.length - 1];
-__assert("補足なしの Won't do は即 DONE に移し doneBy=user と handledAt を入れる",
-  [pClose.id, pClose.patch.reply, pClose.patch.column, pClose.patch.doneBy, pClose.patch.hold, !!pClose.patch.handledAt].join("|"),
-  "hold-1|やらない|done|user|false|true");
+__assert("Won't do を選んで Save reply すると、DONE に移さず「やらない」の返事として窓口に渡す（元の置き場を窓口が確かめる）",
+  [pClose.id, pClose.patch.reply, pClose.patch.column === undefined, pClose.patch.doneBy === undefined, pClose.patch.handledAt === undefined].join("|"),
+  "hold-1|やらない|true|true|true");
 
 var repliedRows = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("回答済み案件") >= 0; });
 __buttons(repliedRows[0], "Undo reply")[0].trigger("click");

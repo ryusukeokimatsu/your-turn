@@ -125,7 +125,7 @@ body.dragging .drop.over{border-color:var(--you)}
     <dt>Chat prompts</dt>
     <dd><code>さあやるぞ</code> / <code>更新して</code> — collect &amp; refresh &middot; <code>答えた</code> — run saved replies &middot; <code>今どうなってる？</code> — read-only status &middot; <code>整理して</code> — archive prior-day DONE &amp; completed, linked child sessions</dd>
     <dt>On this board</dt>
-    <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong>. <strong>Won't do</strong> / <strong>Already done</strong> moves straight to DONE when the note is empty. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts before Claude handles it.</dd>
+    <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong>. <strong>Won't do</strong> / <strong>Already done</strong> are choices too: Claude checks the source (Issue, PR) before moving the item to DONE. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts before Claude handles it.</dd>
     <dt>Live status &amp; settings</dt>
     <dd>Run <code>/your-turn:help</code> in Claude Code for live protection level, prerequisites, and config status; <code>/your-turn:setup</code> to change settings. Keys: <code>?</code> toggles help, <code>Esc</code> closes.</dd>
   </dl>
@@ -569,13 +569,17 @@ body.dragging .drop.over{border-color:var(--you)}
         else { chipBox.setAttribute("hidden", ""); chipBox.hidden = true; }
       }
     }
-    if(!noteOnly && Array.isArray(d.choices) && d.choices.length){
+    // 「やらない」「済んだ」も選択肢の 1 つとして選び、Save reply で窓口に渡す（ページだけで済みにしない。元の置き場を窓口が確かめるため）。
+    // WAITING の項目は、項目の選択肢を出さず、この 2 つと補足だけにする。
+    var own = noteOnly || !Array.isArray(d.choices) ? [] : d.choices.filter(function(c){ return CLOSE_WORDS.indexOf(String(c)) < 0; });
+    var allChoices = own.concat(CLOSE_WORDS);
+    if(allChoices.length){
       box.appendChild(text("div", "Pick one (press again to unselect)", "lead"));
       var cs = document.createElement("div");
       cs.className = "choices";
-      d.choices.forEach(function(c){
+      allChoices.forEach(function(c){
         var cStr = String(c);
-        var b = text("button", cStr);
+        var b = text("button", CLOSE_LABELS[cStr] || cStr);
         b.type = "button";
         if(rec && typeof c === "string" && c === rec) b.setAttribute("data-rec", "1");
         if(cStr === picked) b.className = "on";
@@ -628,14 +632,6 @@ body.dragging .drop.over{border-color:var(--you)}
       saveReply(send, id, d, picked, ta.value.trim());
     });
     r.appendChild(send);
-    // 「やらない」「済んだ」は、補足が無ければ、Claude を呼ばずにページで済みに移す。
-    CLOSE_WORDS.forEach(function(w){
-      var b = text("button", CLOSE_LABELS[w]);
-      b.type = "button";
-      b.title = "Moves to DONE without calling Claude when the note is empty";
-      b.addEventListener("click", function(){ saveReply(b, id, d, w, ta.value.trim()); });
-      r.appendChild(b);
-    });
     // Claude がまだ進めていない返事は、取り消して、返事をする前の状態に戻せる（未完了の作業セッション配送がある間は実行中なので取り消せない）。
     if(unhandled && !hasActiveDispatch(d)){
       var undo = text("button", "Undo reply");
@@ -688,32 +684,23 @@ body.dragging .drop.over{border-color:var(--you)}
     if(Array.isArray(d.replies)) return d.replies;
     return d.repliedAt ? [{repliedAt: d.repliedAt, reply: d.reply || "", replyNote: d.replyNote || "", state: d.state || ""}] : [];
   }
-  // 返事が「やらない」か「済んだ」だけか。選択肢を選ばず、補足にその言葉だけを書いたときも当てる。
-  function closingWord(reply, note){
-    var t = function(s){ return String(s || "").replace(/[\s。．.！!]+$/, "").trim(); };
-    if(CLOSE_WORDS.indexOf(reply) >= 0 && !note) return reply;
-    if(!reply && CLOSE_WORDS.indexOf(t(note)) >= 0) return t(note);
-    return "";
-  }
   function makeReplyId(){
     return "r_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
   }
   // 返事を保存する。最新スナップショット（items[id]）の履歴（replies）に足し、最新の返事を reply・replyNote・repliedAt・replyId に入れる。
   function saveReply(btn, id, d, reply, note){
     var cur = (items && items[id]) || d;
-    var w = closingWord(reply, note);
     // 開いたあとに列か問いが変わっていたら保存しない。WAITING の項目にも、補足（窓口への言づて）を返せる。
     // WAITING の項目は askVersion が更新されないので、問い（ask）と待ち先（waitFor）も比べる。
     var stale = colOf(cur) !== colOf(d) || String(cur.askVersion || "") !== String(d.askVersion || "")
       || (colOf(d) === "waiting" && (String(cur.ask || "") !== String(d.ask || "") || String(cur.waitFor || "") !== String(d.waitFor || "")));
-    if(!w && stale){
+    if(stale){
       say("Question was updated since opened. Please review the latest ask.");
       return;
     }
     var at = new Date().toISOString();
     var rid = makeReplyId();
-    if(w){ reply = w; note = ""; }
-    else if(colOf(cur) === "waiting") reply = "";
+    if(colOf(cur) === "waiting" && CLOSE_WORDS.indexOf(reply) < 0) reply = "";
     var entry = {replyId: rid, askVersion: cur.askVersion || "", repliedAt: at, reply: reply, replyNote: note,
       state: cur.state || "", diffSha256: cur.diffSha256 || "", detail: cur.detail || "",
       choices: Array.isArray(cur.choices) ? cur.choices : [],
@@ -722,13 +709,9 @@ body.dragging .drop.over{border-color:var(--you)}
       stopReason: cur.stopReason || ""};
     var patch = {reply: reply, replyNote: note, repliedAt: at, replyId: rid,
       replies: history(cur).concat([entry])};
-    if(w){
-      patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false; patch.holdAt = "";
-      patch.doneUndo = {replyId: rid, repliedAt: at, prevHandledAt: cur.handledAt || ""};
-    }
     delete drafts[id];
-    delete opened[id]; // 答えた項目は閉じて、REPLIED か DONE に移す。
-    write(btn, id, patch, w ? "Moved to DONE (" + CLOSE_LABELS[w] + "). No need to tell Claude." : undefined);
+    delete opened[id]; // 答えた項目は閉じて、REPLIED に移す。
+    write(btn, id, patch);
   }
 
   function write(btn, id, patch, done){

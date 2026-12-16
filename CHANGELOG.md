@@ -6,6 +6,7 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 
 ### 修正
 - **WAITING の項目にも返事を保存できるようにしました**（`skills/board/assets/board.html`）: 今までは WAITING の項目で `Save reply` を押しても「Question was updated since opened」と出て保存されず、使えるのは `Won't do`・`Already done` だけでした。保存した補足は TODO の下の REPLIED にまとまり、窓口が読んで進めたあと WAITING に戻ります。入力欄の案内も、窓口への言づてと分かる文にしました。
+- **`Won't do`・`Already done` を、押しただけで DONE にしないようにしました**: 今までは入力欄が空なら、窓口を通さずページだけで DONE にしていました。元の Issue や PR が開いたまま残り、窓口も気づきませんでした。これからは選択肢の 1 つとして選んで `Save reply` で保存し、窓口が元の置き場を確かめます。閉じていれば DONE に移し、自分の Issue や PR が開いたままなら閉じるかを聞き直します。WAITING の項目でも選べます。
 - **REPLIED の送るボタンを英語にしました**: 「送る（N 件）」「送った」を `Send to Claude (N)`・`Sent` にしました。
 
 ## [4.0.1] - 2026-12-16
