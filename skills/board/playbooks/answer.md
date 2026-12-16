@@ -20,7 +20,7 @@
     |---|---|
     | `forward_session` | 返事の中身を読まず、該当する全セッションへ 1 応答内の並列 `send_message` で「YOUR TURN!!! の `<ID>` に返事がある（書き出しファイル: `<file>`）」と送る。送れた項目は手順 5 の変更に `{"forwarded": true}` だけを入れる。宛先不在で失敗したか、`list_sessions` でアーカイブ済み・エラー停止と確かめたときだけ、`handle_in_hub` と同じに窓口が引き取る |
     | `dispatch_session` | [dispatch.md](dispatch.md) に従って作業のセッションを立てる。依頼文の対象は `url`（と `work`）、手順書は `playbook`、補足は `replyNote`、項目は `file`。立てたら項目を WAITING（`waitFor` にセッションの ID）にして `handled` を付ける |
-    | `close_only` | DONE に移す（`doneBy: "user"`） |
+    | `close_only` | 補足の無い「やらない」「済んだ」（`reply`・`session`・`url` が出る）。元の置き場を読み直し、DONE に移すと決めてから、`session` があればそのセッションに止めてよいと `send_message` で伝える。「済んだ」は、元の置き場で済んでいなければ違いを書いて TODO で聞き直す。閉じている（マージ・クローズ済み）か元の置き場の無い項目（`chat-`・`note-`）なら DONE に移す（`doneBy: "user"`）。ユーザーが閉じられるもの（自分の Issue・PR）が開いたままなら、DONE にせず、閉じる（Issue は Canceled）かを TODO で聞き直す（`choiceBindings` で操作を束ねる）。ほかの人のもの（レビュー依頼、連絡ツールの頼まれごと）は DONE に移し、`doneReason` に「やらない（元は開いたまま）」と書く |
     | `hold` | TODO のまま `hold: true` にする |
     | `handle_in_hub` | 手順 3 |
 
@@ -30,7 +30,8 @@
     - 返事が `choices` の 1 つを選び補足が無い（設定済みの証跡 URL だけの補足を含む）ときは、`choiceBindings` があれば `python3 -B <プラグインのルート>/scripts/yt.py approval grant --from-board <file>` で記録にし、出力の `ops` を 1 つずつ単一コマンド（先頭の `cd <dir> &&` と `<<'EOF'` は可）で実行する。PR マージは出力の `command` をそのまま使う。通らないときは、返った 1 行の通し方に従う。head が変わって実質差分も変わったなど前提が違うときは、進めずに違いを項目に書いて TODO で聞き直す（`handled` は付ける）。
     - 送信先が受け付けなかったと分かる失敗（HTTP の 4xx・503、別のフックの差し止め）はそのまま再実行できる。受け付けたか分からない（タイムアウト・中断）操作は、送信先を読み直し、`yt.py approval resolve <記録> --op <番号> --done`（されていなければ `--not-done`）を実行してから進める。
     - 補足が質問なら、調べて答える。選んだ操作と別の頼みなら、[../references/stop-rules.md](../references/stop-rules.md) の「止まる所」・`profile.md` の優先規則に当たるかを確かめ、当たらなければ進め、当たれば案を出す。
-    - 補足の付いた「済んだ」は、元の置き場で済んだことを確かめてから DONE に移す（`doneBy: "user"`）。補足が「あとで」だけなら、TODO のまま `hold: true` にする。ON HOLD の項目は、元の置き場で動きがあったとき、14 日以上たったとき、ユーザーが画面で戻したときに見直す。
+    - WAITING の項目に付いた補足（ページは WAITING の項目にも返事を保存でき、REPLIED にまとめて出す）は、待ち先への言づてか質問として読み、答えるか進めてから、待ちが続くなら WAITING のまま `handled` を付ける。
+    - 「済んだ」は、補足の有無にかかわらず、元の置き場で済んだことを確かめてから DONE に移す（`doneBy: "user"`）。済んでいなければ、違いを書いて TODO で聞き直す。補足の付いた「やらない」も `close_only` と同じに元の置き場を確かめる。補足が「あとで」だけなら、TODO のまま `hold: true` にする。ON HOLD の項目は、元の置き場で動きがあったとき、14 日以上たったとき、ユーザーが画面で戻したときに見直す。
     - 同じ項目に進めていない返事が 2 つ以上あるときは（`replies` に全部が出る）、古い順にすべて読んでから進める。
 
 4. **続く操作。** 続く操作（直したあとのマージなど）の承認は「止まる所」に従う。マージすると決まった PR が base に遅れていれば、このときに取り込む（回数と止める条件は work の `playbooks/pr-fix.md` の手順 5）。取り込みで同じ base 上の 3-dot diff が変わらなければ、同じ承認のまま新しい head でマージできる。実質差分が変わったときだけ、新しい `state` にして聞き直す。マージ後は紐づく Issue を読み直し、[../references/items.md](../references/items.md) の「列を移すとき」に従う。連絡ツールへの投稿は、文面を返すところまでにする。

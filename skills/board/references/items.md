@@ -12,7 +12,7 @@
 
 ## 選択肢とおすすめ
 
-- TODO の項目には、選べる答えを `choices` に入れる。`choices` にはその項目に固有の答えだけを入れ、1 つの答えで決める方針は 1 つにする。「やらない」「済んだ」はページのボタン（Won't do、Already done）で、「あとで」は返事の欄か保留で返る。
+- TODO の項目には、選べる答えを `choices` に入れる。`choices` にはその項目に固有の答えだけを入れ、1 つの答えで決める方針は 1 つにする。「やらない」「済んだ」はページがどの項目にも足す選択肢（Won't do、Already done）で返り、窓口が元の置き場を確かめて進める。「あとで」は返事の欄か保留で返る。
 - おすすめは `choices` の 1 つとし、`recommendedChoice` と `detail` の `おすすめ: ` に書き、根拠にした事実（CI、レビューの状態、差分の行数、Issue の状態など）と、読んだ原典（ファイル:行、URL、コマンド）を添える。事実から言えない項目には、おすすめを付けず、足りない事実を書く。
 - TODO の項目には、止めた理由の区分 `stopReason`（`irreversible` / `external` / `policy` / `routine`）を書く。
 - 停止ゲートまたは設定保護の操作（`merge` / `force_push` / `deploy` / `external_post` / `config_edit`）を行う選択肢には `choiceBindings` を添える。単一操作は `{"マージする": {"action": "merge", "target": "owner/repo#42"}}`、1 選択肢に複数操作を束ねるときは配列（例 `[{"action": "external_post", "target": "linear-team:ENG", "count": 2}, {"action": "external_post", "target": "ENG-10", "kind": "close", "value": "Done"}]`）にする。`external_post` は `kind`（`post`［既定］/ `approve` / `request_changes` / `close` / `label` / `reviewer`）で種類を決め、`label`・`reviewer` は `value` に名前、`close` は `value` に移す状態を書く。夜間委任は、マージの束縛に `"when": "ci-green"` を付けた選択肢にする。

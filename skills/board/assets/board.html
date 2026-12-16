@@ -125,7 +125,7 @@ body.dragging .drop.over{border-color:var(--you)}
     <dt>Chat prompts</dt>
     <dd><code>さあやるぞ</code> / <code>更新して</code> — collect &amp; refresh &middot; <code>答えた</code> — run saved replies &middot; <code>今どうなってる？</code> — read-only status &middot; <code>整理して</code> — archive prior-day DONE &amp; completed, linked child sessions</dd>
     <dt>On this board</dt>
-    <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong>. <strong>Won't do</strong> / <strong>Already done</strong> moves straight to DONE when the note is empty. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts before Claude handles it.</dd>
+    <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong>. <strong>Won't do</strong> / <strong>Already done</strong> are choices too: Claude checks the source (Issue, PR) before moving the item to DONE. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts before Claude handles it.</dd>
     <dt>Live status &amp; settings</dt>
     <dd>Run <code>/your-turn:help</code> in Claude Code for live protection level, prerequisites, and config status; <code>/your-turn:setup</code> to change settings. Keys: <code>?</code> toggles help, <code>Esc</code> closes.</dd>
   </dl>
@@ -176,7 +176,7 @@ body.dragging .drop.over{border-color:var(--you)}
   // DONE の項目のうち、画面に出すのは updatedAt が今日のものだけ。
   // 読むときは Artifact ツールの read_db（db_op: list、collection: items）、書くときは write_db（set か update。複数は batch）を使う。
   // ページを公開し直すときは、capabilities に {"db": {}, "user": {}, "room": {}} を渡す前に、組み込みの artifact-capabilities スキルを読む。
-  // REPLIED の「送る（N 件）」は、room の sendToClaudeSession で窓口に {kind: "your-turn-replied", items: [項目の ID]} を送る。運ぶのは「返事を読んで」の合図だけで、
+  // REPLIED の「Send to Claude (N)」は、room の sendToClaudeSession で窓口に {kind: "your-turn-replied", items: [項目の ID]} を送る。運ぶのは「返事を読んで」の合図だけで、
   // 承認の根拠は db に保存した返事のまま（窓口は合図を受けたら board pending で保存済みの返事を読む）。送れない表示ではボタンを出さない（今までどおり「答えた」と打つ）。
   var COLS = ["you", "waiting", "done"];
   var statusEl = document.getElementById("status");
@@ -468,7 +468,9 @@ body.dragging .drop.over{border-color:var(--you)}
       var drow = document.createElement("div");
       drow.className = "row";
       // ページで済みにした項目は、押し間違いを戻せるようにする（ページ即時完了の記録 doneUndo があるときだけその 1 件と handledAt を巻き戻す）。
-      if(d.doneBy === "user" && d.handledAt && isoCmp(d.handledAt, d.repliedAt) === 0){
+      // 窓口が DONE にした項目は、選択肢などの欄が空になっているので、戻しても選び直せない。戻したいときは窓口に頼む。
+      // 前の版のページで DONE にした項目（doneUndo の無いもの）は、選択肢が残っていれば戻せる。
+      if(d.doneBy === "user" && (d.doneUndo || (Array.isArray(d.choices) && d.choices.length)) && d.handledAt && isoCmp(d.handledAt, d.repliedAt) === 0){
         var back = text("button", "Back to TODO");
         back.type = "button";
         back.addEventListener("click", function(){
@@ -524,6 +526,7 @@ body.dragging .drop.over{border-color:var(--you)}
     return "";
   }
   var DEFAULT_NOTE_PLACEHOLDER = "Write a reply or a question (optional)";
+  var WAITING_NOTE_PLACEHOLDER = "Note for Claude about this item (a question, new info, or what to do next)";
   var OVERRIDE_NOTE_PLACEHOLDER = "Optional: why a different choice? (helps improve future recommendations)";
   var REASON_CHIPS = ["Scope or timing", "Missing context", "Risk too high", "Preference"];
   function noteHasChip(val, label){
@@ -544,8 +547,13 @@ body.dragging .drop.over{border-color:var(--you)}
     var unhandled = waitingForClaude(d);
     var dispatched = isDispatched(d);
     var showReply = unhandled || dispatched;
-    var picked = draft.reply !== undefined ? draft.reply : (showReply ? (d.reply || "") : "");
-    var rec = (typeof d.recommendedChoice === "string" && d.recommendedChoice && Array.isArray(d.choices) && d.choices.indexOf(d.recommendedChoice) >= 0)
+    // WAITING の項目の返事は、窓口への言づて（補足）だけにする。前の選択を戻すと、同じ操作をもう一度承認できてしまうため。
+    var noteOnly = colOf(d) === "waiting";
+    var notePh = noteOnly ? WAITING_NOTE_PLACEHOLDER : DEFAULT_NOTE_PLACEHOLDER;
+    var picked = noteOnly
+      ? (CLOSE_WORDS.indexOf(draft.reply) >= 0 ? draft.reply : "")
+      : (draft.reply !== undefined ? draft.reply : (showReply ? (d.reply || "") : ""));
+    var rec = noteOnly ? "" : (typeof d.recommendedChoice === "string" && d.recommendedChoice && Array.isArray(d.choices) && d.choices.indexOf(d.recommendedChoice) >= 0)
       ? d.recommendedChoice
       : recommendedChoice(d.detail, d.choices);
     var ta = document.createElement("textarea");
@@ -559,26 +567,30 @@ body.dragging .drop.over{border-color:var(--you)}
     }
     function syncOverride(){
       var show = !!rec && !!picked && picked !== rec;
-      ta.placeholder = show ? OVERRIDE_NOTE_PLACEHOLDER : DEFAULT_NOTE_PLACEHOLDER;
+      ta.placeholder = show ? OVERRIDE_NOTE_PLACEHOLDER : notePh;
       if(chipBox){
         if(show){ chipBox.removeAttribute("hidden"); chipBox.hidden = false; syncChips(); }
         else { chipBox.setAttribute("hidden", ""); chipBox.hidden = true; }
       }
     }
-    if(Array.isArray(d.choices) && d.choices.length){
+    // 「やらない」「済んだ」も選択肢の 1 つとして選び、Save reply で窓口に渡す（ページだけで済みにしない。元の置き場を窓口が確かめるため）。
+    // WAITING の項目は、項目の選択肢を出さず、この 2 つと補足だけにする。
+    var own = noteOnly || !Array.isArray(d.choices) ? [] : d.choices.filter(function(c){ return CLOSE_WORDS.indexOf(String(c)) < 0; });
+    var allChoices = own.concat(CLOSE_WORDS);
+    if(allChoices.length){
       box.appendChild(text("div", "Pick one (press again to unselect)", "lead"));
       var cs = document.createElement("div");
       cs.className = "choices";
-      d.choices.forEach(function(c){
+      allChoices.forEach(function(c){
         var cStr = String(c);
-        var b = text("button", cStr);
+        var b = text("button", CLOSE_LABELS[cStr] || cStr);
         b.type = "button";
         if(rec && typeof c === "string" && c === rec) b.setAttribute("data-rec", "1");
         if(cStr === picked) b.className = "on";
         // 選んでいる答えをもう一度押すと、選ぶのをやめる。補足だけを返したいときに使う。
         b.addEventListener("click", function(){
           picked = picked === cStr ? "" : cStr;
-          (drafts[id] = drafts[id] || {}).reply = picked;
+          draftFor(id, d).reply = picked;
           Array.prototype.forEach.call(cs.children, function(x){ x.className = x === b && picked ? "on" : ""; });
           syncOverride();
         });
@@ -599,7 +611,7 @@ body.dragging .drop.over{border-color:var(--you)}
           var cur = ta.value ? ta.value.trim() : "";
           if(!noteHasChip(cur, lbl)){
             ta.value = cur ? cur + "; " + lbl : lbl;
-            (drafts[id] = drafts[id] || {}).note = ta.value;
+            draftFor(id, d).note = ta.value;
           }
           syncChips();
         });
@@ -610,9 +622,9 @@ body.dragging .drop.over{border-color:var(--you)}
     }
     ta.id = "note-" + id;
     ta.setAttribute("aria-label", "Reply or note");
-    ta.placeholder = DEFAULT_NOTE_PLACEHOLDER;
+    ta.placeholder = notePh;
     ta.value = draft.note !== undefined ? draft.note : (showReply ? (d.replyNote || "") : "");
-    ta.addEventListener("input", function(){ (drafts[id] = drafts[id] || {}).note = ta.value; syncChips(); });
+    ta.addEventListener("input", function(){ draftFor(id, d).note = ta.value; syncChips(); });
     syncOverride();
     box.appendChild(ta);
     var r = document.createElement("div");
@@ -621,17 +633,12 @@ body.dragging .drop.over{border-color:var(--you)}
     send.type = "button";
     send.addEventListener("click", function(){
       if(!picked && !ta.value.trim()){ say("Pick an answer or write something before saving."); return; }
+      // 書き始めたあとに問いか待ち先が変わっていたら、一度止めて読み直してもらう（もう一度押せば、今の問いへの返事として保存する）。
+      var dr0 = drafts[id];
+      if(dr0 && dr0.base && dr0.base !== askKey(d)){ dr0.base = askKey(d); say("The item changed while you were typing. Check the latest ask, then press Save reply again."); return; }
       saveReply(send, id, d, picked, ta.value.trim());
     });
     r.appendChild(send);
-    // 「やらない」「済んだ」は、補足が無ければ、Claude を呼ばずにページで済みに移す。
-    CLOSE_WORDS.forEach(function(w){
-      var b = text("button", CLOSE_LABELS[w]);
-      b.type = "button";
-      b.title = "Moves to DONE without calling Claude when the note is empty";
-      b.addEventListener("click", function(){ saveReply(b, id, d, w, ta.value.trim()); });
-      r.appendChild(b);
-    });
     // Claude がまだ進めていない返事は、取り消して、返事をする前の状態に戻せる（未完了の作業セッション配送がある間は実行中なので取り消せない）。
     if(unhandled && !hasActiveDispatch(d)){
       var undo = text("button", "Undo reply");
@@ -639,7 +646,7 @@ body.dragging .drop.over{border-color:var(--you)}
       undo.addEventListener("click", function(){
         var cur = (items && items[id]) || d;
         if(hasActiveDispatch(cur)
-           || (cur.column || "you") !== "you"
+           || colOf(cur) !== colOf(d)
            || String(cur.askVersion || "") !== String(d.askVersion || "")
            || String(cur.replyId || "") !== String(d.replyId || "")
            || isoCmp(cur.repliedAt || "", d.repliedAt || "") !== 0
@@ -684,27 +691,29 @@ body.dragging .drop.over{border-color:var(--you)}
     if(Array.isArray(d.replies)) return d.replies;
     return d.repliedAt ? [{repliedAt: d.repliedAt, reply: d.reply || "", replyNote: d.replyNote || "", state: d.state || ""}] : [];
   }
-  // 返事が「やらない」か「済んだ」だけか。選択肢を選ばず、補足にその言葉だけを書いたときも当てる。
-  function closingWord(reply, note){
-    var t = function(s){ return String(s || "").replace(/[\s。．.！!]+$/, "").trim(); };
-    if(CLOSE_WORDS.indexOf(reply) >= 0 && !note) return reply;
-    if(!reply && CLOSE_WORDS.indexOf(t(note)) >= 0) return t(note);
-    return "";
-  }
+  // 下書きは、書き始めたときの問い（askKey）を覚えておく。保存の前に、問いが変わっていないかを比べるため。
+  function askKey(d){ return [colOf(d), d.askVersion || "", d.ask || "", d.waitFor || ""].join("\u0001"); }
+  function draftFor(id, d){ var x = drafts[id] = drafts[id] || {}; if(!x.base) x.base = askKey(d); return x; }
   function makeReplyId(){
     return "r_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
   }
   // 返事を保存する。最新スナップショット（items[id]）の履歴（replies）に足し、最新の返事を reply・replyNote・repliedAt・replyId に入れる。
   function saveReply(btn, id, d, reply, note){
     var cur = (items && items[id]) || d;
-    var w = closingWord(reply, note);
-    if(!w && ((cur.column || "you") !== "you" || String(cur.askVersion || "") !== String(d.askVersion || ""))){
+    // 開いたあとに列か問いが変わっていたら保存しない。WAITING の項目にも、補足（窓口への言づて）を返せる。
+    // WAITING の項目は askVersion が更新されないので、問い（ask）と待ち先（waitFor）も比べる。
+    var stale = colOf(cur) !== colOf(d) || String(cur.askVersion || "") !== String(d.askVersion || "")
+      || (colOf(d) === "waiting" && (String(cur.ask || "") !== String(d.ask || "") || String(cur.waitFor || "") !== String(d.waitFor || "")));
+    if(stale){
       say("Question was updated since opened. Please review the latest ask.");
       return;
     }
     var at = new Date().toISOString();
     var rid = makeReplyId();
-    if(w){ reply = w; note = ""; }
+    // 補足に終わりの答えだけを書いたときは、選んだのと同じに扱う（決定の記録と振り返りが reply で数えるため）。
+    var bare = String(note || "").replace(/[\s。．.！!]+$/, "").trim();
+    if(!reply && CLOSE_WORDS.indexOf(bare) >= 0){ reply = bare; note = ""; }
+    if(colOf(cur) === "waiting" && CLOSE_WORDS.indexOf(reply) < 0) reply = "";
     var entry = {replyId: rid, askVersion: cur.askVersion || "", repliedAt: at, reply: reply, replyNote: note,
       state: cur.state || "", diffSha256: cur.diffSha256 || "", detail: cur.detail || "",
       choices: Array.isArray(cur.choices) ? cur.choices : [],
@@ -713,13 +722,9 @@ body.dragging .drop.over{border-color:var(--you)}
       stopReason: cur.stopReason || ""};
     var patch = {reply: reply, replyNote: note, repliedAt: at, replyId: rid,
       replies: history(cur).concat([entry])};
-    if(w){
-      patch.column = "done"; patch.doneBy = "user"; patch.handledAt = at; patch.updatedAt = at; patch.hold = false; patch.holdAt = "";
-      patch.doneUndo = {replyId: rid, repliedAt: at, prevHandledAt: cur.handledAt || ""};
-    }
     delete drafts[id];
-    delete opened[id]; // 答えた項目は閉じて、REPLIED か DONE に移す。
-    write(btn, id, patch, w ? "Moved to DONE (" + CLOSE_LABELS[w] + "). No need to tell Claude." : undefined);
+    delete opened[id]; // 答えた項目は閉じて、REPLIED に移す。
+    write(btn, id, patch);
   }
 
   function write(btn, id, patch, done){
@@ -834,6 +839,11 @@ body.dragging .drop.over{border-color:var(--you)}
       if(c === "done" && !isToday(d.updatedAt)) return;
       groups[c].push([id, d]);
     });
+    // WAITING の項目に保存した未通知の返事も、TODO の下の REPLIED にまとめる（窓口が進めると WAITING に戻る）。
+    groups.waiting = groups.waiting.filter(function(p){
+      if(waitingForClaude(p[1]) && !isDispatched(p[1])){ groups.you.push(p); return false; }
+      return true;
+    });
     // 作業セッションへ配送済みの項目（you / waiting 列を問わず）を先に抽出し、WAITING 先頭にまとめる。
     var dispatched = [];
     ["you", "waiting"].forEach(function(colKey){
@@ -887,12 +897,12 @@ body.dragging .drop.over{border-color:var(--you)}
 
   // REPLIED の返事を窓口に知らせる合図。窓口はこれを承認として扱わず、保存済みの返事を読み直す。
   function sendButton(ids){
-    var b = text("button", "送る（" + ids.length + " 件）", "send");
+    var b = text("button", "Send to Claude (" + ids.length + ")", "send");
     b.type = "button";
     b.addEventListener("click", function(){
       b.disabled = true;
       room.sendToClaudeSession({kind: "your-turn-replied", items: ids}, {deliver: "send", attachPresence: false})
-        .then(function(){ b.textContent = "送った"; }, function(err){ b.disabled = false; say("Could not send (" + ((err && (err.code || err.message)) || "unknown") + ")."); });
+        .then(function(){ b.textContent = "Sent"; }, function(err){ b.disabled = false; say("Could not send (" + ((err && (err.code || err.message)) || "unknown") + ")."); });
     });
     return b;
   }

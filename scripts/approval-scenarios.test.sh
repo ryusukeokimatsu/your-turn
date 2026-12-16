@@ -440,6 +440,14 @@ def scenario_5_unlisted_wrong_target_tampered_changed_head_and_replay_are_blocke
     declined = comment_item(env, 100, "見送ったはずの文面です。", reply="見送る")
     if env.grant(declined)[0] == 0:
         return False, "5-0 grant for '見送る' succeeded"
+    # 前の版で「済んだ」に操作を束ねた項目が残っていても、Already done の返事は承認にしない（終わりの答えはページが全項目に足すため）。
+    closed = env.board_item(
+        "pr-acme-webapp-98", "https://github.com/acme/webapp/pull/98", "PR #98", "PR #98 にコメントしますか？",
+        "--- 投稿する文面 ---\n済んだつもりの文面です。\n---", ["済んだ", "見送る"],
+        {"済んだ": {"action": "external_post", "target": "acme/webapp#98"}}, "済んだ",
+    )
+    if env.grant(closed)[0] == 0:
+        return False, "5-0b grant for close word '済んだ' bound to an op succeeded"
     if env.bash("toolu_s5_decl", 'gh pr comment 100 -R acme/webapp -b "見送ったはずの文面です。"')[0] not in BLOCKED:
         return False, "5-0 post after '見送る' was not blocked"
     path = comment_item(env, 101, "承認済みのレビューコメント本文です。")
