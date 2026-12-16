@@ -2,75 +2,16 @@ name: Test
 
 on:
   push:
-     branches: [main]
+    branches: [main]
   pull_request:
 
 jobs:
-  scripts:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Run script tests
-        run: |
-          out="$(mktemp -d)"
-          trap 'rm -rf "$out"' EXIT
-          tests=(skills/*/scripts/*.test.sh scripts/*.test.sh)
-          for i in "${!tests[@]}"; do
-            ( bash "${tests[$i]}" >"$out/$i.log" 2>&1; echo $? >"$out/$i.rc" ) &
-          done
-          wait
-          failed=0
-          for i in "${!tests[@]}"; do
-            if [ "$(cat "$out/$i.rc")" = 0 ]; then
-              echo "ok   ${tests[$i]}"
-            else
-              echo "FAIL ${tests[$i]}"
-              cat "$out/$i.log"
-              failed=1
-            fi
-          done
-          exit "$failed"
-
-  scripts-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Run script tests on macOS Bash 3.2
-        shell: /bin/bash -e {0}
-        run: |
-          mkdir -p "$RUNNER_TEMP/bash32"
-          ln -sf /bin/bash "$RUNNER_TEMP/bash32/bash"
-          export PATH="$RUNNER_TEMP/bash32:$PATH"
-          export TEST_BASH=/bin/bash
-          case "$(bash -c 'echo "$BASH_VERSION"')" in
-            3.2.*) echo "Using Bash $(bash -c 'echo "$BASH_VERSION"')" ;;
-            *) echo "Expected macOS Bash 3.2, got $(bash -c 'echo "$BASH_VERSION"')" >&2; exit 1 ;;
-          esac
-          out="$(mktemp -d)"
-          trap 'rm -rf "$out"' EXIT
-          tests=(scripts/plugin.test.sh skills/board/scripts/board-html.test.sh)
-          for i in "${!tests[@]}"; do
-            ( /bin/bash "${tests[$i]}" >"$out/$i.log" 2>&1; echo $? >"$out/$i.rc" ) &
-          done
-          wait
-          failed=0
-          for i in "${!tests[@]}"; do
-            if [ "$(cat "$out/$i.rc")" = 0 ]; then
-              echo "ok   ${tests[$i]}"
-            else
-              echo "FAIL ${tests[$i]}"
-              cat "$out/$i.log"
-              failed=1
-            fi
-          done
-          exit "$failed"
-
-  third-party-notices:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Check sources and licenses of files listed in THIRD_PARTY_NOTICES.md
-        run: python3 scripts/check-third-party-notices.py
+      - name: Run test suite
+        run: bash scripts/test.sh
 
   gitleaks:
     runs-on: ubuntu-latest

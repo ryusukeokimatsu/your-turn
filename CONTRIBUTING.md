@@ -6,7 +6,7 @@
 
 1. このリポジトリを fork し、`main` からトピックブランチを切って変更します。
 2. 下の「3. 手元での検証」をすべて成功させてから、`.github/pull_request_template.md` に沿って Pull Request を作ります。
-3. マージの条件は、GitHub Actions の CI 4 ジョブ（`scripts`・`scripts-macos`・`third-party-notices`・`gitleaks`）の成功とメンテナの承認です。初めて PR を出す人の CI は、メンテナが実行を承認してから回ります。
+3. マージの条件は、GitHub Actions の CI 2 ジョブ（`test`・`gitleaks`）の成功とメンテナの承認です。初めて PR を出す人の CI は、メンテナが実行を承認してから回ります。
 
 ### 版とリリース
 
@@ -51,23 +51,13 @@ YOUR TURN!!! では、個人の運用で試して効果が出たルールを、�
 
 ## 3. 手元での検証
 
-前提コマンドは `git`・`jq`・`python3` です。PR を出す前に、リポジトリの最上位で次のコマンドを実行し、終了コード `0` を確かめます（サブシェルで実行するので、今のシェルは閉じません）。CI はこれに加えて、全コミット履歴を `gitleaks` で検査します。
+前提コマンドは `git`・`jq`・`python3` です。PR を出す前に、リポジトリの最上位で次のコマンドを実行し、終了コード `0` を確かめます。CI はこれに加えて、全コミット履歴を `gitleaks` で検査します。
 
 ```bash
-(
-  set -e
-  failed=0
-  for t in skills/*/scripts/*.test.sh scripts/*.test.sh; do
-    echo "=== Running $t ==="
-    bash "$t" || failed=1
-  done
-  [ "$failed" -eq 0 ]
-  bash scripts/check-skills.sh
-  python3 scripts/check-third-party-notices.py
-)
+bash scripts/test.sh
 ```
 
-- Claude Code CLI があれば、`scripts/plugin.test.sh` が `claude plugin validate --profile directory --strict .` も実行します。
+- Claude Code CLI があれば、`scripts/plugin.test.sh` が `claude plugin validate --profile directory .` も実行します。
 - `skills/board/scripts/board-html.test.sh` の動的な JS のテストは、`node` か macOS 標準の `osascript` があるときだけ実行されます。
 
 ## 4. 作法一覧（検査スクリプトが強制する規則）

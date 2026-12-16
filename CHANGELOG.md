@@ -11,7 +11,7 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 - **`pair` スキルと承認レビューの基準を簡素化しました**（`skills/pair/SKILL.md`・`docs/threat-model.md`）: 小粒な変更・文書修正・既存テストで守れる変更は単独完了を許可し、別モデルレビューは大きい変更・設計分岐・戻しにくい変更に限定しました。再レビュー強制・3 モデル強制・証明の階段を撤廃し、原則 1 往復・通常運用で実害のある問題のみ修正（nits・理論上のレアケース対象外）へ統一しました。
 
 ### 開発者向け
-- 開発メタ検査（`scripts/check-approval-complexity.py`・`scripts/check-pr-metrics.py`・`.github/workflows/pr-metrics.yml`）を削除し、CI（`.github/workflows/test.yml`）のテスト実行を並列化・軽量化しました。
+- テスト実行を並列スクリプト `scripts/test.sh` の 1 本に集約し、GitHub Actions の CI（`.github/workflows/test.yml`）を `test` と `gitleaks` の 2 ジョブへ簡素化しました。開発メタ検査（`scripts/check-approval-complexity.py`・`scripts/check-pr-metrics.py`・`.github/workflows/pr-metrics.yml`）を削除しました。
 
 ## [4.0.11] - 2026-12-16
 
