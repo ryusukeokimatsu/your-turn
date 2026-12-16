@@ -2,6 +2,7 @@
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -351,6 +352,42 @@ def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = 
     save_board_snapshot_for_guard(cur, bid)
 
 
+def _missing_todo_rank(
+    doc_id: str,
+    op: str,
+    d: Dict[str, Any],
+    old_item: Optional[Dict[str, Any]],
+    eff_item: Dict[str, Any],
+) -> str:
+    """TODO に置く（新しく置く・ほかの列から戻す・ask を変える）項目に rank と rankReason が無ければ理由を返す。
+
+    rank の無い項目はページで rank のある全項目のあとに出るため、人を止めている項目が一番下に埋もれる。
+    今の項目が分からない update（スナップショットが無い生の write_db）は判定しない。
+    """
+    if op != "set" and not isinstance(old_item, dict):
+        return ""
+    # ページ（board.html の colOf）は waiting・done 以外の列（未指定を含む）を TODO に出す
+    if eff_item.get("column") in ("waiting", "done"):
+        return ""
+    enters_todo = op == "set" or old_item.get("column") in ("waiting", "done")
+    ask_changed = isinstance(old_item, dict) and "ask" in d and d["ask"] != old_item.get("ask")
+    if not (enters_todo or ask_changed) or eff_item.get("hold") is True:
+        return ""
+    replied = str(eff_item.get("repliedAt") or "").strip()
+    handled = str(eff_item.get("handledAt") or "").strip()
+    if replied and (not handled or iso_gt(replied, handled)):
+        return ""
+    r = eff_item.get("rank")
+    rank_ok = r is not None and not isinstance(r, bool) and isinstance(r, (int, float)) and math.isfinite(r)
+    if rank_ok and isinstance(eff_item.get("rankReason"), str) and eff_item["rankReason"].strip():
+        return ""
+    return (
+        f"- {doc_id}: TODO に置く項目（新しく置く・WAITING や DONE から戻す・ask を変える）に rank（数）と rankReason が無い。"
+        "rank の無い項目はページで一番下に出て、人を止めている項目が埋もれる。"
+        "board の playbooks/collect/rank.md の根拠で rank と、どの事実で上にしたかを 1 行で rankReason に書く"
+    )
+
+
 def validate_write_docs(
     docs: List[Dict[str, Any]],
     now_epoch: Optional[float] = None,
@@ -447,6 +484,9 @@ def validate_write_docs(
                         f"- {doc_id}: 未処理の返事（repliedAt: {old_rep_s}）が残っている項目の {'・'.join(g_keys)} を handledAt の進行なしで書き換えると、古い返事が新しい内容への承認に誤用されます。handledAt に進めた返事の repliedAt を指定してください"
                     )
         eff_item = apply_update_patch(old_item, d) if entry["op"] == "update" else dict(d)
+        problem = _missing_todo_rank(doc_id, entry["op"], d, old_item, eff_item)
+        if problem:
+            hard_problems.append(problem)
         choices_known = ("choices" in d) or isinstance(old_item, dict) or (entry["op"] == "set")
         eff_choices_raw = d["choices"] if "choices" in d else (old_item.get("choices") if isinstance(old_item, dict) else None)
         valid_ch = [str(c) for c in (eff_choices_raw or []) if isinstance(c, str) and c] if isinstance(eff_choices_raw, list) else []

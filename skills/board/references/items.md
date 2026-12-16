@@ -23,7 +23,7 @@
 
 ## 順番
 
-- TODO の項目には、上から並べる順番の `rank` と、どの事実で上にしたかを 1 行で書いた `rankReason` を付ける。付け方は [../playbooks/collect/rank.md](../playbooks/collect/rank.md) にある。集める手順のほかで TODO の項目の列か `ask` を変えるときも書く。
+- TODO の項目には、上から並べる順番の `rank` と、どの事実で上にしたかを 1 行で書いた `rankReason` を付ける。付け方は [../playbooks/collect/rank.md](../playbooks/collect/rank.md) にある。
 
 ## 列を移すとき
 
