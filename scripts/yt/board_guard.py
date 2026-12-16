@@ -248,7 +248,7 @@ def _unbound_external_choices(doc_id: str, choices: Any, cb_val: Any, work_val: 
 
 
 # 投稿の文面に付けがちな見出し。停止ゲートは区切りの中の 1 行目を件名、空行のあとを本文として読むため、見出しも文面の一部になる
-POST_DRAFT_HEADING_RE = re.compile(r"^[#*_`+・\s-]*(?:タイトル|件名|題名|本文|説明|title|subject|body|description)[*_`]*\s*[:：]", re.I)
+POST_DRAFT_HEADING_RE = re.compile(r"^[#*_+・\s-]*(?:タイトル|件名|題名|本文|説明|title|subject|body|description)[*_]*\s*[:：]", re.I)
 
 
 def _post_draft_problem(doc_id: str, item: Dict[str, Any]) -> str:
@@ -265,6 +265,9 @@ def _post_draft_problem(doc_id: str, item: Dict[str, Any]) -> str:
             why = per
             break
         seen: List[Any] = []
+        secs, delimited = _draft_sections(detail)[:2]
+        # 件名の行の次に空行を置かずに本文を続けると、停止ゲートは件名の段落ごと 1 行の件名として読む
+        title_runs_on = any(re.search(r"\n\s*\n", x.strip()) and "\n" in re.split(r"\n\s*\n", x.strip(), maxsplit=1)[0] for x in secs)
         for op, ent in zip(ops, per):
             if op["action"] != "external_post" or op["kind"] != "post":
                 continue
@@ -276,16 +279,17 @@ def _post_draft_problem(doc_id: str, item: Dict[str, Any]) -> str:
             # 区切りが無いと、起票先の根拠の行などが件名に混ざる）
             if not drafts:
                 why = f"「{reply}」の文面が取り出せない"
-            elif creates and (not pairs or not _draft_sections(detail)[1]):
+            elif creates and (not pairs or not delimited):
                 why = f"「{reply}」は起票なのに、`---` 区切りの中から件名と本文の組が取り出せない"
-            elif creates and any(ent is x for x in seen):
-                why = f"「{reply}」の起票が複数あるのに、起票ごとの節（--- 起票 1 --- など）が足りず同じ文面を使う"
+            elif creates and title_runs_on:
+                why = f"「{reply}」の起票で、件名の行のあとに空行が無く本文が続いている"
+            elif any(ent is e and (creates or c) for e, c in seen):
+                why = f"「{reply}」の起票とほかの投稿が、投稿ごとの節（--- 起票 1 --- など）が足りず同じ文面を使う"
             elif any(POST_DRAFT_HEADING_RE.match(x) for x in heads):
                 why = f"「{reply}」の件名か本文が「タイトル:」「本文:」のような見出しで始まっている"
             if why:
                 break
-            if creates:
-                seen.append(ent)
+            seen.append((ent, creates))
         if why:
             break
     if not why:
@@ -706,8 +710,8 @@ def validate_write_docs(
                         f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（board の「項目の書き方」）"
                     )
         eff_col_pd = eff_item.get("column") if eff_item.get("column") is not None else "you"
-        # 今の項目が分からない update（スナップショットの無い直の write_db）で detail を書かないときは、文面を読めないので見ない
-        unknown_pd = entry["op"] == "update" and old_item is None and "detail" not in d
+        # 今の項目が分からない update（スナップショットの無い直の write_db）で detail か column を書かないときは、文面か列が分からないので見ない
+        unknown_pd = entry["op"] == "update" and old_item is None and ("detail" not in d or "column" not in d)
         if eff_col_pd not in ("waiting", "done") and not unknown_pd and (
             entry["op"] == "set" or any(k in d for k in ("detail", "choiceBindings", "choices", "column", "ask"))
         ):

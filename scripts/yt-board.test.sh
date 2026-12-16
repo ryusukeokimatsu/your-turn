@@ -1218,6 +1218,12 @@ check "writes_rejects_post_draft_description_heading: Description: の見出し�
   "$(pd_writes "$(pd_item chat-pd-15 $'--- 起票 ---\nKMS のエイリアスをコピーする\n\nDescription: 移行先にも作る。\n---' linear-team:ENG)")" "exit=1" yes
 check "writes_rejects_post_draft_shared_section: 2 件の起票に節が 1 つしか無く同じ文面を使う" \
   "$(pd_writes "$(pd_multi chat-pd-16 $'--- 起票 ---\n件名 1\n\n本文 1\n---')")" "exit=1" yes
+check "writes_rejects_post_draft_title_runs_on: 件名の行のあとに空行が無く本文が続く起票を拒む" \
+  "$(pd_writes "$(pd_item chat-pd-20 $'--- 起票 ---\nKMS のエイリアスをコピーする\n本文: 移行先にも作る。\n\n対象は本番とステージング。\n---' linear-team:ENG)")" "exit=1" yes
+check "writes_rejects_post_draft_shared_section: 起票とコメントを束ねて節が 1 つしか無い" \
+  "$(pd_writes "$(jq -nc --arg d $'起票先: linear-team:ENG\n--- 起票 ---\n件名\n\n本文\n---' '{"chat-pd-21": {column: "you", rank: 1, rankReason: "r", title: "起票", ask: "立てて知らせる？", detail: $d, choices: ["起票する", "やらない"], choiceBindings: {"起票する": [{action: "external_post", target: "linear-team:ENG"}, {action: "external_post", target: "acme/app#3"}]}}}')")" "exit=1" yes
+check "writes_accepts_post_draft_code_span: 件名が \`body\`: のようなコードで始まる起票は通す" \
+  "$(pd_writes "$(pd_item chat-pd-22 $'--- 起票 ---\n`body`: null のときに落ちる\n\nリクエストの body が null だと例外になる。\n---' linear-team:ENG)")" "exit=0" yes
 check "writes_accepts_post_draft_comment_body_example: コメントの途中の段落が Body: で始まっても通す" \
   "$(pd_writes "$(pd_item chat-pd-13 $'HTTP の例を以下に示す。\n\nBody: {"ok":true}' acme/app#3)")" "exit=0" yes
 check "writes_rejects_post_draft_missing: 補足の行しかなく文面を取り出せない" \
