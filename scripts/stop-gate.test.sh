@@ -170,9 +170,9 @@ check "エスケープした空白のあとの #・ANSI-C 引用の中の <<EOF�
   "ask|ask|ask|ask"
 check "前のヒアドキュメントの本文の ' で、次のヒアドキュメントの本文をコマンドと読まない" \
   "$(run_bash_gate $'cat <<\'A\'\nIt\'s ready\nA\ncat <<\'B\'\n'"$M1"$'\nB')" "passthrough"
-check "gh release の edit・upload・delete-asset も create・delete と同じく ask で止める（公開済みの本文やファイルを書き換える）" \
-  "$(run_bash_gate "gh release edit v1.0.0 -R o/r --notes x")|$(run_bash_gate "gh release upload v1.0.0 a.zip -R o/r")|$(run_bash_gate "gh release delete-asset v1.0.0 a.zip -R o/r -y")" \
-  "ask|ask|ask"
+check "gh release の new（create の別名）・edit・upload・delete-asset も create・delete と同じく ask で止める（公開済みの本文やファイルを書き換える）" \
+  "$(run_bash_gate "gh release new v1.0.0 -R o/r")|$(run_bash_gate "gh release edit v1.0.0 -R o/r --notes x")|$(run_bash_gate "gh release upload v1.0.0 a.zip -R o/r")|$(run_bash_gate "gh release delete-asset v1.0.0 a.zip -R o/r -y")" \
+  "ask|ask|ask|ask"
 check "コメントの中の gh pr merge と、本物のクォート付きヒアドキュメントの本文は止めない" \
   "$(run_bash_gate $'# gh pr merge 1 -R o/r\ngit status')|$(run_bash_gate $'cat <<\'EOF\'\ngh pr merge 1 -R o/r\nEOF')" \
   "passthrough|passthrough"

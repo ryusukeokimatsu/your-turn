@@ -4,6 +4,14 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 
 ## [Unreleased]
 
+## [4.0.3] - 2026-12-16
+
+### 修正
+- **Release の承認を、サブコマンドとタグまで照合するようにしました**（`scripts/yt/stop_gate.py`・`scripts/yt/approval.py`）: 今までは同じリポジトリの Release の承認が残っていると、別のタグの削除や本文の書き換えも承認と一致したとみなして通りました。`choiceBindings` の `deploy` の `target` は `gh-release:owner/repo:<サブコマンド>:<タグ>`（例 `gh-release:owner/repo:edit:v4.0.0`）で書きます。タグは大文字と小文字を区別し、サブコマンドの直後に書いたコマンドだけが通ります。本文（`--notes` など）と添付ファイルは照合しません。
+- **`gh release new`（`create` の別名）も承認の対象にしました**: 今までは確認なしで Release を作れました。
+- **「やらない」の記録を項目の問い（`ask`）に残すようにしました**（`skills/board/playbooks/answer.md`）: 4.0.2 の説明にある「`ask` に「やらない（元は開いたまま）」と残す」は、4.0.2 の公開物には入っておらず、この版から効きます。4.0.2 では、表示されずアーカイブで消える `doneReason` に書いていました。
+- **互換性**: サブコマンドとタグの無い旧形式の `gh-release:owner/repo` は、ボードへの書き込みと `approval grant` で「target を読めません」と止まります。旧形式で記録済みの承認も通らなくなるので、項目を新しい形式で出し直してください。
+
 ### 改善
 - **窓口が同じ中身を何度も文脈に流さないようにしました**（`scripts/yt/board.py`・`skills/board/playbooks/`）:
   - `yt.py board receipt` に `--out <フォルダ>` を足しました。`board writes --out` と同じく、中身を `<フォルダ>/_receipt.json` に置き、`write_db` の batch に渡す `file_path` だけの `writes` を出します。収集の回は、`board writes --out` とつないだ配列を `write_db` に 1 回で渡し、レシートの中身を出力と `writes` に書き写しません。
