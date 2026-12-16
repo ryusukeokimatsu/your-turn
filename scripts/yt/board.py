@@ -780,6 +780,10 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         sys.exit(f"変更のファイルを読めない: {e}")
     if not isinstance(changes, dict) or not all(isinstance(v, dict) for v in changes.values()):
         sys.exit('変更のファイルは {"<項目の ID>": {欄: 値}} の形で書く')
+    for item_id in changes:
+        if str(item_id).startswith("_"):
+            # _seq（項番の最後の番号）と _receipt は board writes と board receipt だけが書く（巻き戻すと消えた番号を使い直すため）
+            sys.exit(f"{item_id}: _ で始まる文書は変更に書かない（_seq は board writes が、_receipt は board receipt が書く）")
     _check_board_freshness(args.board, changes, getattr(args, "max_age_minutes", 30.0))
     changes = _stabilize_todo_ranks(board, changes)
     now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

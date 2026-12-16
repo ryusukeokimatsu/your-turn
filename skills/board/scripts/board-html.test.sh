@@ -949,7 +949,14 @@ window.trigger("hashchange");
 __a("hash_link_opens_and_scrolls_to_item: #<項目の ID> でも開く", __rowOf("col-you", "TODO A")._scrolled, "1");
 window.location.hash = "#99";
 window.trigger("hashchange");
-__a("hash_link_opens_and_scrolls_to_item: ボードに無い項番は、無いと出す", __BY_ID["status"].textContent, "Item #99 is not on the board.");
+__a("hash_link_opens_and_scrolls_to_item: ボードに無い項番は、まだ無いと出す", __BY_ID["status"].textContent, "Item #99 is not on the board yet.");
+__DOCS["late-d"] = {title: "あとから番号が付いた D", column: "you", ask: "?", choices: ["A"], updatedAt: now};
+__emitSnap();
+__DOCS["late-d"].no = 99;
+__emitSnap();
+var lateRow = __rowOf("col-you", "あとから番号が付いた D");
+__a("hash_link_opens_and_scrolls_to_item: ほかのカードがある通知のあとに項番が付いて届いた行き先も開いて送る",
+  [lateRow.children[0].open, lateRow._scrolled].join("|"), "true|1");
 __R.push("DONE\tcompleted\tyes\tyes");
 if(typeof process !== "undefined" && process.stdout){ process.stdout.write(__R.join("\n") + "\n"); } else { __R.join("\n"); }
 JS

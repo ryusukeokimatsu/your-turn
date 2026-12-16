@@ -1179,6 +1179,8 @@ no_legacy="$(echo '{}' | python3 -B "$YT" board writes --board "$NB2" --changes 
 check "board writes は項番の無い既存の項目に、今ある最大の項番の次から updatedAt の古い順に振り、updatedAt は変えない" \
   "$(jq -r '[(.[] | select(.doc_id=="early") | .data.no), (.[] | select(.doc_id=="late") | .data.no), (map(select(.doc_id != "_seq") | .data | keys | join(",")) | unique | join(";")), (.[] | select(.doc_id=="_seq") | .op + ":" + (.data.lastNo | tostring))] | map(tostring) | join("|")' <<<"$no_legacy")" \
   "6|7|no|set:7" yes
+check "item_number_is_not_reused_after_item_removed: 変更に _seq を書くと止まる（lastNo を巻き戻して消えた番号を使い直さない）" \
+  "$(echo '{"_seq": {"lastNo": 2}}' | python3 -B "$YT" board writes --board "$NB" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
 NB3="$WORK/no-board-noseq"
 mkdir -p "$NB3"
 echo '{"title":"9","no":9,"column":"you","ask":"?","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB3/n9.json"
