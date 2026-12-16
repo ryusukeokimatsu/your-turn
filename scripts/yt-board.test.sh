@@ -10,6 +10,7 @@ raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
+export STOP_LOG_FILE="$WORK/stop-log.jsonl"  # フックが止めた記録を実際の置き場へ書かない
 export YOUR_TURN_STATE_DIR="$WORK/state"
 FAILED=0
 check() {

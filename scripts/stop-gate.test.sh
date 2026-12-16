@@ -5,6 +5,7 @@ unset CDPATH
 YT="$(cd "$(dirname "$0")" && pwd)/yt.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+export STOP_LOG_FILE="$WORK/stop-log.jsonl"  # フックが止めた記録を実際の置き場へ書かない
 
 export YOUR_TURN_CONFIG="$WORK/config.json"
 export YOUR_TURN_APPROVAL_DIR="$WORK/approvals"

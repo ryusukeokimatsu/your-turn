@@ -198,37 +198,64 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             args, rem = p.parse_known_args(raw)
             hc = args.hook_cmd
-        if hc == "session-start":
-            from yt import session_start
-
-            return session_start.main()
-        if hc == "board-guard":
-            from yt import board_guard
-
-            return board_guard.main()
-        if hc == "path-guard":
-            from yt import path_guard
-
-            return path_guard.main()
-        if hc == "stop-gate":
-            from yt import stop_gate
-            from yt.packs import github as github_pack
-
-            gh_on = pack_enabled("github", default=True)
-            fetchers = {"meta": github_pack.fetch_pr_meta, "diff": github_pack.verify_pr_diff_unchanged, "ci": github_pack.pr_checks_green} if gh_on else {}
-            return stop_gate.main(fetchers=fetchers, bot_thread_checker=github_pack.is_own_pr_bot_only_thread if gh_on else None)
-        if hc == "stop-gate-post":
-            from yt import stop_gate
-
-            return stop_gate.main_post()
-        if hc == "stop-gate-failure":
-            from yt import stop_gate
-
-            return stop_gate.main_failure()
-        if hc == "stop-check":
-            from yt import stop_check
-
-            return stop_check.main()
+        if hc in ("board-guard", "path-guard", "stop-gate", "stop-check"):
+            return _run_logged_hook(hc)
+        return _run_hook(hc)
 
     p.error(f"unknown command: {group}")
+    return 2
+
+
+def _run_logged_hook(hc: str) -> int:
+    """止める判定を出しうるフックを、標準入出力を写し取って実行し、出力を書き終えたあと止めた理由を記録する。"""
+    try:
+        from yt import stop_log
+    except Exception:  # noqa: BLE001 - 記録できなくてもフックの判定は変えない
+        return _run_hook(hc)
+    real_in, real_out = sys.stdin, sys.stdout
+    tin, tout = stop_log.Tee(real_in), stop_log.Tee(real_out)
+    sys.stdin, sys.stdout = tin, tout
+    try:
+        return _run_hook(hc)
+    finally:
+        sys.stdin, sys.stdout = real_in, real_out
+        try:
+            real_out.flush()
+        except Exception:  # noqa: BLE001
+            pass
+        stop_log.record(f"your-turn:{hc}", "".join(tout.seen), "".join(tin.seen))
+
+
+def _run_hook(hc: str) -> int:
+    if hc == "session-start":
+        from yt import session_start
+
+        return session_start.main()
+    if hc == "board-guard":
+        from yt import board_guard
+
+        return board_guard.main()
+    if hc == "path-guard":
+        from yt import path_guard
+
+        return path_guard.main()
+    if hc == "stop-gate":
+        from yt import stop_gate
+        from yt.packs import github as github_pack
+
+        gh_on = pack_enabled("github", default=True)
+        fetchers = {"meta": github_pack.fetch_pr_meta, "diff": github_pack.verify_pr_diff_unchanged, "ci": github_pack.pr_checks_green} if gh_on else {}
+        return stop_gate.main(fetchers=fetchers, bot_thread_checker=github_pack.is_own_pr_bot_only_thread if gh_on else None)
+    if hc == "stop-gate-post":
+        from yt import stop_gate
+
+        return stop_gate.main_post()
+    if hc == "stop-gate-failure":
+        from yt import stop_gate
+
+        return stop_gate.main_failure()
+    if hc == "stop-check":
+        from yt import stop_check
+
+        return stop_check.main()
     return 2
