@@ -50,6 +50,10 @@ if [ "\$1" = "api" ]; then
     esac
   done
   [ -z "\$ep" ] && ep="\$2"
+  if [ "\$ep" = "user" ]; then
+    printf 'me-bot-free\n'
+    exit 0
+  fi
   if [[ "\$ep" =~ ^repos/([^/]+/[^/]+)/pulls/([0-9]+)\$ ]]; then
     key="\${BASH_REMATCH[1]}#\${BASH_REMATCH[2]}"
     sha="\$(jq -r --arg k "\$key" '.[\$k] // empty' "$WORK/gh-pr-heads.json")"
@@ -179,6 +183,14 @@ check "コメントの中の gh pr merge と、本物のクォート付きヒア
   "passthrough|passthrough"
 check "通常の git push origin feat/x は止めない" "$(run_bash_gate "git push origin feat/x")" "passthrough"
 check "gh pr create --draft は止めない" "$(run_bash_gate "gh pr create --draft --title t")" "passthrough"
+check "gh api の PR 作成（番号の無い repos/<owner>/<repo>/pulls への POST）は gh pr create と同じく止めない" \
+  "$(run_bash_gate "gh api repos/acme/app/pulls -f title=t -f head=feat/x -f base=main -F draft=true -F body=@/tmp/body.md --jq .number")-$(run_bash_gate "cd $WORK/repo && gh api -X POST repos/{owner}/{repo}/pulls -f title=t -f head=feat/x -f base=main")-$(run_bash_gate "gh api --method POST /repos/acme/app/pulls/ -f title=t -f head=feat/x -f base=main")" "passthrough-passthrough-passthrough"
+check "gh api の PR の題名・本文だけの更新（PATCH repos/<owner>/<repo>/pulls/<番号>）は gh pr edit と同じく止めない" \
+  "$(run_bash_gate "gh api -X PATCH repos/acme/app/pulls/42 -F body=@/tmp/body.md --jq .number")-$(run_bash_gate "gh api --method PATCH repos/acme/app/pulls/42 -f title=t -f body=b")" "passthrough-passthrough"
+check "gh api で自分だけを担当者に足す（POST repos/<owner>/<repo>/issues/<番号>/assignees）のは止めない" \
+  "$(run_bash_gate "gh api -X POST repos/acme/app/issues/42/assignees -f 'assignees[]=me-bot-free' --jq '.assignees[].login'")-$(run_bash_gate "gh api repos/acme/app/issues/42/assignees -f 'assignees[]=Me-Bot-Free'")" "passthrough-passthrough"
+check "gh api でも、PR 作成・題名本文の更新・自分の担当以外の書き込み（レビュー・コメント・Issue 作成・PR を閉じる・base の変更・他人の担当・pulls への PUT・抱き合わせ）は ask で止める" \
+  "$(run_bash_gate "gh api -X POST repos/acme/app/pulls/42/reviews -f event=APPROVE")-$(run_bash_gate "gh api -X POST repos/acme/app/pulls/42/comments -f body=hi")-$(run_bash_gate "gh api -X POST repos/acme/app/issues -f title=x")-$(run_bash_gate "gh api -X PATCH repos/acme/app/pulls/42 -f state=closed")-$(run_bash_gate "gh api -X PATCH repos/acme/app/pulls/42 -f title=t -f base=release")-$(run_bash_gate "gh api -X POST repos/acme/app/issues/42/assignees -f 'assignees[]=alice'")-$(run_bash_gate "gh api -X POST repos/acme/app/issues/42/assignees -f 'assignees[]=me-bot-free' -f 'assignees[]=alice'")-$(run_bash_gate "gh api -X PUT repos/acme/app/pulls -f title=x")-$(run_bash_gate "gh api repos/acme/app/pulls -f title=t -f head=b -f base=main && gh pr comment 42 -R acme/app -b hi")" "ask-ask-ask-ask-ask-ask-ask-ask-ask"
 check "ローカルの git merge は止めない" "$(run_bash_gate "git merge origin/main")" "passthrough"
 check "cat クォート付きヒアドキュメント内の git push --force は止めない" \
   "$(run_bash_gate $'cat <<\'EOF\'\ngit push --force\nEOF')" "passthrough"
@@ -233,9 +245,16 @@ cat >"$YOUR_TURN_CONFIG" <<'EOF'
   "personalRepos": ["me/private-notes"]
 }
 EOF
-check "personalRepos 明示指定の単発 gh issue create/comment/edit のみ止めず、引数偽装（--title -R）・他リポ issue edit・宛先省略・PR コメント・複合コマンドは ask で止める" \
+check "personalRepos 明示指定の gh issue create/comment/edit は止めず、引数偽装（--title -R）・他リポ issue edit・宛先省略・PR コメント・承認の要る操作との抱き合わせは ask で止める" \
   "$(run_bash_gate 'gh issue comment 23 -R me/private-notes --body "memo https://github.com/acme/app/issues/1"')-$(run_bash_gate 'gh issue create --repo https://github.com/ME/Private-Notes -t "todo" -b "body"')-$(run_bash_gate 'gh issue edit https://github.com/me/private-notes/issues/5 --body "upd"')-$(run_bash_gate 'gh issue create --title -R --body me/private-notes')-$(run_bash_gate 'gh issue edit 23 -R acme/app --body "ext"')-$(run_bash_gate 'gh issue edit 23 --body "no-repo"')-$(run_bash_gate 'gh pr comment 1 -R me/private-notes --body "pr"')-$(run_bash_gate 'gh issue comment 23 -R me/private-notes --body "a" && gh pr merge 42 -R acme/app --squash')" \
   "passthrough-passthrough-passthrough-ask-ask-ask-ask-ask"
+
+memo_cmd=$'gh issue view 23 -R me/private-notes --json body -q .body > "$WORK/memo.md" && cat >> "$WORK/memo.md" <<\'EOF\'\n追記\nEOF\ngh issue edit 23 -R me/private-notes -F "$WORK/memo.md"'
+memo_ext_cmd=$'gh issue view 23 -R me/private-notes --json body -q .body > "$WORK/memo.md" && cat >> "$WORK/memo.md" <<\'EOF\'\n追記\nEOF\ngh issue edit 23 -R acme/app -F "$WORK/memo.md"'
+check "読むだけの処理（gh issue view > file・cat >> file <<'EOF'・ls・head）と ; や && でつないだ、承認の要らない操作（personalRepos の Issue 編集・gh api の PR 作成）は止めない" \
+  "$(run_bash_gate "$memo_cmd")-$(run_bash_gate "cd $WORK/repo && ls; head -1 a.txt && gh issue view 5 -R me/private-notes > /dev/null && gh issue comment 5 -R me/private-notes -b memo")-$(run_bash_gate "cat /tmp/body.md; gh api repos/acme/app/pulls -f title=t -f head=b -f base=main -F body=@/tmp/body.md")" "passthrough-passthrough-passthrough"
+check "読むだけの処理と組み合わせても、personalRepos 以外への編集・コマンド置換の中の投稿・承認の要る操作との抱き合わせは ask で止める" \
+  "$(run_bash_gate "$memo_ext_cmd")-$(run_bash_gate 'gh issue edit 23 -R me/private-notes -b "$(gh pr comment 1 -R acme/app -b x)"')-$(run_bash_gate 'gh issue view 23 -R me/private-notes > /tmp/m.md && gh issue edit 23 -R me/private-notes -F /tmp/m.md && gh pr comment 1 -R acme/app -b x')" "ask-ask-ask"
 
 py_data_cmd=$'cd /tmp; python3 - <<\'PY\'\nimport json\nd={"pr-terraform-security-131":"マージで prod に apply される。terraform apply と gh pr merge"}\nprint(json.dumps(d))\nPY'
 sh_hd_cmd=$'bash <<\'EOF\'\nterraform apply\nEOF'

@@ -327,7 +327,7 @@ def _opt_val(seq: List[str], idx: int) -> Tuple[str, str, int, bool]:
 
 def _classify_gh(
     toks: List[str], eff_cwd: str, single_clean: bool, hds: Optional[List[HDoc]] = None,
-    bot_thread_checker: BotThreadChecker = None, deadline: Optional[float] = None,
+    bot_check: BotThreadChecker = None, deadline: Optional[float] = None,
 ) -> Optional[Hit]:
     repos, rest, has_web, has_host, i = [], [], False, False, 1
     while i < len(toks):
@@ -421,9 +421,10 @@ def _classify_gh(
         repo_conflict = repo_conflict or bool(url_slug and explicit_slug and url_slug != explicit_slug)
         f_slug = url_slug or eff_slug
         tgt = (f_slug or f"gh:{eff_cwd}") if sub == "create" else (f"{f_slug}#{num}" if (f_slug and num) else (f_slug or f"gh:{eff_cwd}"))
-        strict_ok = bool(single_clean and f_slug and (sub == "create" or num) and not repo_conflict and not has_web and not unk)
+        strict_ok = bool(f_slug and (sub == "create" or num) and not repo_conflict and not has_web and not unk)
         if cat == "issue" and sub in ("create", "comment", "edit") and strict_ok and (explicit_slug or url_slug) in personal_repos() and not lbls:
-            return None
+            return None  # 読むだけの処理と並べても通す
+        strict_ok = strict_ok and single_clean
         if cat == "issue" and sub == "delete":
             return _hit("deploy", "gh issue delete", [tgt], displayHint=tgt, strictAllow=strict_ok)
         if sub == "edit" and lbls:
@@ -488,14 +489,22 @@ def _classify_gh(
         m_cid = re.fullmatch(r"/comments/(\d+)/replies/?", rn_tail, re.I) if rn_kind == "pulls" else None
         tgt = f"{rn_slug}#{rn_num}" if m_rn else (m_ro.group(1).lower() if m_ro else (eff_slug or f"gh:{eff_cwd}"))
         strict_ok = bool(single_clean and not repo_conflict and (m_rn or m_ro or (eff_slug and ep == "graphql")))
+        f_keys = {k for k, _ in api_fields} if (api_fields and not bad_api and not has_input) else {"?"}
+        # gh pr create・gh pr edit（題名・本文）と同じ書き込みは止めない
+        if (m_ro and not bad_api and method in ("", "POST") and ep[m_ro.end(1):].rstrip("/") == "/pulls") or (
+            rn_kind == "pulls" and rn_tail in ("", "/") and method == "PATCH" and f_keys <= {"title", "body"}
+        ):
+            return None
+        if rn_kind == "issues" and rn_tail.rstrip("/") == "/assignees" and method in ("", "POST") and f_keys <= {"assignees[]"}:
+            return _hit("external_post", "gh api assignees", [tgt], selfOnly={v.lower() for _, v in api_fields})  # 自分だけなら _run で外す
         if m_cid and not bad_api and method in ("", "POST"):
             rep_b = api_fields[0][1] if (len(api_fields) == 1 and not has_input and api_fields[0][0] == "body") else (
                 in_obj.get("body") if (has_input and not api_fields and isinstance(in_obj, dict) and set(in_obj) == {"body"} and isinstance(in_obj.get("body"), str)) else None
             )
             if rep_b is not None and (not explicit_slug or explicit_slug == rn_slug):
-                if strict_ok and not has_host and bot_thread_checker is not None:
+                if strict_ok and not has_host and bot_check is not None:
                     o_r, r_r = m_rn.group(1).split("/", 1)  # type: ignore[union-attr]
-                    if bot_thread_checker(o_r, r_r, rn_num, m_cid.group(1), timeout=min(4.0, max(0.2, (deadline or time.monotonic() + 4.0) - time.monotonic()))):
+                    if bot_check(o_r, r_r, rn_num, m_cid.group(1), timeout=min(4.0, max(0.2, (deadline or time.monotonic() + 4.0) - time.monotonic()))):
                         return None
                 return _hit("external_post", "gh api reply", [tgt], displayHint=tgt, postKind="post", postParts=[f"C:{m_cid.group(1)}", f"B:{rep_b}"], strictAllow=strict_ok)
         if m_rn and re.fullmatch(r"/labels/?", rn_tail, re.I) and method in ("", "POST"):
@@ -573,7 +582,7 @@ def _deploy_hit(label: str, cur_cwd: str, strict_ok: bool) -> Hit:
 
 def _detect_bash_hits(
     cmd: str, cwd: str, depth: int = 0, ext_hdocs: Optional[List[HDoc]] = None,
-    bot_thread_checker: BotThreadChecker = None, deadline: Optional[float] = None,
+    bot_check: BotThreadChecker = None, deadline: Optional[float] = None,
 ) -> List[Hit]:
     if not cmd or not cmd.strip():
         return []
@@ -615,7 +624,7 @@ def _detect_bash_hits(
                         hits.append(_deploy_hit(f"{prog} {s_pos[0]}", cur_cwd, bool(single_clean and not hds)))
             hits.extend(dict(sh_hit, strictAllow=False) for nc in nested for sh_hit in _detect_bash_hits(nc, cur_cwd, depth + 1))
             continue
-        h = _classify_gh(argv, cur_cwd, single_clean, hds, (bot_thread_checker if depth == 0 else None), deadline) if prog == "gh" else (_classify_git(argv, cur_cwd, single_clean) if prog == "git" else None)
+        h = _classify_gh(argv, cur_cwd, single_clean, hds, (bot_check if depth == 0 else None), deadline) if prog == "gh" else (_classify_git(argv, cur_cwd, single_clean) if prog == "git" else None)
         if h is not None:
             hits.append(h)
         elif _is_deploy_argv(argv0, prog, args):
@@ -693,7 +702,7 @@ def _emit_decision(decision: str, reason: str) -> None:
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": " ".join(reason.split())}}, ensure_ascii=False))
 
 
-def _run(fetchers: Optional[Fetchers] = None, bot_thread_checker: BotThreadChecker = None) -> int:
+def _run(fetchers: Optional[Fetchers] = None, bot_check: BotThreadChecker = None) -> int:
     if not os.path.isfile(config_paths()[0]):
         return 0
     raw = sys.stdin.read()
@@ -705,7 +714,9 @@ def _run(fetchers: Optional[Fetchers] = None, bot_thread_checker: BotThreadCheck
         sys.stderr.write("stop-gate: hook input must be a JSON object\n"); return 1
     tname, ti = str(payload.get("tool_name") or "").strip(), payload.get("tool_input")
     cwd, dl = os.path.realpath(str(payload.get("cwd") or os.getcwd())), time.monotonic() + 7.0
-    hits = _detect_bash_hits(str(ti.get("command") or ""), cwd, bot_thread_checker=bot_thread_checker, deadline=dl) if (tname == "Bash" and isinstance(ti, dict)) else (_detect_mcp_hits(tname, ti) if tname.startswith("mcp__") else [])
+    hits = _detect_bash_hits(str(ti.get("command") or ""), cwd, bot_check=bot_check, deadline=dl) if (tname == "Bash" and isinstance(ti, dict)) else (_detect_mcp_hits(tname, ti) if tname.startswith("mcp__") else [])
+    me = (fetchers or {}).get("me")
+    hits = [h for h in hits if not (h.get("selfOnly") and me and h["selfOnly"] == {str(me()).lower()})]
     if not hits:
         return 0
     if len(hits) != 1 or not hits[0].get("strictAllow"):
