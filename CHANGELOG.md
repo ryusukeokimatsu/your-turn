@@ -2,6 +2,12 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は [docs/changelog-v3.md](docs/changelog-v3.md) にあります。
 
+## [4.2.1] - 2026-12-17
+
+### 修正
+- **返事で DONE にした PR が、bot の push のたびに TODO に戻らないようにしました**（`scripts/yt/board_check.py`・`scripts/yt/packs/github.py`・`skills/board/playbooks/collect.md`）: 今までは head の SHA が変わると「版が違う」として戻していたため、Renovate などの bot が rebase するたびに戻っていました。これからは、DONE にしたあとに人（bot でも自分でもない人）の push か、自分またはチームへのレビュー依頼があったときだけ、`board pending --plan` の `waiting`（と `check woken`）に挙げて戻します。「やらない」で DONE にした PR は閉じるまで戻しません。DONE 時点の版が履歴から消えて人の commit が履歴にある PR や commit が 250 件以上ある PR は「取得できなかったもの」に出して確認を促します。
+- **TODO に置く項目に `rank` と `rankReason` が無い書き込みを止めるようにしました**（`scripts/yt/board_guard.py`・`skills/board/references/items.md`・`skills/board/worker.md`）: `rank` の無い項目はページで `rank` のある全項目のあとに出て、人を止めている項目が埋もれていました。これからは、TODO に新しく置く書き込み、WAITING・DONE・保留から TODO へ戻す書き込み、TODO 項目の `ask` を変える書き込みに有限数の `rank` と 1 行の `rankReason` が無ければ、`yt.py board writes` と `board-guard` が止めます（返事を処理するだけの書き込みや、WAITING・DONE・項番 `_seq` の書き込みは止めません）。
+
 ## [4.2.0] - 2026-12-17
 
 ### 改善
@@ -18,6 +24,10 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 
 ### 改善
 - **`pair` スキルと承認レビューの基準を簡素化しました**（`skills/pair/SKILL.md`・`docs/threat-model.md`）: 小粒な変更・文書修正・既存テストで守れる変更は単独完了を許可し、別モデルレビューは大きい変更・設計分岐・戻しにくい変更に限定しました。再レビュー強制・3 モデル強制・証明の階段を撤廃し、原則 1 往復・通常運用で実害のある問題のみ修正（nits・理論上のレアケース対象外）へ統一しました。
+- **ボードの項目に、消えるまで変わらない項番を付け、`#<項番>` で開けるようにしました**（`skills/board/assets/board.html`・`scripts/yt/board.py`・`skills/board/playbooks/answer.md`・`skills/board/playbooks/collect.md`）: 窓口が報告で項目を指しても、ボードのどれかを探す手間がかかっていました。これからは、`yt.py board writes` が新しい項目と項番の無い項目に項番（`no`）を振り、ページは各カードの頭に `#<項番>` を出します。項番は並べ替えや列の移動では変わらず、DONE の退避で消えた項目の番号も使い直しません（振った最後の番号を文書 `_seq` に残します）。項番を振るのは窓口の `board writes` だけで、作業のセッションがボードに直接書いた項目は、次の窓口の `board writes` で番号が付きます。万一 2 つのセッションの書き込みで同じ番号が重なったときは、次の `board writes` が ID の順で最初の項目に番号を残し、ほかを振り直します。1,000 件を超えるボードでは、窓口の読み出し（`read_db` の `limit: 1000`）に入らない項目に番号が付きません。ボードを URL の `#<項番>`（または `#<項目の ID>`）で開くと、その項目の区分と行を開いてそこまで送ります（前の日の DONE の項目も出します）。窓口の報告は、項目を `#<項番>` に `<ボードの URL>#<項番>` へのリンクを付けて指します。更新したあと最初の `board writes` で、項番の無い今の項目すべてに項番を振る書き込みが 1 回入ります。
+
+### 修正
+- **ボードで保存した返事を「Undo reply」で TODO に戻すと、書いた補足が消えていたのを直しました**（`skills/board/assets/board.html`）: これからは、取り消した返事の補足を入力欄に残します。選んだ選択肢は外れるので、選び直して「Save reply」を押せば、補足を書き直さずに保存し直せます。補足はページを開いている間だけ残り、読み込み直すと消えます。取り消しの保存に失敗したときや、別の画面で同じ項目に答え直したときは残さず、保存されている返事を出します。
 
 ### 開発者向け
 - テスト実行を並列スクリプト `scripts/test.sh` の 1 本に集約し、GitHub Actions の CI（`.github/workflows/test.yml`）を `test` と `gitleaks` の 2 ジョブへ簡素化しました。開発メタ検査（`scripts/check-approval-complexity.py`・`scripts/check-pr-metrics.py`・`.github/workflows/pr-metrics.yml`）を削除しました。
@@ -34,7 +44,6 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 - **作業のセッションでは、確認画面を出さずに止めて窓口へ返すようにしました**（`scripts/yt/worker_mode.py`・`skills/board/worker.md`）: 作業のセッションが最初に `yt.py approval worker-mode` を実行すると、承認の無い操作を確認（`ask`）ではなく `deny` で止め、窓口に知らせてボードに載せるよう案内します。止める操作は変わらず、登録していないセッションは今までどおり確認で止まります。
 
 ### 修正
-- **ボードで保存した返事を「Undo reply」で TODO に戻すと、書いた補足が消えていたのを直しました**（`skills/board/assets/board.html`）: これからは、取り消した返事の補足を入力欄に残します。選んだ選択肢は外れるので、選び直して「Save reply」を押せば、補足を書き直さずに保存し直せます。補足はページを開いている間だけ残り、読み込み直すと消えます。取り消しの保存に失敗したときや、別の画面で同じ項目に答え直したときは残さず、保存されている返事を出します。
 - **外への操作を名指す選択肢に `choiceBindings` が無い書き込みを止めるようにしました**（`scripts/yt/board_guard.py`・`skills/board/references/items.md`）: 今までは、「Linear に Issue を立てて進める」のような選択肢に操作の束縛を付け忘れても書き込みを通していました。そのため、ユーザーがボードで選んでも `approval grant` が操作に結びつかず、窓口が実行するときに停止ゲートの確認が出ていました。これからは、起票・Issue を立てる・投稿・送る・返信・コメント・マージ・閉じる（close・merge・post・send を含む）を名指す選択肢に `choiceBindings` も `choiceWork` も無ければ、`yt.py board writes` と board-guard が止め、付ける束縛の形（`action`・`target`、閉じるなら `kind: close`）を例で出します。ユーザー自身の操作の報告（「送った」「マージした」「投稿済み」）、しない・待つ・不要の選択肢（「やらない」「見送る」「マージ待ち」「返信不要」）、操作の前後の作業や決め（「マージ後に確認する」「送る前に見せて」「閉じるか決める」「返信案を作って」）、「自分で…」の選択肢、WAITING・DONE への書き込み、返事を処理するだけの書き込みは止めません。
 - **`gh` のサブコマンドなら止まらない書き込みを、`gh api` で行うと止めていたのを直しました**（`scripts/yt/stop_gate.py`）: PR の作成（`POST repos/<owner>/<repo>/pulls`）、PR の題名と本文だけの更新（`PATCH repos/<owner>/<repo>/pulls/<番号>`）、自分だけを担当者に足す（`POST repos/<owner>/<repo>/issues/<番号>/assignees`）を止めません。ほかの人を担当者に足す、PR を閉じる、base を変えるなど、ほかの書き込みと、`--hostname` 付き、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中での実行は今までどおり止めます。
 - **ボードで承認した `gh issue close --reason <理由>` が、承認と照合されずに確認で止まっていたのを直しました**（`scripts/yt/stop_gate.py`）: `--reason`（`-r`）の値を、選択肢の `choiceBindings` の `value`（`kind: "close"`）と照らし、同じときだけ通します。GitHub MCP の close は `state_reason`（`not_planned` は `not planned` と同じ）を照らします。違う理由で閉じるとき、承認に理由があるのに理由を省いたり空にしたりしたときは止めます（理由を省くと既定の理由で閉じるため）。
@@ -42,10 +51,6 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 - **自分の PR の、bot と自分だけが発言しているレビュースレッドへの返信を止めていたのを直しました**（`scripts/yt/packs/github.py`・`scripts/yt/stop_gate.py`）: 自分が対応を書いたあとの bot のスレッドへの返信も止めません。GitHub MCP の `add_reply_to_pull_request_comment` も `gh api` の返信と同じに判定します。ほかの人が 1 人でも発言していれば今までどおり止めます。返信の本文に `@`（人へのメンション）があるとき、MCP でリアクションなどほかの引数を足すときも止めます。
 - **PR の項目の ID（`pr-<リポジトリ名>-<番号>`）のリポジトリ名にハイフンがあると、owner を読み違えて承認できなかったのを直しました**（`scripts/yt/approval.py`）: ID と項目の URL が同じ PR を指すときは、URL を主対象にします。項目の `repo` 欄が URL と食い違うときは、今までどおり弾きます。
 - **ラベル付与とレビュー依頼で止まったときの案内に、`choiceBindings` の `value`（ラベル名・依頼先）を出します**（`scripts/yt/approval.py`）: 案内のとおりに書いた選択肢が、`value` が無いとして弾かれていました。
-- **自分が担当の Linear の Issue への記録のコメントを止めていたのを直しました**（`scripts/yt/stop_gate.py`・`skills/board/playbooks/collect.md`）: ボードが担当として集めた Issue（項目に `assignedToMe: true`）への、人のメンションの無い新しいコメントを止めません。メンションがあるとき、ボードに無い Issue、既存のコメントの書き換え、返信（`parentId`）など本文以外の引数があるときは止め、確認画面は出さずに `deny` で止めて、窓口がボードに載せるよう案内します。
-
-### 改善
-- **ボードの項目に、消えるまで変わらない項番を付け、`#<項番>` で開けるようにしました**（`skills/board/assets/board.html`・`scripts/yt/board.py`・`skills/board/playbooks/answer.md`・`skills/board/playbooks/collect.md`）: 窓口が報告で項目を指しても、ボードのどれかを探す手間がかかっていました。これからは、`yt.py board writes` が新しい項目と項番の無い項目に項番（`no`）を振り、ページは各カードの頭に `#<項番>` を出します。項番は並べ替えや列の移動では変わらず、DONE の退避で消えた項目の番号も使い直しません（振った最後の番号を文書 `_seq` に残します）。項番を振るのは窓口の `board writes` だけで、作業のセッションがボードに直接書いた項目は、次の窓口の `board writes` で番号が付きます。万一 2 つのセッションの書き込みで同じ番号が重なったときは、次の `board writes` が ID の順で最初の項目に番号を残し、ほかを振り直します。1,000 件を超えるボードでは、窓口の読み出し（`read_db` の `limit: 1000`）に入らない項目に番号が付きません。ボードを URL の `#<項番>`（または `#<項目の ID>`）で開くと、その項目の区分と行を開いてそこまで送ります（前の日の DONE の項目も出します）。窓口の報告は、項目を `#<項番>` に `<ボードの URL>#<項番>` へのリンクを付けて指します。更新したあと最初の `board writes` で、項番の無い今の項目すべてに項番を振る書き込みが 1 回入ります。
 
 ## [4.0.9] - 2026-12-16
 
