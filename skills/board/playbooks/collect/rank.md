@@ -1,6 +1,6 @@
 # TODO の順番
 
-TODO に項目を新しく置くとき（WAITING から戻すときを含む）と、TODO の項目の前後関係が変わりうるとき（列か `ask` を変える、止めている相手・期限・戻しにくさの事実が変わる）に読む。集める手順（[../collect.md](../collect.md)）のほか、[../../references/items.md](../../references/items.md) の「順番」から読む。
+読む条件は、集める手順（[../collect.md](../collect.md)）の「読むファイル」の表にある。集める手順のほかで TODO の項目の列か `ask` を変えるときも読む（[../../references/items.md](../../references/items.md) の「順番」）。
 
 この回で新規に TODO に置く項目（WAITING から戻した項目を含む）および順位（前後関係）が変わる項目には、`rank` と `rankReason` を付ける（保留と、進めていない返事のある項目は除く）。`rank` は小さいほど上に出る。内容も前後関係も変わらない既存の TODO 項目は `changes` に含めなくてよい（全件を `1` からの連番で渡した場合でも、`yt.py board writes` が前後関係の変わらない既存 `rank` を自動維持し、実効差分のない欄・項目を出力から除外して `updatedAt` と `userMovedAt` を保全する）。順番は、次の根拠を上から順に当てて決める。上の根拠で差が付けば、下の根拠は見ない。
 
