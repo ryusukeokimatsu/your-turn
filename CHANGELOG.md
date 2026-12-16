@@ -2,6 +2,17 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は [docs/changelog-v3.md](docs/changelog-v3.md) にあります。
 
+## [4.1.0] - 2026-12-16
+
+### 新機能
+- **ボードで承認済みの操作を承認記録から直接実行する `yt.py exec` を追加しました**（`scripts/yt/exec_op.py`・`scripts/yt/cli.py`・`scripts/yt/stop_gate.py`・`skills/board/playbooks/answer.md`）: AI が生の `gh` コマンド文字列を組み立ててフックの構文パースで二重承認（`ask`）になる問題を解消するため、承認レコードの構造化データから直接 `argv` を組んで検証・実行します。単一の `yt.py exec` 呼び出しは `stop_gate` が `allow` で通します。また、`config.json` の任意設定 `execPreflight` により、実行直前に構造化 JSON を外部ポリシー検査スクリプトへ渡せます。
+
+### 改善
+- **`pair` スキルと承認レビューの基準を簡素化しました**（`skills/pair/SKILL.md`・`docs/threat-model.md`）: 小粒な変更・文書修正・既存テストで守れる変更は単独完了を許可し、別モデルレビューは大きい変更・設計分岐・戻しにくい変更に限定しました。再レビュー強制・3 モデル強制・証明の階段を撤廃し、原則 1 往復・通常運用で実害のある問題のみ修正（nits・理論上のレアケース対象外）へ統一しました。
+
+### 開発者向け
+- 開発メタ検査（`scripts/check-approval-complexity.py`・`scripts/check-pr-metrics.py`・`.github/workflows/pr-metrics.yml`）を削除し、CI（`.github/workflows/test.yml`）のテスト実行を並列化・軽量化しました。
+
 ## [4.0.11] - 2026-12-16
 
 ### 修正
