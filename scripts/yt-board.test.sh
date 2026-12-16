@@ -990,7 +990,7 @@ noop_and_backfill="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" 
 EOF
 )"
 check "v3.4.2: 完全同一項目は 0 件に除外しつつ、recommendedChoice/askVersion 欠落の旧項目はバックフィルする" \
-  "$(jq -r '[length, .[0].doc_id, .[0].data.recommendedChoice, ((.[0].data.askVersion | length) == 12)] | join("|")' <<<"$noop_and_backfill")" \
+  "$(jq -r 'map(select(.doc_id != "_seq")) | [length, .[0].doc_id, .[0].data.recommendedChoice, ((.[0].data.askVersion | length) == 12)] | join("|")' <<<"$noop_and_backfill")" \
   "1|legacy-todo|進める|true" yes
 
 # Codex レビュー回帰:
@@ -1179,6 +1179,20 @@ no_legacy="$(echo '{}' | python3 -B "$YT" board writes --board "$NB2" --changes 
 check "board writes は項番の無い既存の項目に、今ある最大の項番の次から updatedAt の古い順に振り、updatedAt は変えない" \
   "$(jq -r '[(.[] | select(.doc_id=="early") | .data.no), (.[] | select(.doc_id=="late") | .data.no), (map(select(.doc_id != "_seq") | .data | keys | join(",")) | unique | join(";")), (.[] | select(.doc_id=="_seq") | .op + ":" + (.data.lastNo | tostring))] | map(tostring) | join("|")' <<<"$no_legacy")" \
   "6|7|no|set:7" yes
+NB3="$WORK/no-board-noseq"
+mkdir -p "$NB3"
+echo '{"title":"9","no":9,"column":"you","ask":"?","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB3/n9.json"
+echo '{"title":"10","no":10,"column":"done","ask":"済み","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB3/n10.json"
+check "item_number_is_not_reused_after_item_removed: _seq が無く振る項目も無い回でも、今ある最大の項番を _seq に残す" \
+  "$(echo '{}' | python3 -B "$YT" board writes --board "$NB3" --changes - 2>/dev/null | jq -c '.')" '[{"op":"set","collection":"items","doc_id":"_seq","data":{"lastNo":10}}]' yes
+NB4="$WORK/no-board-dup"
+mkdir -p "$NB4"
+echo '{"lastNo":10}' >"$NB4/_seq.json"
+echo '{"title":"先","no":10,"column":"you","ask":"?","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB4/chat-a.json"
+echo '{"title":"後","no":10,"column":"you","ask":"?","updatedAt":"2026-12-09T00:00:00Z","handledAt":""}' >"$NB4/chat-b.json"
+check "2 つのセッションが同じ項番を振った項目は、ID の順で最初の項目に残し、ほかを振り直す" \
+  "$(echo '{}' | python3 -B "$YT" board writes --board "$NB4" --changes - 2>/dev/null | jq -r '[(.[] | select(.doc_id=="chat-a") | .data.no) // "keep", (.[] | select(.doc_id=="chat-b") | .data.no), (.[] | select(.doc_id=="_seq") | .data.lastNo)] | map(tostring) | join("|")')" \
+  "keep|11|11" yes
 no_req="$(jq -nc --argjson w "$no_legacy" '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: $w}}')"
 no_dec="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard-no" python3 -B "$YT" hook board-guard <<<"$no_req" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
 check "board-guard は項番と _seq だけの書き込みを止めない" "${no_dec:-none}" "none" yes

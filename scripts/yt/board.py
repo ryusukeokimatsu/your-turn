@@ -29,7 +29,8 @@
       handledAt（新しい項目は空の文字列）を入れる（board-guard が handledAt の無い書き込みを止めるため）。進めた返事を読んだのと同じ書き出しを
       --board に渡す（あとから書き出し直すと、そのあいだに届いた返事を、進めたものと取り違える）。
       項番（no）は、新しい項目と、項番の無い既存の項目（updatedAt の古い順）にだけ、_seq の lastNo と今ある最大の項番の
-      大きいほうの次から振り、_seq の lastNo も書く。変更に書いた no は書き込みに入れない。振った項番は標準エラーに
+      大きいほうの次から振り、_seq の lastNo も書く（振らない回でも、lastNo が今ある最大の項番より小さければ書く）。
+      同じ項番が 2 つ以上の項目にあれば、ID の順で最初の項目に残し、ほかは振り直す。変更に書いた no は書き込みに入れない。振った項番は標準エラーに
       「項番: <ID>=#<番号>, ...」で出す。
   board.py receipt --board <フォルダ> --sources <ファイル> [--now <ISO 8601>]
       収集の証跡（レシート: どの発生源をいつ確認し、何件見つけ、何件載せたか、未確認の理由は何か）を、
@@ -105,16 +106,23 @@ def _valid_no(v) -> bool:
 def _assign_numbers(board, out):
     """項番の無い項目に、振った最後の番号の次から順に項番を振り、out の書き込みに足す。振った {ID: 番号} を返す。
 
-    既存の項目は updatedAt の古い順、新しく作る項目は変更に書いた順に振る。
+    既存の項目は updatedAt の古い順、新しく作る項目は変更に書いた順に振る。2 つのセッションが同じ番号を振って重なった
+    項目は、ID の順で最初の 1 つに番号を残し、ほかは振り直す（重なった番号のリンクがどれを開くか定まらないため）。
+    _seq の lastNo は、今ある最大の項番より小さければ、振らない回でも書き直す（消えた項目の番号を使い直さないため）。
     """
     seq = board.get(SEQ_ID) if isinstance(board.get(SEQ_ID), dict) else {}
-    last = seq.get("lastNo") if _valid_no(seq.get("lastNo")) else 0
-    for iid, item in board.items():
-        if not str(iid).startswith("_") and isinstance(item, dict) and _valid_no(item.get("no")):
+    seq_last = seq.get("lastNo") if _valid_no(seq.get("lastNo")) else 0
+    last = seq_last
+    owner = {}
+    for iid in sorted(k for k in board if not str(k).startswith("_")):
+        item = board[iid]
+        if isinstance(item, dict) and _valid_no(item.get("no")):
             last = max(last, item["no"])
+            owner.setdefault(item["no"], iid)
     existing = sorted(
         (iid for iid, item in board.items()
-         if not str(iid).startswith("_") and isinstance(item, dict) and not _valid_no(item.get("no"))),
+         if not str(iid).startswith("_") and isinstance(item, dict)
+         and (not _valid_no(item.get("no")) or owner.get(item["no"]) != iid)),
         key=lambda iid: (_iso_sort_key(board[iid].get("updatedAt")), iid),
     )
     new = [e["doc_id"] for e in out if e["op"] == "set" and not str(e["doc_id"]).startswith("_")]
@@ -123,15 +131,14 @@ def _assign_numbers(board, out):
         if iid not in assigned:
             last += 1
             assigned[iid] = last
-    if not assigned:
-        return assigned
     by_id = {e["doc_id"]: e for e in out}
     for iid, n in assigned.items():
         if iid in by_id:
             by_id[iid]["data"]["no"] = n
         else:
             out.append({"op": "update", "collection": "items", "doc_id": iid, "data": {"no": n}})
-    out.append({"op": "update" if SEQ_ID in board else "set", "collection": "items", "doc_id": SEQ_ID, "data": {"lastNo": last}})
+    if last > seq_last:
+        out.append({"op": "update" if SEQ_ID in board else "set", "collection": "items", "doc_id": SEQ_ID, "data": {"lastNo": last}})
     return assigned
 
 

@@ -344,6 +344,8 @@ body.dragging .drop.over{border-color:var(--you)}
   function jump(){
     if(jumpKey === null || !items) return;
     var key = jumpKey, id = targetId(key), at = id && rowAt[id];
+    // 項目がまだ 1 件も届いていない（最初の空の通知）ときは、行き先を残して次の通知で開く。
+    if(!at && !Object.keys(items).some(function(k){ return k.charAt(0) !== "_"; })) return;
     jumpKey = null;
     if(!at){ if(key) say("Item #" + key + " is not on the board."); return; }
     Array.prototype.forEach.call(document.querySelectorAll(".fold[data-key]"), function(f){ if(f.getAttribute("data-key") === at.fold) f.open = true; });

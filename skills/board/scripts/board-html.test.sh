@@ -917,6 +917,8 @@ function __rowOf(ulId, label){
   return __BY_ID[ulId].children.filter(function(li){ return li.tagName === "LI" && li.textContent.indexOf(label) >= 0; })[0];
 }
 var now = new Date().toISOString();
+__DOCS = {};
+__emitSnap();
 __DOCS = {
   "todo-a": {no: 1, title: "TODO A", column: "you", ask: "?", choices: ["A"], updatedAt: now},
   "wait-b": {no: 2, title: "待ち B", column: "waiting", ask: "待つ", waitFor: "https://github.com/o/r/pull/2", updatedAt: now},
@@ -925,7 +927,7 @@ __DOCS = {
 };
 __emitSnap();
 var doneRow = __rowOf("col-done", "前の日に済んだ C");
-__a("hash_link_opens_and_scrolls_to_item: #3 で前の日の DONE の項目を出し、DONE の区分と行を開いて送り、枠を付ける",
+__a("hash_link_opens_and_scrolls_to_item: 最初の空の通知のあとに届いた #3 の、前の日の DONE の項目を出し、DONE の区分と行を開いて送り、枠を付ける",
   [!!doneRow, __FOLDS[2].open, doneRow && doneRow.children[0].open, doneRow && /\btarget\b/.test(doneRow.className), doneRow && doneRow._scrolled].join("|"),
   "true|true|true|true|1");
 var noLinks = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "A" && /\bno\b/.test(x.className); });
