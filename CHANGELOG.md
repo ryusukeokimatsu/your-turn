@@ -4,8 +4,13 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 
 ## [Unreleased]
 
+### 修正
+- **`gh` のサブコマンドなら止まらない書き込みを、`gh api` で行うと止めていたのを直しました**（`scripts/yt/stop_gate.py`）: PR の作成（`POST repos/<owner>/<repo>/pulls`）、PR の題名と本文だけの更新（`PATCH repos/<owner>/<repo>/pulls/<番号>`）、自分だけを担当者に足す（`POST repos/<owner>/<repo>/issues/<番号>/assignees`）を止めません。ほかの人を担当者に足す、PR を閉じる、base を変えるなど、ほかの書き込みと、`--hostname` 付き、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中での実行は今までどおり止めます。
+- **ボードで承認した `gh issue close --reason <理由>` が、承認と照合されずに確認で止まっていたのを直しました**（`scripts/yt/stop_gate.py`）: `--reason`（`-r`）の値を、選択肢の `choiceBindings` の `value`（`kind: "close"`）と照らし、同じときだけ通します。GitHub MCP の close は `state_reason`（`not_planned` は `not planned` と同じ）を照らします。違う理由で閉じるとき、承認に理由があるのに理由を省いたり空にしたりしたときは止めます（理由を省くと既定の理由で閉じるため）。
+- **`personalRepos` の Issue への書き込みを、読むだけの処理と同じコマンドに並べると止めていたのを直しました**（`scripts/yt/stop_gate.py`）: `gh issue view > file && cat >> file <<'EOF' … && gh issue edit -F file` のように並べても止めません。承認の要る操作を並べたとき、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中のときは止めます。
+
 ### 改善
-- **ボードの項目に、消えるまで変わらない項番を付け、`#<項番>` で開けるようにしました**（`skills/board/assets/board.html`・`scripts/yt/board.py`・`skills/board/playbooks/answer.md`・`skills/board/playbooks/collect.md`）: 窓口が報告で項目を指しても、ボードのどれかを探す手間がかかっていました。これからは、`yt.py board writes` が新しい項目と項番の無い項目に項番（`no`）を振り、ページは各カードの頭に `#<項番>` を出します。項番は並べ替えや列の移動では変わらず、DONE の退避で消えた項目の番号も使い直しません（振った最後の番号を文書 `_seq` に残します）。2 つのセッションがほぼ同時に項目を作って同じ番号が重なったときだけ、次の `board writes` が ID の順で最初の項目に番号を残し、ほかを振り直します。作業のセッションがボードに直接書いた項目は、次の `board writes` で番号が付きます。ボードを URL の `#<項番>`（または `#<項目の ID>`）で開くと、その項目の区分と行を開いてそこまで送ります（前の日の DONE の項目も出します）。窓口の報告は、項目を `#<項番>` に `<ボードの URL>#<項番>` へのリンクを付けて指します。更新したあと最初の `board writes` で、項番の無い今の項目すべてに項番を振る書き込みが 1 回入ります。
+- **ボードの項目に、消えるまで変わらない項番を付け、`#<項番>` で開けるようにしました**（`skills/board/assets/board.html`・`scripts/yt/board.py`・`skills/board/playbooks/answer.md`・`skills/board/playbooks/collect.md`）: 窓口が報告で項目を指しても、ボードのどれかを探す手間がかかっていました。これからは、`yt.py board writes` が新しい項目と項番の無い項目に項番（`no`）を振り、ページは各カードの頭に `#<項番>` を出します。項番は並べ替えや列の移動では変わらず、DONE の退避で消えた項目の番号も使い直しません（振った最後の番号を文書 `_seq` に残します）。項番を振るのは窓口の `board writes` だけで、作業のセッションがボードに直接書いた項目は、次の窓口の `board writes` で番号が付きます。万一 2 つのセッションの書き込みで同じ番号が重なったときは、次の `board writes` が ID の順で最初の項目に番号を残し、ほかを振り直します。1,000 件を超えるボードでは、窓口の読み出し（`read_db` の `limit: 1000`）に入らない項目に番号が付きません。ボードを URL の `#<項番>`（または `#<項目の ID>`）で開くと、その項目の区分と行を開いてそこまで送ります（前の日の DONE の項目も出します）。窓口の報告は、項目を `#<項番>` に `<ボードの URL>#<項番>` へのリンクを付けて指します。更新したあと最初の `board writes` で、項番の無い今の項目すべてに項番を振る書き込みが 1 回入ります。
 
 ## [4.0.9] - 2026-12-16
 
