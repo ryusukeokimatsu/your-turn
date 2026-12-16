@@ -34,6 +34,7 @@ _META_LINE_RE = re.compile(
 _DELIM_RE = re.compile(r"^\s*-{3,}(?:\s+[^|\n]*)?\s*$")
 GRANT = "python3 -B <プラグインのルート>/scripts/yt.py approval grant --from-board <項目>"
 
+Obj = Dict[str, object]
 PrMetaFetcher = Optional[Callable[..., Dict[str, str]]]
 DiffChecker = Optional[Callable[..., bool]]
 CiChecker = Optional[Callable[..., Optional[bool]]]
@@ -57,7 +58,7 @@ def is_delete_tombstone(val: object) -> bool:
     return val is None or (isinstance(val, dict) and len(val) == 1 and val.get("__delete__") is True)
 
 
-def strip_tombstones_dict(raw: object) -> Dict[str, object]:
+def strip_tombstones_dict(raw: object) -> Obj:
     if not isinstance(raw, dict) or is_delete_tombstone(raw):
         return {}
     return {str(k): (strip_tombstones_dict(v) if isinstance(v, dict) else v) for k, v in raw.items() if not is_delete_tombstone(v)}
@@ -147,7 +148,8 @@ def extract_item_scopes(item: dict, doc_id: str) -> Tuple[Set[str], Set[str]]:
     repo = str(item.get("repo") or "").strip()
     if SLUG_ONLY_RE.fullmatch(repo):
         scopes.update((repo.lower(), f"gh-release:{repo.lower()}"))
-    m_id = BOARD_PR_ID_RE.match(doc_id)
+    tail = doc_id.lower().partition("-")[2]  # ID は pr-<repo>-<番号> もあり、url と同じ PR を指すなら owner を読み違えないよう url に任せる
+    m_id = None if (not SLUG_ONLY_RE.fullmatch(repo) or any(p.startswith(repo.lower() + "#") for p in primary)) and any(tail in (p.replace("/", "-").replace("#", "-"), p.partition("/")[2].replace("#", "-")) for p in primary) else BOARD_PR_ID_RE.match(doc_id)
     if m_id:
         slug = f"{m_id.group(1)}/{m_id.group(2)}".lower()
         scopes.update((slug, f"gh-release:{slug}", f"{slug}#{m_id.group(3)}"))
@@ -164,14 +166,14 @@ def extract_item_scopes(item: dict, doc_id: str) -> Tuple[Set[str], Set[str]]:
     return scopes, primary
 
 
-def _linear_team_grounded(item: Dict[str, object], team: str) -> bool:
+def _linear_team_grounded(item: Obj, team: str) -> bool:
     url, body = str(item.get("url") or ""), "\n".join(str(item.get(k) or "") for k in ("ask", "detail"))
     teams = {m.group(1).rstrip(".").lower() for m in re.finditer(r"https?://linear\.app/[^/\s]+/team/([A-Za-z0-9_.-]+)", url, re.I)}
     teams |= {m.group(1).rstrip(".").lower() for m in re.finditer(r"(?<![A-Za-z0-9_./-])linear-team:([A-Za-z0-9_.-]+)", body, re.I)}
     return team.lower() in teams
 
 
-def _check_item_target_scope(doc_id: str, item: Dict[str, object], act: str, raw_target: str, scope_known: bool = True, label: str = "") -> Optional[str]:
+def _check_item_target_scope(doc_id: str, item: Obj, act: str, raw_target: str, scope_known: bool = True, label: str = "") -> Optional[str]:
     pfx = f"choiceBindings[{label!r}] の " if label else ""
     key = norm_target(raw_target, act)
     if not key:
@@ -196,7 +198,7 @@ def _check_item_target_scope(doc_id: str, item: Dict[str, object], act: str, raw
 
 
 def validate_item_choice_bindings_scope(
-    doc_id: str, item: Dict[str, object], cb_val: object, choices: object = None,
+    doc_id: str, item: Obj, cb_val: object, choices: object = None,
     require_choices: bool = False, allow_all_deleted: bool = False, scope_known: bool = True,
 ) -> Optional[str]:
     err = validate_choice_bindings(cb_val, choices=choices, require_choices=require_choices, allow_all_deleted=allow_all_deleted)
@@ -249,7 +251,7 @@ def _drafts_of(secs: List[str], delimited: bool) -> Tuple[List[str], List[List[s
     return blocks, pairs
 
 
-def _content_matches(op: Dict[str, object], kind: str, parts: Optional[List[str]]) -> bool:
+def _content_matches(op: Obj, kind: str, parts: Optional[List[str]]) -> bool:
     """停止ゲートが読んだ操作の中身（種類・件名・本文・状態・ラベル）が、記録の操作と一致するか。"""
     if op["action"] != "external_post":
         return True
@@ -294,7 +296,7 @@ def _lock(adir: str, deadline: Optional[float] = None) -> Iterator[None]:
             fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
 
 
-def _write(path: str, data: Dict[str, object]) -> None:
+def _write(path: str, data: Obj) -> None:
     fd, tmp = tempfile.mkstemp(prefix=".appr.", suffix=".tmp", dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -306,7 +308,7 @@ def _write(path: str, data: Dict[str, object]) -> None:
             os.unlink(tmp)
 
 
-def _records(adir: str) -> Iterator[Tuple[str, Dict[str, object]]]:
+def _records(adir: str) -> Iterator[Tuple[str, Obj]]:
     for fn in sorted(os.listdir(adir)) if os.path.isdir(adir) else []:
         if fn.endswith(".json"):
             p = os.path.join(adir, fn)
@@ -325,18 +327,18 @@ def _tombstone(rec_path: str) -> None:
         f.write(str(int(time.time())))
 
 
-def item_digest(item: Dict[str, object]) -> str:
+def item_digest(item: Obj) -> str:
     """人が返事をした対象の版（ask・detail・choices・choiceBindings）のハッシュ。"""
     payload = {k: (strip_tombstones_dict(item.get(k)) if k == "choiceBindings" else (str(item.get(k) or "").strip() if k != "choices" else item.get(k) or []))
                for k in ("ask", "detail", "choices", "choiceBindings")}
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
-def _reply_token(item: Dict[str, object]) -> List[str]:
+def _reply_token(item: Obj) -> List[str]:
     return [str(item.get(k) or "").strip() for k in ("repliedAt", "replyId", "reply")]
 
 
-def _snapshot() -> Tuple[Optional[Dict[str, object]], float]:
+def _snapshot() -> Tuple[Optional[Obj], float]:
     """board pending / read_db が保存したボードの写し。まだ無ければ None（空のボードは {}）。"""
     bid = resolve_board_id()
     p = board_items_cache_path(bid) if bid else ""
@@ -348,7 +350,7 @@ def _snapshot() -> Tuple[Optional[Dict[str, object]], float]:
         return None, 0.0
 
 
-def _still_valid(rec: Dict[str, object], snap: Optional[Dict[str, object]], snap_mtime: float) -> bool:
+def _still_valid(rec: Obj, snap: Optional[Obj], snap_mtime: float) -> bool:
     """最新のボード（board pending が保存した写し）で、返事が取り消されず項目も書き換えられていないか。"""
     if rec.get("revoked"):
         return False
@@ -358,7 +360,7 @@ def _still_valid(rec: Dict[str, object], snap: Optional[Dict[str, object]], snap
     return not isinstance(cur, dict) or (_reply_token(cur) == rec.get("reply") and item_digest(cur) == rec.get("digest"))
 
 
-def revoke_records(doc_ids: Optional[List[str]] = None, active: Optional[Dict[str, Dict[str, object]]] = None) -> int:
+def revoke_records(doc_ids: Optional[List[str]] = None, active: Optional[Dict[str, Obj]] = None) -> int:
     """記録を消す: doc_ids は書き換えた項目。active（board pending が読んだ全項目）では、返事か版が変わった項目・消えた項目・
     返事を進め終えて操作が残っていない項目の記録を消す。実行中の操作がある記録は、その操作の結果を残すため失効の印だけ付ける。"""
     adir, dids, n = approval_dir(), set(doc_ids or []), 0
@@ -388,7 +390,7 @@ def revoke_records(doc_ids: Optional[List[str]] = None, active: Optional[Dict[st
 
 # ---- grant: ボードの返事 → 記録 ----
 
-def _load_json(path: str) -> Dict[str, object]:
+def _load_json(path: str) -> Obj:
     try:
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
@@ -399,7 +401,7 @@ def _load_json(path: str) -> Dict[str, object]:
     return raw
 
 
-def _unwrap(raw: Dict[str, object], path: str = "", fallback: str = "") -> Tuple[Dict[str, object], str]:
+def _unwrap(raw: Obj, path: str = "", fallback: str = "") -> Tuple[Obj, str]:
     item = raw.get("data") if isinstance(raw.get("data"), dict) else raw
     doc = str(item.get("id") or item.get("doc_id") or raw.get("doc_id") or fallback or os.path.splitext(os.path.basename(path))[0]).strip()
     return item, doc
@@ -412,7 +414,7 @@ def _epoch(val: str) -> Optional[float]:
         return None
 
 
-def _unhandled(item: Dict[str, object]) -> bool:
+def _unhandled(item: Obj) -> bool:
     ra, ha = str(item.get("repliedAt") or ""), str(item.get("handledAt") or "")
     if not ra or not ha:
         return bool(ra)
@@ -420,7 +422,7 @@ def _unhandled(item: Dict[str, object]) -> bool:
     return (a > b) if (a is not None and b is not None) else ra > ha
 
 
-def _resolve_item(src: str, board_item: str) -> Tuple[Dict[str, object], str, str]:
+def _resolve_item(src: str, board_item: str) -> Tuple[Obj, str, str]:
     src, bi = os.path.expanduser(src.strip()), board_item.strip()
     bi = bi[:-5] if bi.endswith(".json") else bi
     if os.path.isfile(src):
@@ -449,7 +451,7 @@ def _resolve_item(src: str, board_item: str) -> Tuple[Dict[str, object], str, st
     raise AssertionError
 
 
-def _merge_op_fields(op: Dict[str, object], item: Dict[str, object], entry: Dict[str, object], pr_meta_fetcher: PrMetaFetcher) -> None:
+def _merge_op_fields(op: Obj, item: Obj, entry: Obj, pr_meta_fetcher: PrMetaFetcher) -> None:
     state = str(entry.get("state") or item.get("state") or "")
     sha = next((x.lower() for x in (state.split(":", 1)[0].strip(), str(item.get("headRefOid") or "").strip()) if FULL_HEX_OID_RE.fullmatch(x)), "")
     if not sha:
@@ -504,10 +506,10 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
     if len(labeled) >= 2 and post_idx and len(labeled) != len(post_idx):
         _fail(f"{doc} の detail に下書きの節が {len(labeled)} つあり、選んだ「{reply}」の投稿 {len(post_idx)} 件とどれが対応するか決まりません。節の見出し（--- の行）に選択肢の文字列を書くか、選択肢ごとに項目を分けると通ります。")
     per_op = len(labeled) >= 2 and len(labeled) == len(post_idx)
-    ops: List[Dict[str, object]] = []
+    ops: List[Obj] = []
     for i, o in enumerate(ops_raw):
         drafts, pairs = _drafts_of([labeled[post_idx.index(i)]], True) if (per_op and i in post_idx) else all_drafts
-        op: Dict[str, object] = dict(o, n=i + 1, key=norm_target(o["target"], o["action"]), state=PENDING, drafts=drafts, pairs=pairs,
+        op: Obj = dict(o, n=i + 1, key=norm_target(o["target"], o["action"]), state=PENDING, drafts=drafts, pairs=pairs,
                                      title="" if len(ops_raw) > 1 else _ws(item.get("title")))
         if o["action"] == "merge":
             _merge_op_fields(op, item, entry, pr_meta_fetcher)
@@ -553,7 +555,7 @@ def _transcript_outcome(tp: str, tool_use_id: str) -> str:
     return "none"
 
 
-def _merge_check(op: Dict[str, object], cmd_sha: str, fetchers: Dict[str, object], deadline: float) -> Optional[str]:
+def _merge_check(op: Obj, cmd_sha: str, fetchers: Obj, deadline: float) -> Optional[str]:
     """マージの head・base・CI を確かめる。問題なければ None、あれば 1 行の理由。"""
     owner, repo, num = SLUG_NUM_RE.fullmatch(str(op["key"])).groups()  # type: ignore[union-attr]
     meta_f, diff_f, ci_f = fetchers.get("meta"), fetchers.get("diff"), fetchers.get("ci")
@@ -573,7 +575,7 @@ def _merge_check(op: Dict[str, object], cmd_sha: str, fetchers: Dict[str, object
     return None
 
 
-def gate(hit: Dict[str, object], inv: str, tool_use_id: str, transcript_path: str, fetchers: Optional[Dict[str, object]] = None, deadline: Optional[float] = None) -> Tuple[str, str]:
+def gate(hit: Obj, inv: str, tool_use_id: str, transcript_path: str, fetchers: Optional[Obj] = None, deadline: Optional[float] = None) -> Tuple[str, str]:
     """停止ゲートが読んだ操作 1 つを記録と照らし、('allow'|'deny'|'ask', 理由) を返す。allow のときは操作を実行中にする。"""
     adir, dl, fetchers = approval_dir(), deadline or time.monotonic() + 7.0, fetchers or {}
     action, kind, parts = str(hit["action"]), str(hit.get("postKind") or ""), hit.get("postParts")
@@ -642,6 +644,8 @@ def gate(hit: Dict[str, object], inv: str, tool_use_id: str, transcript_path: st
     bind = {"action": action, "target": tgt}
     if action == "external_post" and kind not in ("", "post", "opaque"):
         bind["kind"] = kind
+    if kind in ("label", "reviewer") and parts:
+        bind["value"] = ",".join(map(str, parts))
     return "ask", ((near + "。") if near else f"{hit.get('label') or action}（{tgt}）はボードで選ばれていません。") + (
         f"ボードの TODO に choiceBindings {json.dumps(bind, ensure_ascii=False)} の選択肢を載せ、選んで保存されたら `{GRANT}` で通ります（人がその場で許可するならこの確認で Yes）。")
 

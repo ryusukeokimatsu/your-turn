@@ -109,6 +109,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             provider = github_pack.GitHubBoardProvider()
         return board_check.main(rest, github_provider=provider)
+    if group == "approval" and rest[:1] == ["worker-mode"]:
+        from yt import worker_mode
+
+        return worker_mode.main(rest[1:])
     if group == "approval":
         from yt import approval
         from yt.packs import github as github_pack
@@ -245,7 +249,9 @@ def _run_hook(hc: str) -> int:
 
         gh_on = pack_enabled("github", default=True)
         fetchers = {"meta": github_pack.fetch_pr_meta, "diff": github_pack.verify_pr_diff_unchanged, "ci": github_pack.pr_checks_green, "me": github_pack.current_login} if gh_on else {}
-        return stop_gate.main(fetchers=fetchers, bot_check=github_pack.is_own_pr_bot_only_thread if gh_on else None)
+        from yt import worker_mode
+
+        return worker_mode.wrap(lambda: stop_gate.main(fetchers=fetchers, bot_check=github_pack.is_own_pr_bot_only_thread if gh_on else None))
     if hc == "stop-gate-post":
         from yt import stop_gate
 
