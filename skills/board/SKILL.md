@@ -43,14 +43,15 @@ license: MIT
 依頼文:
 
 ```text
-YOUR TURN!!! の返事を 1 回分進めてほしい。<プラグインのルート>/skills/board/playbooks/answer.md の手順 1〜6 を、窓口の代わりに行う（そのファイルの「窓口」はあなたを指す）。ボード: <boardUrl>。作業フォルダ: <scratchpad>/reply-<時刻>。合図の items（目安）: <items>。
+YOUR TURN!!! の返事を 1 回分進めてほしい。先に ~/.config/your-turn/profile.md を読み、委任の強さと優先規則に従う。<プラグインのルート>/skills/board/playbooks/answer.md の手順 1〜6 を、窓口の代わりに行う（そのファイルの「窓口」はあなたを指す）。項目の detail に「済ませたこと: 」があれば、そこに書かれた操作はしない。手順の中でサブエージェントに任せる所は、立てられなければ自分で行う。作業のセッションへの依頼文の「窓口」には <窓口のセッション ID> を書く。ボード: <boardUrl>。作業フォルダ: <scratchpad>/reply-<時刻>。合図の items（目安）: <items>。
+始める前に、Artifact（read_db・write_db）と、返事に要る道具（send_message・create_session など）を呼べるかを確かめる。呼べないものがあれば、何も進めずに、呼べない道具の名前だけを返す。
 報告はこの形だけにする。
-1. 進めた項目ごとに 1 行（ID、したこと、ユーザーに残ったこと）
-2. 道具が無くて行えなかったこと（その道具と、行うのに要るファイルのパス）。無ければ「なし」
-3. 置き場に残す案。無ければ「なし」
+1. 進めた項目ごとに 1 行（ID、したこと、ユーザーに残ったこと。アーカイブしたセッションはその名前）
+2. 交代の勧め（pending --plan の sessionHealth.rotateRecommended か writes の警告）。無ければ「なし」
+3. 返事で決まったこと（置き場に残す候補）。無ければ「なし」
 ```
 
-窓口は、報告の 2 があればそれだけを行い、報告をもとに [playbooks/answer.md](playbooks/answer.md) の手順 7 のとおりユーザーに報告する。任せる相手を立てられないときだけ、窓口が answer.md を読んで進める。
+窓口は、報告の 1 を項目ごとに会話で出し（返事のない項目には触れない）、3 は principles スキルの `references/records.md` に従って置き場に残す案を出す。2 があれば [playbooks/switch.md](playbooks/switch.md) に従う。任された側が道具を呼べないと返したときと、任せる相手を立てられないときだけ、窓口が [playbooks/answer.md](playbooks/answer.md) を読んで手順 1 から進める。
 
 ## 窓口の決まり
 
