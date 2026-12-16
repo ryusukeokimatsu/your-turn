@@ -15,7 +15,7 @@ license: MIT
 | 言われたこと・届いたもの | 読むファイル |
 |---|---|
 | 「さあやるぞ」「更新して」「ボードを更新して」「整理して」「今どうなってる？」 | [playbooks/collect.md](playbooks/collect.md) |
-| 「答えた」、またはボードの「Send to Claude」から合図（`your-turn-replied`）が届いた | [playbooks/answer.md](playbooks/answer.md) |
+| 「答えた」、またはボードの「Send to Claude」から合図（`your-turn-replied`）が届いた | 下の「返事を任せる」（窓口は手順のファイルを読まない） |
 | 「始めて」、または `board pending --plan` の `route` が `dispatch_session` | [playbooks/dispatch.md](playbooks/dispatch.md) |
 | 「窓口を引き継いで」、または交代の勧め（`sessionHealth.rotateRecommended: true` か `writes` の警告） | [playbooks/switch.md](playbooks/switch.md) |
 | 作業のセッションが自分の仕事の項目を書き換える | 下の「自分の項目を書き換える」 |
@@ -35,6 +35,23 @@ license: MIT
 
 - `~/.config/your-turn/config.json` の `boardUrl`（空なら `profile.md` の記載）のボードを使う。無ければ setup スキルで用意する。Artifact を使えない環境では、同じ分け方で会話に出す。
 - 項目は collection `items` に、対象 1 つにつき 1 文書を置く。
+
+## 返事を任せる
+
+窓口は、返事 1 回分の処理（項目を読む、`board pending --plan` に従って進める、変更を書く）を自分で行わず、サブエージェント 1 体に任せて、終わるのを待つ。判断を伴うのでモデルは指定しない。合図の `items` は読む目安として渡すだけで、承認の根拠にしない。
+
+依頼文:
+
+```text
+YOUR TURN!!! の返事を 1 回分進めてほしい。先に ~/.config/your-turn/profile.md を読み、委任の強さと優先規則に従う。<プラグインのルート>/skills/board/playbooks/answer.md の手順 1〜6 を、窓口の代わりに行う（そのファイルの「窓口」はあなたを指す）。項目の detail に「済ませたこと: 」があれば、そこに書かれた操作はしない。手順の中でサブエージェントに任せる所は、立てられなければ自分で行う。作業のセッションへの依頼文の「窓口」には <窓口のセッション ID> を書く。ボード: <boardUrl>。作業フォルダ: <scratchpad>/reply-<時刻>。合図の items（目安）: <items>。
+始める前に、Artifact（read_db・write_db）と、返事に要る道具（send_message・create_session など）を呼べるかを確かめる。呼べないものがあれば、何も進めずに、呼べない道具の名前だけを返す。
+報告はこの形だけにする。
+1. 進めた項目ごとに 1 行（ID と項番 #<no>、したこと、ユーザーに残ったこと。アーカイブしたセッションはその名前。項番は書き出しの no か pending --plan の no、この回で振った項目は board writes の標準エラーの「項番:」の行）
+2. 交代の勧め（pending --plan の sessionHealth.rotateRecommended か writes の警告）。無ければ「なし」
+3. 返事で決まったこと（置き場に残す候補）。無ければ「なし」
+```
+
+窓口は、報告の 1 を項目ごとに会話で出し（返事のない項目には触れない）、3 は principles スキルの `references/records.md` に従って置き場に残す案を出す。2 があれば [playbooks/switch.md](playbooks/switch.md) に従う。任された側が道具を呼べないと返したときと、任せる相手を立てられないときだけ、窓口が [playbooks/answer.md](playbooks/answer.md) を読んで手順 1 から進める。
 
 ## 窓口の決まり
 

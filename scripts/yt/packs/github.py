@@ -355,7 +355,7 @@ def current_login(timeout: float = 1.5) -> str:
 
 
 def is_own_pr_bot_only_thread(owner: str, repo: str, num: str, comment_id: str, timeout: float = 4.0) -> bool:
-    """自分が作成した PR の、bot のみが発言している既存レビュースレッドへの返信か判定する（取得不可時は fail-closed で False）。"""
+    """自分が作成した PR の、bot と自分（PR の作成者）だけが発言している既存レビュースレッドへの返信か判定する（取得不可時は fail-closed で False）。"""
     if not owner or not repo or not num.isdigit() or not comment_id.isdigit() or timeout <= 0.1:
         return False
     t0 = time.monotonic()
@@ -409,7 +409,7 @@ def is_own_pr_bot_only_thread(owner: str, repo: str, num: str, comment_id: str, 
         if any(str(r.get("in_reply_to_id") or "") == target_root and roots.get(str(r.get("id"))) is None for r in by_id.values()):
             return False
     thread = [by_id[cid] for cid, rt in roots.items() if rt == target_root]
-    return bool(thread) and all(_who(r.get("user"))[1] == "bot" for r in thread)
+    return bool(thread) and all(_who(r.get("user"))[1] == "bot" or _who(r.get("user"))[0].lower() == me.lower() for r in thread)
 
 
 def watch_pr(repo: str, pr: str, window: int = 1200, interval: int = 60) -> int:
