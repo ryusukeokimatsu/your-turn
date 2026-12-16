@@ -823,7 +823,7 @@ function __toggleCase(start, chip){
   ovTaAfter.value = start;
   ovTaAfter.trigger("input");
   chip.trigger("click");
-  return ovTaAfter.value + "/" + chip.className;
+  return JSON.stringify(ovTaAfter.value) + "/" + chip.className;
 }
 __assert("理由チップをもう一度押すと補足から外れる（単独・先頭・途中・末尾・手書きの区切りは保つ）",
   [
@@ -832,10 +832,12 @@ __assert("理由チップをもう一度押すと補足から外れる（単独�
     __toggleCase("Scope or timing; Risk too high", scopeChip),
     __toggleCase("Risk too high; Scope or timing; Preference", scopeChip),
     __toggleCase("Too late;see thread; Risk too high", riskChip),
-    __toggleCase("Risk too high; Missing context; Risk too high", riskChip)
+    __toggleCase("Risk too high; Missing context; Risk too high", riskChip),
+    __toggleCase("    Step A\n    Step B; Preference", prefChip),
+    __toggleCase("Step A\n; Risk too high; Step B\n", riskChip)
   ].join("|"),
-  "Preferences are undecided/chip|/chip|Risk too high/chip|Risk too high; Preference/chip|Too late;see thread/chip|Missing context/chip");
-var draftAfterToggle = ovTaAfter.value;
+  '"Preferences are undecided"/chip|""/chip|"Risk too high"/chip|"Risk too high; Preference"/chip|"Too late;see thread"/chip|"Missing context"/chip|"    Step A\\n    Step B"/chip|"Step A\\n; Step B\\n"/chip');
+var draftAfterToggle = JSON.stringify(ovTaAfter.value);
 ovTaAfter.value = "";
 ovTaAfter.trigger("input");
 scopeChip.trigger("click");
@@ -848,7 +850,7 @@ var ovRowSnap2 = __todoRow("PR #99");
 var ovTaSnap2 = __walk(ovRowSnap2, function(x){ return x.tagName === "TEXTAREA"; })[0];
 __assert("自由記述の部分一致を誤認せず、チップは押すたびに付け外し＋再描画後も drafts 保持＋focus() なし",
   [prefPartClass, afterPrefNote, draftAfterToggle, afterToggleTwice, ovTaSnap2.value, focusOnChipClick, ovTaSnap2._focusCount].join("|"),
-  "chip|Preferences are undecided; Preference|Missing context|/chip|Scope or timing|0|0");
+  'chip|Preferences are undecided; Preference|"Step A\\n; Step B\\n"|/chip|Scope or timing|0|0');
 
 __buttons(ovRowSnap2, "マージする")[0].trigger("click");
 var ovChipsSnap2 = __walk(ovRowSnap2, function(x){ return /\breason-chips\b/.test(x.className || ""); })[0];
