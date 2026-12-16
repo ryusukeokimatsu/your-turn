@@ -395,9 +395,6 @@ def missing(args, github_provider=None):
     print("\n".join(f"- {x}" for x in failed) if failed else "なし")
 
 
-DONE_WOKEN = "人の動きがあったユーザーの DONE の PR"
-
-
 def parse_time(s):
     try:
         dt = datetime.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
@@ -468,21 +465,6 @@ def _hold_since_for_woken(item):
     return best
 
 
-def _last_reply(item):
-    """最新の返事。reply が最新で、replies は保存のたびに末尾に足す（時刻の文字列は桁が揃わないので比べない）。"""
-    latest = str(item.get("reply") or "").strip()
-    if latest:
-        return latest
-    reps = [r for r in item.get("replies") or [] if isinstance(r, dict)]
-    return str(reps[-1].get("reply") or "").strip() if reps else ""
-
-
-def _done_since(item):
-    """ユーザーが済みにした時刻。返事の時刻を優先し、無い項目（前の版で済みにしたもの）は updatedAt を使う。"""
-    times = [t for t in (parse_time(item.get(k, "")) for k in ("repliedAt", "handledAt") if item.get(k)) if t is not None]
-    return max(times) if times else parse_time(item.get("updatedAt", ""))
-
-
 def _print_sections(sections, failed_title="取得できなかったもの"):
     for i, (title, lines) in enumerate(sections):
         print(("\n" if i else "") + f"## {title}")
@@ -497,47 +479,13 @@ def woken(args, github_provider=None):
 
 
 def woken_sections(board, github_provider=None):
-    """[(見出し, 行の一覧)]。人の動きがあった待ち・ON HOLD の項目、ユーザーが DONE にした PR と、取得できなかったもの。"""
+    """[(見出し, 行の一覧)]。人の動きがあった待ち・ON HOLD の項目と、取得できなかったもの。"""
     if github_provider is None:
-        return [("人の動きがあった待ちの項目", []), ("人の動きがあった ON HOLD の項目", []), (DONE_WOKEN, []), ("取得できなかったもの", [])]
+        return [("人の動きがあった待ちの項目", []), ("人の動きがあった ON HOLD の項目", []), ("取得できなかったもの", [])]
     me = None
-    found, hold_found, done_found, failed, cache, issue_cache = [], [], [], [], {}, {}
+    found, hold_found, failed, cache, issue_cache = [], [], [], {}, {}
     for item_id, (item, _) in sorted(board.items()):
         col = item.get("column") or "you"
-        if col == "done":
-            # ユーザーが済みにした PR は、head の変化（bot の rebase を含む）では戻さず、人の push とレビュー依頼でだけ戻す。
-            # 「やらない」は閉じるまで戻さない（閉じた PR は戻す先が無い）
-            if item.get("doneBy") != "user" or _last_reply(item) == "やらない" or not hasattr(github_provider, "human_pushes_and_review_requests"):
-                continue
-            prs = _primary_hold_prs(item_id, item)
-            since = _done_since(item) if prs else None
-            if prs and since is None:
-                failed.append(f"{item_id}（済みにした時刻を読めない）")
-                continue
-            for owner, repo, num in prs:
-                if me is None:
-                    me = github_provider.current_login()
-                url = f"https://github.com/{owner}/{repo}/pull/{num}"
-                pr = github_provider.pull_status(owner, repo, num)
-                if pr is not None and pr.get("state") == "closed":
-                    continue
-                head = str(item.get("state") or "").split(":", 1)[0].strip()
-                head = head if re.fullmatch(r"[0-9a-fA-F]{7,40}", head) else ""
-                events = github_provider.human_pushes_and_review_requests(owner, repo, num, me, head) if me and pr is not None else None
-                if events is None:
-                    failed.append(f"{item_id} の {url}")
-                    continue
-                hits = []
-                for e in sorted(events, key=lambda e: e["at"]):
-                    at = parse_time(e["at"])
-                    after = parse_time(e.get("after") or "")
-                    if e["kind"] != "undetermined" and at and (e.get("fresh") or at > since or (after is not None and after > since)):
-                        hits.append(f"- {item_id}: {url} {e['kind']} {e['login']} {e['at']} {e['url']}".rstrip())
-                done_found.extend(hits)
-                unknown = [e for e in events if e["kind"] == "undetermined"]
-                if unknown and not hits:
-                    failed.append(f"{item_id} の {url}（判定できない［{unknown[0]['login']}］。項目の版が履歴に無く人の commit があるか、commit が多すぎて一覧に出ない。DONE のあとに人が積んだかを PR で確かめる）")
-            continue
         is_waiting = col == "waiting"
         is_hold = col == "you" and bool(item.get("hold"))
         if not is_waiting and not is_hold:
@@ -586,7 +534,7 @@ def woken_sections(board, github_provider=None):
 
     if me == "":
         failed.insert(0, "GitHub のログイン名（gh api user）")
-    return [("人の動きがあった待ちの項目", found), ("人の動きがあった ON HOLD の項目", hold_found), (DONE_WOKEN, done_found), ("取得できなかったもの", failed)]
+    return [("人の動きがあった待ちの項目", found), ("人の動きがあった ON HOLD の項目", hold_found), ("取得できなかったもの", failed)]
 
 
 def done(args, github_provider=None):
