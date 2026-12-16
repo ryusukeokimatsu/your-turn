@@ -271,6 +271,8 @@ var __PATCHES = [];
 var __COLLECTIONS = [];
 var __SNAP_CB = null;
 var __FAIL_NEXT_UPDATE = false; // true にすると、次の 1 回の update を失敗させる
+var __DEFER_NEXT_UPDATE = false; // true にすると、次の 1 回の update の反映（snapshot）を __DEFERRED() まで遅らせる
+var __DEFERRED = null;
 function __emitSnap(){
   if(!__SNAP_CB) return;
   var docs = Object.keys(__DOCS).map(function(id){
@@ -290,6 +292,12 @@ var __DB = {
           update: function(patch){
             if(!isItems) return new __SyncThen(null, {code: "wrong-collection"}, true);
             if(__FAIL_NEXT_UPDATE){ __FAIL_NEXT_UPDATE = false; return new __SyncThen(null, {code: "unavailable"}, true); }
+            if(__DEFER_NEXT_UPDATE){
+              __DEFER_NEXT_UPDATE = false;
+              __PATCHES.push({id: id, patch: JSON.parse(JSON.stringify(patch))});
+              __DEFERRED = function(){ var c = __DOCS[id] || (__DOCS[id] = {}); Object.keys(patch).forEach(function(k){ c[k] = patch[k]; }); __emitSnap(); };
+              return new __SyncThen(true);
+            }
             __PATCHES.push({id: id, patch: JSON.parse(JSON.stringify(patch))});
             var cur = __DOCS[id] || (__DOCS[id] = {});
             Object.keys(patch).forEach(function(k){ cur[k] = patch[k]; });
@@ -518,6 +526,19 @@ __buttons(__ufRow(), "Undo reply")[0].trigger("click");
 __DOCS["undo-fail"].handledAt = __DOCS["undo-fail"].repliedAt;
 __emitSnap();
 __assert("Undo reply の書き込みに失敗したあと窓口が返事を処理したら、処理済みのメモを入力欄に残さない", __ufTa().value === "" ? "empty" : __ufTa().value, "empty");
+__DOCS["undo-late"] = {title: "反映が遅れる案件", column: "you", ask: "u", choices: ["A"], updatedAt: nowIso};
+__emitSnap();
+function __ulRow(){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("反映が遅れる案件") >= 0; })[0]; }
+function __ulTa(){ return __walk(__ulRow(), function(x){ return x.tagName === "TEXTAREA"; })[0]; }
+__ulTa().value = "遅れても残るメモ";
+__ulTa().trigger("input");
+__buttons(__ulRow(), "Save reply")[0].trigger("click");
+__DEFER_NEXT_UPDATE = true;
+__buttons(__ulRow(), "Undo reply")[0].trigger("click");
+__DOCS["other-late"] = {title: "先に届く別の更新", column: "you", ask: "x", updatedAt: nowIso};
+__emitSnap();
+__DEFERRED();
+__assert("Undo reply の反映より先に別の項目の更新が届いても、TODO に戻った入力欄にメモが残る", __ulTa().value, "遅れても残るメモ");
 // --- WAITING の項目への補足: 保存でき、REPLIED にまとまり、Send to Claude で窓口に届く
 var waitRow = __BY_ID["col-waiting"].children.filter(function(li){ return li.textContent.indexOf("CI 待ち") >= 0; })[0];
 var wta = __walk(waitRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
