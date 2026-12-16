@@ -6,6 +6,9 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 
 ### 修正
 - **TODO に置く項目に `rank` と `rankReason` が無い書き込みを止めるようにしました**（`scripts/yt/board_guard.py`・`skills/board/playbooks/collect/rank.md`・`skills/board/references/items.md`・`skills/board/worker.md`）: 今までは、返事を処理して WAITING から TODO に戻した項目などに `rank` が付いていなくても書き込みを通していました。`rank` の無い項目はページで `rank` のある全項目のあとに出るため、ほかの人を止めている項目が一番下に埋もれていました。これからは、TODO に新しく置く・WAITING や DONE や保留から戻す・TODO の項目の `ask` を変える書き込みで、書き込んだあとの項目に `rank`（数）と `rankReason` が無ければ、`yt.py board writes` と board-guard が止めます。返事を処理するだけ（`handled` だけ）の書き込み、WAITING・DONE への書き込み、TODO にある項目の `ask` を変えない書き込み、保留のままの項目は止めません。今の項目が分からない生の `write_db`（スナップショットの無い `update`）も、判定せずに通します。
+- **`gh` のサブコマンドなら止まらない書き込みを、`gh api` で行うと止めていたのを直しました**（`scripts/yt/stop_gate.py`）: PR の作成（`POST repos/<owner>/<repo>/pulls`）、PR の題名と本文だけの更新（`PATCH repos/<owner>/<repo>/pulls/<番号>`）、自分だけを担当者に足す（`POST repos/<owner>/<repo>/issues/<番号>/assignees`）を止めません。ほかの人を担当者に足す、PR を閉じる、base を変えるなど、ほかの書き込みと、`--hostname` 付き、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中での実行は今までどおり止めます。
+- **ボードで承認した `gh issue close --reason <理由>` が、承認と照合されずに確認で止まっていたのを直しました**（`scripts/yt/stop_gate.py`）: `--reason`（`-r`）の値を、選択肢の `choiceBindings` の `value`（`kind: "close"`）と照らし、同じときだけ通します。GitHub MCP の close は `state_reason`（`not_planned` は `not planned` と同じ）を照らします。違う理由で閉じるとき、承認に理由があるのに理由を省いたり空にしたりしたときは止めます（理由を省くと既定の理由で閉じるため）。
+- **`personalRepos` の Issue への書き込みを、読むだけの処理と同じコマンドに並べると止めていたのを直しました**（`scripts/yt/stop_gate.py`）: `gh issue view > file && cat >> file <<'EOF' … && gh issue edit -F file` のように並べても止めません。承認の要る操作を並べたとき、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中のときは止めます。
 
 ## [4.0.9] - 2026-12-16
 
