@@ -5,7 +5,7 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 ## [Unreleased]
 
 ### 修正
-- **外への操作を名指す選択肢に `choiceBindings` が無い書き込みを止めるようにしました**（`scripts/yt/board_guard.py`・`skills/board/references/items.md`）: 今までは、「Linear に Issue を立てて進める」のような選択肢に操作の束縛を付け忘れても書き込みを通していました。そのため、ユーザーがボードで選んでも `approval grant` が操作に結びつかず、窓口が実行するときに停止ゲートの確認が出ていました。これからは、起票・Issue を立てる・投稿・送る・返信・コメント・マージ・閉じる（close・merge・post・send を含む）を名指す選択肢に `choiceBindings` も `choiceWork` も無ければ、`yt.py board writes` と board-guard が止め、付ける束縛の形（`action`・`target`、閉じるなら `kind: close`）を例で出します。ユーザー自身の操作の報告（「送った」「マージした」「投稿済み」）、しない・待つ選択肢（「やらない」「見送る」「マージを待つ」）、「自分で…」の選択肢、WAITING・DONE への書き込み、返事を処理するだけの書き込みは止めません。
+- **外への操作を名指す選択肢に `choiceBindings` が無い書き込みを止めるようにしました**（`scripts/yt/board_guard.py`・`skills/board/references/items.md`）: 今までは、「Linear に Issue を立てて進める」のような選択肢に操作の束縛を付け忘れても書き込みを通していました。そのため、ユーザーがボードで選んでも `approval grant` が操作に結びつかず、窓口が実行するときに停止ゲートの確認が出ていました。これからは、起票・Issue を立てる・投稿・送る・返信・コメント・マージ・閉じる（close・merge・post・send を含む）を名指す選択肢に `choiceBindings` も `choiceWork` も無ければ、`yt.py board writes` と board-guard が止め、付ける束縛の形（`action`・`target`、閉じるなら `kind: close`）を例で出します。ユーザー自身の操作の報告（「送った」「マージした」「投稿済み」）、しない・待つ・不要の選択肢（「やらない」「見送る」「マージ待ち」「返信不要」）、操作の前後の作業や決め（「マージ後に確認する」「送る前に見せて」「閉じるか決める」「返信案を作って」）、「自分で…」の選択肢、WAITING・DONE への書き込み、返事を処理するだけの書き込みは止めません。
 
 ## [4.0.9] - 2026-12-16
 

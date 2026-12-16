@@ -1163,6 +1163,9 @@ check "writes_accepts_external_choice_with_binding" \
 check "writes_accepts_user_report_choice_without_binding" \
   "$(xb_writes '{"chat-x-3": {"column": "you", "rank": 1, "rankReason": "r", "title": "報告", "ask": "送った？", "choices": ["送った", "マージした", "やらない", "まだ残す", "見送る", "マージを待つ", "自分で投稿する", "投稿済み（Slack）"]}}')" \
   "exit=0" yes
+check "writes_accepts_non_operation_choice_without_binding: 操作の前後の作業・決め・不要・待ちの選択肢は止めない" \
+  "$(xb_writes '{"chat-x-4": {"column": "you", "rank": 1, "rankReason": "r", "title": "決め", "ask": "どうする？", "choices": ["マージ後に確認する", "返信文を見せて", "返信不要", "Post-mortem を読む", "マージ待ち", "閉じるか決める", "送る前に見せて", "クローズ候補を見る"]}}')" \
+  "exit=0" yes
 check "writes_accepts_work_session_choice_without_binding: choiceWork の選択肢は作業のセッションが聞き直すため束縛を求めない" \
   "$(xb_writes '{"issue-acme-app-9": {"column": "you", "rank": 1, "rankReason": "r", "title": "着手", "ask": "始める？", "url": "https://github.com/acme/app/issues/9", "choices": ["直して PR を出してマージまで進める", "やらない"], "choiceWork": {"直して PR を出してマージまで進める": "build"}}}')" \
   "exit=0" yes

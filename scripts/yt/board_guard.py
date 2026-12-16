@@ -94,12 +94,13 @@ BOT_REPLY_ASK_RE = re.compile(r"bot[の\s]*(?:コメント|指摘).*対応")
 # 選ぶと窓口が外への操作（停止ゲートで止まる起票・投稿・マージ・クローズ）を行う選択肢
 EXTERNAL_CHOICE_RE = re.compile(
     r"起票|[Ii]ssue\s*を?\s*(?:立て|作|起こ)|投稿|送る|送信|送って|返信|コメント(?:する|して|を(?:書|付|残|返|投稿|送))"
-    r"|マージ|閉じ(?:る|て)|クローズ|(?<![A-Za-z])(?i:close|merge|post|send)(?![A-Za-z])"
+    r"|マージ|閉じ(?:る|て)|クローズ|(?<![A-Za-z-])(?i:close|merge|post|send)(?![A-Za-z-])"
 )
-MERGE_CHOICE_RE = re.compile(r"マージ|(?<![A-Za-z])(?i:merge)(?![A-Za-z])")
-CLOSE_CHOICE_RE = re.compile(r"閉じ(?:る|て)|クローズ|(?<![A-Za-z])(?i:close)(?![A-Za-z])")
-# ユーザー自身の操作の報告・しない・待つ選択肢（「送った」「マージしない」「見送る」「自分で投稿する」）
-USER_REPORT_CHOICE_RE = re.compile(r"(?:た|だ|済み|ずみ|ない|ず|待つ)$|見送|自分で")
+MERGE_CHOICE_RE = re.compile(r"マージ|(?<![A-Za-z-])(?i:merge)(?![A-Za-z-])")
+CLOSE_CHOICE_RE = re.compile(r"閉じ(?:る|て)|クローズ|(?<![A-Za-z-])(?i:close)(?![A-Za-z-])")
+# 操作そのものではない選択肢: ユーザー自身の操作の報告（「送った」）、しない・待つ（「マージしない」「見送る」「マージ待ち」「返信不要」）、
+# 「自分で投稿する」、操作の前後の別の作業や決め（「マージ後に確認する」「送る前に見せて」「閉じるか決める」「返信案を作って」「クローズ候補を見る」）
+USER_REPORT_CHOICE_RE = re.compile(r"(?:た|だ|済み|ずみ|ない|ず|待つ|後)$|見送|自分で|待ち|不要|前に|後[にでの]|か(?:どうか)?(?:後で)?決め|候補|(?:文|案)を")
 TRAILING_NOTE_RE = re.compile(r"\s*[（(][^（）()]*[)）]\s*$")
 PATH_ONLY_DETAIL_RE = re.compile(
     r"^(?:[^\n]{0,24}[:：][ \t]*)?(?:(?:~|\./|\.\./|/[A-Za-z0-9._-]+/)[ A-Za-z0-9._/-]*|[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+\.(?:md|txt|json|ya?ml|html))$"
@@ -547,13 +548,14 @@ def validate_write_docs(
                     hard_problems.append(f"- {doc_id}: {cb_err}")
         if (
             eff_item.get("column") not in ("waiting", "done")
-            and (entry["op"] == "set" or isinstance(old_item, dict) or "choices" in d)
+            # 今の項目が分からない update（スナップショットが無い生の write_db）は、保存済みの束縛と列を知らないので判定しない
+            and (entry["op"] == "set" or isinstance(old_item, dict))
             and any(k in d for k in ("choices", "choiceBindings", "choiceWork", "column"))
         ):
             problem = _unbound_external_choices(doc_id, eff_item.get("choices"), eff_cb, eff_item.get("choiceWork"))
             if problem:
                 hard_problems.append(problem)
-        rec_col =d["column"] if "column" in d else (old_item.get("column") if isinstance(old_item, dict) else ("you" if entry["op"] == "set" else None))
+        rec_col = d["column"] if "column" in d else (old_item.get("column") if isinstance(old_item, dict) else ("you" if entry["op"] == "set" else None))
         rec_detail = d["detail"] if "detail" in d else (old_item.get("detail") if isinstance(old_item, dict) else None)
         rec_wait = d["waitFor"] if "waitFor" in d else (old_item.get("waitFor") if isinstance(old_item, dict) else "")
         rec_wait_s = str(rec_wait or "").strip() if rec_wait is not None else ""
