@@ -5,7 +5,8 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 ## [Unreleased]
 
 ### 修正
-- **Release の承認を、サブコマンドとタグまで照合するようにしました**（`scripts/yt/stop_gate.py`・`scripts/yt/approval.py`）: 今までは同じリポジトリの Release の承認が残っていると、別のタグの削除や本文の書き換えも承認と一致したとみなして通りました。`choiceBindings` の `deploy` の `target` は `gh-release:owner/repo:<サブコマンド>:<タグ>`（例 `gh-release:owner/repo:edit:v4.0.0`）で書きます。タグはサブコマンドの直後に書いたコマンドだけが通ります。本文（`--notes` など）と添付ファイルは照合しません。
+- **Release の承認を、サブコマンドとタグまで照合するようにしました**（`scripts/yt/stop_gate.py`・`scripts/yt/approval.py`）: 今までは同じリポジトリの Release の承認が残っていると、別のタグの削除や本文の書き換えも承認と一致したとみなして通りました。`choiceBindings` の `deploy` の `target` は `gh-release:owner/repo:<サブコマンド>:<タグ>`（例 `gh-release:owner/repo:edit:v4.0.0`）で書きます。タグは大文字と小文字を区別し、サブコマンドの直後に書いたコマンドだけが通ります。本文（`--notes` など）と添付ファイルは照合しません。
+- **`gh release new`（`create` の別名）も承認の対象にしました**: 今までは確認なしで Release を作れました。
 - **互換性**: サブコマンドとタグの無い旧形式の `gh-release:owner/repo` は、ボードへの書き込みと `approval grant` で「target を読めません」と止まります。旧形式で記録済みの承認も通らなくなるので、項目を新しい形式で出し直してください。
 
 ## [4.0.2] - 2026-12-16

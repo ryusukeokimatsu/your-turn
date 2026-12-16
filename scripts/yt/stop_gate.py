@@ -430,9 +430,9 @@ def _classify_gh(
             p_parts = None if body_bad else parts
         return {"action": "external_post", "label": f"gh {cat} {sub}", "targets": [tgt], "displayHint": tgt, "postKind": p_kind, "postParts": p_parts, "strictAllow": strict_ok}
 
-    if cat == "release" and sub in ("create", "delete", "edit", "upload", "delete-asset"):
-        # 対象はサブコマンドとタグ（サブコマンドの直後の語）まで。タグがその位置に無ければ確認で止める
-        tgt = f"gh-release:{eff_slug or eff_cwd}:{sub}:{rest[2] if len(rest) > 2 else ''}"
+    if cat == "release" and sub in ("create", "new", "delete", "edit", "upload", "delete-asset"):
+        # 対象はサブコマンド（new は create の別名）とタグ（サブコマンドの直後の語）まで。タグがその位置に無ければ確認で止める
+        tgt = f"gh-release:{eff_slug or eff_cwd}:{'create' if sub == 'new' else sub}:{rest[2] if len(rest) > 2 else ''}"
         return {"action": "deploy", "label": f"gh release {sub}", "targets": [tgt], "displayHint": tgt, "strictAllow": bool(single_clean and eff_slug and GH_RELEASE_RE.fullmatch(tgt) and not repo_conflict and not has_web)}
 
     if cat == "api":

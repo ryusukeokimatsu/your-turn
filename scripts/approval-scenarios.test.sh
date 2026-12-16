@@ -854,6 +854,8 @@ def scenario_15_release_approval_binds_subcommand_and_tag() -> Tuple[bool, str]:
         return False, "release grant failed"
     for tag, cmd in (
         ("other_tag", "gh release edit v3.0.0 -R acme/webapp --notes x"),
+        ("other_case_tag", "gh release edit V4.0.0 -R acme/webapp --notes x"),
+        ("create_alias", "gh release new v4.0.0 -R acme/webapp --notes x"),
         ("other_subcommand", "gh release delete v4.0.0 -R acme/webapp -y"),
         ("upload", "gh release upload v4.0.0 a.zip -R acme/webapp"),
         ("other_repo", "gh release edit v4.0.0 -R other/repo --notes x"),
