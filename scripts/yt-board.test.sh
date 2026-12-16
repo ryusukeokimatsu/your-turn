@@ -634,7 +634,7 @@ check "Issue#143: ルートが配列の JSON を含む --board は fail-closed�
 ISO_BOARD="$WORK/iso-board"
 mkdir -p "$ISO_BOARD"
 cat >"$ISO_BOARD/pr-subsec.json" <<'EOF'
-{"title":"Subsec","column":"you","ask":"どうする？","reply":"進める","repliedAt":"2026-12-12T00:00:00.500Z","handledAt":"2026-12-12T00:00:00Z","forwardedAt":"2026-12-12T09:00:00.500+09:00"}
+{"title":"Subsec","no":1,"column":"you","ask":"どうする？","reply":"進める","repliedAt":"2026-12-12T00:00:00.500Z","handledAt":"2026-12-12T00:00:00Z","forwardedAt":"2026-12-12T09:00:00.500+09:00"}
 EOF
 iso_pend="$(python3 -B "$YT" board pending --board "$ISO_BOARD")"
 check "Issue#143: repliedAt(.500Z) > handledAt(Z) を未処理返事として検出する" "$iso_pend" "pr-subsec" yes
@@ -864,6 +864,7 @@ for i in range(1, 61):
         "askVersion": compute_ask_version(det, ch, None),
         "rank": i,
         "rankReason": f"優先度 {i}",
+        "no": i,
         "handledAt": "",
         "updatedAt": "2026-12-10T00:00:00Z",
     }
@@ -926,7 +927,7 @@ PY
 
 sparse_out="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --changes "$WORK/sparse-changes.json" --now 2026-12-15T00:00:00Z)"
 check "v3.4.2: 63 件全渡しでも未変更 59 件は No-Op 除外され新規 3 件 + 順位移動 1 件の計 4 件のみ出力される" \
-  "$(jq -r '[length, (map(.doc_id) | sort | join(",")), (.[] | select(.doc_id == "todo-50") | .data | [has("updatedAt"), has("detail"), .rank] | join(":"))] | join("|")' <<<"$sparse_out")" \
+  "$(jq -r 'map(select(.doc_id != "_seq")) | [length, (map(.doc_id) | sort | join(",")), (.[] | select(.doc_id == "todo-50") | .data | [has("updatedAt"), has("detail"), .rank] | join(":"))] | join("|")' <<<"$sparse_out")" \
   "4|new-mid-1,new-top-1,new-top-2,todo-50|false:false:2.5" yes
 
 if command -v node >/dev/null 2>&1; then
@@ -942,6 +943,7 @@ for (const fnm of fs.readdirSync(bdir)) {
   if (fnm.endsWith(".json")) db[fnm.slice(0, -5)] = JSON.parse(fs.readFileSync(path.join(bdir, fnm), "utf8"));
 }
 for (const op of ops) {
+  if (op.doc_id.startsWith("_")) continue;
   if (op.op === "set") db[op.doc_id] = op.data;
   else Object.assign(db[op.doc_id], op.data);
 }
@@ -961,12 +963,12 @@ diffonly_out="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --cha
 printf '%s\n' "APP-777 新規案件" >"$WORK/sparse-issues.txt"
 diffonly_miss="$(python3 -B "$YT" check missing --board "$WORK/sparse-board" --changes "$WORK/sparse-diffonly.json" --issues "$WORK/sparse-issues.txt" 2>&1)"
 check "v3.4.2: 差分のみ changes でも既存 rank=1 と衝突しない 0.5 が採番され check missing --changes も通過する" \
-  "$(jq -r '[length, .[0].data.rank] | join("|")' <<<"$diffonly_out")|$(grep -c 'APP-777' <<<"$diffonly_miss")" \
+  "$(jq -r 'map(select(.doc_id != "_seq")) | [length, .[0].data.rank] | join("|")' <<<"$diffonly_out")|$(grep -c 'APP-777' <<<"$diffonly_miss")" \
   "1|0.5|0" yes
 
 # 完全同一内容の単体 update は [] になり、askVersion/recommendedChoice 未設定の旧項目はバックフィルされる
 cat >"$SPARSE_DIR/legacy-todo.json" <<'EOF'
-{"column":"you","title":"旧形式","ask":"確認","detail":"おすすめ: 進める\n根拠: `a.py:1`\n読んだもの: a.py","choices":["進める","待つ"],"handledAt":""}
+{"column":"you","title":"旧形式","no":61,"ask":"確認","detail":"おすすめ: 進める\n根拠: `a.py:1`\n読んだもの: a.py","choices":["進める","待つ"],"handledAt":""}
 EOF
 noop_and_backfill="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --changes - <<'EOF'
 {
@@ -988,7 +990,7 @@ noop_and_backfill="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" 
 EOF
 )"
 check "v3.4.2: 完全同一項目は 0 件に除外しつつ、recommendedChoice/askVersion 欠落の旧項目はバックフィルする" \
-  "$(jq -r '[length, .[0].doc_id, .[0].data.recommendedChoice, ((.[0].data.askVersion | length) == 12)] | join("|")' <<<"$noop_and_backfill")" \
+  "$(jq -r 'map(select(.doc_id != "_seq")) | [length, .[0].doc_id, .[0].data.recommendedChoice, ((.[0].data.askVersion | length) == 12)] | join("|")' <<<"$noop_and_backfill")" \
   "1|legacy-todo|進める|true" yes
 
 # Codex レビュー回帰:
@@ -996,10 +998,10 @@ check "v3.4.2: 完全同一項目は 0 件に除外しつつ、recommendedChoice
 # 2) 旧項目への ORDER_ONLY 更新で updatedAt を進めず userMovedAt を壊さないこと
 # 3) 既存 links に原典 URL を持つ項目で同じ links + 新しい detail を渡しても No-Op 除去後に board-guard が誤拒否しないこと
 cat >"$SPARSE_DIR/legacy-manual.json" <<'EOF'
-{"column":"you","title":"旧手並べ","ask":"確認","detail":"おすすめ: 進める\n根拠: `a.py:1`\n読んだもの: a.py","choices":["進める","待つ"],"rank":90,"rankReason":"旧理由","userAfter":"todo-01","userMovedAt":"2026-12-11T00:00:00Z","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}
+{"column":"you","title":"旧手並べ","no":62,"ask":"確認","detail":"おすすめ: 進める\n根拠: `a.py:1`\n読んだもの: a.py","choices":["進める","待つ"],"rank":90,"rankReason":"旧理由","userAfter":"todo-01","userMovedAt":"2026-12-11T00:00:00Z","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}
 EOF
 cat >"$SPARSE_DIR/links-source-only.json" <<'EOF'
-{"column":"you","title":"links原典","ask":"確認","detail":"おすすめ: 進める\n根拠: 旧根拠 #1","choices":["進める","待つ"],"recommendedChoice":"進める","links":[{"label":"PR","url":"https://github.com/acme/app/pull/1"}],"handledAt":""}
+{"column":"you","title":"links原典","no":63,"ask":"確認","detail":"おすすめ: 進める\n根拠: 旧根拠 #1","choices":["進める","待つ"],"recommendedChoice":"進める","links":[{"label":"PR","url":"https://github.com/acme/app/pull/1"}],"handledAt":""}
 EOF
 codex_reg_out="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --now 2026-12-15T00:00:00Z --changes - <<'EOF'
 {
@@ -1015,7 +1017,7 @@ codex_reg_out="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --no
 EOF
 )"
 check "v3.4.2 Codex回帰: 差分複数区間挿入(X<1<2<Y<3)・既存順位移動(0.25)・旧項目ORDER_ONLYのupdatedAt非更新・既存links原典保持更新が通る" \
-  "$(jq -r '[length, (.[] | select(.doc_id=="todo-03") | .data.rank), ((.[] | select(.doc_id=="new-slot-1") | .data.rank) < 1), (((.[] | select(.doc_id=="new-slot-3") | .data.rank) > 2) and ((.[] | select(.doc_id=="new-slot-3") | .data.rank) < 4)), (.[] | select(.doc_id=="legacy-manual") | (.data | has("updatedAt"))), (.[] | select(.doc_id=="links-source-only") | (.data | has("links")))] | join("|")' <<<"$codex_reg_out")" \
+  "$(jq -r 'map(select(.doc_id != "_seq")) | [length, (.[] | select(.doc_id=="todo-03") | .data.rank), ((.[] | select(.doc_id=="new-slot-1") | .data.rank) < 1), (((.[] | select(.doc_id=="new-slot-3") | .data.rank) > 2) and ((.[] | select(.doc_id=="new-slot-3") | .data.rank) < 4)), (.[] | select(.doc_id=="legacy-manual") | (.data | has("updatedAt"))), (.[] | select(.doc_id=="links-source-only") | (.data | has("links")))] | join("|")' <<<"$codex_reg_out")" \
   "5|0.25|true|true|false|false" yes
 
 mkdir -p "$WORK/respace-board/items"
@@ -1040,16 +1042,16 @@ check "v3.4.2 Round3回帰: 全体再採番(need_respace)発生時も同一バ�
 LT="$WORK/light-board"
 mkdir -p "$LT"
 cat >"$LT/issue-acme-20.json" <<'EOF'
-{"title":"Issue #20","column":"you","url":"https://github.com/acme/app/issues/20","work":"acme/app#20","ask":"作業のセッションで始めるか","choices":["始める","やらない"],"choiceWork":{"始める":"build"},"detail":"長い説明","reply":"始める","replyNote":"テストも足す","repliedAt":"2026-12-10T01:00:00Z","handledAt":""}
+{"title":"Issue #20","no":20,"column":"you","url":"https://github.com/acme/app/issues/20","work":"acme/app#20","ask":"作業のセッションで始めるか","choices":["始める","やらない"],"choiceWork":{"始める":"build"},"detail":"長い説明","reply":"始める","replyNote":"テストも足す","repliedAt":"2026-12-10T01:00:00Z","handledAt":""}
 EOF
 cat >"$LT/pr-acme-app-21.json" <<'EOF'
-{"title":"PR 21","column":"you","session":"session_w21","url":"https://github.com/acme/app/pull/21","ask":"どうする","choices":["直す"],"detail":"長い説明","reply":"直す","repliedAt":"2026-12-10T01:01:00Z","handledAt":""}
+{"title":"PR 21","no":21,"column":"you","session":"session_w21","url":"https://github.com/acme/app/pull/21","ask":"どうする","choices":["直す"],"detail":"長い説明","reply":"直す","repliedAt":"2026-12-10T01:01:00Z","handledAt":""}
 EOF
 cat >"$LT/chat-done-dep.json" <<'EOF'
-{"title":"前提","column":"done","ask":"済み","handledAt":""}
+{"title":"前提","no":22,"column":"done","ask":"済み","handledAt":""}
 EOF
 cat >"$LT/chat-wait-dep.json" <<'EOF'
-{"title":"前提待ち","column":"waiting","ask":"前提を待つ","waitFor":"chat-done-dep が終わったら再開","handledAt":"","updatedAt":"2026-12-09T00:00:00Z"}
+{"title":"前提待ち","no":23,"column":"waiting","ask":"前提を待つ","waitFor":"chat-done-dep が終わったら再開","handledAt":"","updatedAt":"2026-12-09T00:00:00Z"}
 EOF
 lt_plan="$(YOUR_TURN_STATE_DIR="$WORK/lt-state" python3 -B "$YT" board pending --board "$LT" --plan)"
 check "pending --plan が choiceWork の選択肢を選んだ返事を dispatch_session にし、手順書・対象・補足・項目ファイルを返す" \
@@ -1071,9 +1073,10 @@ check "board writes が同じ選択肢を choiceBindings と choiceWork の両�
 echo '{"issue-acme-20": {"column": "waiting", "ask": "作業のセッションが進める", "waitFor": "session_w20 の報告", "detail": "", "handled": true}, "chat-new-1": {"title": "新規", "column": "you", "ask": "?"}}' >"$WORK/lt-changes.json"
 lt_full="$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/lt-changes.json" --now 2026-12-10T02:00:00Z --max-age-minutes 0)"
 lt_slim="$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/lt-changes.json" --now 2026-12-10T02:00:00Z --max-age-minutes 0 --out "$WORK/lt-out")"
+# 新しい項目（chat-new-1）に項番を振るので、項番の最後の番号を残す _seq の書き込みも出る
 check "board writes --out は中身をファイルに置き、write_db に渡す writes には op・doc_id・file_path だけを出す" \
   "$(jq -r '[length, (map(has("data")) | any), (map(.file_path | test("/lt-out/[^/]+[.]json$")) | all)] | map(tostring) | join("|")' <<<"$lt_slim")" \
-  "2|false|true" yes
+  "3|false|true" yes
 check "board writes --out のファイルの中身は、--out なしの出力の data と同じ" \
   "$(jq -c --slurpfile f "$WORK/lt-out/issue-acme-20.json" '(.[] | select(.doc_id=="issue-acme-20") | .data) == $f[0]' <<<"$lt_full")" "true" yes
 lt_req="$(jq -nc --argjson w "$lt_slim" '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: $w}}')"
@@ -1150,6 +1153,57 @@ check "board writes は WAITING の項目の返事を進めただけでは updat
   "$(echo '{"pr-acme-app-50": {"handled": true}}' | python3 -B "$YT" board writes --board "$WR" --changes - 2>/dev/null | jq -r '.[0].data | [has("handledAt"), has("updatedAt")] | map(tostring) | join("|")')" \
   "true|false" yes
 
+# --- 項番（no）。board writes が振り、項目が消えるまで変えない。振った最後の番号は _seq の lastNo に残す
+NB="$WORK/no-board"
+mkdir -p "$NB"
+echo '{"title":"既存 1","no":1,"column":"you","ask":"?","rank":1,"rankReason":"先","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB/a-1.json"
+echo '{"title":"既存 3","no":3,"column":"you","ask":"?","rank":2,"rankReason":"次","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB/a-3.json"
+echo '{"lastNo":9}' >"$NB/_seq.json"
+no_out="$(echo '{"a-1": {"rank": 5, "rankReason": "下げる", "no": 42}, "a-3": {"column": "waiting", "ask": "待つ", "waitFor": "https://github.com/o/r/pull/3", "detail": "", "no": 7}}' \
+  | python3 -B "$YT" board writes --board "$NB" --changes - --now 2026-12-15T00:00:00Z 2>/dev/null)"
+check "item_number_is_stable_when_items_reorder: 並べ替え・列の移動・変更に書いた no では、既存の項番を書き換えない" \
+  "$(jq -r '[(map(.data | has("no")) | any), (map(.doc_id) | sort | join(","))] | map(tostring) | join("|")' <<<"$no_out")" "false|a-1,a-3" yes
+no_new_err="$WORK/no-new.err"
+no_new="$(echo '{"chat-n1": {"title": "新 1", "ask": "?"}, "chat-n2": {"title": "新 2", "ask": "?"}}' \
+  | python3 -B "$YT" board writes --board "$NB" --changes - --now 2026-12-15T00:00:00Z 2>"$no_new_err")"
+check "item_number_is_not_reused_after_item_removed: 消えた項目の番号（4〜9）を使い直さず、_seq の lastNo の次から変更の順に振る" \
+  "$(jq -r '[(.[] | select(.doc_id=="chat-n1") | .data.no), (.[] | select(.doc_id=="chat-n2") | .data.no), (.[] | select(.doc_id=="_seq") | .op + ":" + (.data.lastNo | tostring))] | map(tostring) | join("|")' <<<"$no_new")" \
+  "10|11|update:11" yes
+check "board writes は振った項番を標準エラーに出す（--out でも報告のリンクに使えるように）" "$(cat "$no_new_err")" "項番: chat-n1=#10, chat-n2=#11" yes
+NB2="$WORK/no-board-legacy"
+mkdir -p "$NB2"
+echo '{"title":"新しめ","column":"you","ask":"?","updatedAt":"2026-12-12T00:00:00Z","handledAt":""}' >"$NB2/late.json"
+echo '{"title":"古め","column":"waiting","ask":"待つ","waitFor":"https://github.com/o/r/pull/9","updatedAt":"2026-12-01T00:00:00Z","handledAt":""}' >"$NB2/early.json"
+echo '{"title":"番号あり","no":5,"column":"done","ask":"済み","updatedAt":"2026-12-01T00:00:00Z","handledAt":""}' >"$NB2/numbered.json"
+no_legacy="$(echo '{}' | python3 -B "$YT" board writes --board "$NB2" --changes - --now 2026-12-15T00:00:00Z 2>/dev/null)"
+check "board writes は項番の無い既存の項目に、今ある最大の項番の次から updatedAt の古い順に振り、updatedAt は変えない" \
+  "$(jq -r '[(.[] | select(.doc_id=="early") | .data.no), (.[] | select(.doc_id=="late") | .data.no), (map(select(.doc_id != "_seq") | .data | keys | join(",")) | unique | join(";")), (.[] | select(.doc_id=="_seq") | .op + ":" + (.data.lastNo | tostring))] | map(tostring) | join("|")' <<<"$no_legacy")" \
+  "6|7|no|set:7" yes
+check "item_number_is_not_reused_after_item_removed: 変更に _seq を書くと止まる（lastNo を巻き戻して消えた番号を使い直さない）" \
+  "$(echo '{"_seq": {"lastNo": 2}}' | python3 -B "$YT" board writes --board "$NB" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
+NB3="$WORK/no-board-noseq"
+mkdir -p "$NB3"
+echo '{"title":"9","no":9,"column":"you","ask":"?","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB3/n9.json"
+echo '{"title":"10","no":10,"column":"done","ask":"済み","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB3/n10.json"
+check "item_number_is_not_reused_after_item_removed: _seq が無く振る項目も無い回でも、今ある最大の項番を _seq に残す" \
+  "$(echo '{}' | python3 -B "$YT" board writes --board "$NB3" --changes - 2>/dev/null | jq -c '.')" '[{"op":"set","collection":"items","doc_id":"_seq","data":{"lastNo":10}}]' yes
+NB4="$WORK/no-board-dup"
+mkdir -p "$NB4"
+echo '{"lastNo":10}' >"$NB4/_seq.json"
+echo '{"title":"先","no":10,"column":"you","ask":"?","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB4/chat-a.json"
+echo '{"title":"後","no":10,"column":"you","ask":"?","updatedAt":"2026-12-09T00:00:00Z","handledAt":""}' >"$NB4/chat-b.json"
+check "2 つのセッションが同じ項番を振った項目は、ID の順で最初の項目に残し、ほかを振り直す" \
+  "$(echo '{}' | python3 -B "$YT" board writes --board "$NB4" --changes - 2>/dev/null | jq -r '[(.[] | select(.doc_id=="chat-a") | .data.no) // "keep", (.[] | select(.doc_id=="chat-b") | .data.no), (.[] | select(.doc_id=="_seq") | .data.lastNo)] | map(tostring) | join("|")')" \
+  "keep|11|11" yes
+no_req="$(jq -nc --argjson w "$no_legacy" '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: $w}}')"
+no_dec="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard-no" python3 -B "$YT" hook board-guard <<<"$no_req" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
+check "board-guard は項番と _seq だけの書き込みを止めない" "${no_dec:-none}" "none" yes
+echo '{"title":"返事あり","no":4,"column":"you","ask":"?","reply":"A","repliedAt":"2026-12-12T00:00:00Z","handledAt":""}' >"$NB/a-4.json"
+check "pending --plan は項目の項番を no で返す（窓口の報告で項番のリンクを作るため）" \
+  "$(python3 -B "$YT" board pending --board "$NB" --plan | jq -r '.items[] | select(.id=="a-4") | .no')" "4" yes
+PLAYBOOKS="$(cd "$(dirname "$0")/../skills/board/playbooks" && pwd)"
+check "report_refers_items_by_number_link: 返事の報告（answer.md）が項目を項番のリンクで指す" "$(cat "$PLAYBOOKS/answer.md")" '`#<no>` に `<boardUrl>#<no>` へのリンクを付けた項番のリンク' yes
+check "report_refers_items_by_number_link: 集める回の報告の形（collect.md）が項目を項番のリンクで指す" "$(cat "$PLAYBOOKS/collect.md")" '`#<no>` に `<boardUrl>#<no>` へのリンクを付けた項番のリンク' yes
 # --- 外への操作の選択肢に choiceBindings が無い書き込みを拒む（選んでも approval grant が結びつかず確認が出るため） ---
 XB="$WORK/ext-choice-board"
 mkdir -p "$XB"
