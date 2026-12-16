@@ -681,6 +681,9 @@ body.dragging .drop.over{border-color:var(--you)}
         var patch = last
           ? {reply: last.reply || "", replyNote: last.replyNote || "", repliedAt: last.repliedAt, replyId: last.replyId || "", replies: kept}
           : {reply: "", replyNote: "", repliedAt: cur.handledAt || "", replyId: "", replies: kept};
+        // 返事の無い状態に戻すときは、取り消した補足だけを下書きに残す（選択だけ直したいときに、補足を書き直さずに済むように）。
+        // 選択は下書きに入れない。戻したあとは返事が無いので外れ、書き込みに失敗したときは保存済みの選択のまま出る。
+        if(!last && cur.replyNote) drafts[id] = {note: cur.replyNote, base: askKey(cur)};
         write(undo, id, patch, "Reply undone.");
       });
       r.appendChild(undo);
