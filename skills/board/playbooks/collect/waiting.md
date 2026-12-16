@@ -1,6 +1,6 @@
 # 待ち先の照合で挙がった項目を動かす
 
-`python3 -B <プラグインのルート>/scripts/yt.py board pending --board <書き出したフォルダ> --plan` の `waiting` が空でないときに、窓口が読む（集める手順 [../collect.md](../collect.md) の「ボードの更新」と、返事を進める手順 [../answer.md](../answer.md) の手順 2 から）。挙がった項目を、区分ごとに次のとおり TODO か DONE に移す。連絡ツールのリンクを開く前にも現在の `profile.md` の読む範囲を当て、範囲外にした対象は開かずに今の状態を保つ。
+`python3 -B <プラグインのルート>/scripts/yt.py board pending --board <書き出したフォルダ> --plan` の `waiting` が空でないときに、窓口が読む（集める手順 [../collect.md](../collect.md) の「ボードの更新」と、返事を進める手順 [../answer.md](../answer.md) の手順 2 から）。挙がった項目を、区分ごとに次のとおり TODO か DONE に移す（状況確認だけの回では移さず、報告に出す）。「取得できなかったもの」の区分は列を動かさず、報告の「取得できなかったもの」に書く。元の置き場の最後の動きから 3 営業日たった WAITING の項目を TODO に出す決まりなど、すべての WAITING の項目に当てる決まりは [../collect.md](../collect.md) の「ボードの更新」にある。連絡ツールのリンクを開く前にも現在の `profile.md` の読む範囲を当て、範囲外にした対象は開かずに今の状態を保つ。
 
 - `waiting` の「人の動きがあった待ちの項目」「人の動きがあった ON HOLD の項目」（`yt.py check woken` と同じ判定）を読む。待つ対象（`url` と `waitFor`、どちらも無ければ `links` と `detail`）に書いた PR（および ON HOLD 項目の対象 PR・GitHub Issue）に、項目の `updatedAt`（ON HOLD は保留時刻以降）より後に人（bot でも自分でもない人）のレビューかコメントが付いた項目が挙がる。`waitFor` や `hold` にかかわらず、挙がった項目は `hold: false` にして TODO に移し、だれが何をしたか（approve、コメント）を `ask` に書く。
 - 同じ `waiting` のほかの区分（`yt.py check done` と同じ判定）を読む。次の待ちの項目が挙がる
