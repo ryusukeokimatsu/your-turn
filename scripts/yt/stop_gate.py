@@ -493,7 +493,7 @@ def _classify_gh(
         strict_ok = bool(single_clean and not repo_conflict and (m_rn or m_ro or (eff_slug and ep == "graphql")))
         f_keys = {k for k, _ in api_fields} if (api_fields and not bad_api and not has_input) else {"?"}
         # gh pr create・edit と同じ書き込み（ラッパーは引数を足せるので除く）
-        if not wrap and ((m_ro and not bad_api and method in ("", "POST") and ep[m_ro.end(1):].rstrip("/") == "/pulls") or (
+        if not (wrap or has_host) and ((m_ro and not bad_api and method in ("", "POST") and ep[m_ro.end(1):].rstrip("/") == "/pulls") or (
             rn_kind == "pulls" and rn_tail in ("", "/") and method == "PATCH" and f_keys <= {"title", "body"}
         )):
             return None
@@ -626,7 +626,7 @@ def _detect_bash_hits(
                         hits.append(_deploy_hit(f"{prog} {s_pos[0]}", cur_cwd, bool(single_clean and not hds)))
             hits.extend(dict(sh_hit, strictAllow=False) for nc in nested for sh_hit in _detect_bash_hits(nc, cur_cwd, depth + 1))
             continue
-        h = _classify_gh(argv, cur_cwd, single_clean, hds, (bot_check if depth == 0 else None), deadline, had_prefix) if prog == "gh" else (_classify_git(argv, cur_cwd, single_clean) if prog == "git" else None)
+        h = _classify_gh(argv, cur_cwd, single_clean, hds, (bot_check if depth == 0 else None), deadline, had_prefix or depth > 0) if prog == "gh" else (_classify_git(argv, cur_cwd, single_clean) if prog == "git" else None)
         if h is not None:
             hits.append(h)
         elif _is_deploy_argv(argv0, prog, args):
