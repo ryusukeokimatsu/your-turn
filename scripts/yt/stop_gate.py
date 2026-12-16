@@ -40,7 +40,7 @@ _MCP_READONLY_RE = re.compile(r"(?:^|__)(?:get|list|search|read|fetch|view|find|
 _MCP_DRAFT_SAFE_RE = re.compile(r"(?:(?:^|__)(?:create|save|update|make|new)_draft$|_send_message_draft$)", re.I)
 _MCP_REMOTE_SESSION_RE = re.compile(r"^mcp__(?:claude-code-remote|claude_code_remote)__([a-z0-9_]+)$")
 _MCP_EXT_WRITE_RE = re.compile(r"(?:send|post|reply|comment|create_issue|delete_issue|delete_session|create_pull_request_review|pull_request_review_write|forward_message|schedule_message|submit_diff_review)", re.I)
-NO_ASK = "ボードとの二重承認にしないため確認画面は出さずに止めました。窓口がボードの TODO に載せてください。"
+NO_ASK = "二重承認を避け確認画面は出しません。窓口がボードの TODO に載せてください。"
 _LINEAR_TERMINAL_STATES = {"done", "canceled", "cancelled", "completed", "duplicate", "wontfix", "won't fix"}
 
 
@@ -694,11 +694,10 @@ def _detect_mcp_hits(tool_name: str, ti: object, bot_check: BotThreadChecker = N
         return []
     tgts, concrete = ([str(ti["urlOrId"]).strip()], True) if ("submit_diff_review" in tl and _s(ti, "urlOrId")) else _extract_mcp_targets(tool_name, ti)
     m_parts = [("T:" if k in ("title", "summary") else "B:") + str(ti[k]) for k in ("text", "body", "message", "comment", "title", "description", "summary") if isinstance(ti.get(k), str) and ti[k].strip()] + ([f"S:{st_l or _s(ti, 'state_reason').replace('_',' ')}"] if m_kind == "close" else [])
-    # 担当の Linear Issue（ボードが assignedToMe を付けた項目）への、人のメンションの無い新しいコメントは通す。ほかは確認画面を出さない
-    iid, lc = _s(ti, "issueId", "issue_id").lower(), "linear" in tl and re.search(r"(?:save|create)_comment", tl)
-    if lc and not ti.get("id") and iid and not re.search(r"@\w|<user\b|/profiles/", _s(ti, "body")) and any(str(k).lower() == f"issue-{iid}" and isinstance(v, dict) and v.get("assignedToMe") is True for k, v in (_snapshot()[0] or {}).items()):
-        return []
-    return [_hit("external_post", tool_name, tgts, postKind=m_kind, postParts=m_parts, strictAllow=concrete, noAsk=bool(lc))]
+    # 担当の Linear Issue への記録のコメントは承認不要
+    iid, lc = "issue-" + _s(ti, "issueId").lower(), re.fullmatch(r"mcp__(?:claude_ai_)?linear__(?:save|create)_comment", tl)
+    free = lc and set(ti) <= {"issueId", "body"} and not re.search(r"@\w|<\s*user|/profiles/", _s(ti, "body"), re.I) and any(k.lower() == iid and isinstance(v, dict) and v.get("assignedToMe") is True for k, v in (_snapshot()[0] or {}).items())
+    return [_hit("external_post", tool_name, tgts, postKind=m_kind, postParts=m_parts, strictAllow=concrete, noAsk=bool(lc), free=free)]
 
 
 def _invocation_key(payload: dict, fallback_cwd: str = "") -> str:
@@ -739,7 +738,10 @@ def _run(fetchers: Optional[Fetchers] = None, bot_check: BotThreadChecker = None
                        f"1 操作ずつに分け、ボードの TODO に choiceBindings の選択肢を載せて選ばれたら `{GRANT}` で通ります（人がその場で許可するならこの確認で Yes）。")
         return 0
     decision, reason = gate(hits[0], _invocation_key(payload, cwd), _s(payload, "tool_use_id"), _s(payload, "transcript_path"), fetchers=fetchers, deadline=dl)
-    _emit_decision("deny" if (na and decision == "ask") else decision, NO_ASK * (na and decision == "ask") + reason)
+    if hits[0].get("free") and decision != "allow":
+        return 0
+    na = na and decision == "ask"
+    _emit_decision("deny" if na else decision, NO_ASK * na + reason)
     return 0
 
 

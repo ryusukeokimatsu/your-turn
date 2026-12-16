@@ -12,7 +12,7 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 - **PR の項目の ID（`pr-<リポジトリ名>-<番号>`）のリポジトリ名にハイフンがあると、owner を読み違えて承認できなかったのを直しました**（`scripts/yt/approval.py`）: ID と項目の URL が同じ PR を指すときは、URL を主対象にします。項目の `repo` 欄が URL と食い違うときは、今までどおり弾きます。
 - **ラベル付与とレビュー依頼で止まったときの案内に、`choiceBindings` の `value`（ラベル名・依頼先）を出します**（`scripts/yt/approval.py`）: 案内のとおりに書いた選択肢が、`value` が無いとして弾かれていました。
 
-- **自分が担当の Linear の Issue への記録のコメントを止めていたのを直しました**（`scripts/yt/stop_gate.py`・`skills/board/playbooks/collect.md`）: ボードが担当として集めた Issue（項目に `assignedToMe: true`）への、人のメンションの無い新しいコメントを止めません。メンションがあるとき、ボードに無い Issue、既存のコメントの書き換えは止め、確認画面は出さずに `deny` で止めて、窓口がボードに載せるよう案内します。
+- **自分が担当の Linear の Issue への記録のコメントを止めていたのを直しました**（`scripts/yt/stop_gate.py`・`skills/board/playbooks/collect.md`）: ボードが担当として集めた Issue（項目に `assignedToMe: true`）への、人のメンションの無い新しいコメントを止めません。メンションがあるとき、ボードに無い Issue、既存のコメントの書き換え、返信（`parentId`）など本文以外の引数があるときは止め、確認画面は出さずに `deny` で止めて、窓口がボードに載せるよう案内します。
 ### 改善
 - **作業のセッションでは、確認画面を出さずに止めて窓口へ返すようにしました**（`scripts/yt/worker_mode.py`・`skills/board/worker.md`）: 作業のセッションが最初に `yt.py approval worker-mode` を実行すると、承認の無い操作を確認（`ask`）ではなく `deny` で止め、窓口に知らせてボードに載せるよう案内します。止める操作は変わらず、登録していないセッションは今までどおり確認で止まります。
 
