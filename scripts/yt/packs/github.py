@@ -201,6 +201,9 @@ def verify_pr_diff_unchanged(
     return True
 
 
+PR_COMMITS_API_MAX = 250  # GET /pulls/{n}/commits が返す件数の上限（ページを送っても増えない）
+
+
 class GitHubBoardProvider:
     """board_check 向けの GitHub 照会プロバイダ。"""
 
@@ -297,9 +300,15 @@ class GitHubBoardProvider:
                 continue
             seen.add(key)
             events.append({"kind": "push", "login": who or "ghost", "at": c["date"], "url": c.get("url") or "", "fresh": ev_fresh, "after": ev_after})
-        if head and _at(head) is None:
-            # 項目の版が履歴に無く、人の commit が履歴にあると、その commit がいつ積まれたかを見分けられない。黙って落とさず、判定できないとして返す
-            humans = sorted({w for w, h in (_pusher(c) for c in all_commits) if h and w})
+        def _is_human(login: str, utype: str) -> bool:
+            return bool(login) and login != "web-flow" and login != me and utype != "Bot" and not login.endswith("[bot]")
+
+        if len(all_commits) >= PR_COMMITS_API_MAX:
+            # PR の commit の一覧は API が 250 件までしか返さず、それより後の push が見えない
+            events.append({"kind": "undetermined", "login": f"commit が {PR_COMMITS_API_MAX} 件以上", "at": "", "url": ""})
+        elif head and _at(head) is None:
+            # 項目の版が履歴に無く、人の commit（author か committer が人）が履歴にあると、いつ積まれたかを見分けられない。黙って落とさず、判定できないとして返す
+            humans = sorted({w for c in all_commits for w, t in ((c.get("a") or "", c.get("at") or ""), (c.get("c") or "", c.get("ct") or "")) if _is_human(w, t)})
             if humans:
                 events.append({"kind": "undetermined", "login": ",".join(humans), "at": "", "url": ""})
         for e in tl:

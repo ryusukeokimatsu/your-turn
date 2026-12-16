@@ -468,7 +468,19 @@ cat >"$WORK/fx/repos_o_r_pulls_318_commits.json" <<'EOF'
 [{"sha":"b318","html_url":"https://h/c318b","author":{"login":"alice","type":"User"},"committer":{"login":"alice","type":"User"},"commit":{"author":{"name":"alice"},"committer":{"name":"alice","date":"2026-12-16T06:00:00Z"}}}]
 EOF
 echo '[]' >"$WORK/fx/repos_o_r_issues_318_timeline.json"
-for n in 311 312 313 314 315 316 317 318; do echo '{"state":"open","merged_at":null,"body":""}' >"$WORK/fx/repos_o_r_pulls_${n}.json"; done
+# 319: 項目の版が消え、author が人・committer が bot の commit が残る（bot が人のコミットを手元で rebase した形）
+echo "{\"column\":\"done\",\"doneBy\":\"user\",\"reply\":\"済んだ\",\"url\":\"$D31/319\",\"state\":\"aaaaaaa:main:ready\",\"repliedAt\":\"2026-12-15T05:00:00Z\",\"handledAt\":\"2026-12-15T05:00:00Z\"}" >"$WORK/board31/items/pr-o-r-319.json"
+cat >"$WORK/fx/repos_o_r_pulls_319_commits.json" <<'EOF'
+[{"sha":"r319","html_url":"https://h/c319","author":{"login":"alice","type":"User"},"committer":{"login":"renovate[bot]","type":"Bot"},"commit":{"author":{"name":"alice"},"committer":{"name":"renovate[bot]","date":"2026-12-16T00:41:00Z"}}}]
+EOF
+cat >"$WORK/fx/repos_o_r_issues_319_timeline.json" <<'EOF'
+[{"event":"head_ref_force_pushed","actor":{"login":"renovate[bot]","type":"Bot"},"commit_id":"r319","created_at":"2026-12-16T00:41:01Z"}]
+EOF
+# 320: commit が 250 件（API が返す上限）に達した PR。項目の版は 250 件目で、それより後は一覧に出ない
+echo "{\"column\":\"done\",\"doneBy\":\"user\",\"reply\":\"済んだ\",\"url\":\"$D31/320\",\"state\":\"c000250:main:ready\",\"repliedAt\":\"2026-12-15T05:00:00Z\",\"handledAt\":\"2026-12-15T05:00:00Z\"}" >"$WORK/board31/items/pr-o-r-320.json"
+python3 -c 'import json; print(json.dumps([{"sha":"c%06d" % i,"html_url":"https://h/c320-%d" % i,"author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-14T00:00:00Z"}}} for i in range(1, 251)]))' >"$WORK/fx/repos_o_r_pulls_320_commits.json"
+echo '[]' >"$WORK/fx/repos_o_r_issues_320_timeline.json"
+for n in 311 312 313 314 315 316 317 318 319 320; do echo '{"state":"open","merged_at":null,"body":""}' >"$WORK/fx/repos_o_r_pulls_${n}.json"; done
 # 307: 人が bot のコミットのまま force push した（commit は bot の作者・web-flow の署名のまま）
 cat >"$WORK/fx/repos_o_r_pulls_307_commits.json" <<'EOF'
 [{"html_url":"https://h/c307","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T04:00:00Z"}}}]
@@ -510,6 +522,8 @@ check "bootstrap#31: 項目の版が消えて人の commit が履歴にある PR
 check "bootstrap#31: 判定できない PR は、DONE の PR の区分には出さない" "$out31" "pr-o-r-317: " no
 check "bootstrap#31: base を変えて項目の版が消えても、DONE のあとに作った人の commit は挙げる" "$out31" "pr-o-r-318: $D31/318 push alice" yes
 check "bootstrap#31: 人の push を挙げた PR は、判定できないには出さない" "$out31" "pr-o-r-316 の" no
+check "bootstrap#31: 版が消えて、author が人・committer が bot の commit が残る PR は、判定できないとして出す" "$out31" "pr-o-r-319 の $D31/319（判定できない" yes
+check "bootstrap#31: commit が API の上限 250 件に達した PR は、判定できないとして出す" "$out31" "pr-o-r-320 の $D31/320（判定できない" yes
 check "bootstrap#31: 人の動きは専用の区分に出す" "$out31" "## 人の動きがあったユーザーの DONE の PR" yes
 plan31="$(python3 -B "$YT" board pending --board "$WORK/board31" --plan)"
 check "bootstrap#31: board pending --plan の waiting に人の動きがあった DONE の PR が出る" "$plan31" "pr-o-r-302" yes

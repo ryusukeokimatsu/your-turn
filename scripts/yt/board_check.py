@@ -536,7 +536,7 @@ def woken_sections(board, github_provider=None):
                 done_found.extend(hits)
                 unknown = [e for e in events if e["kind"] == "undetermined"]
                 if unknown and not hits:
-                    failed.append(f"{item_id} の {url}（判定できない: 項目の版が履歴に無く、人の commit がある［{unknown[0]['login']}］。DONE のあとに積まれたかを PR で確かめる）")
+                    failed.append(f"{item_id} の {url}（判定できない［{unknown[0]['login']}］。項目の版が履歴に無く人の commit があるか、commit が多すぎて一覧に出ない。DONE のあとに人が積んだかを PR で確かめる）")
             continue
         is_waiting = col == "waiting"
         is_hold = col == "you" and bool(item.get("hold"))
