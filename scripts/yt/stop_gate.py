@@ -397,6 +397,8 @@ def _classify_gh(
                 edit_o = edit_o or (sub == "edit" and opt in ("-m", "--message"))
                 (parts.append(("T:" if opt in ("-t", "--title") else "B:") + val) if not (sub == "edit" and opt in ("-m", "--message")) else None)
                 k += step; continue
+            if cat == "issue" and sub == "close" and opt in ("-r", "--reason") and has_v:
+                parts.append("S:" + val); k += step; continue
             if opt in ("-F", "--body-file") and has_v:
                 bf = _read_body_file(val, eff_cwd, hds or [])
                 (parts.append("B:" + bf) if bf is not None else None); body_bad = body_bad or (bf is None); k += step; continue
@@ -634,13 +636,17 @@ def _detect_bash_hits(
     return hits
 
 
+def _s(d: dict, *ks: str) -> str:
+    return str(next((d[k] for k in ks if d.get(k)), "")).strip()
+
+
 def _extract_mcp_targets(tool_name: str, ti: dict) -> Tuple[List[str], bool]:
-    o, r = str(ti.get("owner") or "").strip(), str(ti.get("repo") or "").strip()
-    pn = str(ti.get("pullNumber") or ti.get("pull_number") or ti.get("issue_number") or "").strip()
+    o, r = _s(ti, "owner"), _s(ti, "repo")
+    pn = _s(ti, "pullNumber", "pull_number", "issue_number")
     tgts = ([f"{o}/{r}#{pn}" if pn.isdigit() else f"{o}/{r}"] if (o and r) else []) + [
         str(ti[k]).strip() for k in ("channel", "channel_id", "room_id", "to", "id", "issueId", "issue_id", "identifier", "session_id") if isinstance(ti.get(k), str) and str(ti.get(k)).strip()
     ]
-    team = str(ti.get("team") or ti.get("teamId") or "").strip()
+    team = _s(ti, "team", "teamId")
     if team and not any(ti.get(k) for k in ("id", "issueId", "issue_id", "identifier")):
         tgts.append(f"linear-team:{team}")
     return (tgts, True) if tgts else ([tool_name], False)
@@ -661,29 +667,29 @@ def _detect_mcp_hits(tool_name: str, ti: object) -> List[Hit]:
     if "merge_diff" in tl:
         return [_hit("merge", tool_name, ["linear-diff-merge:unbound"])]
     if "merge_pull_request" in tl:
-        o, r = str(ti.get("owner") or "").strip(), str(ti.get("repo") or "").strip()
-        pn, sha = str(ti.get("pullNumber") or ti.get("pull_number") or "").strip(), str(ti.get("sha") or "").strip().lower()
+        o, r = _s(ti, "owner"), _s(ti, "repo")
+        pn, sha = _s(ti, "pullNumber", "pull_number"), _s(ti, "sha").lower()
         if not FULL_HEX_OID_RE.fullmatch(sha):
             return [_hit("merge", tool_name, ["gh-pr-merge:missing-match-head-commit"])]
         return [_hit("merge", tool_name, [_merge_key(f"{o}/{r}", pn, sha)], displayHint=f"{o}/{r}#{pn}", strictAllow=True)] if (o and r and pn.isdigit()) else [_hit("merge", tool_name, ["gh-pr-merge:non-standard"])]
     if "linear" in tl and re.search(r"(?:save_issue|update_issue)", tl):
         has_id = bool(ti.get("id") or ti.get("issueId") or ti.get("issue_id"))
-        st_l = str(ti.get("state") or ti.get("status") or ti.get("stateName") or "").strip().lower()
+        st_l = _s(ti, "state", "status", "stateName").lower()
         need_ext, m_kind = not (has_id and st_l not in _LINEAR_TERMINAL_STATES), ("close" if (has_id and st_l in _LINEAR_TERMINAL_STATES) else "post")
     elif "github" in tl and "issue_write" in tl:
-        closing = str(ti.get("state") or "").strip().lower() == "closed"
-        need_ext, m_kind = (closing or str(ti.get("method") or "").strip().lower() == "create"), ("close" if closing else "post")
+        closing = _s(ti, "state").lower() == "closed"
+        need_ext, m_kind = (closing or _s(ti, "method").lower() == "create"), ("close" if closing else "post")
     elif "github" in tl and "update_issue" in tl:
-        need_ext, m_kind = (str(ti.get("state") or "").strip().lower() == "closed"), "close"
+        need_ext, m_kind = (_s(ti, "state").lower() == "closed"), "close"
     elif ("calendar" in tl or "gcal" in tl) and re.search(r"(?:create_event|update_event|patch_event)", tl):
         need_ext, m_kind = bool(ti.get("attendees")), "post"
     else:
-        ev = str(ti.get("event") or ti.get("decision") or "").strip().upper()
+        ev = _s(ti, "event", "decision").upper()
         m_kind = {"": "post", "COMMENT": "post", "APPROVE": "approve", "REQUEST_CHANGES": "request_changes", "APPROVED": "approve", "CHANGESREQUESTED": "request_changes", "COMMENTED": "post"}.get(ev, "unknown-event") if "review" in tl else "post"
         need_ext = bool(_MCP_EXT_WRITE_RE.search(tl))
     if not need_ext:
         return []
-    tgts, concrete = ([str(ti["urlOrId"]).strip()], True) if ("submit_diff_review" in tl and str(ti.get("urlOrId") or "").strip()) else _extract_mcp_targets(tool_name, ti)
+    tgts, concrete = ([str(ti["urlOrId"]).strip()], True) if ("submit_diff_review" in tl and _s(ti, "urlOrId")) else _extract_mcp_targets(tool_name, ti)
     m_parts = [("T:" if k in ("title", "summary") else "B:") + str(ti[k]) for k in ("text", "body", "message", "comment", "title", "description", "summary") if isinstance(ti.get(k), str) and str(ti.get(k)).strip()] + ([f"S:{st_l}"] if (m_kind == "close" and "linear" in tl) else [])
     return [_hit("external_post", tool_name, tgts, postKind=m_kind, postParts=m_parts, strictAllow=concrete)]
 
