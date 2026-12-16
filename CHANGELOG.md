@@ -4,11 +4,21 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 
 ## [Unreleased]
 
+### 改善
+- **「答えた」で、窓口が返事の処理をサブエージェント 1 体に任せるようにしました**（`skills/board/SKILL.md`・`skills/board/playbooks/answer.md`）: 項目の読み出し、`board pending --plan` に従った操作（承認済みの操作、Linear などの更新、作業セッションへの中継・立ち上げ）、変更の書き込みを任せた側が行い、窓口は項目ごと 1 行の報告だけを受けます。窓口は `answer.md` を読みません。返事 67 件の回で窓口の文脈が 1 時間足らずで溢れたための対策です。
+
 ### 修正
 - **TODO に置く項目に `rank` と `rankReason` が無い書き込みを止めるようにしました**（`scripts/yt/board_guard.py`・`skills/board/playbooks/collect/rank.md`・`skills/board/references/items.md`・`skills/board/worker.md`）: 今までは、返事を処理して WAITING から TODO に戻した項目などに `rank` が付いていなくても書き込みを通していました。`rank` の無い項目はページで `rank` のある全項目のあとに出るため、ほかの人を止めている項目が一番下に埋もれていました。これからは、TODO に新しく置く・WAITING や DONE や保留から戻す・TODO の項目の `ask` を変える書き込みで、書き込んだあとの項目に `rank`（数）と `rankReason` が無ければ、`yt.py board writes` と board-guard が止めます。返事を処理するだけ（`handled` だけ）の書き込み、WAITING・DONE への書き込み、TODO にある項目の `ask` を変えない書き込み、保留のままの項目は止めません。今の項目が分からない生の `write_db`（スナップショットの無い `update`）も、判定せずに通します。
+- **外への操作を名指す選択肢に `choiceBindings` が無い書き込みを止めるようにしました**（`scripts/yt/board_guard.py`・`skills/board/references/items.md`）: 今までは、「Linear に Issue を立てて進める」のような選択肢に操作の束縛を付け忘れても書き込みを通していました。そのため、ユーザーがボードで選んでも `approval grant` が操作に結びつかず、窓口が実行するときに停止ゲートの確認が出ていました。これからは、起票・Issue を立てる・投稿・送る・返信・コメント・マージ・閉じる（close・merge・post・send を含む）を名指す選択肢に `choiceBindings` も `choiceWork` も無ければ、`yt.py board writes` と board-guard が止め、付ける束縛の形（`action`・`target`、閉じるなら `kind: close`）を例で出します。ユーザー自身の操作の報告（「送った」「マージした」「投稿済み」）、しない・待つ・不要の選択肢（「やらない」「見送る」「マージ待ち」「返信不要」）、操作の前後の作業や決め（「マージ後に確認する」「送る前に見せて」「閉じるか決める」「返信案を作って」）、「自分で…」の選択肢、WAITING・DONE への書き込み、返事を処理するだけの書き込みは止めません。
 - **`gh` のサブコマンドなら止まらない書き込みを、`gh api` で行うと止めていたのを直しました**（`scripts/yt/stop_gate.py`）: PR の作成（`POST repos/<owner>/<repo>/pulls`）、PR の題名と本文だけの更新（`PATCH repos/<owner>/<repo>/pulls/<番号>`）、自分だけを担当者に足す（`POST repos/<owner>/<repo>/issues/<番号>/assignees`）を止めません。ほかの人を担当者に足す、PR を閉じる、base を変えるなど、ほかの書き込みと、`--hostname` 付き、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中での実行は今までどおり止めます。
 - **ボードで承認した `gh issue close --reason <理由>` が、承認と照合されずに確認で止まっていたのを直しました**（`scripts/yt/stop_gate.py`）: `--reason`（`-r`）の値を、選択肢の `choiceBindings` の `value`（`kind: "close"`）と照らし、同じときだけ通します。GitHub MCP の close は `state_reason`（`not_planned` は `not planned` と同じ）を照らします。違う理由で閉じるとき、承認に理由があるのに理由を省いたり空にしたりしたときは止めます（理由を省くと既定の理由で閉じるため）。
 - **`personalRepos` の Issue への書き込みを、読むだけの処理と同じコマンドに並べると止めていたのを直しました**（`scripts/yt/stop_gate.py`）: `gh issue view > file && cat >> file <<'EOF' … && gh issue edit -F file` のように並べても止めません。承認の要る操作を並べたとき、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中のときは止めます。
+- **自分の PR の、bot と自分だけが発言しているレビュースレッドへの返信を止めていたのを直しました**（`scripts/yt/packs/github.py`・`scripts/yt/stop_gate.py`）: 自分が対応を書いたあとの bot のスレッドへの返信も止めません。GitHub MCP の `add_reply_to_pull_request_comment` も `gh api` の返信と同じに判定します。ほかの人が 1 人でも発言していれば今までどおり止めます。返信の本文に `@`（人へのメンション）があるとき、MCP でリアクションなどほかの引数を足すときも止めます。
+- **PR の項目の ID（`pr-<リポジトリ名>-<番号>`）のリポジトリ名にハイフンがあると、owner を読み違えて承認できなかったのを直しました**（`scripts/yt/approval.py`）: ID と項目の URL が同じ PR を指すときは、URL を主対象にします。項目の `repo` 欄が URL と食い違うときは、今までどおり弾きます。
+- **ラベル付与とレビュー依頼で止まったときの案内に、`choiceBindings` の `value`（ラベル名・依頼先）を出します**（`scripts/yt/approval.py`）: 案内のとおりに書いた選択肢が、`value` が無いとして弾かれていました。
+
+### 改善
+- **作業のセッションでは、確認画面を出さずに止めて窓口へ返すようにしました**（`scripts/yt/worker_mode.py`・`skills/board/worker.md`）: 作業のセッションが最初に `yt.py approval worker-mode` を実行すると、承認の無い操作を確認（`ask`）ではなく `deny` で止め、窓口に知らせてボードに載せるよう案内します。止める操作は変わらず、登録していないセッションは今までどおり確認で止まります。
 
 ## [4.0.9] - 2026-12-16
 
