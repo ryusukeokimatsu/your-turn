@@ -516,6 +516,10 @@ __DOCS["hub-done"] = {title: "窓口が閉じた", column: "done", ask: "d", don
 __emitSnap();
 var hdRow = __BY_ID["col-done"].children.filter(function(li){ return li.textContent.indexOf("窓口が閉じた") >= 0; })[0];
 __assert("窓口が DONE にした項目（doneUndo なし）には、選び直せない Back to TODO を出さない", __buttons(hdRow, "Back to TODO").length, "0");
+__DOCS["old-page-done"] = {title: "前の版で閉じた", column: "done", ask: "o", choices: ["A", "B"], doneBy: "user", reply: "やらない", repliedAt: "2026-12-01T00:00:00Z", handledAt: "2026-12-01T00:00:00Z", updatedAt: nowIso};
+__emitSnap();
+var opRow = __BY_ID["col-done"].children.filter(function(li){ return li.textContent.indexOf("前の版で閉じた") >= 0; })[0];
+__assert("前の版のページで DONE にした項目（選択肢が残っている）には Back to TODO を出す", __buttons(opRow, "Back to TODO").length, "1");
 // --- 並べ順: userRank か rank の小さい順、どちらも無い項目はそのあとに updatedAt の新しい順
 function __todoTitles(){
   return __BY_ID["col-you"].children.filter(function(li){ return /\bitem\b/.test(li.className); })

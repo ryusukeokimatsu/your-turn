@@ -385,6 +385,9 @@ def pending(args, github_provider=None):
                 # 判断の要らない項目は、次の一手に要る欄だけを返す（窓口の文脈を小さく保つ）
                 slim = {"id": item_id, "firstRepliedAt": str(uh[0].get("repliedAt") or ""), "route": route,
                         "file": paths_map.get(item_id, "")}
+                if route == "close_only":
+                    slim.update({"reply": str(latest.get("reply") or ""), "session": str(item.get("session") or ""),
+                                 "url": str(item.get("url") or "")})
                 if route == "forward_session":
                     slim.update({"session": str(item.get("session") or ""), "forwarded": forwarded})
                 elif route == "dispatch_session":
@@ -801,7 +804,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             )
             if cb_err:
                 sys.exit(f"{item_id}: {cb_err}")
-        if isinstance(eff_cb, dict) and set(strip_tombstones_dict(eff_cb)) & set(CLOSE_WORDS):
+        if ("choiceBindings" in cleaned or "choices" in cleaned) and isinstance(eff_cb, dict) and set(strip_tombstones_dict(eff_cb)) & set(CLOSE_WORDS):
             # ページはどの項目にも「やらない」「済んだ」を足す。これに操作を束ねると、閉じるつもりの返事が承認になる。
             sys.exit(f"{item_id}: 「やらない」「済んだ」には choiceBindings を付けない（ページが全項目に足す終わりの答えのため）。操作には別の選択肢名を使う")
         if "choiceWork" in cleaned or (("choices" in cleaned or "choiceBindings" in cleaned) and (old or {}).get("choiceWork") and not moved):
@@ -942,7 +945,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             handled_changed = "handledAt" in data and ("handledAt" not in old or old["handledAt"] != data["handledAt"])
             if not eff_changed and not handled_changed:
                 continue
-            if not (eff_changed - {"forwardedAt"}) and (old.get("column") or "you") == "waiting":
+            if set(change) <= {"handled", "forwarded"} and (old.get("column") or "you") == "waiting":
                 # WAITING の項目の返事を進めただけでは updatedAt を進めない（check woken が、その間に届いたレビューを取りこぼすため）。
                 data.pop("updatedAt", None)
             if not handled_changed and eff_changed and eff_changed <= ORDER_ONLY and "handled" not in change and "forwarded" not in change:

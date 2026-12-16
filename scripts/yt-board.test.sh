@@ -1130,6 +1130,15 @@ check "board writes は「済んだ」「やらない」に choiceBindings を�
 check "board writes は配送済みの WAITING の項目を進めて配送印を消すときも updatedAt を進めない" \
   "$(echo '{"pr-acme-app-62": {"handled": true}}' | python3 -B "$YT" board writes --board "$CW" --changes - 2>/dev/null | jq -r '.[0].data | [has("handledAt"), has("updatedAt")] | map(tostring) | join("|")')" \
   "true|false" yes
+cat >"$CW/pr-acme-app-64.json" <<'EOF'
+{"title":"PR 64","column":"waiting","waitFor":"acme/app#64 のレビュー","ask":"待ち","choices":["済んだ","見送る"],"choiceBindings":{"済んだ":{"action":"merge","target":"acme/app#64"}},"detail":"おすすめ: 見送る\n根拠: `a.py:1`\n読んだもの: a.py","reply":"","replyNote":"催促して","repliedAt":"2026-12-01T01:00:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-01T01:00:00Z","reply":"","replyNote":"催促して","state":""}]}
+EOF
+check "board writes は前の版で終わりの答えに操作を束ねた項目にも、handled だけの書き込みは止めない（同じ回のほかの項目を巻き込まない）" \
+  "$(echo '{"pr-acme-app-64": {"handled": true}}' | python3 -B "$YT" board writes --board "$CW" --changes - 2>/dev/null | jq -r '.[0].doc_id')" "pr-acme-app-64" yes
+check "board writes は推奨の自動補完がある WAITING の項目でも、返事を進めただけでは updatedAt を進めない" \
+  "$(echo '{"pr-acme-app-64": {"handled": true}}' | python3 -B "$YT" board writes --board "$CW" --changes - 2>/dev/null | jq -r '.[0].data | has("updatedAt") | tostring')" "false" yes
+check "pending --plan は close_only の項目に、分岐と停止の宛先に要る reply・session を出す" \
+  "$(jq -r '.items[] | select(.id=="pr-acme-app-60") | [.reply, .session] | join("|")' <<<"$cw_plan")" "やらない|session_worker60" yes
 check "board writes は WAITING の項目の返事を進めただけでは updatedAt を進めない（その間のレビューを check woken が取りこぼさない）" \
   "$(echo '{"pr-acme-app-50": {"handled": true}}' | python3 -B "$YT" board writes --board "$WR" --changes - 2>/dev/null | jq -r '.[0].data | [has("handledAt"), has("updatedAt")] | map(tostring) | join("|")')" \
   "true|false" yes
