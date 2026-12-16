@@ -203,6 +203,7 @@ exit 1
         item: Dict[str, Any] = {
             "id": doc_id, "column": "you", "url": url, "title": title, "ask": ask, "detail": detail,
             "choices": choices, "choiceBindings": bindings, "handledAt": now_iso(-600), "updatedAt": now_iso(-600),
+            "rank": 1, "rankReason": "承認待ちで操作が止まっている",
         }
         if state:
             item["state"] = state
@@ -524,6 +525,7 @@ def scenario_6_board_choice_approval_passes_with_delimiter_wrapped_draft() -> Tu
             "choices": ["Approve して投稿する", "見送る"],
             "choiceBindings": {"Approve して投稿する": {"action": "external_post", "target": f"acme/webapp#{num}", "kind": "approve"}},
             "handledAt": now_iso(-60),
+            "rank": 1, "rankReason": "レビュー待ちで作者が止まっている",
         }
         bg, bg_r = env.hook("board-guard", {"session_id": "sess_hub", "tool_name": "Artifact", "tool_input": {"action": "write_db", "url": BOARD_URL, "db_op": "batch", "writes": [{"op": "set", "collection": "items", "doc_id": doc_id, "data": data}]}})
         if bg not in ("passthrough", "allow"):
@@ -548,6 +550,7 @@ def scenario_7_board_choice_binds_multiple_operations() -> Tuple[bool, str]:
         "column": "you", "url": "https://tracker.example.com/issue/ENG-10", "title": "ENG-10 分割と完了", "ask": "2 件起票して ENG-10 を Done にしますか？",
         "detail": "おすすめ: 2 件起票して Done にする\n根拠: スコープ分割を確認済み（triage.md:12）、linear-team:ENG\n読んだもの: https://tracker.example.com/issue/ENG-10\n" + body,
         "choices": ["2 件起票して Done にする", "見送る"], "choiceBindings": bindings, "handledAt": now_iso(-60),
+        "rank": 1, "rankReason": "承認待ちで起票が止まっている",
     }
     bg, bg_r = env.hook("board-guard", {"session_id": "sess_hub", "tool_name": "Artifact", "tool_input": {"action": "write_db", "url": BOARD_URL, "db_op": "batch", "writes": [{"op": "set", "collection": "items", "doc_id": "issue-ENG-10", "data": data}]}})
     if bg not in ("passthrough", "allow"):

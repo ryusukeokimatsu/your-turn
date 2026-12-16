@@ -2,6 +2,7 @@
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -397,6 +398,47 @@ def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = 
     save_board_snapshot_for_guard(cur, bid)
 
 
+def _missing_todo_rank(
+    doc_id: str,
+    op: str,
+    d: Dict[str, Any],
+    old_item: Optional[Dict[str, Any]],
+    eff_item: Dict[str, Any],
+) -> str:
+    """TODO に置く（新しく置く・ほかの列や保留から戻す・ask を変える）項目に rank と rankReason が無ければ理由を返す。
+
+    rank の無い項目はページで rank のある全項目のあとに出るため、人を止めている項目が一番下に埋もれる。
+    今の項目が分からない update（スナップショットが無い生の write_db）は、列も実効の rank も分からないので判定しない。
+    """
+    if op != "set" and not isinstance(old_item, dict):
+        return ""
+    # ページ（board.html の colOf）は waiting・done 以外の列（未指定を含む）を TODO に出す
+    if eff_item.get("column") in ("waiting", "done"):
+        return ""
+    # 列を書く update は、今の列と違えば戻したものとして見る（列の無い古い項目に you を書くと board writes は rank を空にする）
+    # 保留を外すと、ページは保留の欄から TODO の本体に移す
+    enters_todo = (
+        op == "set"
+        or old_item.get("column") in ("waiting", "done")
+        or ("column" in d and d["column"] != old_item.get("column"))
+        or (old_item.get("hold") is True and eff_item.get("hold") is not True)
+    )
+    ask_changed = isinstance(old_item, dict) and "ask" in d and d["ask"] != old_item.get("ask")
+    # 保留のままの項目も、進めていない返事が残る項目も止める（置く時点で求めないと、あとで保留を外す・
+    # 返事を処理するだけの書き込みのあと、rank の無いまま TODO の本体に出るため）
+    if not (enters_todo or ask_changed):
+        return ""
+    r = eff_item.get("rank")
+    rank_ok = r is not None and not isinstance(r, bool) and isinstance(r, (int, float)) and math.isfinite(r)
+    if rank_ok and isinstance(eff_item.get("rankReason"), str) and eff_item["rankReason"].strip():
+        return ""
+    return (
+        f"- {doc_id}: TODO に置く項目（新しく置く・WAITING や DONE や保留から戻す・ask を変える）に rank（数）と rankReason が無い。"
+        "rank の無い項目はページで一番下に出て、人を止めている項目が埋もれる。"
+        "board の playbooks/collect/rank.md の根拠で rank と、どの事実で上にしたかを 1 行で rankReason に書く"
+    )
+
+
 def validate_write_docs(
     docs: List[Dict[str, Any]],
     now_epoch: Optional[float] = None,
@@ -427,7 +469,7 @@ def validate_write_docs(
             hard_problems.append(
                 f"- {doc_id}: op=set の書き込みには削除指定 {{\"__delete__\": true}} を使えません（Artifact write_db が拒否するため、不要なキーは最初から省いて書いてください）"
             )
-        if doc_id == "_receipt":
+        if doc_id in ("_receipt", "_seq"):
             continue
         if entry["op"] == "set" and isinstance(working_existing, dict) and doc_id in working_existing:
             hard_problems.append(
@@ -493,6 +535,9 @@ def validate_write_docs(
                         f"- {doc_id}: 未処理の返事（repliedAt: {old_rep_s}）が残っている項目の {'・'.join(g_keys)} を handledAt の進行なしで書き換えると、古い返事が新しい内容への承認に誤用されます。handledAt に進めた返事の repliedAt を指定してください"
                     )
         eff_item = apply_update_patch(old_item, d) if entry["op"] == "update" else dict(d)
+        problem = _missing_todo_rank(doc_id, entry["op"], d, old_item, eff_item)
+        if problem:
+            hard_problems.append(problem)
         choices_known = ("choices" in d) or isinstance(old_item, dict) or (entry["op"] == "set")
         eff_choices_raw = d["choices"] if "choices" in d else (old_item.get("choices") if isinstance(old_item, dict) else None)
         valid_ch = [str(c) for c in (eff_choices_raw or []) if isinstance(c, str) and c] if isinstance(eff_choices_raw, list) else []
@@ -665,6 +710,8 @@ def validate_write_docs(
         if doc_id == "_receipt":
             if "sources" not in d or not isinstance(d.get("sources"), list):
                 problems.append("- _receipt: sources 配列が無い（scripts/yt.py board receipt で生成する）")
+        elif doc_id == "_seq":
+            continue
         else:
             if any(k in d for k in ("ask", "column", "choices", "choiceBindings")) and "handledAt" not in d:
                 problems.append(
@@ -690,7 +737,7 @@ def _revoke_stale_approvals(docs: List[Dict[str, Any]]) -> None:
     """write_db が許可される直前に、質問・本文・選択肢・束縛を書き換える（または消す）項目の承認記録を消す。"""
     doc_ids = [
         str(e.get("doc_id") or "") for e in docs
-        if e.get("doc_id") != "_receipt" and (e.get("op") == "delete" or (isinstance(e.get("data"), dict) and any(k in e["data"] for k in ("ask", "detail", "choices", "choiceBindings"))))
+        if e.get("doc_id") not in ("_receipt", "_seq") and (e.get("op") == "delete" or (isinstance(e.get("data"), dict) and any(k in e["data"] for k in ("ask", "detail", "choices", "choiceBindings"))))
     ]
     if doc_ids:
         try:

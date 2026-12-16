@@ -58,7 +58,7 @@ one() { jq -nc --arg u "${3:-$BOARD}" --argjson d "$2" --arg op "$1" '{action: "
 
 # bash 3.2 は、入れ子の $( ) の中の "{...}" を中括弧の展開で崩すので、JSON は先に変数に入れる
 D_ASK='{"ask":"a"}'
-D_ASK_OK="{\"ask\":\"a\",\"handledAt\":\"$PAST\",\"updatedAt\":\"$PAST\"}"
+D_ASK_OK="{\"ask\":\"a\",\"rank\":1,\"rankReason\":\"r\",\"handledAt\":\"$PAST\",\"updatedAt\":\"$PAST\"}"
 D_COL_EMPTY='{"column":"you","handledAt":""}'
 D_DETAIL="{\"detail\":\"d\",\"updatedAt\":\"$PAST\"}"
 D_FUT_UPD="{\"detail\":\"d\",\"updatedAt\":\"$FUTURE\"}"
@@ -162,8 +162,8 @@ D_POST_NOPATH='{"column":"you","handledAt":"","ask":"PR にレビューを投稿
 D_POST_FULL='{"column":"you","handledAt":"","ask":"PR にレビューを投稿してよいか","detail":"LGTM です！CI 通過を確認しました。"}'
 check "投稿承認項目で detail がファイルパスだけなら止める" "$(decision "$(run "$(call s14 "$(one update "$D_POST_NOPATH")")")")" deny
 check "投稿承認項目で detail がファイルパスだけなら再送しても止め続ける" "$(decision "$(run "$(call s14 "$(one update "$D_POST_NOPATH")")")")" deny
-D_POST_NODETAIL='{"column":"you","handledAt":"","ask":"PR にレビューを投稿してよいか"}'
-D_POST_LBLPATH='{"column":"you","handledAt":"","ask":"Slack に送信してよいか","detail":"下書きファイル: /tmp/draft.md"}'
+D_POST_NODETAIL='{"column":"you","rank":1,"rankReason":"r","handledAt":"","ask":"PR にレビューを投稿してよいか"}'
+D_POST_LBLPATH='{"column":"you","rank":1,"rankReason":"r","handledAt":"","ask":"Slack に送信してよいか","detail":"下書きファイル: /tmp/draft.md"}'
 D_BOT_OK='{"column":"you","handledAt":"","ask":"bot のコメントに対応してよいか"}'
 D_REC_EMPTY_WAIT='{"column":"you","waitFor":"","handledAt":"","detail":"おすすめ: マージする"}'
 D_FUT_OFFSET='{"detail":"d","updatedAt":"2999-01-01T00:00:00+09:00"}'
@@ -312,7 +312,7 @@ dcheck "最初の欄の前の余分な「/」を止める" "$DEC_BASE\nペア: /
 # 検査の入口（判定 8c605fc の指摘）
 dcheck "点のない ı の「Paır:」をペアの行と読まない" "$EN_BASE\nPaır: peer=Codex / verdict=no findings" deny
 dcheck "コロンの前に全角空白のあるおすすめも見る" 'おすすめ　: B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue' deny
-D_DEC_NULLCOL='{"column":null,"handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
+D_DEC_NULLCOL='{"column":null,"rank":1,"rankReason":"r","handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
 check "decide: column が null の set は、ボードが TODO に出すので見る" "$(decision "$(run "$(call s20 "$(one set "$D_DEC_NULLCOL")")")")" deny
 # decide の見分けと、見ない項目
 dcheck "英語の Record to: で decide と見分ける" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc' deny
@@ -325,7 +325,7 @@ dcheck "バッククォート付き \`残す先\`: でも decide と見分ける
 dcheck "残す先の無い項目（build・PR）は見ない" 'おすすめ: マージする\n根拠: CI 通過、PR #3\n読んだもの: PR #3' none
 D_DEC_WAIT='{"column":"waiting","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n残す先: Issue"}'
 D_DEC_YOU_WAITFOR='{"column":"you","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
-D_DEC_NOCOL='{"handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
+D_DEC_NOCOL='{"rank":1,"rankReason":"r","handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
 check "decide: 同じ項目は再送しても止め続ける" "$(decision "$(run "$(call s20 "$(one update "$(dec "$DEC_BASE")")")")")" deny
 check "decide: column が you なら waitFor が残っていても見る" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_YOU_WAITFOR")")")")" deny
 check "decide: 列を書かない update は、WAITING かもしれないので見ない" "$(decision "$(run "$(call s21 "$(one update "$D_DEC_NOCOL")")")")" none
@@ -364,13 +364,13 @@ bg_null_rc="$(BOARD_GUARD_BOARD_ID="board-test" BOARD_GUARD_STATE_DIR="$WORK/bg-
 check "Issue#143: 不正 JSON・空入力・null 入力時は fail-closed（exit 1）になる" "${bg_bad_rc}|${bg_empty_rc}|${bg_null_rc}" "1|1|1"
 
 # --- Step 1: recommendedChoice 解決ガード ---
-D_REC_UNMATCHED='{"column":"you","handledAt":"","choices":["案A","案B"],"detail":"おすすめ: 曖昧な表現\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
+D_REC_UNMATCHED='{"column":"you","rank":1,"rankReason":"r","handledAt":"","choices":["案A","案B"],"detail":"おすすめ: 曖昧な表現\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
 check "Step1: choices あり・おすすめ未解決で recommendedChoice 未指定なら hard deny" "$(decision "$(run "$(call s24 "$(one set "$D_REC_UNMATCHED")")")")" deny
-D_REC_WITH_CHOICE='{"column":"you","handledAt":"","choices":["案A","案B"],"recommendedChoice":"案A","detail":"おすすめ: 曖昧な表現\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
+D_REC_WITH_CHOICE='{"column":"you","rank":1,"rankReason":"r","handledAt":"","choices":["案A","案B"],"recommendedChoice":"案A","detail":"おすすめ: 曖昧な表現\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
 check "Step1: recommendedChoice が choices と一致していれば通す" "$(decision "$(run "$(call s24 "$(one set "$D_REC_WITH_CHOICE")")")")" none
-D_REC_BAD_CHOICE='{"column":"you","handledAt":"","choices":["案A","案B"],"recommendedChoice":"存在しない","detail":"おすすめ: 案A\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
+D_REC_BAD_CHOICE='{"column":"you","rank":1,"rankReason":"r","handledAt":"","choices":["案A","案B"],"recommendedChoice":"存在しない","detail":"おすすめ: 案A\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
 check "Step1: recommendedChoice が choices に含まれなければ hard deny" "$(decision "$(run "$(call s24 "$(one set "$D_REC_BAD_CHOICE")")")")" deny
-D_REC_EXPLICIT_NONE='{"column":"you","handledAt":"","choices":["案A","案B"],"detail":"おすすめ: なし\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
+D_REC_EXPLICIT_NONE='{"column":"you","rank":1,"rankReason":"r","handledAt":"","choices":["案A","案B"],"detail":"おすすめ: なし\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
 check "Step1: おすすめ: なし は recommendedChoice 未指定でも通す" "$(decision "$(run "$(call s24 "$(one set "$D_REC_EXPLICIT_NONE")")")")" none
 
 # --- v4.2.0: decidePairReview 既定 "off"（強制しない）と "all" / "auto" 明示指定 ---
@@ -401,7 +401,7 @@ check "v3.3.21: write_db の file_path が読めないときはスキップせ�
 # --- v3.4.0: __delete__ (set拒否/update許可・rank:null許可)・PR相乗り阻止・external_post choiceBindings 全文強制・スナップショット連動直 write_db 検証 ---
 D_SET_DEL='{"column":"you","handledAt":"","choices":["A"],"choiceBindings":{"A":{"action":"merge","target":"acme/app#1"},"OLD":{"__delete__":true}},"url":"https://github.com/acme/app/pull/1","detail":"ok"}'
 D_UPD_DEL='{"column":"you","handledAt":"","choices":["A"],"choiceBindings":{"A":{"action":"merge","target":"acme/app#1"},"OLD":{"__delete__":true}},"url":"https://github.com/acme/app/pull/1","detail":"ok"}'
-D_SET_RANK_NULL='{"column":"you","handledAt":"","rank":null,"rankReason":"","detail":"ok"}'
+D_SET_RANK_NULL='{"column":"done","handledAt":"","rank":null,"rankReason":"","detail":"ok"}'
 Req_RECEIPT_DEL="$(call s27 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"set",collection:"items",doc_id:"_receipt",data:{sources:[],stale:{"__delete__":true}}}')")"
 check "v3.4.0: op=set で __delete__（_receipt 含む）は hard deny し、rank:null の op=set と op=update の __delete__ は通す" \
   "$(decision "$(run "$(call s27 "$(one set "$D_SET_DEL")")")")|$(decision "$(run "$Req_RECEIPT_DEL")")|$(decision "$(run "$(call s27 "$(one set "$D_SET_RANK_NULL")")")")|$(decision "$(run "$(call s27 "$(one update "$D_UPD_DEL")")")")" "deny|deny|none|none"
@@ -411,9 +411,9 @@ Req_EXT_LINK_PIGGY="$(call s27 "$(jq -nc --arg u "$BOARD" '{action:"write_db",ur
 check "v3.4.0: pr-*-381 項目への別 PR (#383) merge および参考 links 経由の external_post 相乗りを hard deny する" \
   "$(decision "$(run "$Req_PR_PIGGY")")|$(decision "$(run "$Req_EXT_LINK_PIGGY")")" "deny|deny"
 
-D_CB_EXT_NOPATH='{"column":"you","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"/tmp/body.md"}'
-D_CB_EXT_WAIT_BYPASS='{"column":"you","waitFor":"2026-12-20","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"/tmp/body.md"}'
-D_CB_EXT_OK='{"column":"you","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"投稿する本文の全文です。"}'
+D_CB_EXT_NOPATH='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"/tmp/body.md"}'
+D_CB_EXT_WAIT_BYPASS='{"column":"you","rank":1,"rankReason":"r","waitFor":"2026-12-20","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"/tmp/body.md"}'
+D_CB_EXT_OK='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"投稿する本文の全文です。"}'
 check "v3.4.0: external_post choiceBindings で detail がパスのみ（waitFor 残存の column=you 含む）なら hard deny し全文なら通す" \
   "$(decision "$(run "$(call s27 "$(one set "$D_CB_EXT_NOPATH")")")")|$(decision "$(run "$(call s27 "$(one set "$D_CB_EXT_WAIT_BYPASS")")")")|$(decision "$(run "$(call s27 "$(one set "$D_CB_EXT_OK")")")")" "deny|deny|none"
 
@@ -442,5 +442,14 @@ if [ -n "${SETTINGS:-}" ]; then
   m="$(jq -r '.hooks.PreToolUse[] | select(any(.hooks[]; .command | contains("board-guard"))) | .matcher' "$SETTINGS")"
   check "Artifact の呼び出しでつないでいる" "$(grep -qE "^($m)$" <<<Artifact && echo yes)" yes
 fi
+
+# TODO に新しく置く項目には rank と rankReason が要る（生の write_db でも board writes と同じに止める）
+D_RANK_NONE="{\"column\":\"you\",\"ask\":\"始めるか\",\"handledAt\":\"\",\"updatedAt\":\"$PAST\"}"
+D_RANK_OK="{\"column\":\"you\",\"ask\":\"始めるか\",\"handledAt\":\"\",\"updatedAt\":\"$PAST\",\"rank\":1,\"rankReason\":\"期限が 12/10\"}"
+check "board-guard は TODO に新しく置く項目に rank が無ければ止める" "$(decision "$(run "$(call s40 "$(one set "$D_RANK_NONE")")")")" deny
+check "board-guard は TODO に新しく置く項目に rank が無ければ再送しても止める" "$(decision "$(run "$(call s40 "$(one set "$D_RANK_NONE")")")")" deny
+D_RANK_ONLY="{\"column\":\"you\",\"ask\":\"始めるか\",\"handledAt\":\"\",\"updatedAt\":\"$PAST\",\"rank\":1}"
+check "board-guard は TODO に新しく置く項目に rankReason が無ければ止める" "$(decision "$(run "$(call s42 "$(one set "$D_RANK_ONLY")")")")" deny
+check "board-guard は TODO に新しく置く項目に rank と rankReason があれば通す" "$(decision "$(run "$(call s41 "$(one set "$D_RANK_OK")")")")" none
 
 exit "$FAILED"
