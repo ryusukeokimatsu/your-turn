@@ -922,7 +922,7 @@ __emitSnap();
 __DOCS = {
   "todo-a": {no: 1, title: "TODO A", column: "you", ask: "?", choices: ["A"], updatedAt: now},
   "wait-b": {no: 2, title: "待ち B", column: "waiting", ask: "待つ", waitFor: "https://github.com/o/r/pull/2", updatedAt: now},
-  "done-c": {no: 3, title: "前の日に済んだ C", column: "done", ask: "済み", updatedAt: "2020-01-01T00:00:00Z"},
+  "done-c": {no: 3, title: "前の日に済んだ C", column: "done", ask: "済み", doneBy: "user", choices: ["A"], reply: "やらない", repliedAt: "2020-01-01T00:00:00Z", handledAt: "2020-01-01T00:00:00Z", doneUndo: {repliedAt: "2020-01-01T00:00:00Z", prevHandledAt: ""}, updatedAt: "2020-01-01T00:00:00Z"},
   "_seq": {lastNo: 3}
 };
 __emitSnap();
@@ -930,6 +930,8 @@ var doneRow = __rowOf("col-done", "前の日に済んだ C");
 __a("hash_link_opens_and_scrolls_to_item: 最初の空の通知のあとに届いた #3 の、前の日の DONE の項目を出し、DONE の区分と行を開いて送り、枠を付ける",
   [!!doneRow, __FOLDS[2].open, doneRow && doneRow.children[0].open, doneRow && /\btarget\b/.test(doneRow.className), doneRow && doneRow._scrolled].join("|"),
   "true|true|true|true|1");
+__a("hash_link_opens_and_scrolls_to_item: # で出した前の日の DONE には「Back to TODO」を出さない（戻せるのは今日済みにした項目だけ）",
+  __walk(doneRow, function(x){ return x.tagName === "BUTTON" && x.textContent === "Back to TODO"; }).length, "0");
 var noLinks = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "A" && /\bno\b/.test(x.className); });
 __a("各カードの行の頭に #<項番> のリンクを出す（_seq は項目として出さない）",
   noLinks.map(function(x){ return x.textContent + ">" + x.href; }).join(",") + "|" + __BY_ID["n-you"].textContent + "|" + __rowOf("col-you", "TODO A").textContent.indexOf("#1TODO A"),

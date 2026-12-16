@@ -522,7 +522,8 @@ body.dragging .drop.over{border-color:var(--you)}
       // ページで済みにした項目は、押し間違いを戻せるようにする（ページ即時完了の記録 doneUndo があるときだけその 1 件と handledAt を巻き戻す）。
       // 窓口が DONE にした項目は、選択肢などの欄が空になっているので、戻しても選び直せない。戻したいときは窓口に頼む。
       // 前の版のページで DONE にした項目（doneUndo の無いもの）は、選択肢が残っていれば戻せる。
-      if(d.doneBy === "user" && (d.doneUndo || (Array.isArray(d.choices) && d.choices.length)) && d.handledAt && isoCmp(d.handledAt, d.repliedAt) === 0){
+      // 戻せるのは今日済みにした項目だけ（URL の # で前の日の DONE を出したときは出さない）。
+      if(isToday(d.updatedAt) && d.doneBy === "user" && (d.doneUndo || (Array.isArray(d.choices) && d.choices.length)) && d.handledAt && isoCmp(d.handledAt, d.repliedAt) === 0){
         var back = text("button", "Back to TODO");
         back.type = "button";
         back.addEventListener("click", function(){
