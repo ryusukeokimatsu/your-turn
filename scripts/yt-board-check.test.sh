@@ -423,7 +423,15 @@ EOF
 cat >"$WORK/fx/repos_o_r_issues_313_timeline.json" <<'EOF'
 [{"event":"head_ref_force_pushed","actor":{"login":"renovate[bot]","type":"Bot"},"commit_id":"f313","created_at":"2026-12-16T00:41:01Z"}]
 EOF
-for n in 311 312 313; do echo '{"state":"open","merged_at":null,"body":""}' >"$WORK/fx/repos_o_r_pulls_${n}.json"; done
+# 314: state の無い項目で、bot が人のコミットのまま rebase して force push した
+echo "{\"column\":\"done\",\"doneBy\":\"user\",\"reply\":\"済んだ\",\"url\":\"$D31/314\",\"repliedAt\":\"2026-12-15T05:00:00Z\",\"handledAt\":\"2026-12-15T05:00:00Z\"}" >"$WORK/board31/items/pr-o-r-314.json"
+cat >"$WORK/fx/repos_o_r_pulls_314_commits.json" <<'EOF'
+[{"sha":"r314","html_url":"https://h/c314","author":{"login":"alice","type":"User"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"alice"},"committer":{"name":"GitHub","date":"2026-12-16T00:41:00Z"}}}]
+EOF
+cat >"$WORK/fx/repos_o_r_issues_314_timeline.json" <<'EOF'
+[{"event":"head_ref_force_pushed","actor":{"login":"renovate[bot]","type":"Bot"},"commit_id":"r314","created_at":"2026-12-16T00:41:01Z"}]
+EOF
+for n in 311 312 313 314; do echo '{"state":"open","merged_at":null,"body":""}' >"$WORK/fx/repos_o_r_pulls_${n}.json"; done
 # 307: 人が bot のコミットのまま force push した（commit は bot の作者・web-flow の署名のまま）
 cat >"$WORK/fx/repos_o_r_pulls_307_commits.json" <<'EOF'
 [{"html_url":"https://h/c307","author":{"login":"renovate[bot]","type":"Bot"},"committer":{"login":"web-flow","type":"User"},"commit":{"author":{"name":"renovate[bot]"},"committer":{"name":"GitHub","date":"2026-12-16T04:00:00Z"}}}]
@@ -457,6 +465,7 @@ check "bootstrap#31: 最新の返事が「やらない」なら、同じ秒の�
 check "bootstrap#31: DONE より前に commit して DONE のあとに push した人の push も挙げる" "$out31" "pr-o-r-311: $D31/311 push alice" yes
 check "bootstrap#31: bot が人のコミットのまま rebase した push は、人の push として挙げない" "$out31" "pr-o-r-312" no
 check "bootstrap#31: bot の force push のあとに人が積んだ通常の push も挙げる" "$out31" "pr-o-r-313: $D31/313 push alice" yes
+check "bootstrap#31: state の無い項目でも、bot が人のコミットのまま rebase した push は挙げない" "$out31" "pr-o-r-314" no
 check "bootstrap#31: 人の動きは専用の区分に出す" "$out31" "## 人の動きがあったユーザーの DONE の PR" yes
 plan31="$(python3 -B "$YT" board pending --board "$WORK/board31" --plan)"
 check "bootstrap#31: board pending --plan の waiting に人の動きがあった DONE の PR が出る" "$plan31" "pr-o-r-302" yes

@@ -257,12 +257,15 @@ class GitHubBoardProvider:
         tl = [json.loads(line) for line in timeline.splitlines() if line.strip()]
         head = since_head.strip().lower()
         fresh = bool(head)
-        if head:
-            # 項目の版と最後の force push の版のうち後ろにあるほうより後が、通常の push で新しく積まれた commit。
-            # どちらも残っていなければ、新しい commit は force push で入っており、その実行者は timeline にある
-            last_fp = next((str(e.get("sha") or "").lower() for e in reversed(tl) if e.get("event") == "head_ref_force_pushed" and e.get("sha")), "")
-            marks = [i for i, c in enumerate(commits) for ref in (head, last_fp) if ref and str(c.get("sha") or "").lower().startswith(ref)]
-            commits = commits[max(marks) + 1:] if marks else []
+        # 項目の版と最後の force push の版のうち後ろにあるほうより後が、通常の push で新しく積まれた commit。
+        # どちらも残っていなければ、新しい commit は force push で入っており、その実行者は timeline にある。
+        # 版の無い項目（state 無し）は、最後の force push より後の commit を時刻で数える（fresh にしない）
+        last_fp = next((str(e.get("sha") or "").lower() for e in reversed(tl) if e.get("event") == "head_ref_force_pushed" and e.get("sha")), "")
+        marks = [i for i, c in enumerate(commits) for ref in (head, last_fp) if ref and str(c.get("sha") or "").lower().startswith(ref)]
+        if marks:
+            commits = commits[max(marks) + 1:]
+        elif head or last_fp:
+            commits = []
         events: List[Dict[str, Any]] = []
         for c in commits:
             if c.get("c") and c.get("c") != "web-flow":
