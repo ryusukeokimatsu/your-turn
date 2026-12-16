@@ -1103,10 +1103,16 @@ check "pending --plan は進めていない返事が 2 つ以上ある項目で�
 WR="$WORK/waiting-reply-board"
 mkdir -p "$WR"
 cat >"$WR/pr-acme-app-50.json" <<'EOF'
-{"title":"PR 50","column":"waiting","waitFor":"acme/app#50 のレビュー","ask":"レビュー待ち","replyNote":"先方に催促して","reply":"","repliedAt":"2026-12-16T01:00:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-16T01:00:00Z","reply":"","replyNote":"先方に催促して","state":""}]}
+{"title":"PR 50","column":"waiting","waitFor":"acme/app#50 のレビュー","ask":"レビュー待ち","replyNote":"先方に催促して","reply":"","repliedAt":"2026-12-01T01:00:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-01T01:00:00Z","reply":"","replyNote":"先方に催促して","state":""}]}
 EOF
 check "pending --plan は WAITING の項目に保存された補足も窓口で進める返事として返す" \
   "$(YOUR_TURN_STATE_DIR="$WORK/wr-state" python3 -B "$YT" board pending --board "$WR" --plan | jq -r '.items[] | select(.id=="pr-acme-app-50") | [.route, .replies[0].replyNote] | join("|")')" \
   "handle_in_hub|先方に催促して" yes
+check "pending --plan は窓口が待ち先を読めるよう、進める返事の項目に column と waitFor を出す" \
+  "$(YOUR_TURN_STATE_DIR="$WORK/wr-state" python3 -B "$YT" board pending --board "$WR" --plan | jq -r '.items[] | select(.id=="pr-acme-app-50") | [.column, .waitFor] | join("|")')" \
+  "waiting|acme/app#50 のレビュー" yes
+check "board writes は WAITING の項目の返事を進めただけでは updatedAt を進めない（その間のレビューを check woken が取りこぼさない）" \
+  "$(echo '{"pr-acme-app-50": {"handled": true}}' | python3 -B "$YT" board writes --board "$WR" --changes - 2>/dev/null | jq -r '.[0].data | [has("handledAt"), has("updatedAt")] | map(tostring) | join("|")')" \
+  "true|false" yes
 
 exit "$FAILED"

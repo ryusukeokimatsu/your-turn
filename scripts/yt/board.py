@@ -404,6 +404,8 @@ def pending(args, github_provider=None):
                 "work": str(item.get("work") or ""),
                 "state": str(item.get("state") or ""),
                 "ask": str(item.get("ask") or ""),
+                "column": str(item.get("column") or "you"),
+                "waitFor": str(item.get("waitFor") or ""),
                 "choices": item.get("choices") if isinstance(item.get("choices"), list) else [],
                 "recommendedChoice": str(item.get("recommendedChoice") or ""),
                 "detail": detail_out,
@@ -933,6 +935,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             handled_changed = "handledAt" in data and ("handledAt" not in old or old["handledAt"] != data["handledAt"])
             if not eff_changed and not handled_changed:
                 continue
+            if not eff_changed and (old.get("column") or "you") == "waiting":
+                # WAITING の項目の返事を進めただけでは updatedAt を進めない（check woken が、その間に届いたレビューを取りこぼすため）。
+                data.pop("updatedAt", None)
             if not handled_changed and eff_changed and eff_changed <= ORDER_ONLY and "handled" not in change and "forwarded" not in change:
                 data.pop("updatedAt", None)
                 data.pop("handledAt", None)

@@ -359,6 +359,12 @@ __DOCS = {
     column: "waiting",
     ask: "bot レビュー待ち",
     waitFor: "https://github.com/o/r/pull/2",
+    choices: ["マージする", "待つ"],
+    choiceBindings: {"マージする": {action: "merge", target: "o/r#2"}},
+    reply: "マージする",
+    repliedAt: "2026-12-01T00:00:00Z",
+    handledAt: "2026-12-01T00:00:00Z",
+    replies: [{repliedAt: "2026-12-01T00:00:00Z", reply: "マージする", replyNote: ""}],
     updatedAt: nowIso
   },
   "done-today": {
@@ -455,12 +461,24 @@ __assert("Undo reply で処理済みの handledAt まで巻き戻り未処理返
 // --- WAITING の項目への補足: 保存でき、REPLIED にまとまり、Send to Claude で窓口に届く
 var waitRow = __BY_ID["col-waiting"].children.filter(function(li){ return li.textContent.indexOf("CI 待ち") >= 0; })[0];
 var wta = __walk(waitRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
+__assert("WAITING の項目は選択肢のボタンを出さない（前の選択で同じ操作をもう一度承認させない）", __buttons(waitRow, "マージする").length, "0");
+// 開いたあとに待ち先が変わった項目は、古い画面から保存しない
+var staleSave = __buttons(waitRow, "Save reply")[0];
+wta.value = "古い待ち先への言づて";
+wta.trigger("input");
+var nPatchBefore = __PATCHES.length;
+__DOCS["wait-1"].waitFor = "https://github.com/o/r/pull/3";
+__emitSnap();
+staleSave.trigger("click");
+__assert("開いたあとに WAITING の待ち先が変わったら、古い画面からの補足を保存しない", __PATCHES.length - nPatchBefore, "0");
+waitRow = __BY_ID["col-waiting"].children.filter(function(li){ return li.textContent.indexOf("CI 待ち") >= 0; })[0];
+wta = __walk(waitRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
 __assert("WAITING の補足欄は窓口への言づてと分かる案内を出す", /^Note for Claude/.test(wta.placeholder), "true");
 wta.value = "先方に催促して";
 wta.trigger("input");
 __buttons(waitRow, "Save reply")[0].trigger("click");
 var pWait = __PATCHES[__PATCHES.length - 1];
-__assert("WAITING の項目で Save reply が補足を保存する（列は WAITING のまま）",
+__assert("WAITING の項目で Save reply が補足だけを保存する（選択は空、列は WAITING のまま）",
   [pWait.id, pWait.patch.reply, pWait.patch.replyNote, pWait.patch.column === undefined].join("|"), "wait-1||先方に催促して|true");
 var waitReplied = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("CI 待ち") >= 0; });
 var waitSend = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude \(\d+\)$/.test(x.textContent); });

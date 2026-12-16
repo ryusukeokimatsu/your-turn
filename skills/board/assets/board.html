@@ -545,9 +545,11 @@ body.dragging .drop.over{border-color:var(--you)}
     var unhandled = waitingForClaude(d);
     var dispatched = isDispatched(d);
     var showReply = unhandled || dispatched;
-    var notePh = colOf(d) === "waiting" ? WAITING_NOTE_PLACEHOLDER : DEFAULT_NOTE_PLACEHOLDER;
-    var picked = draft.reply !== undefined ? draft.reply : (showReply ? (d.reply || "") : "");
-    var rec = (typeof d.recommendedChoice === "string" && d.recommendedChoice && Array.isArray(d.choices) && d.choices.indexOf(d.recommendedChoice) >= 0)
+    // WAITING の項目の返事は、窓口への言づて（補足）だけにする。前の選択を戻すと、同じ操作をもう一度承認できてしまうため。
+    var noteOnly = colOf(d) === "waiting";
+    var notePh = noteOnly ? WAITING_NOTE_PLACEHOLDER : DEFAULT_NOTE_PLACEHOLDER;
+    var picked = noteOnly ? "" : (draft.reply !== undefined ? draft.reply : (showReply ? (d.reply || "") : ""));
+    var rec = noteOnly ? "" : (typeof d.recommendedChoice === "string" && d.recommendedChoice && Array.isArray(d.choices) && d.choices.indexOf(d.recommendedChoice) >= 0)
       ? d.recommendedChoice
       : recommendedChoice(d.detail, d.choices);
     var ta = document.createElement("textarea");
@@ -567,7 +569,7 @@ body.dragging .drop.over{border-color:var(--you)}
         else { chipBox.setAttribute("hidden", ""); chipBox.hidden = true; }
       }
     }
-    if(Array.isArray(d.choices) && d.choices.length){
+    if(!noteOnly && Array.isArray(d.choices) && d.choices.length){
       box.appendChild(text("div", "Pick one (press again to unselect)", "lead"));
       var cs = document.createElement("div");
       cs.className = "choices";
@@ -701,13 +703,17 @@ body.dragging .drop.over{border-color:var(--you)}
     var cur = (items && items[id]) || d;
     var w = closingWord(reply, note);
     // 開いたあとに列か問いが変わっていたら保存しない。WAITING の項目にも、補足（窓口への言づて）を返せる。
-    if(!w && (colOf(cur) !== colOf(d) || String(cur.askVersion || "") !== String(d.askVersion || ""))){
+    // WAITING の項目は askVersion が更新されないので、問い（ask）と待ち先（waitFor）も比べる。
+    var stale = colOf(cur) !== colOf(d) || String(cur.askVersion || "") !== String(d.askVersion || "")
+      || (colOf(d) === "waiting" && (String(cur.ask || "") !== String(d.ask || "") || String(cur.waitFor || "") !== String(d.waitFor || "")));
+    if(!w && stale){
       say("Question was updated since opened. Please review the latest ask.");
       return;
     }
     var at = new Date().toISOString();
     var rid = makeReplyId();
     if(w){ reply = w; note = ""; }
+    else if(colOf(cur) === "waiting") reply = "";
     var entry = {replyId: rid, askVersion: cur.askVersion || "", repliedAt: at, reply: reply, replyNote: note,
       state: cur.state || "", diffSha256: cur.diffSha256 || "", detail: cur.detail || "",
       choices: Array.isArray(cur.choices) ? cur.choices : [],
