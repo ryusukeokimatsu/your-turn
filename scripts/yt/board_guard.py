@@ -11,8 +11,6 @@ from typing import Any, Dict, List, Optional
 
 from yt.approval import (
     SLUG_ONLY_RE,
-    _draft_sections,
-    _drafts_of,
     choice_bindings_has_action,
     expand_choice_binding_ops,
     is_delete_tombstone,
@@ -21,6 +19,7 @@ from yt.approval import (
     norm_target,
     validate_item_choice_bindings_scope,
 )
+from yt.drafts import op_drafts
 from yt.config import board_guard_state_dir, board_items_cache_path, decide_pair_mode, resolve_board_id
 
 SKEW_SECONDS = 120
@@ -249,26 +248,47 @@ def _unbound_external_choices(doc_id: str, choices: Any, cb_val: Any, work_val: 
 
 
 # 投稿の文面に付けがちな見出し。停止ゲートは区切りの中の 1 行目を件名、空行のあとを本文として読むため、見出しも文面の一部になる
-POST_DRAFT_HEADING_RE = re.compile(r"^(?:タイトル|件名|題名|本文|title|subject|body)\s*[:：]", re.I)
+DELIM_LINE_RE = re.compile(r"^\s*-{3,}", re.M)
+POST_DRAFT_HEADING_RE = re.compile(r"^[#*_`>\s-]*(?:タイトル|件名|題名|本文|説明|title|subject|body|description)[*_`]*\s*[:：]", re.I)
 
 
-def _post_draft_problem(item: Dict[str, Any]) -> str:
-    """起票・コメントの承認つき選択肢（external_post の kind post）の文面を停止ゲートと同じ読み方で取り出し、通らない形なら理由を返す。"""
-    ops = [op for b in strip_tombstones_dict(item.get("choiceBindings")).values() for op in (expand_choice_binding_ops(b) or [])
-           if op["action"] == "external_post" and op["kind"] == "post"]
-    if not ops:
-        return ""
-    secs, delimited, _labeled, _labels = _draft_sections(str(item.get("detail") or ""))
-    blocks, pairs = _drafts_of(secs, delimited)
-    keys = [norm_target(op["target"], op["action"]) for op in ops]
-    creates = any(k.startswith("linear-team:") or SLUG_ONLY_RE.fullmatch(k) for k in keys)
-    if not blocks:
-        why = "文面が取り出せない"
-    elif creates and not pairs:
-        why = "起票なのに件名と本文の組が取り出せない"
-    elif any(POST_DRAFT_HEADING_RE.match(x) for x in blocks + [p[1] for p in pairs]):
-        why = "件名か本文が「タイトル:」「本文:」のような見出しで始まっている"
-    else:
+def _post_draft_problem(doc_id: str, item: Dict[str, Any]) -> str:
+    """起票・コメントの承認つき選択肢（external_post の kind post）ごとに、approval grant と同じ割り当てで文面を取り出し、停止ゲートで通らない形なら理由を返す。"""
+    choices = item.get("choices") if isinstance(item.get("choices"), list) else []
+    detail = str(item.get("detail") or "")
+    why = ""
+    for reply, b in strip_tombstones_dict(item.get("choiceBindings")).items():
+        ops = expand_choice_binding_ops(b) or []
+        if not any(op["action"] == "external_post" and op["kind"] == "post" for op in ops):
+            continue
+        per = op_drafts(doc_id, detail, choices, reply, ops)
+        if isinstance(per, str):
+            return per
+        seen: List[Any] = []
+        for op, ent in zip(ops, per):
+            if op["action"] != "external_post" or op["kind"] != "post":
+                continue
+            drafts, pairs = ent
+            key = norm_target(op["target"], op["action"])
+            creates = key.startswith("linear-team:") or bool(SLUG_ONLY_RE.fullmatch(key))
+            heads = [x for p in pairs[:1] for x in p] if (creates and pairs) else drafts[:1]
+            # 起票は区切りの中に件名と本文の組を求める（停止ゲートは項目の題名を件名に使う読み方も受け付けるが、窓口はそれを狙って書かない。
+            # 区切りが無いと、起票先の根拠の行などが件名に混ざる）
+            if not drafts:
+                why = f"「{reply}」の文面が取り出せない"
+            elif creates and (not pairs or not DELIM_LINE_RE.search(detail)):
+                why = f"「{reply}」は起票なのに、`---` 区切りの中から件名と本文の組が取り出せない"
+            elif creates and any(ent is x for x in seen):
+                why = f"「{reply}」の起票が複数あるのに、起票ごとの節（--- 起票 1 --- など）が足りず同じ文面を使う"
+            elif any(POST_DRAFT_HEADING_RE.match(x) for x in heads):
+                why = f"「{reply}」の件名か本文が「タイトル:」「本文:」のような見出しで始まっている"
+            if why:
+                break
+            if creates:
+                seen.append(ent)
+        if why:
+            break
+    if not why:
         return ""
     return (
         f"投稿の承認つき選択肢の文面が停止ゲートの読み方と合わない（{why}）。ボードで選ばれても停止ゲートが「種類か文面が違う」で止める。"
@@ -686,10 +706,11 @@ def validate_write_docs(
                         f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（board の「項目の書き方」）"
                     )
         eff_col_pd = eff_item.get("column") if eff_item.get("column") is not None else "you"
-        if eff_col_pd not in ("waiting", "done") and (
+        implied_wait_pd = entry["op"] == "update" and "column" not in d and bool(str(d.get("waitFor") or "").strip())
+        if eff_col_pd not in ("waiting", "done") and not implied_wait_pd and (
             entry["op"] == "set" or any(k in d for k in ("detail", "choiceBindings", "choices", "column", "ask"))
         ):
-            pd_err = _post_draft_problem(eff_item)
+            pd_err = _post_draft_problem(doc_id, eff_item)
             if pd_err:
                 hard_problems.append(f"- {doc_id}: {pd_err}")
         if working_existing is not None:

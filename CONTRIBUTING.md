@@ -82,7 +82,7 @@ CI の検査スクリプトが強制している規則です。
 
 - **シェルスクリプト**（`scripts/plugin.test.sh`）: `hooks/`・`scripts/`・`skills/*/scripts/` の `.sh` は、最初の `cd` より前に `unset CDPATH` を置きます。macOS 標準の Bash 3.2 で動くように書きます（`declare -A` や `lastpipe` に頼らない）。
 - **`scripts/yt/` の依存**（`scripts/yt-arch.test.sh`）: Python 3.9 の標準ライブラリだけを使います。`cli.py` と `packs/` 以外のモジュールは `yt.packs` を import しません。
-- **承認まわりの複雑さの上限**（`scripts/check-approval-complexity.py`）: `scripts/yt/approval.py` と `scripts/yt/stop_gate.py` の文字数と、拒否・確認の理由の数を上限以下に保ちます。縮めたら上限も今のサイズまで下げます。上げてよいのは [docs/threat-model.md](docs/threat-model.md) の「防ぐもの」の穴を塞ぐときだけで、PR 本文に「上限の変更」を書きます（`pr-metrics` が検査）。
+- **承認まわりの複雑さの上限**（`scripts/check-approval-complexity.py`）: `scripts/yt/approval.py`・`scripts/yt/stop_gate.py`・`scripts/yt/drafts.py`（承認した文面の読み方）の文字数と、拒否・確認の理由の数を上限以下に保ちます。縮めたら上限も今のサイズまで下げます。上げてよいのは [docs/threat-model.md](docs/threat-model.md) の「防ぐもの」の穴を塞ぐときだけで、PR 本文に「上限の変更」を書きます（`pr-metrics` が検査）。
 
 - **Plugin 構成・マニフェスト**（`scripts/plugin.test.sh`）:
   - `.claude-plugin/plugin.json`（`name: "your-turn"`、`author.name` 非空、`license: "MIT"`）と `.claude-plugin/marketplace.json`（`plugins[0].source: "./"`）の `version`、および `CHANGELOG.md` の `## [X.Y.Z]` 見出しがすべて一致し、その節の本文（`scripts/changelog-section.py` が抜き出す、GitHub Release の本文）が空でないこと。`CHANGELOG.md` にコードフェンス（` ``` ` や `~~~` を含む行）を書かないこと（フェンスの中の見出しの例を本物の版の節と取り違えないよう、抜き出しはフェンスのある CHANGELOG を受け付けません）。HTML コメント（`<!-- -->`）は表示されないので、抜き出しはインラインコードの外のコメントを除いてから節を判定します（コメントだけの節は空とみなし、閉じていない `<!--` は失敗）。版の節は行頭の `## [X.Y.Z]` で書き、Setext 見出し・リストの中で字下げした見出し・コメント以外の HTML ブロックは使わないでください（抜き出しが扱わない形です）。

@@ -81,7 +81,7 @@
 
 | 決まり | 守るファイル | 手順に任せる部分 |
 |---|---|---|
-| 承認の無いマージ・強制 push・反映・外部投稿を止め、ボードの返事で 1 回だけ通す | `scripts/yt/stop_gate.py` · `scripts/yt/approval.py` · `scripts/yt/packs/github.py` · `scripts/stop-gate.test.sh` · `scripts/approval-scenarios.test.sh` · `scripts/check-approval-complexity.py` | 未登録のコマンド、方針変更や範囲逸脱の判断: [stop-rules.md](../skills/board/references/stop-rules.md) |
+| 承認の無いマージ・強制 push・反映・外部投稿を止め、ボードの返事で 1 回だけ通す | `scripts/yt/stop_gate.py` · `scripts/yt/approval.py` · `scripts/yt/drafts.py` · `scripts/yt/packs/github.py` · `scripts/stop-gate.test.sh` · `scripts/approval-scenarios.test.sh` · `scripts/check-approval-complexity.py` | 未登録のコマンド、方針変更や範囲逸脱の判断: [stop-rules.md](../skills/board/references/stop-rules.md) |
 | 内部状態の直接編集を止め、設定ファイルの編集はボードで選んだ `config_edit` の記録が有効なあいだ（返事を進めるか、取り消し・書き換えまで）だけ、承認したパス（ディレクトリなら配下）に何度でも許す。未 push のコミットを知らせる | `scripts/yt/path_guard.py` · `scripts/yt/stop_check.py` · `scripts/yt-path-guard.test.sh` · `scripts/yt-stop-check.test.sh` | 追跡外のブランチや作業外の変更 |
 | ボードの返事欄の偽造、根拠の無い推奨、下書きの無い投稿の承認と、停止ゲートの読み方と合わない形の下書き、ペアに当てていない `decide` の推奨を止める | `scripts/yt/board_guard.py` · `scripts/yt-board-guard.test.sh` | 根拠の妥当性・読みやすさ: `skills/board/SKILL.md` |
 | 収集の証跡、未確認の発生源と計測日超過の検出 | `scripts/yt/board.py` · `scripts/yt/board_check.py` · `skills/board/assets/board.html` | 発生源ごとの収集手順: `skills/board/playbooks/collect.md` |

@@ -43,12 +43,15 @@ with open(os.path.join(root, "scripts/yt/stop_gate.py"), "w", encoding="utf-8") 
     for i in range(half):
         f.write(f'    _emit_decision("ask", "確認理由 {i}")\n')
     f.write("#" * (cac.MAX_STOP_GATE_CHARS + 1) + "\n")
+with open(os.path.join(root, "scripts/yt/drafts.py"), "w", encoding="utf-8") as f:
+    f.write("#" * (cac.MAX_DRAFTS_CHARS + 1) + "\n")
 PY
 out2="$(python3 -B "$SCRIPT" "$WORK/over" 2>&1)"
 rc2=$?
 if [ "$rc2" -eq 1 ] \
   && grep -qF "scripts/yt/approval.py の文字数が上限を超えています" <<<"$out2" \
   && grep -qF "scripts/yt/stop_gate.py の文字数が上限を超えています" <<<"$out2" \
+  && grep -qF "scripts/yt/drafts.py の文字数が上限を超えています" <<<"$out2" \
   && grep -qF "承認まわりの拒否理由の数が上限を超えています" <<<"$out2"; then
   ok "approval_complexity_exceeding_ceiling_fails"
 else
