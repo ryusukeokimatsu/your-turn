@@ -515,7 +515,7 @@ def validate_write_docs(
         if (
             eff_cb is not None
             and not ("choiceBindings" in d and (not isinstance(d["choiceBindings"], dict) or not d["choiceBindings"]))
-            and (entry["op"] == "set" or any(k in d for k in ("choiceBindings", "choices", "url", "repo", "links", "work")))
+            and (entry["op"] == "set" or any(k in d for k in ("choiceBindings", "choices", "detail", "url", "repo", "links", "work")))
         ):
             if not choices_known and strip_tombstones_dict(eff_cb):
                 hard_problems.append(

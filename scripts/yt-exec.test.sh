@@ -342,6 +342,103 @@ try:
 except SystemExit as exc:
     assert "A案で起票する" in str(exc) or "下書き" in str(exc), exc
 
+# 3h. #258: 複数操作（label + reply 2 件 + ready_for_review）と下書き節の対応検査を board writes / validate_item_choice_bindings_scope で前倒し検知し、
+#     一致時は yt.py exec が pulls/<n>/comments/<id>/replies と gh pr ready を正しく組み立て（detail 全文を PR コメントに漏らさない）
+bad_258_ops = [
+    {"action": "external_post", "target": "acme/app#77", "kind": "label", "value": "reviewed"},
+    {"action": "external_post", "target": "acme/app#77", "kind": "reply", "value": "1001"},
+    {"action": "external_post", "target": "acme/app#77", "kind": "reply", "value": "1002"},
+    {"action": "external_post", "target": "acme/app#77", "kind": "ready_for_review"},
+]
+# 3 節あると返信 2 件と対応が決まらない → validate_item_choice_bindings_scope（board writes / board-guard）時点で弾く
+err_3sec = approval.validate_item_choice_bindings_scope(
+    "pr-acme-app-77",
+    {
+        "column": "you",
+        "url": "https://github.com/acme/app/pull/77",
+        "detail": "おすすめ: まとめて進める\n--- 返信1 ---\nA\n---\n--- 返信2 ---\nB\n---\n--- 余分な節3 ---\nC\n---",
+    },
+    {"まとめて進める": bad_258_ops},
+    choices=["まとめて進める", "見送る"],
+)
+assert err_3sec and ("2 件" in err_3sec and "3 節" in err_3sec), f"expected 2 vs 3 mismatch error, got {err_3sec!r}"
+
+# 1 節しかないのに返信 2 件も弾く（同じ文面の二重投稿防止）
+err_1sec = approval.validate_item_choice_bindings_scope(
+    "pr-acme-app-77",
+    {
+        "column": "you",
+        "url": "https://github.com/acme/app/pull/77",
+        "detail": "おすすめ: まとめて進める\n--- 返信 ---\nAだけ\n---",
+    },
+    {"まとめて進める": bad_258_ops},
+    choices=["まとめて進める", "見送る"],
+)
+assert err_1sec and "2 件" in err_1sec, f"expected 2 replies with 1 section to fail, got {err_1sec!r}"
+
+# 2 節揃っていれば通り、yt.py exec --dry-run が各操作に対応するコマンド（label / replies 1001 / replies 1002 / gh pr ready）を組み立てる
+ok_258 = write_item("item258.json", {
+    "id": "pr-acme-app-77",
+    "title": "PR #77 返信と draft 解除",
+    "url": "https://github.com/acme/app/pull/77",
+    "ask": "bot スレッド 2 件に返信して draft を外しますか？",
+    "detail": "おすすめ: まとめて進める\n根拠: 修正済み\n--- 返信 1 ---\n1 件目を修正しました。\n---\n--- 返信 2 ---\n2 件目も修正しました。\n---",
+    "choices": ["まとめて進める", "見送る"],
+    "choiceBindings": {"まとめて進める": bad_258_ops},
+    "reply": "まとめて進める",
+    "repliedAt": "2026-12-18T00:10:00Z",
+})
+assert approval.validate_item_choice_bindings_scope("pr-acme-app-77", json.load(open(ok_258, encoding="utf-8")), {"まとめて進める": bad_258_ops}, choices=["まとめて進める", "見送る"]) is None
+g_258 = grant(ok_258)
+_, d_op1 = exec_op.exec_approval(g_258["granted"], op_num=1, dry_run=True)
+_, d_op2 = exec_op.exec_approval(g_258["granted"], op_num=2, dry_run=True)
+_, d_op3 = exec_op.exec_approval(g_258["granted"], op_num=3, dry_run=True)
+_, d_op4 = exec_op.exec_approval(g_258["granted"], op_num=4, dry_run=True)
+assert d_op1["argv"] == ["gh", "pr", "edit", "77", "-R", "acme/app", "--add-label", "reviewed"], d_op1
+assert d_op2["argv"] == ["gh", "api", "-X", "POST", "repos/acme/app/pulls/77/comments/1001/replies", "-f", "body=1 件目を修正しました。"], d_op2
+assert d_op3["argv"] == ["gh", "api", "-X", "POST", "repos/acme/app/pulls/77/comments/1002/replies", "-f", "body=2 件目も修正しました。"], d_op3
+assert d_op4["argv"] == ["gh", "pr", "ready", "77", "-R", "acme/app"], d_op4
+
+# Codex pair レビュー回帰: (1) 区切り節のない単発 reply を弾く、(2) 空の見出し節を弾く、(3) 選択肢見出し付き「返信＋本文なし approve」で approve に返信文が漏れない
+err_nodelim_reply = approval.validate_item_choice_bindings_scope(
+    "pr-acme-app-78",
+    {"column": "you", "url": "https://github.com/acme/app/pull/78", "detail": "おすすめ: 返信する\n内部メモのみ"},
+    {"返信する": {"action": "external_post", "target": "acme/app#78", "kind": "reply", "value": "2001"}},
+    choices=["返信する", "見送る"],
+)
+assert err_nodelim_reply and "区切り節" in err_nodelim_reply, err_nodelim_reply
+
+err_empty_sec = approval.validate_item_choice_bindings_scope(
+    "pr-acme-app-77",
+    {"column": "you", "url": "https://github.com/acme/app/pull/77", "detail": "--- 返信1 ---\n1件目\n---\n--- 返信2 ---\n\n---"},
+    {"まとめて進める": bad_258_ops},
+    choices=["まとめて進める", "見送る"],
+)
+assert err_empty_sec and "空の節" in err_empty_sec, err_empty_sec
+
+p_rep_apr = write_item("rep-apr.json", {
+    "id": "pr-acme-app-79",
+    "title": "PR #79",
+    "url": "https://github.com/acme/app/pull/79",
+    "ask": "返信して Approve しますか？",
+    "detail": "おすすめ: 返信してApprove\n根拠: 確認済み\n--- 返信してApprove ---\n修正確認しました。\n---\n--- コメントのみ ---\n保留します。\n---",
+    "choices": ["返信してApprove", "コメントのみ"],
+    "choiceBindings": {
+        "返信してApprove": [
+            {"action": "external_post", "target": "acme/app#79", "kind": "reply", "value": "3001"},
+            {"action": "external_post", "target": "acme/app#79", "kind": "approve"},
+        ],
+        "コメントのみ": {"action": "external_post", "target": "acme/app#79", "kind": "post"},
+    },
+    "reply": "返信してApprove",
+    "repliedAt": "2026-12-18T00:20:00Z",
+})
+g_ra = grant(p_rep_apr)
+_, d_ra1 = exec_op.exec_approval(g_ra["granted"], op_num=1, dry_run=True)
+_, d_ra2 = exec_op.exec_approval(g_ra["granted"], op_num=2, dry_run=True)
+assert d_ra1["argv"] == ["gh", "api", "-X", "POST", "repos/acme/app/pulls/79/comments/3001/replies", "-f", "body=修正確認しました。"], d_ra1
+assert d_ra2["argv"] == ["gh", "pr", "review", "79", "-R", "acme/app", "--approve"], d_ra2
+
 print("OK_PY")
 PY
 )"

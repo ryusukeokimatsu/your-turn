@@ -454,6 +454,24 @@ def _classify_gh(
             return _hit("merge", "gh pr merge", ["gh-pr-merge:non-standard"])
         return _hit("merge", f"gh pr merge {f_slug}#{num}", [_merge_key(f_slug, num, sha)], displayHint=f"{f_slug}#{num}", prSlug=f_slug, prNum=num, mergeFlag=mflag, strictAllow=single_clean)
 
+    if cat == "pr" and sub == "ready":
+        num, url_slug, has_undo, unk = "", "", False, False
+        for a in rest[2:]:
+            m_p = _PR_URL_RE.fullmatch(a)
+            if m_p and not (url_slug or num):
+                url_slug, num = m_p.group(1).lower(), m_p.group(2)
+            elif a == "--undo":
+                has_undo = True
+            elif _PR_REF_NUM_RE.fullmatch(a) and not num:
+                num = a
+            else:
+                unk = True
+        if has_undo:
+            return None
+        f_slug = url_slug or eff_slug
+        strict_ok = bool(single_clean and f_slug and num and not (url_slug and explicit_slug and url_slug != explicit_slug) and not has_web and not unk)
+        return _hit("external_post", "gh pr ready", [f"{f_slug}#{num}"], postKind="ready_for_review", postParts=[], strictAllow=strict_ok, free=True) if strict_ok else None
+
     if (cat == "pr" and sub in ("comment", "review", "close", "edit")) or (cat == "issue" and sub in ("create", "comment", "edit", "close", "delete")):
         if cat == "pr" and sub == "edit" and not any(a in ("--add-reviewer", "--add-label") or a.startswith(("--add-reviewer=", "--add-label=")) for a in rest[2:]):
             return None
@@ -575,6 +593,16 @@ def _classify_gh(
                 or (has_input and not api_fields and isinstance(in_obj, dict) and set(in_obj) <= {"expected_head_sha"})
             )
         )
+        rfr_ok = (
+            rn_kind == "pulls"
+            and bool(re.fullmatch(r"/(?:ccr/)?ready_for_review/?", rn_tail, re.I))
+            and not bad_api
+            and method in ("", "POST")
+            and not api_fields
+            and not has_input
+        )
+        if not (wrap or has_host) and rfr_ok:
+            return _hit("external_post", "gh api ready_for_review", [tgt], postKind="ready_for_review", postParts=[], strictAllow=strict_ok, free=True) if strict_ok else None
         if not (wrap or has_host) and (
             (m_ro and not bad_api and method in ("", "POST") and ep[m_ro.end(1) :].rstrip("/") == "/pulls")
             or (rn_kind == "pulls" and rn_tail in ("", "/") and method == "PATCH" and f_keys <= {"title", "body"})
@@ -588,11 +616,11 @@ def _classify_gh(
                 in_obj.get("body") if (has_input and not api_fields and isinstance(in_obj, dict) and set(in_obj) == {"body"} and isinstance(in_obj.get("body"), str)) else None
             )
             if rep_b is not None and (not explicit_slug or explicit_slug == rn_slug):
+                bot_free = False
                 if strict_ok and not has_host and bot_check is not None and "@" not in rep_b:
                     o_r, r_r = m_rn.group(1).split("/", 1)  # type: ignore[union-attr]
-                    if bot_check(o_r, r_r, rn_num, m_cid.group(1), timeout=min(4.0, max(0.2, (deadline or time.monotonic() + 4.0) - time.monotonic()))):
-                        return None
-                return _hit("external_post", "gh api reply", [tgt], postKind="post", postParts=[], strictAllow=strict_ok)
+                    bot_free = bool(bot_check(o_r, r_r, rn_num, m_cid.group(1), timeout=min(4.0, max(0.2, (deadline or time.monotonic() + 4.0) - time.monotonic()))))
+                return _hit("external_post", "gh api reply", [tgt], postKind="reply", postParts=[m_cid.group(1)], strictAllow=strict_ok, free=bot_free)
         if m_rn and re.fullmatch(r"/labels/?", rn_tail, re.I) and method in ("", "POST"):
             lbls = [v for k, v in api_fields if k in ("labels[]", "labels") and v and not v.startswith(("[", "@"))]
             ok_l = not bad_api and len(lbls) == len(api_fields)
@@ -748,8 +776,13 @@ def _detect_mcp_hits(tool_name: str, ti: object, bot_check: BotThreadChecker = N
         return []
     if not isinstance(ti, dict):
         return [_hit("external_post", tool_name, [tool_name])]
-    if "reply_to_pull" in tl and bot_check and set(ti) <= {"owner", "repo", "pullNumber", "commentId", "body"} and "@" not in _s(ti, "body") and bot_check(*(_s(ti, k) for k in ("owner", "repo", "pullNumber", "commentId"))):
-        return []  # gh api の返信と同じ（人へのメンション・リアクションを足すものは除く）
+    bot_reply_free = bool(
+        "reply_to_pull" in tl
+        and bot_check
+        and set(ti) <= {"owner", "repo", "pullNumber", "commentId", "body"}
+        and "@" not in _s(ti, "body")
+        and bot_check(*(_s(ti, k) for k in ("owner", "repo", "pullNumber", "commentId")))
+    )
     if "auto_merge" in tl:
         return [_hit("merge", tool_name, ["gh-pr-merge:auto"])]
     if "merge_diff" in tl:
@@ -773,6 +806,8 @@ def _detect_mcp_hits(tool_name: str, ti: object, bot_check: BotThreadChecker = N
         need_ext, m_kind = bool(ti.get("attendees")), "post"
     elif "linear" in tl and "create_issue_label" in tl:
         need_ext, m_kind = True, "label"
+    elif "reply_to_pull" in tl:
+        need_ext, m_kind = True, "reply"
     else:
         ev = _s(ti, "event", "decision").upper()
         m_kind = {"": "post", "COMMENT": "post", "APPROVE": "approve", "REQUEST_CHANGES": "request_changes", "APPROVED": "approve", "CHANGESREQUESTED": "request_changes", "COMMENTED": "post"}.get(ev, "unknown-event") if "review" in tl else "post"
@@ -781,10 +816,18 @@ def _detect_mcp_hits(tool_name: str, ti: object, bot_check: BotThreadChecker = N
         return []
     tgts, concrete = ([str(ti["urlOrId"]).strip()], True) if ("submit_diff_review" in tl and _s(ti, "urlOrId")) else _extract_mcp_targets(tool_name, ti)
     lbl_name = _s(ti, "name")
-    m_parts: Optional[List[str]] = [f"S:{st_l or _s(ti, 'state_reason').replace('_',' ')}"] if m_kind == "close" else ([lbl_name] if (m_kind == "label" and lbl_name) else (None if m_kind == "label" else []))
+    rep_cid = _s(ti, "commentId", "comment_id", "in_reply_to")
+    if m_kind == "close":
+        m_parts: Optional[List[str]] = [f"S:{st_l or _s(ti, 'state_reason').replace('_',' ')}"]
+    elif m_kind == "label":
+        m_parts = [lbl_name] if lbl_name else None
+    elif m_kind == "reply":
+        m_parts = [rep_cid] if rep_cid.isdigit() else None
+    else:
+        m_parts = []
     # Linear の既存 Issue への、人のメンションが無い新規コメント（進捗・確認記録）は承認不要（save_issue の非完了更新と同じ粒度）
     lc = re.fullmatch(r"mcp__(?:claude_ai_)?linear__(?:save|create)_comment", tl)
-    free = bool(lc and _s(ti, "issueId") and set(ti) <= {"issueId", "body"} and not re.search(r"@\w|<\s*user|/profiles/", _s(ti, "body"), re.I))
+    free = bool(bot_reply_free or (lc and _s(ti, "issueId") and set(ti) <= {"issueId", "body"} and not re.search(r"@\w|<\s*user|/profiles/", _s(ti, "body"), re.I)))
     return [_hit("external_post", tool_name, tgts, postKind=m_kind, postParts=m_parts, strictAllow=concrete, noAsk=bool(lc), free=free)]
 
 

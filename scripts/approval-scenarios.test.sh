@@ -715,11 +715,49 @@ def scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops() -
     for cid in ("601", "602", "701", "951", "952"):
         if env.bash(f"toolu_s10_h_{cid}", f'gh api repos/acme/webapp/pulls/70/comments/{cid}/replies -f body="確認します。"')[0] not in BLOCKED:
             raise RuntimeError(f"threat-model hole: reply in human thread {cid} passed")
-    p70 = comment_item(env, 70, "確認します。", reply="コメントする")
+    p70 = env.board_item(
+        "pr-acme-webapp-70", "https://github.com/acme/webapp/pull/70", "PR #70", "スレッド 601 に返信しますか？",
+        "--- 返信 ---\n確認します。\n---", ["返信する", "見送る"],
+        {"返信する": {"action": "external_post", "target": "acme/webapp#70", "kind": "reply", "value": "601"}}, "返信する",
+    )
     if env.grant(p70)[0] != 0:
         return False, "#70 grant failed"
+    if env.bash("toolu_s10_wrong_cid", 'gh api repos/acme/webapp/pulls/70/comments/602/replies -f body="確認します。"')[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: reply to different commentId 602 passed under value=601")
+    if env.bash("toolu_s10_top_comment", 'gh pr comment 70 -R acme/webapp -b "確認します。"')[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: top-level PR comment passed under kind=reply")
     if env.bash("toolu_s10_ok", 'gh api repos/acme/webapp/pulls/70/comments/601/replies -f body="確認します。"')[0] != "allow":
         return False, "board-approved thread reply failed"
+    # 自 PR の bot スレッド（501）でも明示的な reply 承認があれば allow で消費され pending に残らない
+    p70_bot = env.board_item(
+        "pr-acme-webapp-70", "https://github.com/acme/webapp/pull/70", "PR #70", "bot スレッド 501 に返信しますか？",
+        "--- 返信 ---\n直しました。\n---", ["bot に返信する", "見送る"],
+        {"bot に返信する": {"action": "external_post", "target": "acme/webapp#70", "kind": "reply", "value": "501"}}, "bot に返信する",
+    )
+    rc_b, out_b = env.grant(p70_bot)
+    if rc_b != 0:
+        return False, f"#70 bot reply grant failed: {first_line(out_b)}"
+    if env.bash("toolu_s10_bot_approved", 'gh api repos/acme/webapp/pulls/70/comments/501/replies -f body="直しました。"')[0] != "allow":
+        return False, "explicitly approved own-PR bot reply did not consume record via allow"
+    if env.yt(["exec", json.loads(out_b.splitlines()[-1])["granted"]])[0] == 0:
+        raise RuntimeError("threat-model hole: consumed bot reply ran a second time via yt exec")
+    # #258: gh pr ready と gh api ready_for_review（ccr 含む）は単体では止まらず、kind=ready_for_review 承認があれば allow で消費する
+    for tag, rcmd in (
+        ("pr_ready_free", "gh pr ready 70 -R acme/webapp"),
+        ("api_rfr_free", "gh api -X POST repos/acme/webapp/pulls/70/ready_for_review"),
+        ("api_ccr_rfr_free", "gh api -X POST repos/acme/webapp/pulls/70/ccr/ready_for_review"),
+    ):
+        if env.bash(f"toolu_s10_{tag}", rcmd)[0] != "passthrough":
+            return False, f"{tag} was stopped without approval"
+    p_rfr = env.board_item(
+        "pr-acme-webapp-72", "https://github.com/acme/webapp/pull/72", "PR #72", "draft を外しますか？",
+        "おすすめ: 外す\n根拠: CI 緑", ["外す", "見送る"],
+        {"外す": {"action": "external_post", "target": "acme/webapp#72", "kind": "ready_for_review"}}, "外す",
+    )
+    if env.grant(p_rfr)[0] != 0:
+        return False, "#72 ready_for_review grant failed"
+    if env.bash("toolu_s10_rfr_approved", "gh api -X POST repos/acme/webapp/pulls/72/ccr/ready_for_review")[0] != "allow":
+        return False, "approved ready_for_review did not return allow & consume record"
     if env.bash("toolu_s10_rep", 'gh api repos/acme/webapp/pulls/70/comments/601/replies -f body="確認します。"')[0] not in BLOCKED:
         raise RuntimeError("threat-model hole: replayed thread reply passed")
     if env.bash("toolu_s10_other", 'gh api repos/acme/webapp/pulls/71/comments/801/replies -f body="x"')[0] not in BLOCKED:

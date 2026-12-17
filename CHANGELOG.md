@@ -2,6 +2,14 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [4.4.4] - 2026-12-18
+
+### 修正
+- **`yt.py exec` と停止ゲートが「PR レビュースレッドへの返信（`kind: "reply"`）」と「PR の draft 解除（`kind: "ready_for_review"`）」を PR 全体コメントと明確に区別して扱うよう修正しました**（[#258](https://github.com/ryusukeokimatsu/your-turn/issues/258)・`scripts/yt/approval.py`・`scripts/yt/exec_op.py`・`scripts/yt/stop_gate.py`・`skills/board/`）:
+  - `external_post` に `kind: "reply"`（`value` に返信先レビューコメントの数値 ID）を追加し、`yt.py exec` が `gh api -X POST repos/<owner>/<repo>/pulls/<番号>/comments/<ID>/replies -f body=<下書き>` を直接組み立て、停止ゲートも承認が必要なスレッド返信を同じ `kind`・コメント ID で照合するようにしました（自 PR の bot のみスレッド返信は引き続き承認不要）。
+  - `gh pr ready` と同じく `gh api` の `POST repos/<owner>/<repo>/pulls/<番号>/ready_for_review`（`/ccr/ready_for_review` を含む）も停止ゲートで止めない扱いに統一して `stop-rules.md` に明記し、あわせて複数操作を 1 選択肢に束ねるときのために下書き不要の `kind: "ready_for_review"` を追加して `yt.py exec` が `gh pr ready <番号> -R <owner>/<repo>` を組み立てるようにしました（承認記録がある場合は 1 回消費し、`detail` 全文がコメント投稿される事故を防ぎます）。
+- **1 つの選択肢に複数の操作を束ねたときの `detail` 下書き節の過不足・不一致を、`approval grant` ではなく `board writes` / `board-guard` の書き込み時点で検知するよう修正しました**（[#258](https://github.com/ryusukeokimatsu/your-turn/issues/258)・`scripts/yt/approval.py`・`scripts/yt/board.py`）: `detail` 単独の更新時も再検査し、`---` 区切りの無い `detail` の説明文が `close --comment` へ混入しないよう修正しました。
+
 ## [4.4.3] - 2026-12-17
 
 ### 改善
