@@ -358,13 +358,30 @@ run_hook_payload stop-gate-post "gh issue comment 7 -R acme/app --body '対応�
 check "閉じる操作（kind=close）は前の投稿が済むまで止まり、済んだあとは通る" \
   "${close_first}|$(run_hook_payload stop-gate "gh issue close 7 -R acme/app" "toolu_c3")" "deny|allow"
 
-# 選んでいない選択肢の下書きは承認されない（見出しに選択肢を書いた節だけが文面になる）
+# yt.py exec は見出しに選んだ選択肢を書いた節だけを文面にして組み立て、stop-gate は 1 回だけ allow して 2 回目を止める
 rm -f "$WORK/approvals/"*
 item_json "pr-acme-app-42" "https://github.com/acme/app/pull/42" $'--- 短く送る\n確認しました\n--- 詳しく送る\n確認しました。テストも追加済みです' \
   '["短く送る","詳しく送る","やめる"]' '{"短く送る":{"action":"external_post","target":"acme/app#42"},"詳しく送る":{"action":"external_post","target":"acme/app#42"}}' "短く送る" '{"replyId":"r_two"}'
 python3 -B "$YT" approval grant --from-board "$WORK/pr-acme-app-42.json" >/dev/null
-check "選んだ選択肢の下書きだけが文面になり、選んでいない下書きでの投稿は deny で止まる" \
-  "$(run_hook_payload stop-gate "gh pr comment 42 -R acme/app --body '確認しました。テストも追加済みです'" "toolu_d1")|$(run_hook_payload stop-gate "gh pr comment 42 -R acme/app --body '確認しました'" "toolu_d2")" "deny|allow"
+dry_two="$(python3 -B "$YT" exec --dry-run pr-acme-app-42 | jq -r '.argv[-1]')"
+first_two="$(run_hook_payload stop-gate "gh pr comment 42 -R acme/app --body '確認しました'" "toolu_d1")"
+run_hook_payload stop-gate-post "gh pr comment 42 -R acme/app --body '確認しました'" "toolu_d1" '{"hook_event_name":"PostToolUse"}' >/dev/null
+check "yt exec は選んだ選択肢の下書き節だけを使い、stop-gate は 1 回だけ allow して 2 回目を deny で止める" \
+  "${dry_two}|${first_two}|$(run_hook_payload stop-gate "gh pr comment 42 -R acme/app --body '確認しました'" "toolu_d2")" "確認しました|allow|deny"
+
+# Codex レビュー回帰: コメント承認で --delete-last を通さず、bash ヒアドキュメント内の "$(cat <<'EOF'...)" 経由の危険操作も見落とさず、エスケープ空白 \ 2>&1 をリダイレクトと誤認しない
+rm -f "$WORK/approvals/"*
+item_json "pr-acme-app-42" "https://github.com/acme/app/pull/42" "確認しました" '["コメントする","やめる"]' '{"コメントする":{"action":"external_post","target":"acme/app#42"}}' "コメントする" '{"replyId":"r_del"}'
+python3 -B "$YT" approval grant --from-board "$WORK/pr-acme-app-42.json" >/dev/null
+nested_hd=$'bash <<OUTER\neval "$(cat <<\'EOF\'\ngh pr merge 42 -R acme/app --squash\nEOF\n)"\nOUTER'
+rm -f "$WORK/approvals/"*
+item_json "pr-acme-app-42" "https://github.com/acme/app/pull/42" "付与ラベル: Release" '["付ける","やめる"]' '{"付ける":{"action":"external_post","target":"acme/app#42","kind":"label","value":"Release"}}' "付ける" '{"replyId":"r_lbl2"}'
+python3 -B "$YT" approval grant --from-board "$WORK/pr-acme-app-42.json" >/dev/null
+item_json "pr-acme-app-43" "https://github.com/acme/app/pull/43" "確認しました" '["コメントする","やめる"]' '{"コメントする":{"action":"external_post","target":"acme/app#43"}}' "コメントする" '{"replyId":"r_del43"}'
+python3 -B "$YT" approval grant --from-board "$WORK/pr-acme-app-43.json" >/dev/null
+check "コメント承認で --delete-last は通らず、外側シェル heredoc 内の cat heredoc とエスケープ空白 \\ 2>&1 は ask で止まり、通常の末尾 2>&1 は allow になる" \
+  "$(run_hook_payload stop-gate "gh pr comment 43 -R acme/app --delete-last" "toolu_cdel")|$(run_bash_gate "$nested_hd")|$(run_hook_payload stop-gate 'gh pr edit 42 -R acme/app --add-label Release\ 2>&1' "toolu_lbl_esc")|$(run_hook_payload stop-gate 'gh pr edit 42 -R acme/app --add-label Release 2>&1' "toolu_lbl_ok")" \
+  "ask|ask|ask|allow"
 
 # GitHub MCP のレビューの種類（変更要求）は、コメントの承認では通らない
 rm -f "$WORK/approvals/"*

@@ -127,8 +127,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             fetchers = {
                 "meta": github_pack.fetch_pr_meta,
-                "diff": github_pack.verify_pr_diff_unchanged,
                 "ci": github_pack.pr_checks_green,
+                "release": github_pack.fetch_release_meta,
             }
         return exec_op.main(rest, fetchers=fetchers)
     if group == "watch-pr":
@@ -257,7 +257,7 @@ def _run_hook(hc: str) -> int:
         from yt.packs import github as github_pack
 
         gh_on = pack_enabled("github", default=True)
-        fetchers = {"meta": github_pack.fetch_pr_meta, "diff": github_pack.verify_pr_diff_unchanged, "ci": github_pack.pr_checks_green, "me": github_pack.current_login} if gh_on else {}
+        fetchers = {"meta": github_pack.fetch_pr_meta, "ci": github_pack.pr_checks_green, "me": github_pack.current_login} if gh_on else {}
         from yt import worker_mode
 
         return worker_mode.wrap(lambda: stop_gate.main(fetchers=fetchers, bot_check=github_pack.is_own_pr_bot_only_thread if gh_on else None))

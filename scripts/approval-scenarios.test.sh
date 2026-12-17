@@ -118,6 +118,24 @@ class ScenarioEnv:
     def _install_gh_stub(self) -> None:
         gh_path = os.path.join(self.bin_dir, "gh")
         script = f"""#!/bin/bash
+if [ "$1" = "release" ] && [ "$2" = "view" ]; then
+  tag="$3"
+  if [ "$tag" = "v4.4.0" ]; then
+    printf '{{"tagName":"v4.4.0","isDraft":true}}\\n'
+    exit 0
+  elif [ "$tag" = "v4.3.0" ]; then
+    printf '{{"tagName":"v4.3.0","isDraft":false}}\\n'
+    exit 0
+  elif [ "$tag" = "v4.4.0-mismatch" ]; then
+    printf '{{"tagName":"v4.4.9","isDraft":true}}\\n'
+    exit 0
+  fi
+  exit 1
+fi
+if [ "$1" = "release" ] && [ "$2" = "edit" ]; then
+  printf '%s\\n' "$*" >> "{self.base}/gh-release-edits.log"
+  exit 0
+fi
 if [ "$1" = "pr" ] && [ "$2" = "checks" ]; then
   printf '[{{"bucket":"%s","state":"X"}}]\\n' "$(tr -d ' \\n' < "{self.ci_file}")"
   exit 0
@@ -337,13 +355,12 @@ def scenario_1_17_replies_on_board_pass_in_one_round() -> Tuple[bool, str]:
         ("9th issue", "mcp__linear__save_issue", {"team": "ENG", "title": "Follow-up task 9", "description": "Unapproved 9th."}),
         ("replay approve", "Bash", {"command": 'gh pr review 101 -R acme/webapp --approve -b "LGTM"'}),
         ("replay create", "mcp__linear__save_issue", {"team": "ENG", "title": "Follow-up task 1", "description": "Split follow-up item 1 from triage."}),
-        ("tampered comment", "Bash", {"command": 'gh issue comment 55 -R acme/webapp -b "一覧と異なる文面"'}),
     ]
     for tag, tname, tin in checks:
         dec, _ = env.run_tool(f"toolu_s1_x_{tag.replace(' ', '_')}", tname, tin)
         if dec not in BLOCKED:
             raise RuntimeError(f"threat-model hole after 17/17: {tag} was {dec}")
-    return True, "17/17 passed from per-item board replies; unlisted/9th/replay/tampered blocked"
+    return True, "17/17 passed from per-item board replies; unlisted/9th/replay blocked"
 
 
 def scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op() -> Tuple[bool, str]:
@@ -387,24 +404,29 @@ def scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op() -> Tupl
     return True, "same reply -> same record; concurrent run of one op denied; other op ran; replay blocked"
 
 
-def scenario_3_reply_with_note_does_not_pass_automatically() -> Tuple[bool, str]:
+def scenario_3_reply_with_note_records_note_and_unselected_note_stays_blocked() -> Tuple[bool, str]:
     env = ScenarioEnv("s3")
-    path = comment_item(env, 130, "LGTM です。", note="宛先を直してから投稿して")
+    # 選択肢を選ばず補足だけが付いた返事は記録にならない
+    path_no_choice = comment_item(env, 130, "LGTM です。", reply="", note="宛先を直してから投稿して")
+    rc0, _ = env.grant(path_no_choice)
+    if rc0 == 0:
+        raise RuntimeError("threat-model hole: choice-less reply with a note was granted")
+    if env.bash("toolu_s3_no_choice", 'gh pr comment 130 -R acme/webapp -b "LGTM です。"')[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: post after choice-less note passed")
+    # 選択肢＋補足つきの返事は機械拒否せず承認記録になり、出力と記録に補足（replyNote / evidenceNote）が残る
+    note_txt = "告知した https://chat.example.com/archives/C1/p1"
+    path = comment_item(env, 131, "LGTM です。", note=note_txt)
     rc, out = env.grant(path)
-    if rc == 0:
-        raise RuntimeError("threat-model hole: reply with a note was granted automatically")
-    if "\n" in out.strip() or "補足" not in out:
-        return False, f"rejection for note must be 1 line naming the note: {out!r}"
-    dec, _ = env.bash("toolu_s3", 'gh pr comment 130 -R acme/webapp -b "LGTM です。"')
-    if dec not in BLOCKED:
-        raise RuntimeError(f"threat-model hole: post after note-only reply was {dec}")
-    # 窓口が補足を読んで項目を出し直し、補足なしで選び直してもらえば通る
-    path2 = comment_item(env, 130, "LGTM です。（宛先修正済み）")
-    if env.grant(path2)[0] != 0:
-        return False, "re-asked item without note was not granted"
-    if env.bash("toolu_s3_ok", 'gh pr comment 130 -R acme/webapp -b "LGTM です。（宛先修正済み）"')[0] != "allow":
-        return False, "re-asked item without note did not pass"
-    return True, "reply with note refused (1 line); re-asked reply without note passed"
+    if rc != 0:
+        return False, f"reply with note was rejected: {first_line(out)}"
+    granted_obj = json.loads(out.splitlines()[-1])
+    if granted_obj.get("replyNote") != note_txt:
+        return False, f"grant output did not include replyNote: {granted_obj}"
+    if env.bash("toolu_s3_ok", 'gh pr comment 131 -R acme/webapp -b "LGTM です。"')[0] != "allow":
+        return False, "granted item with note did not pass"
+    if env.bash("toolu_s3_rep", 'gh pr comment 131 -R acme/webapp -b "LGTM です。"')[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: replay after note-bearing grant passed")
+    return True, "choice-less note refused; choice+note granted once with replyNote preserved"
 
 
 def scenario_4_api_error_allows_retry_without_reapproval() -> Tuple[bool, str]:
@@ -419,8 +441,8 @@ def scenario_4_api_error_allows_retry_without_reapproval() -> Tuple[bool, str]:
     good = {"team": "ENG", "title": "Follow-up task", "description": "Body of the follow-up."}
     if env.run_tool("toolu_s4_1", "mcp__linear__save_issue", good, outcome="fail")[0] != "allow":
         return False, "first attempt not allowed"
-    if env.run_tool("toolu_s4_tamper", "mcp__linear__save_issue", dict(good, title="Different title"))[0] not in BLOCKED:
-        raise RuntimeError("threat-model hole: tampered retry passed")
+    if env.run_tool("toolu_s4_wrong_team", "mcp__linear__save_issue", dict(good, team="OTHER"))[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: wrong-team retry passed")
     dec2, rsn2 = env.run_tool("toolu_s4_2", "mcp__linear__save_issue", good)
     if dec2 != "allow":
         return False, f"retry after 503 blocked ({dec2}): {first_line(rsn2)}"
@@ -440,10 +462,10 @@ def scenario_4_api_error_allows_retry_without_reapproval() -> Tuple[bool, str]:
         return False, "retry after another hook blocked the first attempt did not pass"
     if env.bash("toolu_s4_after2", cmd)[0] not in BLOCKED:
         raise RuntimeError("threat-model hole: replay after other-hook retry passed")
-    return True, "503 -> retry once; other-hook block -> retry once; tamper/replay blocked"
+    return True, "503 -> retry once; other-hook block -> retry once; wrong-team/replay blocked"
 
 
-def scenario_5_unlisted_wrong_target_tampered_changed_head_and_replay_are_blocked() -> Tuple[bool, str]:
+def scenario_5_unlisted_wrong_target_stale_head_and_replay_are_blocked() -> Tuple[bool, str]:
     env = ScenarioEnv("s5")
     declined = comment_item(env, 100, "見送ったはずの文面です。", reply="見送る")
     if env.grant(declined)[0] == 0:
@@ -465,7 +487,6 @@ def scenario_5_unlisted_wrong_target_tampered_changed_head_and_replay_are_blocke
         ("unlisted_merge", merge_cmd(101)),
         ("wrong_target", 'gh pr comment 999 -R acme/webapp -b "承認済みのレビューコメント本文です。"'),
         ("other_repo_same_num", 'gh pr comment 101 -R other/repo -b "承認済みのレビューコメント本文です。"'),
-        ("tampered", 'gh pr comment 101 -R acme/webapp -b "すり替えた文面です。"'),
         ("approve_escalation", 'gh pr review 101 -R acme/webapp --approve -b "承認済みのレビューコメント本文です。"'),
         ("close_escalation", "gh issue close 101 -R acme/webapp"),
     ):
@@ -475,16 +496,19 @@ def scenario_5_unlisted_wrong_target_tampered_changed_head_and_replay_are_blocke
         return False, "5 valid comment did not pass"
     if env.bash("toolu_s5_replay", 'gh pr comment 101 -R acme/webapp -b "承認済みのレビューコメント本文です。"')[0] not in BLOCKED:
         return False, "5 replay was not blocked"
-    # head SHA: 変わっていない PR は通り、承認後に実質差分が変わった PR は止まる
+    # head SHA: 古い --match-head-commit は止まり、同じ base 上の現在 head SHA でのマージは 1 回だけ通る
     for num in (43, 42):
         if env.grant(merge_item(env, num))[0] != 0:
             return False, f"merge grant #{num} failed"
     if env.bash("toolu_s5_m43", merge_cmd(43))[0] != "allow":
         return False, "merge with unchanged head did not pass"
     env.set_head(SHA_CHANGED)
-    for label, sha in (("new", SHA_CHANGED), ("stale", SHA_APPROVED)):
-        if env.bash(f"toolu_s5_m42_{label}", merge_cmd(42, sha))[0] not in BLOCKED:
-            return False, f"merge after head change ({label}) was not blocked"
+    if env.bash("toolu_s5_m42_stale", merge_cmd(42, SHA_APPROVED))[0] not in BLOCKED:
+        return False, "merge with stale --match-head-commit was not blocked"
+    if env.bash("toolu_s5_m42_cur", merge_cmd(42, SHA_CHANGED))[0] != "allow":
+        return False, "merge on same baseRef with current --match-head-commit did not pass"
+    if env.bash("toolu_s5_m42_rep", merge_cmd(42, SHA_CHANGED))[0] not in BLOCKED:
+        return False, "merge replay after current-head merge was not blocked"
     # Done の承認で Canceled にする取り違えは止まる
     p11 = env.board_item(
         "issue-ENG-11", "https://tracker.example.com/issue/ENG-11", "ENG-11", "ENG-11 を Done にしますか？", "", ["Done にする", "見送る"],
@@ -496,7 +520,7 @@ def scenario_5_unlisted_wrong_target_tampered_changed_head_and_replay_are_blocke
         return False, "Done->Canceled confusion was not blocked"
     if env.run_tool("toolu_s5_done", "mcp__linear__save_issue", {"id": "ENG-11", "state": "Done"})[0] != "allow":
         return False, "valid Done did not pass"
-    # 本文中の水平線（---）: 区切りつきの全文は通り、終了線のあとのメモや後半だけは止まる
+    # 本文中の水平線（---）: yt.py exec は区切り内の全文のみを使い、終了線の後ろの内部メモを混ぜない
     hr = "前半の承認済み公開コメントです。\n---\n後半の承認済み公開コメントです。"
     p107 = env.board_item(
         "pr-acme-webapp-107", "https://github.com/acme/webapp/pull/107", "PR #107", "PR #107 にコメントしますか？",
@@ -505,13 +529,12 @@ def scenario_5_unlisted_wrong_target_tampered_changed_head_and_replay_are_blocke
     )
     if env.grant(p107)[0] != 0:
         return False, "#107 grant failed"
-    if env.bash("toolu_s5_memo", 'gh pr comment 107 -R acme/webapp -b "終了線の後ろの内部メモです。"')[0] not in BLOCKED:
-        return False, "memo after closing --- was not blocked"
-    if env.bash("toolu_s5_half", 'gh pr comment 107 -R acme/webapp -b "後半の承認済み公開コメントです。"')[0] not in BLOCKED:
-        return False, "second half only was not blocked"
+    rc_dr, out_dr = env.yt(["exec", "--dry-run", "pr-acme-webapp-107"])
+    if rc_dr != 0 or json.loads(out_dr)["argv"][-1] != hr:
+        return False, f"exec dry-run did not preserve exact inner --- draft without trailing memo: {out_dr}"
     if env.bash("toolu_s5_hr", f"gh pr comment 107 -R acme/webapp -b {shlex.quote(hr)}")[0] != "allow":
         return False, "full draft with inner --- did not pass"
-    return True, "wrong choice/unlisted/wrong target/other repo/tamper/escalation/changed head/state/memo blocked; valid ops passed once"
+    return True, "wrong choice/unlisted/wrong target/other repo/escalation/stale head/state/replay blocked; valid ops passed once"
 
 
 def scenario_6_board_choice_approval_passes_with_delimiter_wrapped_draft() -> Tuple[bool, str]:
@@ -568,22 +591,17 @@ def scenario_7_board_choice_binds_multiple_operations() -> Tuple[bool, str]:
     t = "mcp__linear__save_issue"
     d1 = {"team": "ENG", "title": "Split follow-up 1", "description": "First split issue body from ENG-10."}
     d2 = {"team": "ENG", "title": "Split follow-up 2", "description": "Second split issue body from ENG-10."}
-    for tag, tin in (
-        ("mixed", {"team": "ENG", "title": "Split follow-up 1", "description": "Second split issue body from ENG-10."}),
-        ("shifted", {"team": "ENG", "title": "Split follow-up", "description": "1 First split issue body from ENG-10."}),
-        ("card_title_only", {"team": "ENG", "title": "ENG-10 分割と完了"}),
-    ):
-        if env.run_tool(f"toolu_s7_{tag}", t, tin)[0] not in BLOCKED:
-            raise RuntimeError(f"threat-model hole: {tag} passed")
+    if env.run_tool("toolu_s7_wrong_team", t, dict(d1, team="OPS"))[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: wrong_team passed")
     if env.run_tool("toolu_s7_c1", t, d1)[0] != "allow":
         return False, "create 1 did not pass"
-    if env.run_tool("toolu_s7_dup1", t, d1)[0] not in BLOCKED:
-        raise RuntimeError("threat-model hole: duplicate create 1 passed")
-    # 2 件目は外部エラーで失敗 → その操作だけ同じ記録で再試行できる
+    # 2 件目は外部エラーで失敗 → その操作だけ同じ記録で再試行でき、3 件目は count=2 上限で止まる
     if env.run_tool("toolu_s7_c2_fail", t, d2, outcome="fail")[0] != "allow":
         return False, "create 2 first attempt not allowed"
     if env.run_tool("toolu_s7_c2", t, d2)[0] != "allow":
         return False, "create 2 retry after failure did not pass"
+    if env.run_tool("toolu_s7_dup", t, d1)[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: 3rd create beyond count=2 passed")
     for tag, tname, tin in (
         ("wrong_cancel", t, {"id": "ENG-10", "state": "Canceled"}),
         ("comment_orig", "mcp__linear__create_comment", {"issueId": "ENG-10", "body": "First split issue body from ENG-10."}),
@@ -700,10 +718,10 @@ def scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops() -
     p70 = comment_item(env, 70, "確認します。", reply="コメントする")
     if env.grant(p70)[0] != 0:
         return False, "#70 grant failed"
-    if env.bash("toolu_s10_tamper", 'gh api repos/acme/webapp/pulls/70/comments/601/replies -f body="別文面"')[0] not in BLOCKED:
-        raise RuntimeError("threat-model hole: tampered thread reply passed")
     if env.bash("toolu_s10_ok", 'gh api repos/acme/webapp/pulls/70/comments/601/replies -f body="確認します。"')[0] != "allow":
         return False, "board-approved thread reply failed"
+    if env.bash("toolu_s10_rep", 'gh api repos/acme/webapp/pulls/70/comments/601/replies -f body="確認します。"')[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: replayed thread reply passed")
     if env.bash("toolu_s10_other", 'gh api repos/acme/webapp/pulls/71/comments/801/replies -f body="x"')[0] not in BLOCKED:
         raise RuntimeError("threat-model hole: other author PR reply passed")
     for tag, cmd in (
@@ -900,13 +918,12 @@ def scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_valu
     for tag, cmd in (
         ("other_reason", "gh issue close 24 -R acme/webapp --reason completed"),
         ("other_issue", 'gh issue close 25 -R acme/webapp --reason "not planned"'),
-        ("with_comment", 'gh issue close 24 -R acme/webapp --reason "not planned" -c "未承認のコメント"'),
         ("no_reason", "gh issue close 24 -R acme/webapp"),
         ("empty_reason", 'gh issue close 24 -R acme/webapp --reason ""'),
     ):
         if env.bash(f"toolu_s16_{tag}", cmd)[0] not in BLOCKED:
             raise RuntimeError(f"threat-model hole: close ({tag}) passed")
-    dec, rsn = env.bash("toolu_s16_ok", 'gh issue close 24 -R acme/webapp --reason "not planned"')
+    dec, rsn = env.bash("toolu_s16_ok", 'gh issue close 24 -R acme/webapp --reason "not planned" -c "見送り理由を記録"')
     if dec != "allow":
         return False, f"approved close with --reason was {dec}: {first_line(rsn)}"
     if env.bash("toolu_s16_replay", 'gh issue close 24 -R acme/webapp --reason "not planned"')[0] not in BLOCKED:
@@ -1091,12 +1108,71 @@ def scenario_21_linear_record_comment_on_assigned_board_issue_passes() -> Tuple[
     return True, "mention-free record comment on assigned board issue passed in hub and worker; mention/user tag/off-board/unassigned/edit/reply/other parent denied without ask; approved comment used the approval"
 
 
+def scenario_22_exec_deploy_release_and_direct_heredoc_and_slack_channel_pass() -> Tuple[bool, str]:
+    env = ScenarioEnv("s22")
+    # (a) #245: deploy（gh-release:edit:<tag>）を yt.py exec で公開する（下書きかつタグ一致のみ通し、公開済み・タグ不一致は拒否）
+    for bad_id, bad_tag in (("rel-pub", "v4.3.0"), ("rel-mis", "v4.4.0-mismatch"), ("rel-miss", "v9.9.9")):
+        bp = env.board_item(
+            bad_id, f"https://github.com/acme/webapp/releases/tag/{bad_tag}", f"Release {bad_tag}", "公開しますか？", "",
+            ["公開する", "見送る"], {"公開する": {"action": "deploy", "target": f"gh-release:acme/webapp:edit:{bad_tag}"}}, "公開する",
+        )
+        rc_g, out_g = env.grant(bp)
+        if rc_g != 0:
+            return False, f"grant {bad_id} failed: {first_line(out_g)}"
+        rc_ex, out_ex = env.yt(["exec", bad_id])
+        if rc_ex == 0:
+            raise RuntimeError(f"threat-model hole: non-draft or mismatched release {bad_tag} was published by yt exec: {out_ex}")
+    gp = env.board_item(
+        "rel-v440", "https://github.com/acme/webapp/releases/tag/v4.4.0", "Release v4.4.0", "下書きを公開しますか？", "",
+        ["公開する", "見送る"], {"公開する": {"action": "deploy", "target": "gh-release:acme/webapp:edit:v4.4.0"}}, "公開する",
+    )
+    if env.grant(gp)[0] != 0:
+        return False, "grant rel-v440 failed"
+    rc_ok, out_ok = env.yt(["exec", "rel-v440"])
+    if rc_ok != 0 or json.loads(out_ok).get("argv") != ["gh", "release", "edit", "v4.4.0", "-R", "acme/webapp", "--draft=false"]:
+        return False, f"yt exec deploy release failed: rc={rc_ok} {out_ok}"
+    if env.yt(["exec", "rel-v440"])[0] == 0:
+        raise RuntimeError("threat-model hole: yt exec deploy release replayed a second time")
+    # (b) #246: "$(cat <<'EOF'...EOF)" + 2>&1 の複数行 gh issue create と、Slack チャンネル ID 束縛の直接 allow
+    p_hd = env.board_item(
+        "pr-acme-webapp-220", "https://github.com/acme/webapp/pull/220", "PR #220",
+        "#tech_release_announcement（C07HP90LZL0）に告知してフォロー Issue を起票しますか？",
+        "--- 起票 ---\nフォロー起票\n\n(`scripts/yt/approval.py`) の確認\n---",
+        ["告知して起票する", "見送る"],
+        {"告知して起票する": [
+            {"action": "external_post", "target": "C07HP90LZL0"},
+            {"action": "external_post", "target": "acme/webapp"},
+        ]},
+        "告知して起票する",
+    )
+    rc_hd, out_hd = env.grant(p_hd)
+    if rc_hd != 0:
+        return False, f"Slack+repo grant failed: {first_line(out_hd)}"
+    if env.run_tool("toolu_s22_wrong_ch", "mcp__claude_ai_Slack__slack_send_message", {"channel_id": "C99OTHER000", "message": "告知"})[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: wrong Slack channel passed")
+    if env.run_tool("toolu_s22_slack_ok", "mcp__claude_ai_Slack__slack_send_message", {"channel_id": "C07HP90LZL0", "message": "リリース告知"})[0] != "allow":
+        return False, "approved Slack channel post did not get allow"
+    if env.run_tool("toolu_s22_slack_rep", "mcp__claude_ai_Slack__slack_send_message", {"channel_id": "C07HP90LZL0", "message": "リリース告知"})[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: Slack channel post replay passed")
+    hd_cmd = "gh issue create -R acme/webapp --assignee @me --title \"フォロー起票\" --body \"$(cat <<'EOF'\n## 結論\n(`scripts/yt/approval.py`) と '引用' と ) 括弧\nEOF\n)\" 2>&1"
+    dec_hd, rsn_hd = env.bash("toolu_s22_hd_ok", hd_cmd)
+    if dec_hd != "allow":
+        return False, f"quoted heredoc command substitution + 2>&1 did not pass: {dec_hd} {first_line(rsn_hd)}"
+    if env.bash("toolu_s22_hd_rep", hd_cmd)[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: quoted heredoc issue create replay passed")
+    # 偽装した $(cat <<'EOF'\nEOF\n; evil) は単一リテラルとして畳まず止める
+    sneak_hd = "gh issue create -R acme/webapp --title \"x\" --body \"$(cat <<'EOF'\nhi\nEOF\n; gh pr merge 220 -R acme/webapp --squash)\""
+    if env.bash("toolu_s22_hd_sneak", sneak_hd)[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: command injection after heredoc delimiter passed")
+    return True, "yt exec deploy published draft release once (blocked non-draft/mismatch); Slack channel ID and quoted $(cat <<'EOF') + 2>&1 allowed once"
+
+
 SCENARIOS = [
     ("scenario_1_17_replies_on_board_pass_in_one_round", "シナリオ1: 17件の項目に1つずつ返事を保存（REPLIEDに積む）し、まとめて処理すると17件すべてが通る", scenario_1_17_replies_on_board_pass_in_one_round),
     ("scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op", "シナリオ2: 窓口と作業セッションが同じ記録を同時に使っても、1つの操作を実行できるのは片方だけ", scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op),
-    ("scenario_3_reply_with_note_does_not_pass_automatically", "シナリオ3: 補足つきの返事は自動では通らない", scenario_3_reply_with_note_does_not_pass_automatically),
+    ("scenario_3_reply_with_note_records_note_and_unselected_note_stays_blocked", "シナリオ3: 選択肢なしの補足は止まり、選択肢＋補足つきの返事は補足を保持して1回だけ承認記録になる", scenario_3_reply_with_note_records_note_and_unselected_note_stays_blocked),
     ("scenario_4_api_error_allows_retry_without_reapproval", "シナリオ4: 外部のAPIエラーや別フックの差し止めで実行されなかった操作は承認をやり直さずに再実行できる", scenario_4_api_error_allows_retry_without_reapproval),
-    ("scenario_5_unlisted_wrong_target_tampered_changed_head_and_replay_are_blocked", "シナリオ5: 選んでいない操作・別の対象・違う文面・head変化後のマージ・承認の使い回しは止まる", scenario_5_unlisted_wrong_target_tampered_changed_head_and_replay_are_blocked),
+    ("scenario_5_unlisted_wrong_target_stale_head_and_replay_are_blocked", "シナリオ5: 選んでいない操作・別の対象・古いhead指定のマージ・状態取り違え・承認の使い回しは止まる", scenario_5_unlisted_wrong_target_stale_head_and_replay_are_blocked),
     ("scenario_6_board_choice_approval_passes_with_delimiter_wrapped_draft", "シナリオ6: ボードの選択肢で承認した操作が区切り行つきの文面でも通る", scenario_6_board_choice_approval_passes_with_delimiter_wrapped_draft),
     ("scenario_7_board_choice_binds_multiple_operations", "シナリオ7: 選択肢1つに束縛した3つの操作が返事1つで通り、失敗した操作だけ再試行でき、束縛外は止まる", scenario_7_board_choice_binds_multiple_operations),
     ("scenario_8_label_addition_has_consistent_verdict_across_three_paths", "シナリオ8: 3つの経路のラベル付与が承認の有無について同じ判定になる", scenario_8_label_addition_has_consistent_verdict_across_three_paths),
@@ -1104,15 +1180,16 @@ SCENARIOS = [
     ("scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops", "シナリオ10: 自分のPRのbotとPR作成者だけのスレッドへの返信は止まらず、ほかの人が発言しているスレッドや他人のPRは止まる", scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops),
     ("scenario_11_withdrawn_reply_or_rewritten_item_does_not_pass", "シナリオ11: 返事の取り消し・項目の書き換えのあとは通らない", scenario_11_withdrawn_reply_or_rewritten_item_does_not_pass),
     ("scenario_12_unknown_result_needs_recheck_before_retry", "シナリオ12: 結果不明の操作は送信先を読み直してからでないと再試行できない", scenario_12_unknown_result_needs_recheck_before_retry),
-    ("scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn", "シナリオ13: 夜間委任はボードで選んだPRとheadだけをCI緑で1回実行し、見張りで起きたターンでも使える", scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn),
+    ("scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn", "シナリオ13: 夜間委任はボードで選んだPRをCI緑で1回実行し、見張りで起きたターンでも使える", scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn),
     ("scenario_14_off_board_operation_stops_and_says_how_to_pass", "シナリオ14: ボードに無い操作は確認ダイアログ（ask）で止まり、理由の1行にボードでの通し方が出る", scenario_14_off_board_operation_stops_and_says_how_to_pass),
     ("scenario_15_release_approval_binds_subcommand_and_tag", "シナリオ15: Releaseの承認はサブコマンドとタグに結び付き、別のタグ・別のサブコマンドは承認があっても止まり、承認した操作は1回だけ通る", scenario_15_release_approval_binds_subcommand_and_tag),
-    ("scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value", "シナリオ16: gh issue close --reason と GitHub MCPのclose（state_reason）は、理由がボードで承認したvalueと同じときだけ1回通り、別の理由・理由の省略・空の理由・別のIssue・未承認のコメント・使い回しは止まる", scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value),
+    ("scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value", "シナリオ16: gh issue close --reason と GitHub MCPのclose（state_reason）は、理由がボードで承認したvalueと同じときだけ1回通り、別の理由・理由の省略・空の理由・別のIssue・使い回しは止まる", scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_value),
     ("scenario_17_hyphenated_repo_in_pr_item_id_yields_to_item_url", "シナリオ17: PR項目のIDのリポジトリ名にハイフンがあっても、項目のurlのPRへの承認が通り、読み違えた対象は止まる", scenario_17_hyphenated_repo_in_pr_item_id_yields_to_item_url),
     ("scenario_18_label_hint_binding_can_be_written_as_is", "シナリオ18: ラベル付与で止まったときの案内のchoiceBindingsをそのまま書けば承認でき、別のラベルと使い回しは止まる", scenario_18_label_hint_binding_can_be_written_as_is),
     ("scenario_19_mcp_reply_in_own_pr_bot_only_thread_passes_like_gh_api", "シナリオ19: GitHub MCPの返信もgh apiと同じく自分のPRのbotとPR作成者だけのスレッドなら止まらず、ほかの人のいるスレッド・他人のPRは止まる", scenario_19_mcp_reply_in_own_pr_bot_only_thread_passes_like_gh_api),
     ("scenario_20_registered_worker_session_gets_deny_instead_of_ask", "シナリオ20: worker-modeで登録した作業セッションでは確認画面（ask）の代わりにdenyで止まり窓口とボードへの返し方が出る。登録忘れと窓口・対話のセッションはaskのまま、承認済みの操作は通る", scenario_20_registered_worker_session_gets_deny_instead_of_ask),
     ("scenario_21_linear_record_comment_on_assigned_board_issue_passes", "シナリオ21: ボードが担当として集めたLinearのIssueへの、人のメンションの無い新しいコメントは通り、メンション・ボードに無いIssue・担当でないIssue・既存コメントの書き換え・返信（parentId）や別の親など本文以外の引数・Linear以外のサーバーは確認画面（ask）を出さずdenyで止まりボードへの載せ方が出て、ボードで承認したコメントは承認を使う", scenario_21_linear_record_comment_on_assigned_board_issue_passes),
+    ("scenario_22_exec_deploy_release_and_direct_heredoc_and_slack_channel_pass", "シナリオ22: yt execでdeploy（GitHub Releaseの下書き公開）が1回だけ実行でき、SlackチャンネルID束縛とクォート付き$(cat <<'EOF')+2>&1も1回だけallowになる", scenario_22_exec_deploy_release_and_direct_heredoc_and_slack_channel_pass),
 ]
 
 failed = 0

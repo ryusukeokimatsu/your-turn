@@ -2,6 +2,15 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [4.4.0] - 2026-12-17
+
+### 改善
+- **承認照合を「操作の種類・対象・構造値の一致＋1 回きり消費」に簡素化し、標準の複数行 CLI 呼び出しや補足つき返事で止まりすぎないようにしました**（[#246](https://github.com/ryusukeokimatsu/your-turn/issues/246)・`scripts/yt/approval.py`・`scripts/yt/stop_gate.py`・`scripts/yt/packs/github.py`・`docs/threat-model.md`・`skills/board/`）:
+  - 停止ゲートの投稿文面の完全一致照合と PR の 3-dot 差分ハッシュ照合を外し、操作の種類（`merge` / `external_post` / `deploy` / `force_push` / `config_edit`）・対象（`owner/repo#番号`、タグ、Slack チャンネル ID 等）・構造値（`kind`、ラベル名・レビュアー名、`close` 理由、マージ先 `baseRef`、現在の `--match-head-commit`、`ci-green`）と 1 回きりの状態遷移で検証します（投稿文面はボード下書きを使う `yt.py exec`、コード差分保護は対象リポジトリのブランチ保護・必須レビュー・CI に委ねます）。
+  - 補足（`replyNote`）つきの返事を `approval grant` が機械拒否しないようにし、AI が補足を読んでメモ・証跡ならそのまま実行、条件変更や質問なら TODO で聞き直す運用に統一しました。
+  - 停止ゲートが二重引用符内のクォート付きヒアドキュメント置換（`"$(cat <<'EOF' ... EOF)"`）・末尾 `2>&1`・項目の `ask` / `detail` に書かれた Slack チャンネル ID（`C07...` 等）を単一操作の承認対象として直接 `allow` できるようにしました。
+- **`yt.py exec` のコマンド組み立てを表引きに整理し、`deploy`（GitHub Release の下書き公開・作成・削除）に対応しました**（[#245](https://github.com/ryusukeokimatsu/your-turn/issues/245)・`scripts/yt/exec_op.py`・`scripts/yt/packs/github.py`）: `choiceBindings` の `gh-release:<owner>/<repo>:edit:<tag>` に対して、実行直前に対象リリースが下書き（`isDraft: true`）かつタグが承認と一致することを確かめたうえで `gh release edit <tag> -R <owner>/<repo> --draft=false` を実行します。
+
 ## [4.3.4] - 2026-12-17
 
 ### 修正

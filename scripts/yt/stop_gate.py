@@ -21,6 +21,7 @@ _GH_API_REPO_NUM_RE = re.compile(rf"^(?:https://api\.github\.com/)?/?repos/{_SLU
 _GH_API_REPO_RE = re.compile(rf"^(?:https://api\.github\.com/)?/?repos/{_SLUG_P}(?:/.*)?$", re.I)
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\([A-Za-z0-9_.-]+)|([A-Za-z0-9_.-]+))([^\n]*)\n(.*?)\n[ \t]*(?:\2|\3|\4|\5)(?=\n|$)", re.S)
+_CAT_HD_OPEN_RE = re.compile(r"\$\([ \t]*cat[ \t]+<<(-?)[ \t]*'([A-Za-z0-9_.-]+)'[ \t]*\n")
 _SHELL_NAMES = {"sh", "bash", "zsh", "dash", "ksh"}
 _GH_VAL_FLAGS = {"-b", "--body", "-F", "--body-file", "-t", "--title", "-m", "--message", "-l", "--label", "-a", "--assignee", "-r", "--reviewer"}
 _WRAPPER_VAL_FLAGS = {
@@ -135,7 +136,57 @@ def _quote_state(text: str, q: str, prev: str) -> Tuple[str, str]:
     return q, prev
 
 
+def _fold_double_quoted_cat_heredocs(cmd: str) -> Tuple[str, List[str], str]:
+    """二重引用符内の純粋なクォート付きヒアドキュメント置換 "$(cat <<'EOF'...EOF)" をリテラルプレースホルダに畳む。"""
+    pfx = "__YTLIT_"
+    while pfx in cmd:
+        pfx += "X_"
+    lits: List[str] = []
+    out: List[str] = []
+    q, i, n = "", 0, len(cmd)
+    while i < n:
+        c = cmd[i]
+        if q == "#":
+            out.append(c); q = "" if c == "\n" else q; i += 1; continue
+        if q in ("'", "$'"):
+            if q == "$'" and c == "\\" and i + 1 < n:
+                out.append(cmd[i : i + 2]); i += 2; continue
+            out.append(c); q = "" if c == "'" else q; i += 1; continue
+        if c == "\\" and i + 1 < n:
+            out.append(cmd[i : i + 2]); i += 2; continue
+        if q == '"':
+            if c == '"':
+                out.append(c); q = ""; i += 1; continue
+            if cmd[i : i + 2] == "$(":
+                m = _CAT_HD_OPEN_RE.match(cmd, i)
+                if m:
+                    dash, tag = (m.group(1) == "-"), m.group(2)
+                    tab_p = r"\t*" if dash else ""
+                    m_close = re.search(rf"(?:^|\n)({tab_p}){re.escape(tag)}(?=\n)", cmd[m.end() :])
+                    if m_close:
+                        after_tag = m.end() + m_close.end()
+                        m_paren = re.match(r"\n[ \t]*\)", cmd[after_tag:])
+                        if m_paren:
+                            raw_body = cmd[m.end() : m.end() + m_close.start()]
+                            if dash and raw_body:
+                                raw_body = "\n".join(ln.lstrip("\t") for ln in raw_body.split("\n"))
+                            out.append(f"{pfx}{len(lits)}__")
+                            lits.append(raw_body)
+                            i = after_tag + m_paren.end()
+                            continue
+            out.append(c); i += 1; continue
+        if c == "'" and i > 0 and cmd[i - 1] == "$":
+            q = "$'"; out.append(c); i += 1; continue
+        if c in ("'", '"'):
+            q = c; out.append(c); i += 1; continue
+        if c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
+            q = "#"; out.append(c); i += 1; continue
+        out.append(c); i += 1
+    return "".join(out), lits, pfx
+
+
 def _split_shell(cmd: str, ext_hdocs: Optional[List[HDoc]] = None) -> Tuple[List[Tuple[List[str], str, bool, bool, List[HDoc]]], List[str], bool, List[HDoc]]:
+    cmd, lits, lit_pfx = _fold_double_quoted_cat_heredocs(cmd)
     hdocs: List[HDoc] = ext_hdocs if ext_hdocs is not None else []
     cmd_subs: List[str] = []
 
@@ -218,6 +269,17 @@ def _split_shell(cmd: str, ext_hdocs: Optional[List[HDoc]] = None) -> Tuple[List
             has_sub, end = True, _scan_sub_end(work, i, op)
             cmd_subs.append(work[i + len(op) : end]); buf.append(" __SUB__ "); i = end + 1; continue
         if ch in ("<", ">") or (ch == "&" and i + 1 < n and work[i + 1] == ">"):
+            if (
+                ch == ">"
+                and buf
+                and buf[-1] == "2"
+                and i >= 1
+                and work[i - 1] == "2"
+                and (i == 1 or (work[i - 2] in " \t" and (i < 3 or work[i - 3] != "\\")))
+                and work[i : i + 3] == ">&1"
+                and (i + 3 == n or work[i + 3] in " \t\r\n;|&()")
+            ):
+                buf.pop(); buf.append(" "); i += 3; continue
             has_redir = True
             if buf and buf[-1].isdigit() and (len(buf) == 1 or buf[-2] in " \t"):
                 buf.pop()
@@ -257,11 +319,18 @@ def _split_shell(cmd: str, ext_hdocs: Optional[List[HDoc]] = None) -> Tuple[List
     malformed = malformed or in_s or in_d or esc
     _push("")
     parsed: List[Tuple[List[str], str, bool, bool, List[HDoc]]] = []
+    lit_re = re.compile(rf"{re.escape(lit_pfx)}(\d+)__") if lits else None
+    if lit_re is not None:
+        _unfold = lambda s: lit_re.sub(lambda m_l: lits[int(m_l.group(1))], s)
+        hdocs[:] = [(_unfold(hb), hq, hsq) for hb, hq, hsq in hdocs]
+        cmd_subs[:] = [_unfold(cs) for cs in cmd_subs]
     for s_txt, sb, hr, hs in segs_raw:
         try:
             raw_toks = shlex.split(s_txt) if s_txt else []
         except ValueError:
             malformed, raw_toks = True, s_txt.split()
+        if lit_re is not None:
+            raw_toks = [_unfold(t) for t in raw_toks]
         argv, seg_hds = [], []
         for t in raw_toks:
             m_hd = re.fullmatch(r"__YT_HD_(\d+)__", t)
@@ -389,20 +458,19 @@ def _classify_gh(
         if cat == "pr" and sub == "edit" and not any(a in ("--add-reviewer", "--add-label") or a.startswith(("--add-reviewer=", "--add-label=")) for a in rest[2:]):
             return None
         num, url_slug, k, parts, revs, lbls = "", "", 2, [], [], []
-        body_bad = is_apr = is_rc = unk = edit_o = False
+        had_prose = is_apr = is_rc = is_del_comment = unk = edit_o = False
         edit_v = {"--remove-label", "--add-assignee", "--remove-assignee", "--remove-reviewer", "--add-project", "--remove-project", "--milestone"}
         while k < len(rest):
             a = rest[k]
             opt, val, step, has_v = _opt_val(rest, k)
-            if (opt in ("-b", "--body", "-t", "--title", "-m", "--message") or (sub == "close" and opt in ("-c", "--comment"))) and has_v:
+            if sub == "comment" and (a == "--delete-last" or opt == "--delete-last"):
+                is_del_comment = True; k += step if "=" in a else 1; continue
+            if (opt in ("-b", "--body", "-t", "--title", "-m", "--message", "-F", "--body-file") or (sub == "close" and opt in ("-c", "--comment"))) and has_v:
                 edit_o = edit_o or (sub == "edit" and opt in ("-m", "--message"))
-                (parts.append(("T:" if opt in ("-t", "--title") else "B:") + val) if not (sub == "edit" and opt in ("-m", "--message")) else None)
+                had_prose = had_prose or not (sub == "edit" and opt in ("-m", "--message"))
                 k += step; continue
             if cat == "issue" and sub == "close" and opt in ("-r", "--reason") and has_v:
                 parts.append("S:" + val); k += step; continue
-            if opt in ("-F", "--body-file") and has_v:
-                bf = _read_body_file(val, eff_cwd, hds or [])
-                (parts.append("B:" + bf) if bf is not None else None); body_bad = body_bad or (bf is None); k += step; continue
             if sub == "edit" and opt == "--add-label" and has_v:
                 lbls.extend(x.strip() for x in val.split(",") if x.strip()); k += step; continue
             if cat == "pr" and sub == "edit" and opt == "--add-reviewer" and has_v:
@@ -430,13 +498,15 @@ def _classify_gh(
         strict_ok = strict_ok and single_clean
         if cat == "issue" and sub == "delete":
             return _hit("deploy", "gh issue delete", [tgt], strictAllow=strict_ok)
+        if sub == "comment" and is_del_comment:
+            return _hit("deploy", f"gh {cat} comment --delete-last", [f"gh-comment-delete:{tgt}"], strictAllow=False)
         if sub == "edit" and lbls:
-            p_kind, p_parts = "label", (None if (body_bad or parts or revs or edit_o) else lbls)
+            p_kind, p_parts = "label", (None if (had_prose or parts or revs or edit_o) else lbls)
         elif cat == "pr" and sub == "edit":
-            p_kind, p_parts = "reviewer", (None if (body_bad or parts or lbls or edit_o) else revs)
+            p_kind, p_parts = "reviewer", (None if (had_prose or parts or lbls or edit_o) else revs)
         else:
             p_kind = "close" if sub == "close" else ("approve" if is_apr else ("request_changes" if is_rc else "post"))
-            p_parts = None if body_bad else parts
+            p_parts = parts
         return _hit("external_post", f"gh {cat} {sub}", [tgt], postKind=p_kind, postParts=p_parts, strictAllow=strict_ok)
 
     if cat == "release" and sub in ("create", "new", "delete", "edit", "upload", "delete-asset"):
@@ -522,7 +592,7 @@ def _classify_gh(
                     o_r, r_r = m_rn.group(1).split("/", 1)  # type: ignore[union-attr]
                     if bot_check(o_r, r_r, rn_num, m_cid.group(1), timeout=min(4.0, max(0.2, (deadline or time.monotonic() + 4.0) - time.monotonic()))):
                         return None
-                return _hit("external_post", "gh api reply", [tgt], postKind="post", postParts=[f"C:{m_cid.group(1)}", f"B:{rep_b}"], strictAllow=strict_ok)
+                return _hit("external_post", "gh api reply", [tgt], postKind="post", postParts=[], strictAllow=strict_ok)
         if m_rn and re.fullmatch(r"/labels/?", rn_tail, re.I) and method in ("", "POST"):
             lbls = [v for k, v in api_fields if k in ("labels[]", "labels") and v and not v.startswith(("[", "@"))]
             ok_l = not bad_api and len(lbls) == len(api_fields)
@@ -658,7 +728,7 @@ def _extract_mcp_targets(tool_name: str, ti: dict) -> Tuple[List[str], bool]:
     o, r = _s(ti, "owner"), _s(ti, "repo")
     pn = _s(ti, "pullNumber", "pull_number", "issue_number")
     tgts = ([f"{o}/{r}#{pn}" if pn.isdigit() else f"{o}/{r}"] if (o and r) else []) + [
-        ti[k].strip() for k in ("channel", "channel_id", "room_id", "to", "id", "issueId", "issue_id", "identifier", "session_id") if isinstance(ti.get(k), str) and ti[k].strip()
+        ti[k].strip() for k in ("channel", "channel_id", "channelId", "room_id", "to", "id", "issueId", "issue_id", "identifier", "session_id") if isinstance(ti.get(k), str) and ti[k].strip()
     ]
     team = _s(ti, "team", "teamId")
     if team and not any(ti.get(k) for k in ("id", "issueId", "issue_id", "identifier")):
@@ -706,7 +776,7 @@ def _detect_mcp_hits(tool_name: str, ti: object, bot_check: BotThreadChecker = N
     if not need_ext:
         return []
     tgts, concrete = ([str(ti["urlOrId"]).strip()], True) if ("submit_diff_review" in tl and _s(ti, "urlOrId")) else _extract_mcp_targets(tool_name, ti)
-    m_parts = [("T:" if k in ("title", "summary") else "B:") + str(ti[k]) for k in ("text", "body", "message", "comment", "title", "description", "summary") if isinstance(ti.get(k), str) and ti[k].strip()] + ([f"S:{st_l or _s(ti, 'state_reason').replace('_',' ')}"] if m_kind == "close" else [])
+    m_parts = [f"S:{st_l or _s(ti, 'state_reason').replace('_',' ')}"] if m_kind == "close" else []
     # 担当の Linear Issue への記録のコメントは承認不要
     iid, lc = "issue-" + _s(ti, "issueId").lower(), re.fullmatch(r"mcp__(?:claude_ai_)?linear__(?:save|create)_comment", tl)
     free = lc and set(ti) <= {"issueId", "body"} and not re.search(r"@\w|<\s*user|/profiles/", _s(ti, "body"), re.I) and any(k.lower() == iid and isinstance(v, dict) and v.get("assignedToMe") is True for k, v in (_snapshot()[0] or {}).items())
@@ -833,7 +903,7 @@ def _run(fetchers: Optional[Fetchers] = None, bot_check: BotThreadChecker = None
     na = any(h.get("noAsk") for h in hits)
     if len(hits) != 1 or not hits[0].get("strictAllow"):
         labels = ", ".join(dict.fromkeys(str(h.get("label") or h["action"]) for h in hits))
-        _emit_decision("deny" if na else "ask", NO_ASK * na + f"{labels}: ボードの承認は、対象を明示した単一の操作（先頭の cd <dir> && と <<'EOF' は可。PR マージは --match-head-commit <40桁SHA> 付き）にだけ使えます。"
+        _emit_decision("deny" if na else "ask", NO_ASK * na + f"{labels}: ボードの承認は、対象を明示した単一の操作（先頭の cd <dir> &&・\"$(cat <<'EOF'...)\"・末尾 2>&1 は可。PR マージは --match-head-commit <40桁SHA> 付き）にだけ使えます。"
                        f"1 操作ずつに分け、ボードの TODO に choiceBindings の選択肢を載せて選ばれたら `{GRANT}` で通ります（人がその場で許可するならこの確認で Yes）。")
         return 0
     decision, reason = gate(hits[0], _invocation_key(payload, cwd), _s(payload, "tool_use_id"), _s(payload, "transcript_path"), fetchers=fetchers, deadline=dl)
