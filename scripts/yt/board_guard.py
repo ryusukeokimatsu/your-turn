@@ -17,10 +17,10 @@ from yt.approval import (
     strip_tombstones_dict,
     validate_item_choice_bindings_scope,
 )
-from yt.config import board_guard_state_dir, board_items_cache_path, decide_pair_mode, resolve_board_id
+from yt.config import board_items_cache_path, decide_pair_mode, resolve_board_id
 
 SKEW_SECONDS = 120
-FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "replyId", "userAfter", "userMovedAt")
+FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "replyId", "userAfter", "userMovedAt", "sentAt", "sentRepliedAt")
 HEADING_PREFIX = r"(?:^|\n)[ \t>]*(?:(?:#{1,6}|[-*+]|\d+[.)])[ \t]+)?[*_]{0,3}"
 RECOMMEND_RE = re.compile(
     HEADING_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))[*_]{0,3}(?:[ \t]*[:：]|[ \t]*\n(?:[ \t]*\n)*[ \t]*[^\n#\s])"
@@ -49,24 +49,9 @@ DECIDE_RECOMMEND_RE = re.compile(
 DECIDE_MARKER_RE = re.compile(
     DECIDE_PREFIX + r"(?:残す先|(?i:record(?:ed)? (?:to|in)|write[- ]?back to))(?:[*_`]|" + DECIDE_WS + r")*[:：][*_`]{0,3}", re.ASCII
 )
-# decide の「ペア:」は、決まった形の 1 行だけを読む（複数行の Markdown は切り分けない）。
-#   ペア: 相手=<当てた相手> / 採否=<指摘ごとの採否か「指摘なし」>
-#   ペア: 相手=<代わりに当てた相手> / 採否=<…> / 呼べなかった=<呼べなかった外部モデルと理由>
-#   ペア: 対象外=<事実を確かめる Issue など、当てない理由>
-# 英語では Pair: peer=… / verdict=… / unreached=… と Pair: exempt=…。
-# 欄名は、頭の語に合わせて日本語か英語のどちらかにそろえる（混ぜたら止める）。
-# 欄の区切りは、前後に空白のある「 / 」と、そのあとの欄名と「=」。値の中の「/」（reports/verdict=old.json など）は値の一部になる。
-PAIR_LINE_RE = re.compile(r"^[ \t]*(?:[-*・][ \t]*)?(?P<label>ペア|(?i:pair))[ \t]*[:：][ \t]*(?P<rest>[^\n]*)$", re.M | re.ASCII)
-PAIR_KEYS = {
-    "ja": ("相手", "採否", "呼べなかった", "対象外"),
-    "en": ("peer", "verdict", "unreached", "exempt"),
-}
-PAIR_KEY_RE = re.compile(r"(?:^|[ \t]+/[ \t]+)(相手|採否|呼べなかった|対象外|(?i:peer|verdict|unreached|exempt))[ \t]*=", re.ASCII)
-# 欄の並びは、この 3 つのどれかだけ（重複・順番違い・欠けは形が違う）
-PAIR_SHAPES = ((0, 1), (0, 1, 2), (3,))
 # 相手に書いても、当てたことにならない値
 PAIR_NO_PEER_RE = re.compile(r"^(?:なし|無し|自分|自分自身|-|ー|(?i:none|self|n/a))?$")
-# 呼べなかった相手は、相手= ではなく呼べなかった= に書く
+# 呼べなかった相手は、peer ではなく unreached に書く
 PAIR_UNREACHED_RE = re.compile(r"呼べ(?:なかった|ず|ない)|使えなかった|(?i:unavailable|could not|couldn't)")
 PAIR_VERDICT_RE = re.compile(
     r"採用|不採用|採る|採らない|採った|採らなかった|反映|退け|直した|直さない|指摘(?:は)?(?:なし|無し|ゼロ|0 ?件)"
@@ -244,30 +229,6 @@ def _unbound_external_choices(doc_id: str, choices: Any, cb_val: Any, work_val: 
     )
 
 
-def _pair_fields(label: str, rest: str) -> Optional[Dict[int, str]]:
-    """「ペア:」の後ろを欄に分ける。決まった並びで、どの欄も空でなければ {欄の番号: 値} を返す。"""
-    keys = PAIR_KEYS["ja" if label == "ペア" else "en"]
-    marks = list(PAIR_KEY_RE.finditer(rest))
-    # 最初の欄は行の頭から始まる（「ペア: / 相手=…」のような余分な区切りは止める）
-    if not marks or marks[0].start() != 0:
-        return None
-    names = [m.group(1) if label == "ペア" else m.group(1).lower() for m in marks]
-    # 頭の語と違う言語の欄名が 1 つでもあれば止める
-    if any(n not in keys for n in names):
-        return None
-    order = tuple(keys.index(n) for n in names)
-    if order not in PAIR_SHAPES:
-        return None
-    fields: Dict[int, str] = {}
-    for i, m in enumerate(marks):
-        end = marks[i + 1].start() if i + 1 < len(marks) else len(rest)
-        value = rest[m.end():end].strip()
-        if not value:
-            return None
-        fields[order[i]] = value
-    return fields
-
-
 def is_valid_pair_obj(pair: Any) -> bool:
     """構造化 pair 欄（{peer, verdict[, unreached]} または {exempt}）が妥当かを検証する。"""
     if not isinstance(pair, dict) or not pair:
@@ -292,20 +253,6 @@ def is_valid_pair_obj(pair: Any) -> bool:
             if not isinstance(unr, str) or not unr.strip():
                 return False
         return True
-    return False
-
-
-def _pair_reported(detail: str) -> bool:
-    """decide の「ペア:」が決まった形の 1 行で書かれ、相手と採否（または対象外の理由）があるか。"""
-    for m in PAIR_LINE_RE.finditer(detail.replace("\r\n", "\n")):
-        fields = _pair_fields(m.group("label"), m.group("rest"))
-        if fields is None:
-            continue
-        if 3 in fields:
-            return True
-        peer = fields[0]
-        if not PAIR_NO_PEER_RE.match(peer) and not PAIR_UNREACHED_RE.search(peer) and PAIR_VERDICT_RE.search(fields[1]):
-            return True
     return False
 
 
@@ -451,7 +398,7 @@ def validate_write_docs(
         d = entry["data"]
         if any(k in d for k in FORBIDDEN_USER_FIELDS):
             reply_lines.append(
-                f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies か、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する。書き込みから外す（今ある項目は update で書く。board の scripts/yt.py board writes）"
+                f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies・replyId、送った印の sentAt・sentRepliedAt、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する。書き込みから外す（今ある項目は update で書く。board の scripts/yt.py board writes）"
             )
     if reply_lines:
         return reply_lines, [], []
@@ -658,10 +605,9 @@ def validate_write_docs(
             else:
                 decide_todo = entry["op"] == "set"
         if decide_todo and decide_pair_mode() != "off" and isinstance(eff_detail, str) and (RECOMMEND_RE.search(eff_detail) or DECIDE_RECOMMEND_RE.search(eff_detail)):
-            has_valid_pair = is_valid_pair_obj(eff_pair) or _pair_reported(eff_detail)
-            if DECIDE_MARKER_RE.search(eff_detail) and not has_valid_pair:
+            if DECIDE_MARKER_RE.search(eff_detail) and not is_valid_pair_obj(eff_pair):
                 hard_problems.append(
-                    f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、pair 欄（または従来の「ペア:」1 行）が無い。pair 欄に {{\"peer\": \"<当てた相手>\", \"verdict\": \"<指摘ごとの採否か『指摘なし』>\"}}（呼べなかった相手があれば \"unreached\" を追加、事実確認のみなら {{\"exempt\": \"事実を確かめる Issue\"}}）を書いてください（work の playbooks/decide.md 手順 3・4）"
+                    f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、構造化 pair 欄が無い。pair 欄に {{\"peer\": \"<当てた相手>\", \"verdict\": \"<指摘ごとの採否か『指摘なし』>\"}}（呼べなかった相手があれば \"unreached\" を追加、事実確認のみなら {{\"exempt\": \"事実を確かめる Issue\"}}）を書いてください"
                 )
         has_ext_post_cb = choice_bindings_has_action(eff_cb, "external_post")
         if isinstance(old_item, dict):
@@ -791,48 +737,10 @@ def run() -> int:
         _revoke_stale_approvals(docs)
         return 0
 
-    state_dir = board_guard_state_dir()
-    os.makedirs(state_dir, exist_ok=True)
-    cutoff = time.time() - 14 * 86400
-    try:
-        for fn in os.listdir(state_dir):
-            fp = os.path.join(state_dir, fn)
-            if fn.endswith(".denied") and not os.path.islink(fp) and os.path.isfile(fp):
-                try:
-                    if os.path.getmtime(fp) < cutoff:
-                        os.unlink(fp)
-                except OSError:
-                    pass
-    except OSError:
-        pass
-
-    digest = hashlib.sha256(
-        json.dumps(tool, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    ).hexdigest()
-    safe_session = (
-        session
-        if re.fullmatch(r"[A-Za-z0-9_-]+", session)
-        else (f"h_{hashlib.sha256(session.encode('utf-8')).hexdigest()[:16]}" if session else "_anon")
-    )
-    denied_path = os.path.join(state_dir, f"{safe_session}.denied")
-    try:
-        if os.path.isfile(denied_path):
-            with open(denied_path, encoding="utf-8", errors="ignore") as f:
-                if digest in f.read().splitlines():
-                    _revoke_stale_approvals(docs)
-                    return 0
-    except OSError:
-        pass
-    try:
-        with open(denied_path, "a", encoding="utf-8") as f:
-            f.write(digest + "\n")
-    except OSError:
-        pass
-
     _deny(
         "YOUR TURN!!! への書き込みを止めました。このままだと、ユーザーの返事が消えて見えるか、根拠の無いおすすめ、古い返事、済んだ待ちが残ります（board の「項目の書き方」）。\n"
         + "\n".join(problems)
-        + "\n直して書き込み直してください。同じ中身でもう一度書くと、止めずに通します。"
+        + "\n内容を直してから書き込み直してください。"
     )
     return 0
 

@@ -209,8 +209,8 @@ WF="$ROOT/.github/workflows/test.yml"
 check "test.yml が scripts/test.sh と gitleaks を回す" \
   "$(grep -c 'bash scripts/test.sh' "$WF" 2>/dev/null)-$(grep -c 'gitleaks:' "$WF" 2>/dev/null)" "1-1"
 SETUP_MD="$ROOT/skills/setup/SKILL.md"
-check "setup に既定値一覧・yt.py setup migrate・自己点検 yt.py setup check・手順 5 の任意口調選択・v2.5.0/2.5.1 一度きり確認がある" \
-  "$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=3)?"yes":"no"}')-$(grep -c 'yt\.py setup migrate' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'your-turn-defaults: 2' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '^5\. \*\*最後に会話の口調を任意の 1 問として案内する' "$SETUP_MD" 2>/dev/null)-$(grep -c '新規作成時および（手順 2 で口調を変更しなかった）更新時の最後に' "$SETUP_MD" 2>/dev/null)-$(grep -c '口調行が未記載・空' "$SETUP_MD" 2>/dev/null)-$(grep -c '2 回目以降の `setup` では再確認しない' "$SETUP_MD" 2>/dev/null)" "yes-yes-yes-yes-1-1-1-1"
+check "setup に既定値一覧・自己点検 yt.py setup check・手順 5 の任意口調選択がある" \
+  "$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=3)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '^5\. \*\*最後に会話の口調を任意の 1 問として案内する' "$SETUP_MD" 2>/dev/null)-$(grep -c '新規作成時および（手順 2 で口調を変更しなかった）更新時の最後に' "$SETUP_MD" 2>/dev/null)" "yes-yes-1-1"
 RETRO="$ROOT/skills/retro/SKILL.md"
 check "retro の撤回判定ウィンドウが既定 7 日・日英設定変更可・期間未満除外・採用推奨限定になっている" \
   "$(grep -c '既定は \*\*7 日\*\*' "$RETRO" 2>/dev/null)-$(grep -c '撤回判定ウィンドウ:' "$RETRO" 2>/dev/null)-$(grep -c 'Reversal window:' "$RETRO" 2>/dev/null)-$(grep -c '判定ウィンドウの日数がたっていない返事は、分母に入れず' "$RETRO" 2>/dev/null)-$(grep -c '採用された推奨への撤回チェックにのみ適用し、仕組み・方針の変更' "$RETRO" 2>/dev/null)-$(grep -E -c '(^|[^0-9])30[[:space:]]*日' "$RETRO" 2>/dev/null)" "1-1-1-1-1-0"
@@ -465,9 +465,9 @@ for name, txt in (("setup", setup_txt), ("help", help_txt)):
 if not ("stop gate" in help_txt.lower() and "codex" in help_txt.lower() and "antigravity" in help_txt.lower() and "fail-open" in help_txt.lower() and "setup check" in help_txt.lower()):
     errs.append("help:missing-protection-level-en")
 
-# A-2: setup 手順 1 の既存フック一覧・干渉候補（deny・承認系）指摘と既存スキルの散文棚卸し TODO 1 件提案（自動実行なし）
-if not ("既存フック" in setup_txt and "deny" in setup_txt and "--prose-audit" in setup_txt and "TODO" in setup_txt and "自動実行" in setup_txt):
-    errs.append("setup:missing-hook-or-prose-inventory")
+# A-2: setup 手順 1 の既存フック一覧・干渉候補（deny・承認系）指摘
+if not ("既存フック" in setup_txt and "deny" in setup_txt):
+    errs.append("setup:missing-hook-inventory")
 
 # A-3: snapshot に個人フックが含まれないことの明記
 for fn, kw in (

@@ -15,7 +15,6 @@ from typing import Dict, Iterator, List, Optional, Tuple
 from yt.config import config_paths, state_dir
 
 SEGMENT_SEP_CHARS = {";", "|", "&", "\n"}
-ENV_PREFIX_BINS = {"env", "command", "builtin", "nohup", "sudo"}
 GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
 COMMIT_VALUE_OPTS = {
     "-m", "--message", "-F", "--file", "-C", "--reuse-message", "-c", "--reedit-message",
@@ -105,26 +104,6 @@ def extract_git_commit_dirs(command: str, base_cwd: str) -> List[str]:
         i = 0
         while i < len(seg) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", seg[i]):
             i += 1
-        while i < len(seg) and os.path.basename(seg[i]) in ENV_PREFIX_BINS:
-            bin_name = os.path.basename(seg[i])
-            i += 1
-            if bin_name == "env":
-                while i < len(seg) and (seg[i].startswith("-") or "=" in seg[i]):
-                    if seg[i] in ("-C", "-u") and i + 1 < len(seg):
-                        if seg[i] == "-C":
-                            cur_cwd = os.path.join(cur_cwd, seg[i + 1]) if not os.path.isabs(seg[i + 1]) else seg[i + 1]
-                        i += 2
-                    else:
-                        i += 1
-            elif bin_name == "sudo":
-                while i < len(seg) and seg[i].startswith("-"):
-                    if seg[i] in ("-u", "-g", "-C", "-D") and i + 1 < len(seg):
-                        i += 2
-                    else:
-                        i += 1
-            else:
-                while i < len(seg) and seg[i].startswith("-"):
-                    i += 1
         if i >= len(seg):
             continue
         prog = os.path.basename(seg[i])

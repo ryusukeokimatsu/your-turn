@@ -78,7 +78,7 @@ check "削除は見ない" "$(decision "$(run "$(call s1 "$T_DELETE")")")" none
 check "ほかの collection は見ない" "$(decision "$(run "$(call s1 "$T_ARCHIVE")")")" none
 
 check "ask を変えて handledAt が無ければ止める" "$(decision "$(run "$(call s2 "$T_ASK")")")" deny
-check "同じ書き込みの 2 回目は通す" "$(decision "$(run "$(call s2 "$T_ASK")")")" none
+check "ask を変えて handledAt が無ければ再送しても止める" "$(decision "$(run "$(call s2 "$T_ASK")")")" deny
 check "先の updatedAt を止める" "$(decision "$(run "$(call s3 "$(one update "$D_FUT_UPD")")")")" deny
 check "先の updatedAt は再送しても止め続ける" "$(decision "$(run "$(call s3 "$(one update "$D_FUT_UPD")")")")" deny
 check "先の handledAt を止める" "$(decision "$(run "$(call s3 "$(one update "$D_FUT_HND")")")")" deny
@@ -90,7 +90,7 @@ out="$(run "$(call s4 "$batch")")"
 check "batch の中の 1 件でも止める" "$(decision "$out")" deny
 check "止めた項目の ID を理由に書く" "$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out" | grep -c '^- ng:')" 1
 
-for field in reply replyNote repliedAt replies userAfter userMovedAt; do
+for field in reply replyNote repliedAt replies userAfter userMovedAt sentAt sentRepliedAt; do
   data="$(jq -nc --arg key "$field" '{($key): null}')"
   request="$(call s11 "$(one update "$data")")"
   check "$field を書くと止める" "$(decision "$(run "$request")")" deny
@@ -142,7 +142,7 @@ check "待ち: ユーザー自身を待つが日本語 TODO ID（chat-公開可�
 check "待ち: ユーザー調査など外部待ちの複合語は誤遮断しない" "$(decision "$(run "$(call s12 "$(one update "$D_W_USER_RESEARCH")")")")" none
 D_W_KEEP="{\"column\":\"waiting\",\"handledAt\":\"\",\"ask\":\"CI 待ち\"}"
 check "待ち: waitFor を書かない update は、今の waitFor を残すので通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_KEEP")")")")" none
-check "待ち: 同じ書き込みの 2 回目は通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_VAGUE")")")")" none
+check "待ち: 対象の無い waitFor は再送しても止める" "$(decision "$(run "$(call s12 "$(one update "$D_W_VAGUE")")")")" deny
 
 echo '{"choices":["a"]}' >"$WORK/doc.json"
 check "file_path の中身も見る" "$(decision "$(run "$(call s5 "$(jq -nc --arg u "$BOARD" --arg f "$WORK/doc.json" '{action: "write_db", url: $u, db_op: "update", collection: "items", doc_id: "x", file_path: $f}')")")")" deny
@@ -250,12 +250,6 @@ printf '{"boardUrl":""}\n' >"$WORK/split-cfg-a/config.json"
 printf '# profile\n- ボード: %s\n' "$BOARD" >"$WORK/split-cfg-b/profile.md"
 check "YOUR_TURN_CONFIG と YOUR_TURN_CONFIG_DIR が別でも profile.md から旧 URL を読む" \
   "$(YOUR_TURN_CONFIG="$WORK/split-cfg-a/config.json" YOUR_TURN_CONFIG_DIR="$WORK/split-cfg-b" decision "$(YOUR_TURN_CONFIG="$WORK/split-cfg-a/config.json" YOUR_TURN_CONFIG_DIR="$WORK/split-cfg-b" run "$(call s20 "$T_ASK")")")" deny
-
-mkdir -p "$WORK/guard-keep"
-touch -t 202001010000 "$WORK/guard-keep/keep.txt"
-keep_dec="$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/guard-keep" run "$(call s21 "$T_ASK")")")"
-check "board-guard は状態ディレクトリの .denied 以外の古いファイルを消さない" \
-  "${keep_dec}-$([ -f "$WORK/guard-keep/keep.txt" ] && echo yes || echo no)" "deny-yes"
 check "環境変数のボードを、config.json より先に使う" "$(BOARD_GUARD_BOARD_ID=env-board decision "$(BOARD_GUARD_BOARD_ID=env-board run "$(call s6 "$T_ASK2")")")" deny
 printf 'やることボード: [board](%s?x=1)\n' "$BOARD" >"$WORK/link.md"
 check "BOARD_GUARD_CLAUDE_MD を明示したときは旧形式のリンク行も読む" "$( YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" run "$(call s7 "$T_ASK")")")" deny
@@ -265,64 +259,16 @@ printf 'やることボード: https://claude.ai/code/artifact/old-board\n- YOUR
 check "旧形式の前の名前どうしでは、YOUR TURN? の行を先に使う" "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" run "$(call s10 "$T_ASK")")")" deny
 check "ボードが決まっていなければ何もしない" "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/none.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/none.md" run "$(call s8 "$T_ASK")")")" none
 
-# --- decide のおすすめ（「残す先:」のある項目）は、決まった形の「ペア:」の 1 行が要る
-#   ペア: 相手=<相手> / 採否=<採否か指摘なし>［ / 呼べなかった=<相手と理由>］、または ペア: 対象外=<理由>
+# --- decide のおすすめ（「残す先:」のある項目）と構造化 pair 欄 JSON の検証 ---
 DEC_BASE='おすすめ: 案 B にする\n根拠: `docs/ops.md:12` に前提がある\n読んだもの: docs/ops.md\n残す先: 設計の文書の監視の節'
 dec() { printf '{"column":"you","handledAt":"","detail":"%s"}' "$1"; }
 dcheck() { check "decide: $1" "$(decision "$(run "$(call s20 "$(one update "$(dec "$2")")")")")" "$3"; }
-# 形が合えば通す
-dcheck "相手と指摘ごとの採否の 1 行を通す" "$DEC_BASE\nペア: 相手=Codex / 採否=指摘 1 前提の取り違え → 採用、指摘 2 → 不採用（範囲外）" none
-dcheck "指摘なしを通す" "$DEC_BASE\nペア: 相手=会話の経緯を渡さないサブエージェント / 採否=指摘なし" none
-dcheck "呼べなかった= の付いた 1 行を通す" "$DEC_BASE\nペア: 相手=サブエージェント / 採否=指摘なし / 呼べなかった=Codex（CLI が無い）" none
-dcheck "対象外= の 1 行を通す" "$DEC_BASE\nペア: 対象外=事実を確かめる Issue" none
-dcheck "採否の中の「/」は採否の一部として読む" "$DEC_BASE\nペア: 相手=Gemini / 採否=指摘 1 採用 / 指摘 2 不採用" none
-dcheck "全角のコロンと「- 」の頭も読む" "$DEC_BASE\n- ペア：相手=Codex / 採否=採用" none
-dcheck "ほかの行の位置に関係なく 1 行を読む" "ペア: 相手=Codex / 採否=指摘なし\n$DEC_BASE" none
-dcheck "英語の形も読む" "$DEC_BASE\nPair: peer=Codex / verdict=no findings" none
-# 形が違えば止める
-dcheck "ペアの行が無ければ止める" "$DEC_BASE" deny
-dcheck "空の「ペア:」を止める" "$DEC_BASE\nペア:" deny
-dcheck "自由文の「ペア:」を止める" "$DEC_BASE\nペア: Codex に当てた。指摘なし" deny
-dcheck "採否の無い 1 行を止める" "$DEC_BASE\nペア: 相手=Codex" deny
-dcheck "空の採否を止める" "$DEC_BASE\nペア: 相手=Codex / 採否=" deny
-dcheck "採否の語の無い採否を止める" "$DEC_BASE\nペア: 相手=Codex / 採否=あとで確認" deny
-dcheck "空の相手を止める" "$DEC_BASE\nペア: 相手= / 採否=指摘なし" deny
-dcheck "相手=自分を止める" "$DEC_BASE\nペア: 相手=自分 / 採否=指摘なし" deny
-dcheck "相手= に呼べなかった相手を書いたら止める" "$DEC_BASE\nペア: 相手=Codex を呼べなかったため自分で確認 / 採否=指摘なし" deny
-dcheck "空の対象外= を止める" "$DEC_BASE\nペア: 対象外=" deny
-dcheck "順番の違う 1 行を止める" "$DEC_BASE\nペア: 採否=採用 / 相手=Codex" deny
-dcheck "次の行に分けた相手と採否を止める" "$DEC_BASE\nペア:\n相手=Codex / 採否=採用" deny
-dcheck "見出しの形を止める" "$DEC_BASE\n## ペア\n相手=Codex / 採否=採用" deny
-dcheck "別の欄の「採用」を数えない" "$DEC_BASE\nペア: 相手=Codex / 採否=\nリスク: 採用しても戻しやすい" deny
-# 形の読み違い（判定 13ffa23 の指摘）
-dcheck "採否= の重複を止める" "$DEC_BASE\nペア: 相手=Codex / 採否= / 採否=採用" deny
-dcheck "空の呼べなかった= を止める" "$DEC_BASE\nペア: 相手=Codex / 採否=指摘なし / 呼べなかった=" deny
-dcheck "空の対象外= のあとに別の欄があっても止める" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc\nPair: exempt= / verdict=no findings' deny
-dcheck "相手の中の「/」は相手の一部として読む" "$DEC_BASE\nペア: 相手=team/reviewer / 採否=指摘なし" none
-dcheck "日英の欄名の混在を止める" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc\nPair: 相手=Codex / verdict=no findings' deny
-dcheck "日本語の頭に英語の欄名を混ぜたら止める" "$DEC_BASE\nペア: 相手=Codex / verdict=no findings" deny
-# 形の読み違い（判定 c21ddd8 の指摘）
-EN_BASE='Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc'
-dcheck "採否の中のパスの「/verdict=」は値の一部として読む" "$EN_BASE\nPair: peer=Codex / verdict=accepted the fix to reports/verdict=old.json" none
-dcheck "対象外の理由の中のパスの「/対象外=」は値の一部として読む" "$DEC_BASE\nペア: 対象外=ログの reports/対象外=旧.csv を確認する Issue" none
-dcheck "英語の行の途中の日本語の欄名を止める" "$EN_BASE\nPair: peer=Codex / 相手=Gemini / verdict=no findings" deny
-dcheck "空の exempt= のあとの日本語の欄を止める" "$EN_BASE\nPair: exempt= / 採否=採用" deny
-dcheck "日本語の行の末尾の英語の欄名を止める" "$DEC_BASE\nペア: 相手=Codex / 採否=指摘なし / unreached=Gemini（CLI が無い）" deny
-dcheck "最初の欄の前の余分な「/」を止める" "$DEC_BASE\nペア: / 相手=Codex / 採否=指摘なし" deny
-# 検査の入口（判定 8c605fc の指摘）
-dcheck "点のない ı の「Paır:」をペアの行と読まない" "$EN_BASE\nPaır: peer=Codex / verdict=no findings" deny
-dcheck "コロンの前に全角空白のあるおすすめも見る" 'おすすめ　: B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue' deny
-D_DEC_NULLCOL='{"column":null,"rank":1,"rankReason":"r","handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
-check "decide: column が null の set は、ボードが TODO に出すので見る" "$(decision "$(run "$(call s20 "$(one set "$D_DEC_NULLCOL")")")")" deny
-# decide の見分けと、見ない項目
+dcheck "pair が無ければ止める" "$DEC_BASE" deny
 dcheck "英語の Record to: で decide と見分ける" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc' deny
 dcheck "「・ 残す先:」でも decide と見分ける" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n・ 残す先: Issue' deny
-dcheck "「・ おすすめ:」でも見る" '・ おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue' deny
-dcheck "行頭の全角空白のおすすめも見る" '　おすすめ: B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue' deny
-dcheck "バッククォート付き \`残す先:\` でも decide と見分ける" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n`残す先:` Issue #81' deny
-dcheck "バッククォート付き \`残す先:\` にペア行があれば通す（上の対照）" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n`残す先:` Issue #81\nペア: 相手=Codex / 採否=指摘なし' none
-dcheck "バッククォート付き \`残す先\`: でも decide と見分ける" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n`残す先`: Issue #81' deny
 dcheck "残す先の無い項目（build・PR）は見ない" 'おすすめ: マージする\n根拠: CI 通過、PR #3\n読んだもの: PR #3' none
+D_DEC_NULLCOL='{"column":null,"rank":1,"rankReason":"r","handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
+check "decide: column が null の set は、ボードが TODO に出すので見る" "$(decision "$(run "$(call s20 "$(one set "$D_DEC_NULLCOL")")")")" deny
 D_DEC_WAIT='{"column":"waiting","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n残す先: Issue"}'
 D_DEC_YOU_WAITFOR='{"column":"you","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
 D_DEC_NOCOL='{"rank":1,"rankReason":"r","handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
@@ -332,7 +278,6 @@ check "decide: 列を書かない update は、WAITING かもしれないので�
 check "decide: 列を書かない set は TODO なので見る" "$(decision "$(run "$(call s20 "$(one set "$D_DEC_NOCOL")")")")" deny
 check "decide: 待ちの項目は見ない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_WAIT")")")")" none
 
-# --- Issue #103 ②: 構造化 pair 欄 JSON の検証 ---
 pcheck() {
   local name="$1" pair_json="$2" want="$3"
   local doc

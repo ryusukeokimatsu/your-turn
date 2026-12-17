@@ -69,17 +69,18 @@ from yt.pr_checklist import (
 )
 
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "holdAt": "", "doneBy": "",
-         "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [], "doneUndo": None,
+         "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [],
          "rank": None, "rankReason": "", "pair": None,
          "stopReason": "", "choiceBindings": None, "choiceWork": None, "recommendedChoice": "", "askVersion": ""}
 # choiceWork: 選ぶと作業のセッションで work スキルの手順書を進める選択肢（{"<選択肢>": "build" | "decide" | "pr-fix"}）。
 # push のあとにレビュー・CI の往復がある作業を、窓口やサブエージェントで途切れさせないため（pending --plan の dispatch_session）。
 WORK_PLAYBOOKS = ("build", "decide", "pr-fix")
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
-FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "askVersion", "userAfter", "userMovedAt", "no"}
+FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "sentAt", "sentRepliedAt", "askVersion", "userAfter", "userMovedAt", "no"}
 # no: 項目の項番。board writes が新しい項目（と項番の無い既存の項目）にだけ振り、変更からは書かない（並べ替えや書き換えで変わらないため）。
 # 振った最後の番号は SEQ_ID の文書の lastNo に残す（DONE の退避で items から消えた項目の番号を振り直さないため）。
 SEQ_ID = "_seq"
+READ_DB_EXPORT_CAP = 1000
 VALID_STOP_REASONS = {"", "irreversible", "external", "policy", "routine"}
 # 並べる順だけの欄。これだけを書く変更では updatedAt を変えない（updatedAt は中身を書いた日時で、待っている長さの目安に使う）。
 ORDER_ONLY = {"rank", "rankReason"}
@@ -800,6 +801,11 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 "作業セッションの完了・差し戻し報告を受けたあとの更新で handled を付けてください"
             )
         old = board.get(item_id)
+        if old is None and len(board) >= READ_DB_EXPORT_CAP:
+            sys.exit(
+                f"{item_id}: 書き出しが上限（{READ_DB_EXPORT_CAP} 件）に達しているため、既存の項目か新規かを判定できません（op=set にすると保存済みの返事や項番が消えます）。"
+                f"read_db(db_op: 'get', doc_id: '{item_id}') で個別に書き出しフォルダへ補うか、古い DONE を退避してから実行してください"
+            )
         if old is not None:
             old_replied = str(old.get("repliedAt") or "")
             old_handled = str(old.get("handledAt") or "")
@@ -933,6 +939,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             elif "waitFor" not in change:
                 data.pop("waitFor", None)
         handled = change.get("handled")
+        if handled is not None and not isinstance(handled, bool):
+            if not isinstance(handled, str) or not handled.strip() or _parse_iso_epoch(handled) is None:
+                sys.exit(f"{item_id}: handled は true または有効な ISO 8601 日時文字列で指定してください（{handled!r}）")
         if handled is True:
             if not old.get("repliedAt"):
                 sys.exit(f"{item_id}: handled が true だが、書き出しに repliedAt が無い")
@@ -967,6 +976,12 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 if dk not in cleaned:
                     data.pop(dk, None)
         if change.get("column") == "done" and old.get("column") != "done":
+            old_rep_done = str(old.get("repliedAt") or "").strip()
+            eff_hnd_done = str(data.get("handledAt") if "handledAt" in data else (old.get("handledAt") or "")).strip()
+            if old_rep_done and (not eff_hnd_done or iso_gt(old_rep_done, eff_hnd_done)):
+                sys.exit(
+                    f"{item_id}: 未処理の返事（repliedAt: {old_rep_done}）が残ったまま DONE に移せません。返事を進めて handled を指定してください"
+                )
             # CLEAR が links を空にする前の old + cleaned から紐づく PR を抽出する
             merged_for_done = dict(old)
             merged_for_done.update(cleaned)

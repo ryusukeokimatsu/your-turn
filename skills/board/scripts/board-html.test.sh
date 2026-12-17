@@ -448,6 +448,13 @@ __assert("Save reply が選択肢・補足・当時の state/detail/choices/link
   ].join("|"),
   "todo-1|マージする|よろしく|1|true|true|マージする/待つ|true|true");
 __assert("返信保存後は REPLIED に移り TODO 件数が 0 になる", __BY_ID["n-you"].textContent, "0");
+var repliedRows = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("回答済み案件") >= 0; });
+__buttons(repliedRows[0], "Undo reply")[0].trigger("click");
+var pUndo = __PATCHES[__PATCHES.length - 1];
+__assert("Undo reply で処理済みの handledAt まで巻き戻り未処理返信が消える",
+  [pUndo.id, pUndo.patch.reply, pUndo.patch.repliedAt, pUndo.patch.replies.length].join("|"),
+  "replied-1||2026-12-06T01:00:00Z|1");
+
 var sendBtns = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude \(\d+\)$/.test(x.textContent); });
 __assert("room で送れる表示では REPLIED に「Send to Claude (N)」を出す", sendBtns.length, "1");
 sendBtns[0].trigger("click");
@@ -470,13 +477,6 @@ var pClose = __PATCHES[__PATCHES.length - 1];
 __assert("Won't do を選んで Save reply すると、DONE に移さず「やらない」の返事として窓口に渡す（元の置き場を窓口が確かめる）",
   [pClose.id, pClose.patch.reply, pClose.patch.column === undefined, pClose.patch.doneBy === undefined, pClose.patch.handledAt === undefined].join("|"),
   "hold-1|やらない|true|true|true");
-
-var repliedRows = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("回答済み案件") >= 0; });
-__buttons(repliedRows[0], "Undo reply")[0].trigger("click");
-var pUndo = __PATCHES[__PATCHES.length - 1];
-__assert("Undo reply で処理済みの handledAt まで巻き戻り未処理返信が消える",
-  [pUndo.id, pUndo.patch.reply, pUndo.patch.repliedAt, pUndo.patch.replies.length].join("|"),
-  "replied-1||2026-12-06T01:00:00Z|1");
 // --- 送る前の返事を Undo reply で TODO に戻しても、書いたメモは入力欄に残る（選択は外れる）
 __DOCS["undo-note"] = {title: "メモを残す案件", column: "you", ask: "u", choices: ["A", "B"], updatedAt: nowIso};
 __emitSnap();
@@ -599,11 +599,7 @@ __assert("補足に「済んだ。」だけを書いた返事は、Already done 
 __DOCS["hub-done"] = {title: "窓口が閉じた", column: "done", ask: "d", doneBy: "user", reply: "やらない", repliedAt: "2026-12-01T00:00:00Z", handledAt: "2026-12-01T00:00:00Z", updatedAt: nowIso};
 __emitSnap();
 var hdRow = __BY_ID["col-done"].children.filter(function(li){ return li.textContent.indexOf("窓口が閉じた") >= 0; })[0];
-__assert("窓口が DONE にした項目（doneUndo なし）には、選び直せない Back to TODO を出さない", __buttons(hdRow, "Back to TODO").length, "0");
-__DOCS["old-page-done"] = {title: "前の版で閉じた", column: "done", ask: "o", choices: ["A", "B"], doneBy: "user", reply: "やらない", repliedAt: "2026-12-01T00:00:00Z", handledAt: "2026-12-01T00:00:00Z", updatedAt: nowIso};
-__emitSnap();
-var opRow = __BY_ID["col-done"].children.filter(function(li){ return li.textContent.indexOf("前の版で閉じた") >= 0; })[0];
-__assert("前の版のページで DONE にした項目（選択肢が残っている）には Back to TODO を出す", __buttons(opRow, "Back to TODO").length, "1");
+__assert("DONE の項目には旧画面即時完了用の Back to TODO を出さない", __buttons(hdRow, "Back to TODO").length, "0");
 // --- 並べ順: userRank か rank の小さい順、どちらも無い項目はそのあとに updatedAt の新しい順
 function __todoTitles(){
   return __BY_ID["col-you"].children.filter(function(li){ return /\bitem\b/.test(li.className); })
@@ -954,6 +950,104 @@ __buttons(noRecRow, "OK")[0].trigger("click");
 var noRecChips = __walk(noRecRow, function(x){ return /\breason-chips\b/.test(x.className || ""); });
 __assert("おすすめが無い項目では選択肢押下後も理由チップを作らない", noRecChips.length, "0");
 
+// --- #36 & #47: Send to Claude 後の PROCESSING 表示・操作ロック・15 分 Release・順序レース防止 ---
+var pNow = new Date().toISOString();
+var pRep1 = "2026-12-10T01:00:00Z";
+var pRep2 = "2026-12-10T01:05:00Z";
+__DOCS = {
+  "p-1": {title: "送る項目 1", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A", "B"], reply: "A", repliedAt: pRep1, handledAt: "", updatedAt: pNow, replies: [{repliedAt: pRep1, reply: "A", replyNote: ""}]},
+  "p-2": {title: "送る項目 2", column: "you", rank: 2, rankReason: "r", ask: "?", choices: ["X"], reply: "X", repliedAt: pRep2, handledAt: "", updatedAt: pNow, replies: [{repliedAt: pRep2, reply: "X", replyNote: ""}]}
+};
+__emitSnap();
+var sb0 = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0];
+sb0.trigger("click");
+__emitSnap();
+var pSeps = __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf("PROCESSING") >= 0; });
+var rSepsAfter = __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf("REPLIED") >= 0; });
+__assert("sent_item_shows_processing_after_rerender: 送ったあと再描画しても PROCESSING に出て REPLIED は消える",
+  pSeps.length + "|" + rSepsAfter.length, "1|0");
+
+var p1Row = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("送る項目 1") >= 0; })[0];
+var p1Ta = __walk(p1Row, function(x){ return x.tagName === "TEXTAREA"; })[0];
+var p1Save = __buttons(p1Row, "Save reply")[0];
+var p1Undo = __buttons(p1Row, "Undo reply");
+var p1ChoiceA = __buttons(p1Row, "A")[0];
+var p1RelEarly = __buttons(p1Row, "Release");
+__assert("processing_item_disables_reply_undo_and_send: 処理中は選択肢・補足・Save reply が無効で Undo reply も 15 分前の Release も出ない",
+  [p1ChoiceA.disabled, p1Ta.disabled, p1Save.disabled, p1Undo.length, p1RelEarly.length].join("|"), "true|true|true|0|0");
+
+__DOCS["p-3"] = {title: "追加返事 3", column: "you", rank: 3, rankReason: "r", ask: "?", choices: ["Y"], reply: "Y", repliedAt: "2026-12-10T01:10:00Z", handledAt: "", updatedAt: pNow};
+__emitSnap();
+var sb1 = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0];
+__assert("send_count_excludes_processing_items: Send to Claude (N) の件数に処理中の項目を含めない", sb1.textContent, "Send to Claude (1)");
+
+__DOCS["p-1"].sentAt = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+__emitSnap();
+var p1RowStuck = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("送る項目 1") >= 0; })[0];
+__buttons(p1RowStuck, "Release")[0].trigger("click");
+var sbAfterRel = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0];
+__assert("stuck_processing_can_be_released: 15 分超過で Release が出現し、押すと REPLIED に戻って送信件数に入る",
+  [__DOCS["p-1"].sentAt, sbAfterRel.textContent].join("|"), "|Send to Claude (2)");
+
+__DOCS["p-2"].handledAt = pRep2;
+__emitSnap();
+var p2RowUnlocked = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("送る項目 2") >= 0; })[0];
+__assert("handled_releases_processing: 窓口が handledAt を進めると PROCESSING から通常 TODO に戻り操作可能になる",
+  __buttons(p2RowUnlocked, "Save reply")[0].disabled, "false");
+
+// #47-3: send_after_undo_marks_saved_reply（返事 A → 返事 B → B を Undo → Send で印が A の repliedAt になる）
+__DOCS = {
+  "u-1": {title: "Undo直後送信", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A", "B"], reply: "B", replyId: "rb", repliedAt: "2026-12-10T02:05:00Z", handledAt: "", updatedAt: pNow,
+    replies: [{replyId: "ra", repliedAt: "2026-12-10T02:00:00Z", reply: "A", replyNote: ""}, {replyId: "rb", repliedAt: "2026-12-10T02:05:00Z", reply: "B", replyNote: ""}]}
+};
+__emitSnap();
+var u1Row = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("Undo直後送信") >= 0; })[0];
+__buttons(u1Row, "Undo reply")[0].trigger("click");
+var sbAfterUndo = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0];
+sbAfterUndo.trigger("click");
+__DOCS["u-1"].handledAt = "2026-12-10T02:00:00Z";
+__emitSnap();
+var pSepsAfterUndoHandle = __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf("PROCESSING") >= 0; });
+__assert("send_after_undo_marks_saved_reply: B を Undo した直後に送っても印は残った A になり、窓口が A を handled にすればロックが解ける",
+  [__DOCS["u-1"].sentRepliedAt, pSepsAfterUndoHandle.length].join("|"), "2026-12-10T02:00:00Z|0");
+
+// #47-4: mark_save_failure_does_not_allow_resend（db への印の保存に失敗したら合図自体を送らない）
+__DOCS = {
+  "f-1": {title: "保存失敗送信", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T03:00:00Z", handledAt: "", updatedAt: pNow}
+};
+__emitSnap();
+var roomBeforeFail = __ROOM_SENT.length;
+__FAIL_NEXT_UPDATE = true;
+__walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0].trigger("click");
+__assert("mark_save_failure_does_not_allow_resend: 印の db 保存に失敗したら窓口へ合図を送らない",
+  __ROOM_SENT.length - roomBeforeFail, "0");
+
+// #47-2: late_send_success_keeps_newer_send（1 回目の送信完了通知が Release ＆再送の後に遅れて返っても新しい sentAt を巻き戻さない）
+var deferredRoomOk = null;
+var origSendFn = __ROOM.sendToClaudeSession;
+__ROOM.sendToClaudeSession = function(data, opts){
+  __ROOM_SENT.push({data: data, opts: opts});
+  if(!deferredRoomOk){
+    return {then: function(ok){ deferredRoomOk = ok; }};
+  }
+  return new __SyncThen(true);
+};
+__DOCS = {
+  "l-1": {title: "遅延応答", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T04:00:00Z", handledAt: "", updatedAt: pNow}
+};
+__emitSnap();
+__walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0].trigger("click");
+__DOCS["l-1"].sentAt = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+__emitSnap();
+var l1Row = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("遅延応答") >= 0; })[0];
+__buttons(l1Row, "Release")[0].trigger("click");
+__walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0].trigger("click");
+var newerSentAt = __DOCS["l-1"].sentAt;
+if(deferredRoomOk) deferredRoomOk(true);
+__ROOM.sendToClaudeSession = origSendFn;
+__assert("late_send_success_keeps_newer_send: 1 回目の送信成功が遅れて届いても Release 後の再送の新しい sentAt を上書きしない",
+  __DOCS["l-1"].sentAt === newerSentAt && !!newerSentAt, "true");
+
 __OUT.push("DONE\tcompleted\tyes\tyes");
 
 if(typeof process !== "undefined" && process.stdout){
@@ -1000,7 +1094,7 @@ __emitSnap();
 __DOCS = {
   "todo-a": {no: 1, title: "TODO A", column: "you", ask: "?", choices: ["A"], updatedAt: now},
   "wait-b": {no: 2, title: "待ち B", column: "waiting", ask: "待つ", waitFor: "https://github.com/o/r/pull/2", updatedAt: now},
-  "done-c": {no: 3, title: "前の日に済んだ C", column: "done", ask: "済み", doneBy: "user", choices: ["A"], reply: "やらない", repliedAt: "2020-01-01T00:00:00Z", handledAt: "2020-01-01T00:00:00Z", doneUndo: {repliedAt: "2020-01-01T00:00:00Z", prevHandledAt: ""}, updatedAt: "2020-01-01T00:00:00Z"},
+  "done-c": {no: 3, title: "前の日に済んだ C", column: "done", ask: "済み", doneBy: "user", choices: ["A"], reply: "やらない", repliedAt: "2020-01-01T00:00:00Z", handledAt: "2020-01-01T00:00:00Z", updatedAt: "2020-01-01T00:00:00Z"},
   "_seq": {lastNo: 3}
 };
 __emitSnap();
@@ -1008,8 +1102,6 @@ var doneRow = __rowOf("col-done", "前の日に済んだ C");
 __a("hash_link_opens_and_scrolls_to_item: 最初の空の通知のあとに届いた #3 の、前の日の DONE の項目を出し、DONE の区分と行を開いて送り、枠を付ける",
   [!!doneRow, __FOLDS[2].open, doneRow && doneRow.children[0].open, doneRow && /\btarget\b/.test(doneRow.className), doneRow && doneRow._scrolled].join("|"),
   "true|true|true|true|1");
-__a("hash_link_opens_and_scrolls_to_item: # で出した前の日の DONE には「Back to TODO」を出さない（戻せるのは今日済みにした項目だけ）",
-  __walk(doneRow, function(x){ return x.tagName === "BUTTON" && x.textContent === "Back to TODO"; }).length, "0");
 var noLinks = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "A" && /\bno\b/.test(x.className); });
 __a("各カードの行の頭に #<項番> のリンクを出す（_seq は項目として出さない）",
   noLinks.map(function(x){ return x.textContent + ">" + x.href; }).join(",") + "|" + __BY_ID["n-you"].textContent + "|" + __rowOf("col-you", "TODO A").textContent.indexOf("#1TODO A"),
@@ -1042,6 +1134,50 @@ if(typeof process !== "undefined" && process.stdout){ process.stdout.write(__R.j
 JS
 } >"$WORK/runner-hash.js"
 
+# #47-1: onSnapshot の無いポーリング表示で、送信前に始まった古い col.get() が遅れて返っても PROCESSING を解除しない
+{ cat "$WORK/harness.js"; cat <<'JS'
+var __POLL_INT = null;
+var __PENDING_GET = null;
+__GLOBAL.setInterval = function(fn, ms){ if(ms === 30000 && !__POLL_INT) __POLL_INT = fn; return 1; };
+__DB.collection = function(name){
+  return {
+    get: function(){
+      var snapDocs = Object.keys(__DOCS).map(function(id){
+        var copy = JSON.parse(JSON.stringify(__DOCS[id]));
+        return {id: id, data: function(){ return copy; }};
+      });
+      if(__PENDING_GET === "defer"){
+        return {then: function(ok){ __PENDING_GET = function(){ ok({docs: snapDocs}); }; }};
+      }
+      return new __SyncThen({docs: snapDocs});
+    },
+    doc: function(id){
+      return {
+        update: function(patch){
+          var cur = __DOCS[id] || (__DOCS[id] = {});
+          Object.keys(patch).forEach(function(k){ cur[k] = patch[k]; });
+          return new __SyncThen(true);
+        }
+      };
+    }
+  };
+};
+__DOCS = {"poll-1": {title: "ポーリング案件", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T05:00:00Z", handledAt: "", updatedAt: new Date().toISOString()}};
+JS
+cat "$WORK/script.js"; cat <<'JS'
+__PENDING_GET = "defer";
+if(__POLL_INT) __POLL_INT();
+var resolveStaleGet = __PENDING_GET;
+__PENDING_GET = null;
+__walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0].trigger("click");
+if(typeof resolveStaleGet === "function") resolveStaleGet();
+var pollProc = __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf("PROCESSING") >= 0; }).length;
+var pollRep = __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf("REPLIED") >= 0; }).length;
+var pollOut = (pollProc === 1 && pollRep === 0 ? "OK" : "NG") + "\tstale_read_does_not_unlock_processing: 送信前に始めた古い読み直しが遅れて返っても PROCESSING を維持する\t" + pollProc + "|" + pollRep + "\t1|0";
+if(typeof process !== "undefined" && process.stdout){ process.stdout.write(pollOut + "\nDONE\tcompleted\tyes\tyes\n"); } else { pollOut + "\nDONE\tcompleted\tyes\tyes"; }
+JS
+} >"$WORK/runner-poll.js"
+
 ran_any=0
 if command -v node >/dev/null 2>&1; then
   ran_any=1
@@ -1051,6 +1187,8 @@ if command -v node >/dev/null 2>&1; then
   run_js_suite "node(room なし)" "${noroom_out:-}"
   hash_out="$(node "$WORK/runner-hash.js")" || FAILED=1
   run_js_suite "node(#項番)" "${hash_out:-}"
+  poll_out="$(node "$WORK/runner-poll.js")" || FAILED=1
+  run_js_suite "node(polling)" "${poll_out:-}"
 fi
 if command -v osascript >/dev/null 2>&1; then
   ran_any=1
@@ -1060,6 +1198,8 @@ if command -v osascript >/dev/null 2>&1; then
   run_js_suite "osascript(room なし)" "${jxa_noroom:-}"
   jxa_hash="$(osascript -l JavaScript "$WORK/runner-hash.js")" || FAILED=1
   run_js_suite "osascript(#項番)" "${jxa_hash:-}"
+  jxa_poll="$(osascript -l JavaScript "$WORK/runner-poll.js")" || FAILED=1
+  run_js_suite "osascript(polling)" "${jxa_poll:-}"
 fi
 if [ "$ran_any" -eq 0 ]; then
   if [ "${CI:-}" = "true" ]; then

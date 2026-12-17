@@ -2,6 +2,18 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は [docs/changelog-v3.md](docs/changelog-v3.md) にあります。
 
+## [4.3.0] - 2026-12-17
+
+### 新機能
+- **ボードで「Send to Claude」を押した返事を `PROCESSING`（処理中）として分け、処理中の編集・再送・取り消しをロックするようにしました**（`skills/board/assets/board.html`・`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`skills/board/playbooks/answer.md`）: 合図を送る前に項目の `sentAt`・`sentRepliedAt` を DB へ保存してロックし（保存失敗時は送信しない）、ポーリング表示での古い読み直し結果や遅延応答によるロック解除・上書きも書き込み世代番号で防ぎます。窓口が `handled` または `forwarded` を書くと解除され、15 分を超えて止まったときは `Release` ボタンで `REPLIED` に戻せます。あわせて、未処理の返事が残った項目を DONE へ移す書き込みを `board writes` で拒否するようにしました。
+
+### 修正
+- **`read_db` の上限（1,000 件）に達した書き出しで、未収録の項目 ID が `op: set` で全置換されて返事履歴や項番が消えるのを防ぎました**（`scripts/yt/board.py`）: 書き出しが 1,000 件に達しているときは未収録 ID への新規 `set` を止め、個別取得または古い DONE 退避を案内します。
+- **DONE の項目に残っていた旧画面即時完了時代の `Back to TODO`（`doneUndo`）を撤去しました**（`skills/board/assets/board.html`）: `rank` の無いまま TODO 最下部へ戻る経路をなくしました。
+
+### 改善
+- **旧前提の移行・メタ監査・再送バイパス機構を整理しました**（`scripts/yt/board_guard.py`・`scripts/yt/retro_reversals.py`・`scripts/yt/decisions.py`・`scripts/yt/stop_check.py`・`skills/setup/SKILL.md`・`skills/retro/SKILL.md`）: v2.5 世代移行スクリプト `setup_migrate.py`、散文棚卸し `--prose-audit`、`証明の階段` 集計、自由文 `ペア:` 行パーサ、および `board-guard` の同一不正書き込み 2 回目素通し（`.denied`）を撤去しました。
+
 ## [4.2.1] - 2026-12-17
 
 ### 修正
