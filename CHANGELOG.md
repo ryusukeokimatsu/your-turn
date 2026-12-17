@@ -1,6 +1,14 @@
 # Changelog
 
-Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は [docs/changelog-v3.md](docs/changelog-v3.md) にあります。
+Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
+
+## [4.3.1] - 2026-12-17
+
+### 修正
+- **スキル手順・設定例と現行実装のずれを解消しました**（`skills/board/playbooks/answer.md`・`skills/work/playbooks/decide.md`・`skills/work/playbooks/build.md`・`skills/pair/references/partners/`・`skills/principles/references/records.md`・`skills/setup/SKILL.md`・`docs/configuration.md`）: `answer.md` の並列委任テンプレートを `yt.py exec` に揃え、`decide.md` に残っていた廃止済みの自由文 `ペア:` 行案内を除去し、`pair` 各相手の役割・見出し参照を `SKILL.md` の「役割と相手の選び方」に統一し、`records.md` で紐づく PR がある判断（完了・中断・クローズ・撤回の理由を含む）を Issue と PR の両方に残すよう明記し、`profile.md` の雛形を 3 見出し構成へ揃えました。
+
+### 改善
+- **`README.md`・`README.en.md` の概要と導入案内を簡潔化し、旧版履歴 `docs/changelog-v3.md` を削除しました**（`README.md`・`README.en.md`・`CHANGELOG.md`）。
 
 ## [4.3.0] - 2026-12-17
 

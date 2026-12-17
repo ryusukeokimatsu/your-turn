@@ -61,20 +61,22 @@
 # YOUR TURN!!! 運用プロフィール
 <!-- your-turn-defaults: 2 -->
 
-## 使うツールと読む範囲
+## ボードと連携ツール
 - ボード: `config.json` の `boardUrl`
 - 課題の置き場: Linear、GitHub Issues
 - 連絡ツール: Slack
 - 予定ツール: Google Calendar
 - メモの置き場: `~/notes`
 - 振り返りの置き場: `~/notes/retro`
+- 外部モデル（pair）: 使わない
 
-## スキルの拡張・優先する規則
+## 優先する規則
 - 委任の強さ: 標準
 - 会話の口調: 標準
 - 優先する規則: `~/.claude/CLAUDE.md` の「範囲と承認」を `stop-rules.md` に重ねる
+
+## スキル別の個人拡張
 - スキルの拡張・差し替え: `principles` で `~/dotfiles/principles/` もあわせて読む
-- 外部モデル（pair）: 使わない
 ```
 
 ### 確認を減らす `permissions.allow` の例
