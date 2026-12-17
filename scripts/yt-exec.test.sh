@@ -150,12 +150,12 @@ ap_plain = write_item("approve-plain.json", {
     "repliedAt": "2026-12-16T10:03:00Z",
 })
 g_ap_plain = grant(ap_plain)
-# stop_gate でも内部 detail を本文にした approve は拒否され、本文なしは通る
-dec_leak, _ = approval.gate(
-    {"action": "external_post", "targets": ["acme/app#238"], "postKind": "approve", "postParts": ["B:内部向けの判断メモ（外部に投稿してはいけない説明文）"]},
-    "inv-leak", "tu-leak", "",
+# stop_gate でも別 kind（request_changes）は拒否され、exec_op は内部 detail を漏らさず本文なしで approve する
+dec_rc_mismatch, _ = approval.gate(
+    {"action": "external_post", "targets": ["acme/app#238"], "postKind": "request_changes", "postParts": []},
+    "inv-rc-mis", "tu-rc-mis", "",
 )
-assert dec_leak == "deny", dec_leak
+assert dec_rc_mismatch == "deny", dec_rc_mismatch
 ran_ap = []
 rc_ap1, _ = exec_op.exec_approval(g_ap_plain["granted"], runner=lambda argv: (ran_ap.append(argv), (0, "", ""))[1], preflight_cmd="")
 assert rc_ap1 == 0 and ran_ap[0] == ["gh", "pr", "review", "238", "-R", "acme/app", "--approve"], ran_ap
@@ -219,49 +219,103 @@ ran_iss = []
 rc_iss, _ = exec_op.exec_approval(g_iss["granted"], runner=lambda argv: (ran_iss.append(argv), (0, "", ""))[1], preflight_cmd="")
 assert rc_iss == 0 and ran_iss[0] == ["gh", "issue", "create", "-R", "acme/app", "--title", "見出し付きの起票タイトル", "--body", "## 結論\n\n1行目\n2行目"], ran_iss
 
-# 3d. #239: base 取り込み（Update branch）で index blob ID と @@ 行番号が変わっても PR の変更行が同じなら通り、1文字/空白/バイナリ変化は止まる
-from yt.packs import github as gh_pack
-import hashlib
-d_before = b"diff --git a/app.py b/app.py\nindex 1111111..2222222 100644\n--- a/app.py\n+++ b/app.py\n@@ -10,4 +10,5 @@ def f():\n     a = 1\n+    b = 2\n     return a\n"
-d_after_rebase = b"diff --git a/app.py b/app.py\nindex 9999999..8888888 100644\n--- a/app.py\n+++ b/app.py\n@@ -35,4 +35,5 @@ def other_ctx_hdr():\n     a = 1\n+    b = 2\n     return a\n"
-d_ws_tamper = b"diff --git a/app.py b/app.py\nindex 9999999..8888888 100644\n--- a/app.py\n+++ b/app.py\n@@ -35,4 +35,5 @@ def other_ctx_hdr():\n     a = 1\n+        b = 2\n     return a\n"
-d_bin_1 = b"diff --git a/a.png b/a.png\nindex 1111111..2222222 100644\nBinary files a/a.png and b/a.png differ\n"
-d_bin_2 = b"diff --git a/a.png b/a.png\nindex 1111111..3333333 100644\nBinary files a/a.png and b/a.png differ\n"
-assert gh_pack._canonicalize_pr_diff(d_before) == gh_pack._canonicalize_pr_diff(d_after_rebase)
-assert gh_pack._canonicalize_pr_diff(d_before) != gh_pack._canonicalize_pr_diff(d_ws_tamper)
-assert gh_pack._canonicalize_pr_diff(d_before) != gh_pack._canonicalize_pr_diff(d_before.replace(b"+    b = 2\n", b"+    b = 2\r\n"))
-assert gh_pack._canonicalize_pr_diff(d_bin_1) != gh_pack._canonicalize_pr_diff(d_bin_2)
-orig_cmp, orig_bytes = gh_pack._check_compare_caught_up, gh_pack.gh_bytes
-try:
-    gh_pack._check_compare_caught_up = lambda *a, **kw: True
-    sha_new = "b" * 40
-    pre_hash = hashlib.sha256(d_before).hexdigest()
-    gh_pack.gh_bytes = lambda args, timeout=2.5: d_before if args[-1].endswith(sha) else d_after_rebase
-    assert gh_pack.verify_pr_diff_unchanged("acme", "app", "42", "main", sha, sha_new, expected_diff_sha256=pre_hash) is True
-    gh_pack.gh_bytes = lambda args, timeout=2.5: d_before if args[-1].endswith(sha) else d_ws_tamper
-    assert gh_pack.verify_pr_diff_unchanged("acme", "app", "42", "main", sha, sha_new, expected_diff_sha256=pre_hash) is False
-finally:
-    gh_pack._check_compare_caught_up, gh_pack.gh_bytes = orig_cmp, orig_bytes
-
-# 3e. #242: approvalEvidenceUrlPrefixes 設定時に URL 以外の補足が付いていると「証跡の URL だけ」への修正案内を返す
-bad_note_item = write_item("bad-note.json", {
-    "id": "pr-acme-app-242",
-    "title": "acme/app#242",
-    "url": "https://github.com/acme/app/pull/242",
-    "state": sha,
+# 3d. #246: 同一 baseRef 上で Update branch 等により新しい head SHA に進んでも現在の head SHA でマージでき、baseRef が変われば止まる
+sha_new = "b" * 40
+upd_merge = write_item("upd-merge.json", {
+    "id": "pr-acme-app-246",
+    "title": "acme/app#246",
+    "url": "https://github.com/acme/app/pull/246",
+    "state": f"{sha}:main:ready",
+    "baseRefName": "main",
     "ask": "マージするか",
     "detail": "おすすめ: マージする\n根拠: CI 緑",
     "choices": ["マージする"],
-    "choiceBindings": {"マージする": {"action": "merge", "target": "acme/app#242"}},
+    "choiceBindings": {"マージする": {"action": "merge", "target": "acme/app#246"}},
     "reply": "マージする",
     "replyNote": "告知した https://chat.example.com/c/1/p123456",
     "repliedAt": "2026-12-16T10:06:00Z",
 })
+g_upd = grant(upd_merge)
+assert g_upd.get("replyNote") == "告知した https://chat.example.com/c/1/p123456", g_upd
+rc_base_chg, res_base_chg = exec_op.exec_approval(
+    g_upd["granted"],
+    fetchers={"meta": lambda o, r, n, timeout=6.0: {"headSha": sha_new, "baseRef": "release"}},
+    runner=lambda argv: (0, "", ""),
+    preflight_cmd="",
+)
+assert rc_base_chg == 1 and "マージ先" in res_base_chg["error"], res_base_chg
+ran_upd = []
+rc_upd_ok, res_upd_ok = exec_op.exec_approval(
+    g_upd["granted"],
+    fetchers={"meta": lambda o, r, n, timeout=6.0: {"headSha": sha_new, "baseRef": "main"}},
+    runner=lambda argv: (ran_upd.append(argv), (0, "merged", ""))[1],
+    preflight_cmd="",
+)
+assert rc_upd_ok == 0 and ran_upd[0][-2:] == ["--match-head-commit", sha_new], (res_upd_ok, ran_upd)
+
+# 3e. #245: deploy（gh-release:owner/repo:edit:<tag>）は isDraft=True かつ tagName 一致のときだけ --draft=false で公開する
+rel_item = write_item("rel-245.json", {
+    "id": "rel-acme-app-v440",
+    "title": "Release v4.4.0",
+    "url": "https://github.com/acme/app/releases/tag/v4.4.0",
+    "ask": "下書きを公開するか",
+    "detail": "おすすめ: 公開する\n根拠: CI 緑",
+    "choices": ["公開する", "やらない"],
+    "choiceBindings": {"公開する": {"action": "deploy", "target": "gh-release:acme/app:edit:v4.4.0"}},
+    "reply": "公開する",
+    "repliedAt": "2026-12-16T10:07:00Z",
+})
+g_rel = grant(rel_item)
+rc_not_draft, res_not_draft = exec_op.exec_approval(
+    g_rel["granted"],
+    fetchers={"release": lambda o, r, t, timeout=6.0: {"tagName": "v4.4.0", "isDraft": False}},
+    runner=lambda argv: (0, "", ""),
+    preflight_cmd="",
+)
+assert rc_not_draft == 1 and "draft" in res_not_draft["error"], res_not_draft
+ran_rel = []
+rc_rel_ok, res_rel_ok = exec_op.exec_approval(
+    g_rel["granted"],
+    fetchers={"release": lambda o, r, t, timeout=6.0: {"tagName": "v4.4.0", "isDraft": True}},
+    runner=lambda argv: (ran_rel.append(argv), (0, "published", ""))[1],
+    preflight_cmd="",
+)
+assert rc_rel_ok == 0 and ran_rel[0] == ["gh", "release", "edit", "v4.4.0", "-R", "acme/app", "--draft=false"], (res_rel_ok, ran_rel)
+
+# 3f. Codex レビュー回帰: (1) deploy:gh-release:create で区切り節の無い detail 内部メモを --notes に漏らさず --generate-notes にする、(2) state の <SHA>:<base>:ready だけでも grant 時に baseRef 不一致を検出する
+rel_create_item = write_item("rel-create.json", {
+    "id": "rel-acme-app-create",
+    "title": "Release v4.4.1",
+    "url": "https://github.com/acme/app/releases/tag/v4.4.1",
+    "ask": "作成するか",
+    "detail": "内部メモ（公開してはいけない判断根拠）\nおすすめ: 作成する\n根拠: CI 緑",
+    "choices": ["作成する"],
+    "choiceBindings": {"作成する": {"action": "deploy", "target": "gh-release:acme/app:create:v4.4.1"}},
+    "reply": "作成する",
+    "repliedAt": "2026-12-16T10:08:00Z",
+})
+g_rel_c = grant(rel_create_item)
+rc_rc, res_rc = exec_op.exec_approval(g_rel_c["granted"], dry_run=True, preflight_cmd="")
+assert rc_rc == 0 and "--generate-notes" in res_rc["argv"] and "--notes" not in res_rc["argv"], res_rc
+
+state_only_base = write_item("state-base.json", {
+    "id": "pr-acme-app-247",
+    "title": "acme/app#247",
+    "url": "https://github.com/acme/app/pull/247",
+    "state": f"{sha}:main:ready",
+    "ask": "マージするか",
+    "detail": "おすすめ: マージする\n根拠: CI 緑",
+    "choices": ["マージする"],
+    "choiceBindings": {"マージする": {"action": "merge", "target": "acme/app#247"}},
+    "reply": "マージする",
+    "repliedAt": "2026-12-16T10:09:00Z",
+})
 try:
-    grant(bad_note_item)
-    raise AssertionError("expected SystemExit")
+    ns_sb = argparse.Namespace(from_board=state_only_base, board_item="")
+    approval.cmd_grant(ns_sb, pr_meta_fetcher=lambda o, r, n, timeout=6.0: {"headSha": sha, "baseRef": "release", "baseRepo": f"{o}/{r}"})
+    raise AssertionError("expected base mismatch failure from state")
 except SystemExit as exc:
-    assert "証跡の URL だけ" in str(exc), exc
+    assert "マージ先" in str(exc), exc
 
 print("OK_PY")
 PY

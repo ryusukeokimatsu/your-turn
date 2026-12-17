@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""ボードで承認済みの操作を、承認レコードの構造化データから直接検証・実行する（二重承認ゼロ・シェル構文非依存）。"""
+"""ボードで承認済みの操作を、承認レコードの構造化データから表引きで直接検証・実行する（二重承認ゼロ・シェル構文非依存）。"""
 import argparse
 import json
 import os
 import re
 import shlex
 import subprocess
-import sys
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -30,6 +29,8 @@ from yt.approval import (
 from yt.config import approval_dir, load_config
 
 Runner = Callable[[List[str]], Tuple[int, str, str]]
+BuildResult = Tuple[Optional[List[str]], str, str]
+_EXEC_GH_RELEASE_RE = re.compile(r"^gh-release:([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+):(edit|create|delete):((?!-)[A-Za-z0-9._/+@-]+)$")
 
 
 def _default_runner(argv: List[str]) -> Tuple[int, str, str]:
@@ -70,77 +71,172 @@ def _pick_title_body(op: Obj) -> Tuple[str, str]:
     return title, body
 
 
-def build_command(rec: Obj, op: Obj, head_sha: str = "") -> Tuple[Optional[List[str]], str, str]:
-    """承認済み op から実行用の argv リスト・本文（preflight 用）・エラー文を返す。"""
+def _build_merge(ctx: Obj) -> BuildResult:
+    sha = str(ctx["head_sha"] or ctx["op"].get("headSha") or "")
+    if not sha:
+        return None, "", f"{ctx['key']} の head SHA が承認記録にありません"
+    cmd_str = str(ctx["op"].get("command") or "")
+    method_flag = next((f for f in ("--squash", "--merge", "--rebase") if f in cmd_str.split()), "")
+    argv = ["gh", "pr", "merge", str(ctx["num"]), "-R", str(ctx["slug"])]
+    if method_flag:
+        argv.append(method_flag)
+    argv.extend(["--match-head-commit", sha])
+    return argv, "", ""
+
+
+def _build_pr_approve(ctx: Obj) -> BuildResult:
+    draft = _pick_draft(ctx["op"])  # type: ignore[arg-type]
+    argv = ["gh", "pr", "review", str(ctx["num"]), "-R", str(ctx["slug"]), "--approve"]
+    if draft:
+        argv.extend(["--body", draft])
+    return argv, draft, ""
+
+
+def _build_pr_request_changes(ctx: Obj) -> BuildResult:
+    draft = _pick_draft(ctx["op"])  # type: ignore[arg-type]
+    if not draft:
+        return None, "", f"{ctx['key']} の request_changes に承認済み本文がありません"
+    return ["gh", "pr", "review", str(ctx["num"]), "-R", str(ctx["slug"]), "--request-changes", "--body", draft], draft, ""
+
+
+def _build_comment(ctx: Obj) -> BuildResult:
+    draft = _pick_draft(ctx["op"])  # type: ignore[arg-type]
+    if not draft:
+        return None, "", f"{ctx['key']} の投稿に承認済み本文がありません"
+    return ["gh", str(ctx["sub"]), "comment", str(ctx["num"]), "-R", str(ctx["slug"]), "--body", draft], draft, ""
+
+
+def _build_close(ctx: Obj) -> BuildResult:
+    draft, value, sub = _pick_draft(ctx["op"]), str(ctx["value"]), str(ctx["sub"])  # type: ignore[arg-type]
+    argv = ["gh", sub, "close", str(ctx["num"]), "-R", str(ctx["slug"])]
+    if sub == "issue" and value:
+        argv.extend(["--reason", value])
+    if draft:
+        argv.extend(["--comment", draft])
+    return argv, draft, ""
+
+
+def _build_label(ctx: Obj) -> BuildResult:
+    value = str(ctx["value"])
+    if not value:
+        return None, "", f"{ctx['key']} の label に値がありません"
+    return ["gh", str(ctx["sub"]), "edit", str(ctx["num"]), "-R", str(ctx["slug"]), "--add-label", value], value, ""
+
+
+def _build_reviewer(ctx: Obj) -> BuildResult:
+    value = str(ctx["value"])
+    if not value:
+        return None, "", f"{ctx['key']} の reviewer に値がありません"
+    return ["gh", "pr", "edit", str(ctx["num"]), "-R", str(ctx["slug"]), "--add-reviewer", value], value, ""
+
+
+def _build_issue_create(ctx: Obj) -> BuildResult:
+    title, body = _pick_title_body(ctx["op"])  # type: ignore[arg-type]
+    if not title or not body:
+        return None, "", f"{ctx['key']} の起票に承認済みの件名または本文がありません"
+    return ["gh", "issue", "create", "-R", str(ctx["slug"]), "--title", title, "--body", body], f"{title}\n{body}", ""
+
+
+def _build_release_edit(ctx: Obj) -> BuildResult:
+    return ["gh", "release", "edit", str(ctx["tag"]), "-R", str(ctx["slug"]), "--draft=false"], "", ""
+
+
+def _build_release_create(ctx: Obj) -> BuildResult:
+    draft = _pick_draft(ctx["op"])  # type: ignore[arg-type]
+    tag = str(ctx["tag"])
+    title = str(ctx["op"].get("title") or "").strip() or tag  # type: ignore[union-attr]
+    argv = ["gh", "release", "create", tag, "-R", str(ctx["slug"]), "--title", title]
+    argv.extend(["--notes", draft] if draft else ["--generate-notes"])
+    return argv, draft, ""
+
+
+def _build_release_delete(ctx: Obj) -> BuildResult:
+    return ["gh", "release", "delete", str(ctx["tag"]), "-R", str(ctx["slug"]), "--yes"], "", ""
+
+
+# 操作の種類 → コマンド組み立て関数の対応表（新しい操作はこの表に 1 行足す）
+COMMAND_BUILDERS: Dict[str, Callable[[Obj], BuildResult]] = {
+    "merge": _build_merge,
+    "external_post:pr:approve": _build_pr_approve,
+    "external_post:pr:request_changes": _build_pr_request_changes,
+    "external_post:pr:post": _build_comment,
+    "external_post:issue:post": _build_comment,
+    "external_post:pr:close": _build_close,
+    "external_post:issue:close": _build_close,
+    "external_post:pr:label": _build_label,
+    "external_post:issue:label": _build_label,
+    "external_post:pr:reviewer": _build_reviewer,
+    "external_post:repo:post": _build_issue_create,
+    "deploy:gh-release:edit": _build_release_edit,
+    "deploy:gh-release:create": _build_release_create,
+    "deploy:gh-release:delete": _build_release_delete,
+}
+
+
+def _resolve_command_route(rec: Obj, op: Obj, head_sha: str = "") -> Tuple[str, Obj, str]:
     action = str(op.get("action") or "")
     key = str(op.get("key") or "")
     kind = str(op.get("kind") or "")
     value = str(op.get("value") or "").strip()
+    ctx: Obj = {"rec": rec, "op": op, "key": key, "kind": kind, "value": value, "head_sha": head_sha}
 
     if action == "merge":
         m = SLUG_NUM_RE.fullmatch(key)
         if not m:
-            return None, "", f"merge の対象が owner/repo#N 形式ではありません: {key}"
+            return "", ctx, f"merge の対象が owner/repo#N 形式ではありません: {key}"
         owner, repo, num = m.groups()
-        sha = head_sha or str(op.get("headSha") or "")
-        if not sha:
-            return None, "", f"{key} の head SHA が承認記録にありません"
-        cmd_str = str(op.get("command") or "")
-        method_flag = next((f for f in ("--squash", "--merge", "--rebase") if f in cmd_str.split()), "")
-        argv = ["gh", "pr", "merge", num, "-R", f"{owner}/{repo}"]
-        if method_flag:
-            argv.append(method_flag)
-        argv.extend(["--match-head-commit", sha])
-        return argv, "", ""
+        ctx.update(slug=f"{owner}/{repo}", num=num)
+        return "merge", ctx, ""
 
     if action == "external_post":
         m_num = SLUG_NUM_RE.fullmatch(key)
-        m_repo = SLUG_ONLY_RE.fullmatch(key)
         if m_num:
             owner, repo, num = m_num.groups()
-            slug = f"{owner}/{repo}"
-            is_pr = _is_pr_target(rec, op)
-            draft = _pick_draft(op)
-            if kind == "approve":
-                argv = ["gh", "pr", "review", num, "-R", slug, "--approve"]
-                if draft:
-                    argv.extend(["--body", draft])
-                return argv, draft, ""
-            if kind == "request_changes":
-                if not draft:
-                    return None, "", f"{key} の request_changes に承認済み本文がありません"
-                return ["gh", "pr", "review", num, "-R", slug, "--request-changes", "--body", draft], draft, ""
-            if kind == "post":
-                if not draft:
-                    return None, "", f"{key} の投稿に承認済み本文がありません"
-                sub = "pr" if is_pr else "issue"
-                return ["gh", sub, "comment", num, "-R", slug, "--body", draft], draft, ""
-            if kind == "close":
-                sub = "pr" if is_pr else "issue"
-                argv = ["gh", sub, "close", num, "-R", slug]
-                if not is_pr and value:
-                    argv.extend(["--reason", value])
-                if draft:
-                    argv.extend(["--comment", draft])
-                return argv, draft, ""
-            if kind == "label":
-                if not value:
-                    return None, "", f"{key} の label に値がありません"
-                sub = "pr" if is_pr else "issue"
-                return ["gh", sub, "edit", num, "-R", slug, "--add-label", value], value, ""
-            if kind == "reviewer":
-                if not value:
-                    return None, "", f"{key} の reviewer に値がありません"
-                return ["gh", "pr", "edit", num, "-R", slug, "--add-reviewer", value], value, ""
-            return None, "", f"未対応の external_post kind です: {kind}"
-        if m_repo and kind == "post":
-            title, body = _pick_title_body(op)
-            if not title or not body:
-                return None, "", f"{key} の起票に承認済みの件名または本文がありません"
-            return ["gh", "issue", "create", "-R", key, "--title", title, "--body", body], f"{title}\n{body}", ""
-        return None, "", f"yt.py exec は現在 GitHub 操作（merge / external_post）に対応しています（対象: {key}）"
+            sub = "pr" if _is_pr_target(rec, op) else "issue"
+            ctx.update(slug=f"{owner}/{repo}", num=num, sub=sub)
+            route = f"external_post:{'pr' if kind in ('approve', 'request_changes', 'reviewer') else sub}:{kind}"
+            if route not in COMMAND_BUILDERS:
+                return "", ctx, f"未対応の external_post kind です: {kind}"
+            return route, ctx, ""
+        if SLUG_ONLY_RE.fullmatch(key) and kind == "post":
+            ctx.update(slug=key)
+            return "external_post:repo:post", ctx, ""
+        return "", ctx, f"yt.py exec は現在 GitHub 操作（merge / external_post / deploy gh-release）に対応しています（対象: {key}）"
 
-    return None, "", f"yt.py exec は action={action!r} には未対応です（単一コマンドで実行してください）"
+    if action == "deploy":
+        m_rel = _EXEC_GH_RELEASE_RE.fullmatch(key)
+        if m_rel:
+            owner, repo, rsub, tag = m_rel.groups()
+            ctx.update(owner=owner, repo=repo, slug=f"{owner}/{repo}", tag=tag, release_sub=rsub)
+            return f"deploy:gh-release:{rsub}", ctx, ""
+        return "", ctx, f"yt.py exec の deploy は gh-release:<owner>/<repo>:(edit|create|delete):<tag> に対応しています（対象: {key}）"
+
+    return "", ctx, f"yt.py exec は action={action!r} には未対応です（単一コマンドで実行してください）"
+
+
+def build_command(rec: Obj, op: Obj, head_sha: str = "") -> BuildResult:
+    """承認済み op から実行用の argv リスト・本文（preflight 用）・エラー文を返す。"""
+    route, ctx, err = _resolve_command_route(rec, op, head_sha=head_sha)
+    if err or route not in COMMAND_BUILDERS:
+        return None, "", err or "コマンドを組み立てられませんでした"
+    return COMMAND_BUILDERS[route](ctx)
+
+
+def _release_edit_check(op: Obj, fetchers: Obj) -> Optional[str]:
+    """gh release edit による下書き公開の直前に、対象リリースがまだ下書き（draft）でタグが承認と一致することを確かめる。"""
+    m_rel = _EXEC_GH_RELEASE_RE.fullmatch(str(op.get("key") or ""))
+    if not m_rel or m_rel.group(3) != "edit":
+        return None
+    owner, repo, _, tag = m_rel.groups()
+    rel_f = fetchers.get("release")
+    meta = rel_f(owner, repo, tag, timeout=6.0) if callable(rel_f) else None
+    if not isinstance(meta, dict) or not meta:
+        return f"GitHub から {owner}/{repo} のリリース {tag} を読めませんでした。下書きリリースが存在するか確かめて再実行すると通ります。"
+    if str(meta.get("tagName") or "") != tag:
+        return f"{owner}/{repo} のリリースのタグ（{meta.get('tagName') or '不明'}）が承認されたタグ（{tag}）と一致しません。"
+    if meta.get("isDraft") is not True:
+        return f"{owner}/{repo} のリリース {tag} は下書き（draft）ではないため公開できません（すでに公開済みか確かめてください）。"
+    return None
 
 
 def _run_preflight(preflight_cmd: str, payload: Obj) -> Optional[str]:
@@ -228,6 +324,10 @@ def exec_approval(
         why = _merge_check(target_op, head_sha, fetchers, time.monotonic() + 10.0)
         if why:
             return 1, {"ok": False, "error": why}
+    elif target_op.get("action") == "deploy":
+        why_rel = _release_edit_check(target_op, fetchers)
+        if why_rel:
+            return 1, {"ok": False, "error": why_rel}
 
     argv, body_text, build_err = build_command(rec, target_op, head_sha=head_sha)
     if build_err or not argv:

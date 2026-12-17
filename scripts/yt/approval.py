@@ -4,7 +4,7 @@ import argparse, datetime, fcntl, hashlib, json, os, re, sys, tempfile, time
 from contextlib import contextmanager
 from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 
-from yt.config import approval_dir, approval_evidence_url_prefixes, board_items_cache_path, is_pure_evidence_note, resolve_board_id
+from yt.config import approval_dir, board_items_cache_path, resolve_board_id
 
 VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post", "config_edit")
 POST_KINDS = ("post", "approve", "request_changes", "close", "label", "reviewer")
@@ -20,6 +20,7 @@ FULL_HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
 LINEAR_ID_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
 SLACK_DOC_RE = re.compile(r"^slack-([A-Za-z0-9]+)-", re.I)
 SLACK_URL_RE = re.compile(r"/(?:archives|slack)/([A-Za-z0-9]+)(?:/|$)", re.I)
+SLACK_CHANNEL_ID_RE = re.compile(r"(?<![A-Za-z0-9_/-])(?=[A-Z0-9]*\d)[CGD][A-Z0-9]{8,14}(?![A-Za-z0-9_/-])")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 REF_RE = re.compile(r"^(?!-)(?!HEAD$)[A-Za-z0-9._/-]+$")
 GH_RELEASE_RE = re.compile(r"(gh-release:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+):(?:create|delete|edit|upload|delete-asset):(?!-)[A-Za-z0-9._/+@-]+", re.I)
@@ -36,7 +37,6 @@ GRANT = "python3 -B <プラグインのルート>/scripts/yt.py approval grant -
 
 Obj = Dict[str, object]
 PrMetaFetcher = Optional[Callable[..., Dict[str, str]]]
-DiffChecker = Optional[Callable[..., bool]]
 CiChecker = Optional[Callable[..., Optional[bool]]]
 
 
@@ -159,7 +159,9 @@ def extract_item_scopes(item: dict, doc_id: str) -> Tuple[Set[str], Set[str]]:
     m_sl = SLACK_DOC_RE.match(doc_id)
     if m_sl:
         scopes.add(m_sl.group(1).lower())
-    blob = " ".join(texts + [str(item.get(k) or "") for k in ("title", "detail")] + [doc_id])
+    blob = " ".join(texts + [str(item.get(k) or "") for k in ("title", "ask", "detail")] + [doc_id])
+    scopes.update(m.group(1).lower() for m in SLACK_URL_RE.finditer(blob))
+    scopes.update(x.lower() for x in SLACK_CHANNEL_ID_RE.findall(blob))
     scopes.update(x.lower() for x in LINEAR_ID_RE.findall(blob))
     scopes.update(x.lower() for x in EMAIL_RE.findall(blob))
     scopes.discard("")
@@ -248,24 +250,6 @@ def _strip_title_label(line: str) -> str:
     return cleaned or s
 
 
-def _drafts_of(secs: List[str], delimited: bool) -> Tuple[List[str], List[List[str]]]:
-    blocks: List[str] = []
-    pairs: List[List[str]] = []
-    for sec in secs:
-        parts = [sec] + ([] if delimited else re.split(r"\n\s*\n", sec))
-        blocks.extend(b for b in (_ws(p) for p in parts) if b and b not in blocks)
-        sp = re.split(r"\n\s*\n", sec.strip(), maxsplit=1)
-        sp = sp if len(sp) == 2 else sec.strip().split("\n", 1)
-        if len(sp) == 2 and _ws(sp[0]) and _ws(sp[1]):
-            raw_t, body_t = _ws(sp[0]), _ws(sp[1])
-            clean_t = _strip_title_label(raw_t)
-            if [clean_t, body_t] not in pairs:
-                pairs.append([clean_t, body_t])
-            if raw_t != clean_t and [raw_t, body_t] not in pairs:
-                pairs.append([raw_t, body_t])
-    return blocks, pairs
-
-
 def _raw_drafts_of(secs: List[str], delimited: bool) -> Tuple[List[str], List[List[str]]]:
     """yt.py exec 用に改行を保持した下書きと [題名, 本文] の組を返す。"""
     blocks: List[str] = []
@@ -286,8 +270,8 @@ def _raw_drafts_of(secs: List[str], delimited: bool) -> Tuple[List[str], List[Li
     return blocks, pairs
 
 
-def _content_matches(op: Obj, kind: str, parts: Optional[List[str]]) -> bool:
-    """停止ゲートが読んだ操作の中身（種類・件名・本文・状態・ラベル）が、記録の操作と一致するか。"""
+def _kind_value_matches(op: Obj, kind: str, parts: Optional[List[str]]) -> bool:
+    """停止ゲートが読んだ操作の種類（kind）と構造値（ラベル・レビュアー・close 理由）が記録と一致するか（文面は照合しない）。"""
     if op["action"] != "external_post":
         return True
     if parts is None or kind != op["kind"]:
@@ -303,12 +287,7 @@ def _content_matches(op: Obj, kind: str, parts: Optional[List[str]]) -> bool:
         return not split["T"] and got == want
     if (split["S"] or (kind == "close" and op["value"])) and (not op["value"] or {s.lower() for s in split["S"]} != {str(op["value"]).lower()}):
         return False
-    texts = split["T"] + split["B"]
-    if not texts:
-        return kind in ("approve", "request_changes", "close")
-    if len(split["T"]) == 1 and len(split["B"]) == 1:
-        return split["T"] + split["B"] in op["pairs"] or (split["T"][0] == op.get("title") and split["B"][0] in op["drafts"])
-    return all(t in op["drafts"] for t in texts)
+    return True
 
 
 # ---- 記録の保存 ----
@@ -488,20 +467,22 @@ def _resolve_item(src: str, board_item: str) -> Tuple[Obj, str, str]:
 
 def _merge_op_fields(op: Obj, item: Obj, entry: Obj, pr_meta_fetcher: PrMetaFetcher) -> None:
     state = str(entry.get("state") or item.get("state") or "")
-    sha = next((x.lower() for x in (state.split(":", 1)[0].strip(), str(item.get("headRefOid") or "").strip()) if FULL_HEX_OID_RE.fullmatch(x)), "")
-    if not sha:
-        _fail(f"マージの項目に 40 桁の head SHA（state か headRefOid）がありません（{op['target']}）。state に SHA を入れて項目を出し直し、選んでもらうと通ります。")
+    board_sha = next((x.lower() for x in (state.split(":", 1)[0].strip(), str(item.get("headRefOid") or "").strip()) if FULL_HEX_OID_RE.fullmatch(x)), "")
     owner, repo, num = SLUG_NUM_RE.fullmatch(str(op["key"])).groups()  # type: ignore[union-attr]
-    op["headSha"], op["baseRef"] = sha, ""
     meta = pr_meta_fetcher(owner, repo, num, timeout=6.0) if pr_meta_fetcher else {}
     if isinstance(meta, dict) and meta.get("baseRepo") and str(meta["baseRepo"]).lower() != f"{owner}/{repo}":
         _fail(f"PR の base リポジトリ（{meta['baseRepo']}）が対象（{owner}/{repo}）と違います。{meta['baseRepo']}#{num} を対象にした項目で選ぶと通ります。")
     meta = meta if isinstance(meta, dict) else {}
-    board_base = str(entry.get("baseRefName") or item.get("baseRefName") or "").strip()
+    cur = str(meta.get("headSha") or "").lower()
+    sha = board_sha or (cur if FULL_HEX_OID_RE.fullmatch(cur) else "")
+    if not sha:
+        _fail(f"マージの項目に 40 桁の head SHA（state か headRefOid）がありません（{op['target']}）。state に SHA を入れて項目を出し直し、選んでもらうと通ります。")
+    state_parts = state.split(":")
+    state_base = state_parts[1].strip() if len(state_parts) >= 2 else ""
+    board_base = str(entry.get("baseRefName") or item.get("baseRefName") or state_base).strip()
     if board_base and meta.get("baseRef") and str(meta["baseRef"]) != board_base:
         _fail(f"{op['key']} のマージ先（{meta['baseRef']}）がボードで選んだ時点（{board_base}）と違います。項目を出し直して選び直してもらうと通ります。")
-    op["baseRef"], op["diffSha256"] = board_base or str(meta.get("baseRef") or ""), str(entry.get("diffSha256") or item.get("diffSha256") or "")
-    cur = str(meta.get("headSha") or "").lower()
+    op["headSha"], op["baseRef"] = sha, board_base or str(meta.get("baseRef") or "")
     flags = [f for k, f in (("allowSquash", "--squash"), ("allowMerge", "--merge"), ("allowRebase", "--rebase")) if str(meta.get(k)) == "true"]
     op["command"] = f"gh pr merge {num} -R {owner}/{repo}{' ' + flags[0] if flags else ''} --match-head-commit {cur if FULL_HEX_OID_RE.fullmatch(cur) else sha}"
 
@@ -515,13 +496,6 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
     ops_raw = expand_choice_binding_ops(strip_tombstones_dict(item.get("choiceBindings")).get(reply)) if reply in choices and reply not in ("やらない", "済んだ") else None
     if not ops_raw:
         _fail(f"{doc} の返事「{reply or '未選択'}」は操作に結びついていません。choiceBindings に操作を書いた選択肢をボードで選んでもらうと通ります。")
-    if note and not is_pure_evidence_note(note):
-        how = (
-            "補足を証跡の URL だけにしてボードで選び直してもらうと通ります。"
-            if approval_evidence_url_prefixes()
-            else "補足を読んで項目を出し直し、ボードで補足なしに選んでもらうと通ります。"
-        )
-        _fail(f"{doc} の返事には補足（{note[:40]}）があるため自動では通しません。{how}")
     err = validate_item_choice_bindings_scope(doc, item, item.get("choiceBindings"), choices=choices, require_choices=True)
     if err:
         _fail(f"{doc}: {err}")
@@ -536,7 +510,6 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
     if isinstance(cur_snap, dict) and (_reply_token(cur_snap) != rid_reply or not _unhandled(cur_snap)):
         _fail(f"最新のボードでは {doc} の返事が取り消された・変わった・進め済みのどれかです。board pending で読み直し、必要ならボードで選び直してもらうと通ります。")
     secs, delimited, labeled, labels = _draft_sections(str(item.get("detail") or ""))
-    all_drafts = _drafts_of(secs, delimited)
     all_raw_drafts = _raw_drafts_of(secs, delimited)
     post_idx = [i for i, o in enumerate(ops_raw) if o["action"] == "external_post" and o["kind"] == "post"]
     draft_idx = [i for i, o in enumerate(ops_raw) if o["action"] == "external_post" and o["kind"] in ("post", "approve", "request_changes", "close")]
@@ -544,7 +517,7 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
     other = [str(c).strip() for c in choices if str(c).strip() and str(c).strip() != reply]
     mine = [sec for lb, sec in zip(labels, labeled) if _ws(reply) and _ws(reply) in _ws(lb)]
     if any(any(_ws(c) in _ws(lb) for c in other) for lb in labels) or mine:
-        labeled, all_drafts, all_raw_drafts = mine, _drafts_of(mine, True), _raw_drafts_of(mine, True)
+        labeled, all_raw_drafts = mine, _raw_drafts_of(mine, True)
     mapped_idx = draft_idx if (len(labeled) >= 2 and len(labeled) == len(draft_idx)) else post_idx
     if len(labeled) >= 2 and mapped_idx and len(labeled) != len(mapped_idx):
         _fail(f"{doc} の detail に下書きの節が {len(labeled)} つあり、選んだ「{reply}」の投稿 {len(post_idx)} 件とどれが対応するか決まりません。節の見出し（--- の行）に選択肢の文字列を書くか、選択肢ごとに項目を分けると通ります。")
@@ -553,14 +526,14 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
     for i, o in enumerate(ops_raw):
         if per_op and i in mapped_idx:
             sec_i = [labeled[mapped_idx.index(i)]]
-            drafts, pairs = _drafts_of(sec_i, True)
             raw_drafts, raw_pairs = _raw_drafts_of(sec_i, True)
-        elif o["action"] == "external_post" and o["kind"] == "approve" and (not delimited or not all_drafts[0] or (post_idx and len(secs) <= len(post_idx))):
-            drafts, pairs, raw_drafts, raw_pairs = [], [], [], []
+        elif (o["action"] == "deploy" and not delimited) or (
+            o["action"] == "external_post" and o["kind"] == "approve" and (not delimited or not all_raw_drafts[0] or (post_idx and len(secs) <= len(post_idx)))
+        ):
+            raw_drafts, raw_pairs = [], []
         else:
-            drafts, pairs = all_drafts
             raw_drafts, raw_pairs = all_raw_drafts
-        op: Obj = dict(o, n=i + 1, key=norm_target(o["target"], o["action"]), state=PENDING, drafts=drafts, pairs=pairs,
+        op: Obj = dict(o, n=i + 1, key=norm_target(o["target"], o["action"]), state=PENDING,
                                      rawDrafts=raw_drafts, rawPairs=raw_pairs,
                                      title="" if len(ops_raw) > 1 else _ws(item.get("title")))
         if o["action"] == "merge":
@@ -576,11 +549,13 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
             rec_data: Obj = {"id": rid, "item": doc, "reply": rid_reply, "digest": item_digest(item), "createdAt": time.time(), "ops": ops}
             if str(item.get("url") or "").strip():
                 rec_data["url"] = str(item.get("url") or "").strip()
-            if note and is_pure_evidence_note(note):
+            if note:
                 rec_data["evidenceNote"] = note
             _write(path, rec_data)
         rec = next((r for p, r in _records(adir) if p == path), {"ops": ops})
-    out = {"granted": rid, "item": doc, "ops": [{k: op.get(k) for k in ("n", "action", "target", "kind", "value", "when", "state", "command") if op.get(k)} for op in rec["ops"]]}  # type: ignore[union-attr]
+    out: Obj = {"granted": rid, "item": doc, "ops": [{k: op.get(k) for k in ("n", "action", "target", "kind", "value", "when", "state", "command") if op.get(k)} for op in rec["ops"]]}  # type: ignore[union-attr]
+    if note:
+        out["replyNote"] = note
     print(json.dumps(out, ensure_ascii=False))
     return 0
 
@@ -613,9 +588,9 @@ def _transcript_outcome(tp: str, tool_use_id: str) -> str:
 
 
 def _merge_check(op: Obj, cmd_sha: str, fetchers: Obj, deadline: float) -> Optional[str]:
-    """マージの head・base・CI を確かめる。問題なければ None、あれば 1 行の理由。"""
+    """マージの現在の head・base・CI を確かめる（差分の中身は対象リポジトリのブランチ保護・CI に委ねる）。"""
     owner, repo, num = SLUG_NUM_RE.fullmatch(str(op["key"])).groups()  # type: ignore[union-attr]
-    meta_f, diff_f, ci_f = fetchers.get("meta"), fetchers.get("diff"), fetchers.get("ci")
+    meta_f, ci_f = fetchers.get("meta"), fetchers.get("ci")
     rem = lambda: max(0.2, deadline - time.monotonic())
     meta = meta_f(owner, repo, num, timeout=min(4.0, rem())) if callable(meta_f) else {}
     head = str((meta or {}).get("headSha") or "").lower()
@@ -625,8 +600,6 @@ def _merge_check(op: Obj, cmd_sha: str, fetchers: Obj, deadline: float) -> Optio
         return f"{op['key']} のマージ先（{meta['baseRef']}）がボードで選んだ時点（{op['baseRef']}）と違います。項目を出し直して選び直してもらうと通ります。"
     if cmd_sha != head:
         return f"--match-head-commit（{cmd_sha[:12]}）が {op['key']} の現在の head（{head[:12]}）と違います。現在の head で再実行すると通ります。"
-    if head != op["headSha"] and not (callable(diff_f) and op.get("baseRef") and diff_f(owner, repo, num, op["baseRef"], op["headSha"], head, str(op.get("diffSha256") or ""), timeout=min(5.0, rem()), base_sha=str(meta.get("baseSha") or ""))):
-        return f"{op['key']} の差分がボードで選んだ時点（{str(op['headSha'])[:12]}）から変わっています。項目の state を新しい head にして選び直してもらうと通ります。"
     if op.get("when") == "ci-green" and not (callable(ci_f) and ci_f(owner, repo, num, timeout=min(4.0, rem())) is True):
         return f"{op['key']} の CI がまだ緑ではありません（夜間委任の条件）。CI が通ってから同じコマンドを再実行すると通ります。"
     return None
@@ -648,8 +621,8 @@ def gate(hit: Obj, inv: str, tool_use_id: str, transcript_path: str, fetchers: O
         for op in rec["ops"]:
             if op.get("action") != action or op.get("key") not in keys:
                 continue
-            if not _content_matches(op, kind, parts if isinstance(parts, list) else None):
-                near = near or f"ボード項目 {rec['item']} の承認（{op.get('kind') or action}）と、種類か文面が違います"
+            if not _kind_value_matches(op, kind, parts if isinstance(parts, list) else None):
+                near = near or f"ボード項目 {rec['item']} の承認（{op.get('kind') or action}）と、種類か値が違います"
                 continue
             if merge and op.get("state") in (PENDING, RUNNING):
                 why = _merge_check(op, next(m[1] for m in merge if m[0] == op["key"]), fetchers, dl)
@@ -696,7 +669,7 @@ def gate(hit: Obj, inv: str, tool_use_id: str, transcript_path: str, fetchers: O
     if blocked:
         return "deny", blocked
     if last_reason or near:
-        return "deny", (last_reason or near + "。ボードで選んだ文面のとおりに直すか、項目を出し直して選び直してもらうと通ります。")
+        return "deny", (last_reason or near + "。ボードで選んだ種類・値のとおりに直すか、項目を出し直して選び直してもらうと通ります。")
     tgt = str(hit.get("displayHint") or next(iter(sorted(keys)), "<対象>"))
     bind = {"action": action, "target": tgt}
     if action == "external_post" and kind not in ("", "post", "opaque"):
