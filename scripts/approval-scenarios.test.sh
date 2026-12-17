@@ -1094,20 +1094,36 @@ def scenario_21_linear_record_comment_passes_without_snapshot_constraint() -> Tu
     dec, rsn = env.run_tool("toolu_s21_approved", tool, {"issueId": "ENG-430", "body": draft})
     if dec != "allow":
         return False, f"approved record comment must use the approval (allow): {dec} {first_line(rsn)}"
-    # #249: Linear のラベル作成（create_issue_label）が description 無しの name だけでも承認 1 回で通る
+    # #249: Linear のラベル作成（create_issue_label）は kind="label" + value=<name> で照合し、別名・別チーム・ワークスペース昇格・使い回しを止める
+    un_dec, un_rsn = env.run_tool("toolu_s21_lbl_hint", "mcp__claude_ai_Linear__create_issue_label", {"teamName": "ENG", "name": "組織統制"})
+    if un_dec not in BLOCKED or '"kind": "label"' not in un_rsn or '"value": "組織統制"' not in un_rsn:
+        return False, f"unapproved create_issue_label did not suggest kind=label & value: {un_dec} {first_line(un_rsn)}"
     lbl_item = env.board_item(
         "chat-eng-label", "https://tracker.example.com/team/ENG/all", "ラベル作成", "linear-team:ENG にラベルを作りますか？",
         "--- ラベル ---\n組織統制\n---", ["作る", "見送る"],
-        {"作る": {"action": "external_post", "target": "linear-team:ENG"}}, "作る",
+        {"作る": {"action": "external_post", "target": "linear-team:ENG", "kind": "label", "value": "組織統制"}}, "作る",
     )
     if env.grant(lbl_item)[0] != 0:
         return False, "Linear label grant failed"
-    if env.run_tool("toolu_s21_lbl_wrong", "mcp__claude_ai_Linear__create_issue_label", {"teamName": "OPS", "name": "組織統制"})[0] not in BLOCKED:
+    if env.run_tool("toolu_s21_lbl_wrong_team", "mcp__claude_ai_Linear__create_issue_label", {"teamName": "OPS", "name": "組織統制"})[0] not in BLOCKED:
         raise RuntimeError("threat-model hole: wrong team Linear create_issue_label passed")
+    if env.run_tool("toolu_s21_lbl_wrong_name", "mcp__claude_ai_Linear__create_issue_label", {"teamName": "ENG", "name": "別ラベル"})[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: wrong name Linear create_issue_label passed")
+    if env.run_tool("toolu_s21_lbl_ws_esc", "mcp__claude_ai_Linear__create_issue_label", {"name": "組織統制"})[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: workspace escalation Linear create_issue_label passed")
     if env.run_tool("toolu_s21_lbl_ok", "mcp__claude_ai_Linear__create_issue_label", {"teamName": "ENG", "name": "組織統制"})[0] != "allow":
-        return False, "Linear create_issue_label with name only did not pass"
+        return False, "Linear create_issue_label with matching kind=label & value=name did not pass"
     if env.run_tool("toolu_s21_lbl_rep", "mcp__claude_ai_Linear__create_issue_label", {"teamName": "ENG", "name": "組織統制"})[0] not in BLOCKED:
         raise RuntimeError("threat-model hole: Linear create_issue_label replay passed")
+    ws_lbl = env.board_item(
+        "chat-ws-label", "https://tracker.example.com/labels", "共通ラベル作成", "linear-workspace にラベルを作りますか？",
+        "--- ラベル ---\n全社共通\n---", ["作る", "見送る"],
+        {"作る": {"action": "external_post", "target": "linear-workspace", "kind": "label", "value": "全社共通"}}, "作る",
+    )
+    if env.grant(ws_lbl)[0] != 0:
+        return False, "Linear workspace label grant failed"
+    if env.run_tool("toolu_s21_wslbl_ok", "mcp__claude_ai_Linear__create_issue_label", {"name": "全社共通"})[0] != "allow":
+        return False, "Linear workspace create_issue_label did not pass"
     return True, "mention-free Linear record comment passed without snapshot constraint; mention/edit/reply/other server blocked; #249 create_issue_label passed once"
 
 
