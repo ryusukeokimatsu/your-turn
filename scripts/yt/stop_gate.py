@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """止まる 4 条件の決定論的ゲート（PreToolUse / PostToolUse / PostToolUseFailure）。"""
-import hashlib, json, os, re, shlex, subprocess, sys, time
+import hashlib, json, os, re, shlex, shutil, subprocess, sys, time
 from typing import Callable, Dict, List, Optional, Tuple
 
 from yt.approval import FULL_HEX_OID_RE, GH_RELEASE_RE, GRANT, NOT_RUN_ERROR_RE, SLUG_ONLY_RE, UNKNOWN_ERROR_RE, _snapshot, finish, gate
 
 HDoc = Tuple[str, bool, bool]
 BotThreadChecker = Optional[Callable[..., bool]]
-from yt.config import config_paths, personal_repos
+from yt.config import config_paths, personal_repos, plugin_root
 from yt.stop_check import record_commit_from_post
 
 Hit = Dict[str, object]
@@ -714,10 +714,54 @@ def _emit_decision(decision: str, reason: str) -> None:
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": " ".join(reason.split())}}, ensure_ascii=False))
 
 
-def _is_yt_exec_cmd(cmd: str) -> bool:
-    """単一の `yt exec <ref>` または `python3 [-B] <path>/yt.py exec <ref>` 呼び出しか判定する。"""
-    s = (cmd or "").strip()
-    if not s or any(ch in s for ch in ("\n", ";", "|", "&", "`", "$(", ">", "<")):
+def _expand_home(p: str) -> str:
+    home = os.path.expanduser("~")
+    if p in ("$HOME", "${HOME}"):
+        return home
+    if p.startswith("$HOME/"):
+        return home + p[5:]
+    if p.startswith("${HOME}/"):
+        return home + p[7:]
+    return os.path.expanduser(p)
+
+
+def _is_trusted_yt_script(candidate: str) -> bool:
+    if not candidate:
+        return False
+    cand_real = os.path.realpath(candidate)
+    own_yt = os.path.realpath(os.path.join(plugin_root(), "scripts", "yt.py"))
+    if cand_real == own_yt:
+        return True
+    own_pkg = os.path.dirname(os.path.dirname(os.path.dirname(own_yt)))
+    cand_pkg = os.path.dirname(os.path.dirname(os.path.dirname(cand_real)))
+    return (
+        os.path.basename(own_pkg) == "your-turn"
+        and cand_pkg == own_pkg
+        and cand_real.endswith(os.sep + os.path.join("scripts", "yt.py"))
+        and os.path.isfile(cand_real)
+    )
+
+
+def _is_yt_exec_cmd(cmd: str, cwd: str = "") -> bool:
+    """プラグイン自身の単一 `yt exec <ref>` / `python3 [-B] <plugin>/scripts/yt.py exec <ref>`（先頭 `cd <dir> &&`・末尾 `2>&1` 許容）か判定する。"""
+    s = re.sub(r"\s+2>&1\s*$", "", (cmd or "").strip())
+    if not s or any(ch in s for ch in ("\n", ";", "|", "`", "$(", ">", "<")):
+        return False
+    base_dir = cwd or os.getcwd()
+    if "&&" in s:
+        if s.count("&&") != 1:
+            return False
+        cd_part, s = s.split("&&", 1)
+        try:
+            cd_toks = shlex.split(cd_part.strip())
+        except ValueError:
+            return False
+        if len(cd_toks) != 2 or cd_toks[0] != "cd" or cd_toks[1].startswith("-") or "$" in _expand_home(cd_toks[1]):
+            return False
+        cd_target = _expand_home(cd_toks[1])
+        base_dir = cd_target if os.path.isabs(cd_target) else os.path.join(base_dir, cd_target)
+        s = s.strip()
+    if "&" in s:
         return False
     try:
         toks = shlex.split(s)
@@ -727,17 +771,30 @@ def _is_yt_exec_cmd(cmd: str) -> bool:
         return False
     head = os.path.basename(toks[0])
     if head in ("yt", "yt.py"):
-        rest = toks[1:]
+        script_tok, rest = _expand_home(toks[0]), toks[1:]
+        if "$" in script_tok:
+            return False
+        if "/" in script_tok:
+            candidate = script_tok if os.path.isabs(script_tok) else os.path.join(base_dir, script_tok)
+        else:
+            candidate = shutil.which(script_tok) or ""
+            if not candidate and script_tok == "yt":
+                fb = os.path.expanduser("~/.local/bin/yt")
+                if os.path.exists(fb):
+                    candidate = fb
     elif head in ("python", "python3"):
         idx = 1
         while idx < len(toks) and toks[idx] in ("-B", "-u", "-E"):
             idx += 1
         if idx >= len(toks) or os.path.basename(toks[idx]) != "yt.py":
             return False
-        rest = toks[idx + 1 :]
+        script_tok, rest = _expand_home(toks[idx]), toks[idx + 1 :]
+        if "$" in script_tok:
+            return False
+        candidate = script_tok if os.path.isabs(script_tok) else os.path.join(base_dir, script_tok)
     else:
         return False
-    return len(rest) >= 2 and rest[0] == "exec" and not rest[1].startswith("-")
+    return _is_trusted_yt_script(candidate) and len(rest) >= 2 and rest[0] == "exec" and not rest[1].startswith("-")
 
 
 def _run(fetchers: Optional[Fetchers] = None, bot_check: BotThreadChecker = None) -> int:
@@ -751,10 +808,10 @@ def _run(fetchers: Optional[Fetchers] = None, bot_check: BotThreadChecker = None
     if not isinstance(payload, dict):
         sys.stderr.write("stop-gate: hook input must be a JSON object\n"); return 1
     tname, ti = _s(payload, "tool_name"), payload.get("tool_input")
-    if tname == "Bash" and isinstance(ti, dict) and _is_yt_exec_cmd(str(ti.get("command") or "")):
+    cwd, dl = os.path.realpath(str(payload.get("cwd") or os.getcwd())), time.monotonic() + 7.0
+    if tname == "Bash" and isinstance(ti, dict) and _is_yt_exec_cmd(str(ti.get("command") or ""), cwd):
         _emit_decision("allow", "yt.py exec は承認記録を構造化データで直接検証して実行します。")
         return 0
-    cwd, dl = os.path.realpath(str(payload.get("cwd") or os.getcwd())), time.monotonic() + 7.0
     hits = _detect_bash_hits(str(ti.get("command") or ""), cwd, bot_check=bot_check, deadline=dl) if (tname == "Bash" and isinstance(ti, dict)) else (_detect_mcp_hits(tname, ti, bot_check) if tname.startswith("mcp__") else [])
     me = (fetchers or {}).get("me")
     hits = [h for h in hits if not (h.get("selfOnly") and me and h["selfOnly"] == {str(me()).lower()} - {""})]

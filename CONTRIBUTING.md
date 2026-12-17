@@ -41,7 +41,7 @@ bash scripts/test.sh
 
 ## 4. 検査スクリプトが強制する主な規則
 
-- **シェルスクリプトと Python 依存**（`scripts/plugin.test.sh`・`scripts/yt-arch.test.sh`）: `.sh` は最初の `cd` より前に `unset CDPATH` を置き、macOS 標準の Bash 3.2 互換で書く。`scripts/yt/` は Python 3.9 標準ライブラリのみを使い、`cli.py` と `packs/` 以外から `yt.packs` を import しない。
+- **シェルスクリプトと Python 依存**（`scripts/plugin.test.sh`・`scripts/yt-arch.test.sh`）: `.sh` は最初の `cd` より前に `unset CDPATH` を置く。`scripts/yt/` は Python 3.9 標準ライブラリのみを使い、`cli.py` と `packs/` 以外から `yt.packs` を import しない。
 - **マニフェスト・CHANGELOG・アセット**（`scripts/plugin.test.sh`）: `plugin.json`・`marketplace.json`・`CHANGELOG.md` の版を一致させ、`CHANGELOG.md` にはコードフェンス（` ``` ` や `~~~`）を書かない。`assets/icon.png` は 512〜2048px の正方形 PNG とし、`images/`・`assets/` の全ファイル（GitHub ソーシャルプレビュー原版の `images/ogp.png`、および [Zenn 記事](https://zenn.dev/ryskokmt/articles/db91969413acf9) から raw URL で参照されている `images/decision-queue.png`・`images/acceptance-rate.png`・`images/morning.png` を含む）が現行文書・マニフェスト・スキルのいずれかから参照されていること。
 - **スキルの構成とリンク**（`scripts/check-skills.sh`）: 各 `skills/<name>/SKILL.md` は YAML フロントマター（`name`・1 行 1,536 文字以内の `description`・`license: MIT`）と `# <name>（何をするか）` 見出しを持ち、コア・導入スキルには `## 手順` を置く。スキル内の相対リンクはすべて実在し、自分のスキルフォルダの外へ出ないこと。
 - **第三者素材とライセンス**（`scripts/check-third-party-notices.py`）: 取り込み可能なライセンスは `MIT`・`Apache-2.0`・`BSD-2-Clause`・`BSD-3-Clause`・`ISC` の 5 種のみ。`THIRD_PARTY_NOTICES.md` への登録と対象ファイル側の `出典:` / `Source:` 行を揃える（通常ファイルで行頭に `出典:` / `Source:` を書くと未登録素材として失敗する）。
