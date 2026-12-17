@@ -21,10 +21,4 @@ license: MIT
 6. **案を作る。** 2 回以上出た種類には散文を足さず、原因（欠落／未読／構造不備／`description` 不足）を切り分け、防ぐ場所の順（① **対象リポジトリ側の構造・CI・Rulesets・Environments・lint・`CODEOWNERS` への PR 提案を第 1 優先** → ②テスト → ③還元できない判断だけ文書。この順の正本はここで、board スキルの `references/stop-rules.md` の「仕組みの直し」は同じ順を写す。外部 CLI やプロジェクト固有の安全境界を `your-turn` 本体のパーサへ抱え込まず、使うリポジトリ自体を育てる。③で文書を足す場合は同じ変更で `yt.py retro watch add --seed-id <項目ID> ...` を登録する）で防ぐ案を作る（過去実例で失敗を検証してから入れ、一時例外には理由・期限（YYYY-MM-DD）・人間の承認を必須とし、承認済み例外の期限を WAITING 項目の `waitFor` に置く）。止めても直すものがない仕組みや不要文書は、足す案より先に消す・まとめる案を出す。承認境界を広げる案には `yt.py retro reversals` の採用率・撤回率を添える（返事履歴 `replies`・`detail` のおすすめ行と `choices` 選択の一致で判定。ウィンドウは既定は **7 日**、`profile.md` の `- 撤回判定ウィンドウ:` / `- Reversal window:` で変更可。判定ウィンドウの日数がたっていない返事は、分母に入れず別記。採用された推奨への撤回チェックにのみ適用し、仕組み・方針の変更は `waitFor` の個別計測日で判定）。
 7. **残して聞く。** 集計結果・案（却下案も `Rejected` と理由を明記）・撤回確定項目の原因・迷った項目を、置き場フォルダ使用時は `<振り返りの日>.md` へ書き（`なし` のときは会話出力）、手順 5 の計測と案の提示まで完了した時点で `python3 -B <プラグインのルート>/scripts/yt.py retro summary --update-cursor`（個別計測を完了したボード項目があれば `--measured-item <項目ID>` を添える）を実行して `retro-state.json` のカーソルと実施時刻を更新したうえで、案ごとに採否を聞く。導入は承認された案のみ行う。
 
-## 散文の棚卸しモード（四半期・大きな改訂時）
-
-1. 評価用再現課題と剪定基準を用意し、`python3 -B <プラグインのルート>/scripts/yt.py retro reversals --prose-audit --skills <skills フォルダ> --projects ~/.claude/projects` を実行する。
-2. 散文ルールを ①コード・型の言い換え（そのまま削る）、②機械化可能（lint・テスト・フックへ移し実違反検証後に削る）、③還元できない判断、へ分類する。
-3. ③は盲検アブレーション（現行全文／ドメイン原則のみ／最小ルートのみ、各 3 試行）で検証する。採点（judge）は `config.json` の `packs.pair`（未指定時のみ `profile.md` の `外部モデル（pair）: 使う`）が有効なときだけ別会社モデルを使い、無効時は会話経緯を渡さない同一社の独立サブエージェントで採点するか「別会社 judge 未実施」と明記したうえで、基準未達の散文を削除する。
-
-出典: 強さの階層・学びの 3 値仕分け・散文の盲検アブレーションは pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/correct/SKILL.md`・`skills/reflect/SKILL.md`・`skills/no-prose/SKILL.md` を参考にした。
+出典: 強さの階層・学びの 3 値仕分けは pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/correct/SKILL.md`・`skills/reflect/SKILL.md` を参考にした。

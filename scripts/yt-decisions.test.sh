@@ -721,11 +721,6 @@ if d.classify_stop_reason({"id": "x1b", "stopReason": "routine", "reply": "stagi
     errs.append("stop-reason-ja-adjacent")
 if d.classify_stop_reason({"id": "x2", "stopReason": "routine", "reply": "reproduce apply", "recommended": "reproduce apply"}) != "routine":
     errs.append("stop-reason-word-boundary")
-if d.classify_stop_reason({"id": "x3", "stopReason": "routine", "reply": "進める", "recommended": "進める", "detail": "証明の階段: 2\n根拠あり"}) != "irreversible":
-    errs.append("stop-reason-proof-stage")
-bt3_s = chr(96) * 3
-if d.classify_stop_reason({"id": "x4", "stopReason": "routine", "reply": "進める", "recommended": "進める", "detail": f"{bt3_s}\n証明の階段: 2\n{bt3_s}\n証明の階段: なし"}) != "routine":
-    errs.append("stop-reason-proof-stage-fence-or-none")
 
 # 2. outcome 7 種 enum 全網羅
 enum_cases = {

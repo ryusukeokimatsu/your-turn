@@ -129,7 +129,7 @@ body.dragging .drop.over{border-color:var(--you)}
     <dt>Chat prompts</dt>
     <dd><code>さあやるぞ</code> / <code>更新して</code> — collect &amp; refresh &middot; <code>答えた</code> — run saved replies &middot; <code>今どうなってる？</code> — read-only status &middot; <code>整理して</code> — archive prior-day DONE &amp; completed, linked child sessions</dd>
     <dt>On this board</dt>
-    <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong>. <strong>Won't do</strong> / <strong>Already done</strong> are choices too: Claude checks the source (Issue, PR) before moving the item to DONE. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts before Claude handles it.</dd>
+    <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong> &rarr; <strong>Send to Claude</strong> (moves to <strong>PROCESSING</strong> and locks editing until handled; <strong>Release</strong> unlocks after 15 min if stuck). <strong>Won't do</strong> / <strong>Already done</strong> are choices too: Claude checks the source before moving to DONE. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts unsent replies.</dd>
     <dt>Live status &amp; settings</dt>
     <dd>Run <code>/your-turn:help</code> in Claude Code for live protection level, prerequisites, and config status; <code>/your-turn:setup</code> to change settings. Keys: <code>?</code> toggles help, <code>Esc</code> closes.</dd>
   </dl>
@@ -181,8 +181,8 @@ body.dragging .drop.over{border-color:var(--you)}
   //            この欄の無い項目（以前に書いた項目）は、repliedAt があれば、いまの reply・replyNote・repliedAt を 1 件目とする履歴として扱う。
   //   返事を取り消すと、replies から取り消した返事を外す。進めていない返事が残れば、その最新を reply・replyNote・repliedAt に戻す。
   //   残らなければ、reply と replyNote を空にし、repliedAt を handledAt（無ければ空）にそろえる。
-  //   返事が「やらない」か「済んだ」だけ（選択肢を選ばず、補足が無い）のときは、ページが済みに移す（column: "done"、doneBy: "user"、handledAt と updatedAt に repliedAt）。Claude を呼ばなくてよい。
-  //   済みに移した項目は、その日のうちなら「Back to TODO」で戻せる（column: "you"、doneBy を空にする）。
+  //   sentAt・sentRepliedAt: 「Send to Claude」で送るときにページが先に書く処理中の印（送った日時と、その時点の repliedAt）。
+  //                          handledAt か forwardedAt が追いつくまで PROCESSING に出して編集と再送を止め、15 分過ぎたら「Release」で解除できる。
   // TODO の並びは、rank の小さい順。同じ数と、rank の無い項目どうしは updatedAt の新しい順。rank の無い項目は、ある項目のあとに出す。
   // そのうえで、手で動かした項目を、すぐ上に置いた項目の直後に出す（同じ項目の直後に置いた項目が複数あれば、あとに動かしたほうを上に出す）。
   // Claude が今ある項目を書き換えるときは、返事の欄（reply、replyNote、repliedAt、replies）と userAfter・userMovedAt を書き込みに入れない（scripts/yt.py board writes）。
@@ -237,6 +237,20 @@ body.dragging .drop.over{border-color:var(--you)}
   var jumpKey = null; // まだ開いていない URL の # の行き先（項番か項目の ID）。開いたら null に戻し、更新のたびに送り直さない。
   var drafts = {}; // 保存する前の返事。ほかの項目が変わって描き直しても、書きかけを残す。
   var pending = false; // 入力の途中に届いた更新。入力を終えたときに描き直す。
+  var writeSeq = 0; // 書き込みの世代。ポーリング表示で書き込み前に始めた古い読み直しが後から返っても上書きしない。
+  var RELEASE_MS = 15 * 60 * 1000;
+  function allThen(list, onOk, onErr){
+    if(!list.length){ onOk(); return; }
+    var left = list.length, failed = false;
+    list.forEach(function(p){
+      p.then(function(){ if(!failed && --left === 0) onOk(); }, function(err){ if(!failed){ failed = true; onErr(err); } });
+    });
+  }
+  function applyLocalPatch(id, patch){
+    if(!items) return;
+    var cur = items[id] || (items[id] = {});
+    Object.keys(patch).forEach(function(k){ cur[k] = patch[k]; });
+  }
   // 補足を書いている途中か。途中で描き直すと、入力欄が作り直されて、カーソルと変換中の文字が消える。
   function editing(){ var a = document.activeElement; return !!a && a.tagName === "TEXTAREA"; }
   function refresh(){
@@ -267,8 +281,8 @@ body.dragging .drop.over{border-color:var(--you)}
   var TAGS = {
     "判断": "ask", "状況": "ask", "decision": "ask", "status": "ask", "context": "ask",
     "おすすめ": "ok", "推奨": "ok", "recommended": "ok", "recommendation": "ok", "確認済み": "ok", "cleared": "ok",
-    "根拠": "src", "読んだもの": "src", "原典": "src", "出典": "src", "理由": "src", "証明の階段": "src",
-    "evidence": "src", "sources": "src", "source": "src", "reason": "src", "rationale": "src", "proof": "src",
+    "根拠": "src", "読んだもの": "src", "原典": "src", "出典": "src", "理由": "src",
+    "evidence": "src", "sources": "src", "source": "src", "reason": "src", "rationale": "src",
     "リスク": "risk", "注意": "risk", "確かめていないこと": "risk",
     "risk": "risk", "risks": "risk", "caution": "risk", "note": "risk", "unverified": "risk",
     "影響": "note", "つながり": "note", "impact": "note", "related": "note"
@@ -387,6 +401,12 @@ body.dragging .drop.over{border-color:var(--you)}
   function isDispatched(d){ return colOf(d) !== "done" && !!(d.forwardedAt && d.repliedAt && isoCmp(d.forwardedAt, d.repliedAt) >= 0); }
   // 未完了の配送（forwardedAt > handledAt）が進行中かどうか。上書き返信後も Undo で実行中の配送を消せないようにする。
   function hasActiveDispatch(d){ return !!(d.forwardedAt && (!d.handledAt || isoCmp(d.forwardedAt, d.handledAt) > 0)); }
+  // 「Send to Claude」で送信済みかつ窓口がまだ handled / forwarded を書いていない処理中の項目。
+  function isProcessing(d){ return waitingForClaude(d) && !isDispatched(d) && !hasActiveDispatch(d) && !!(d.sentAt && d.sentRepliedAt && isoCmp(d.sentRepliedAt, d.repliedAt) >= 0); }
+  function canRelease(d){ if(!isProcessing(d)) return false; var t = Date.parse(d.sentAt); return !isNaN(t) && (Date.now() - t) >= RELEASE_MS; }
+  setInterval(function(){
+    if(items && Object.keys(items).some(function(k){ return k.charAt(0) !== "_" && isProcessing(items[k]); })) refresh();
+  }, 30000);
 
   function isNum(v){ return typeof v === "number" && isFinite(v); }
   function orderKey(d){ return isNum(d.rank) ? d.rank : null; }
@@ -489,7 +509,7 @@ body.dragging .drop.over{border-color:var(--you)}
     if(isNo(d.no)){ var no = text("a", "#" + d.no, "no"); no.href = "#" + d.no; what.appendChild(no); }
     what.appendChild(document.createTextNode(d.title || d.work || id));
     var ask = text("div", d.ask || "", "ask");
-    if(waitingForClaude(d) && !isDispatched(d)) ask.appendChild(text("span", "REPLIED", "badge"));
+    if(waitingForClaude(d) && !isDispatched(d)) ask.appendChild(text("span", isProcessing(d) ? "PROCESSING" : "REPLIED", "badge"));
     // TODO は、することを大きく出す。ほかの列は、対象の名前を先に出す。
     if(isYou){ head.appendChild(what); head.appendChild(ask); var why = whyLine(d); if(why) head.appendChild(why); }
     else { head.appendChild(what); if(d.ask) head.appendChild(ask); }
@@ -515,38 +535,11 @@ body.dragging .drop.over{border-color:var(--you)}
       body.appendChild(lw);
     }
     if(!d.detail && !pairLine && !links.length) body.appendChild(text("p", "No details yet.", "detail"));
-    if(d.column === "done"){
+    if(d.column === "done" && !(waitingForClaude(d) && !isDispatched(d) && !hasActiveDispatch(d))){
       var dr = document.createElement("div");
       dr.className = "reply";
       var drow = document.createElement("div");
       drow.className = "row";
-      // ページで済みにした項目は、押し間違いを戻せるようにする（ページ即時完了の記録 doneUndo があるときだけその 1 件と handledAt を巻き戻す）。
-      // 窓口が DONE にした項目は、選択肢などの欄が空になっているので、戻しても選び直せない。戻したいときは窓口に頼む。
-      // 前の版のページで DONE にした項目（doneUndo の無いもの）は、選択肢が残っていれば戻せる。
-      // 戻せるのは今日済みにした項目だけ（URL の # で前の日の DONE を出したときは出さない）。
-      if(isToday(d.updatedAt) && d.doneBy === "user" && (d.doneUndo || (Array.isArray(d.choices) && d.choices.length)) && d.handledAt && isoCmp(d.handledAt, d.repliedAt) === 0){
-        var back = text("button", "Back to TODO");
-        back.type = "button";
-        back.addEventListener("click", function(){
-          var cur = (items && items[id]) || d;
-          var patch = {column: "you", doneBy: "", doneUndo: null};
-          if(cur.doneUndo && cur.doneUndo.repliedAt && isoCmp(cur.doneUndo.repliedAt, cur.repliedAt) === 0){
-            var kept = history(cur).filter(function(h){
-              if(cur.doneUndo.replyId && h.replyId) return h.replyId !== cur.doneUndo.replyId;
-              return h.repliedAt !== cur.doneUndo.repliedAt;
-            });
-            var prev = kept[kept.length - 1];
-            patch.reply = prev ? (prev.reply || "") : "";
-            patch.replyNote = prev ? (prev.replyNote || "") : "";
-            patch.repliedAt = prev ? (prev.repliedAt || "") : "";
-            patch.replyId = prev ? (prev.replyId || "") : "";
-            patch.handledAt = cur.doneUndo.prevHandledAt || "";
-            patch.replies = kept;
-          }
-          write(back, id, patch, "Moved back to TODO.");
-        });
-        drow.appendChild(back);
-      }
       if(d.updatedAt) drow.appendChild(text("span", "Updated " + ago(d.updatedAt), "when"));
       dr.appendChild(drow);
       body.appendChild(dr);
@@ -614,6 +607,7 @@ body.dragging .drop.over{border-color:var(--you)}
     // 前の返事を欄に入れておくのは、Claude がまだ進めていないか配送中のあいだだけ。進めたあとの項目は、空の欄から答える。
     var unhandled = waitingForClaude(d);
     var dispatched = isDispatched(d);
+    var processing = isProcessing(d);
     var showReply = unhandled || dispatched;
     // WAITING の項目の返事は、窓口への言づて（補足）だけにする。前の選択を戻すと、同じ操作をもう一度承認できてしまうため。
     var noteOnly = colOf(d) === "waiting";
@@ -653,6 +647,7 @@ body.dragging .drop.over{border-color:var(--you)}
         var cStr = String(c);
         var b = text("button", CLOSE_LABELS[cStr] || cStr);
         b.type = "button";
+        b.disabled = processing;
         if(rec && typeof c === "string" && c === rec) b.setAttribute("data-rec", "1");
         if(cStr === picked) b.className = "on";
         // 選んでいる答えをもう一度押すと、選ぶのをやめる。補足だけを返したいときに使う。
@@ -675,6 +670,7 @@ body.dragging .drop.over{border-color:var(--you)}
       REASON_CHIPS.forEach(function(lbl){
         var cb = text("button", lbl, "chip");
         cb.type = "button";
+        cb.disabled = processing;
         // 押すと補足の末尾に足し、もう一度押すと補足から外す（手で書いた部分と区切りはそのまま残す）。
         cb.addEventListener("click", function(){
           var raw = ta.value || "";
@@ -689,6 +685,7 @@ body.dragging .drop.over{border-color:var(--you)}
       box.appendChild(chipBox);
     }
     ta.id = "note-" + id;
+    ta.disabled = processing;
     ta.setAttribute("aria-label", "Reply or note");
     ta.placeholder = notePh;
     ta.value = draft.note !== undefined ? draft.note : (showReply ? (d.replyNote || "") : "");
@@ -699,7 +696,9 @@ body.dragging .drop.over{border-color:var(--you)}
     r.className = "row";
     var send = text("button", "Save reply", "save");
     send.type = "button";
+    send.disabled = processing;
     send.addEventListener("click", function(){
+      if(isProcessing((items && items[id]) || d)){ say("Claude is processing this reply."); return; }
       if(!picked && !ta.value.trim()){ say("Pick an answer or write something before saving."); return; }
       // 書き始めたあとに問いか待ち先が変わっていたら、一度止めて読み直してもらう（もう一度押せば、今の問いへの返事として保存する）。
       var dr0 = drafts[id];
@@ -707,13 +706,14 @@ body.dragging .drop.over{border-color:var(--you)}
       saveReply(send, id, d, picked, ta.value.trim());
     });
     r.appendChild(send);
-    // Claude がまだ進めていない返事は、取り消して、返事をする前の状態に戻せる（未完了の作業セッション配送がある間は実行中なので取り消せない）。
-    if(unhandled && !hasActiveDispatch(d)){
+    // Claude がまだ進めていない未送信の返事は、取り消して、返事をする前の状態に戻せる（送信後の処理中や未完了の作業セッション配送がある間は取り消せない）。
+    if(unhandled && !hasActiveDispatch(d) && !processing){
       var undo = text("button", "Undo reply");
       undo.type = "button";
       undo.addEventListener("click", function(){
         var cur = (items && items[id]) || d;
-        if(hasActiveDispatch(cur)
+        if(isProcessing(cur)
+           || hasActiveDispatch(cur)
            || colOf(cur) !== colOf(d)
            || String(cur.askVersion || "") !== String(d.askVersion || "")
            || String(cur.replyId || "") !== String(d.replyId || "")
@@ -731,8 +731,8 @@ body.dragging .drop.over{border-color:var(--you)}
         var rest = kept.filter(function(h){ return !cur.handledAt || isoCmp(h.repliedAt, cur.handledAt) > 0; });
         var last = rest[rest.length - 1];
         var patch = last
-          ? {reply: last.reply || "", replyNote: last.replyNote || "", repliedAt: last.repliedAt, replyId: last.replyId || "", replies: kept}
-          : {reply: "", replyNote: "", repliedAt: cur.handledAt || "", replyId: "", replies: kept};
+          ? {reply: last.reply || "", replyNote: last.replyNote || "", repliedAt: last.repliedAt, replyId: last.replyId || "", sentAt: "", sentRepliedAt: "", replies: kept}
+          : {reply: "", replyNote: "", repliedAt: cur.handledAt || "", replyId: "", sentAt: "", sentRepliedAt: "", replies: kept};
         // 返事の無い状態に戻すときは、取り消した補足だけを下書きに残す（選択だけ直したいときに、補足を書き直さずに済むように）。
         // 選択は下書きに入れないので外れる。項目が取り消す前か後の状態のときだけ下書きを使う（replyBox）。
         var undoDraft = null;
@@ -740,6 +740,19 @@ body.dragging .drop.over{border-color:var(--you)}
         write(undo, id, patch, "Reply undone.", function(){ if(undoDraft && drafts[id] === undoDraft && undoDraft.undoTo !== undefined) delete drafts[id]; });
       });
       r.appendChild(undo);
+    }
+    if(canRelease(d)){
+      var rel = text("button", "Release");
+      rel.type = "button";
+      rel.addEventListener("click", function(){
+        var cur = (items && items[id]) || d;
+        if(!isProcessing(cur) || String(cur.sentAt || "") !== String(d.sentAt || "")){
+          say("Item was already updated.");
+          return;
+        }
+        write(rel, id, {sentAt: "", sentRepliedAt: ""}, "Released back to REPLIED.");
+      });
+      r.appendChild(rel);
     }
     // 返事を保存済みの項目は、保留にしても「返事を保存済み」に残って動かないので、保留のボタンを出さない。保留にしたいときは、返事を取り消してからにする。
     if(colOf(d) === "you" && !unhandled && !isDispatched(d)){
@@ -749,6 +762,7 @@ body.dragging .drop.over{border-color:var(--you)}
       r.appendChild(hb);
     }
     if(isDispatched(d)) r.appendChild(text("small", "Dispatched " + ago(d.forwardedAt) + (d.reply ? ": " + d.reply : "")));
+    else if(processing) r.appendChild(text("small", "Processing (sent " + ago(d.sentAt) + ")" + (d.reply ? ": " + d.reply : "")));
     else if(unhandled) r.appendChild(text("small", "Replied " + ago(d.repliedAt) + (d.reply ? ": " + d.reply : "")));
     else if(d.updatedAt) r.appendChild(text("span", "Updated " + ago(d.updatedAt), "when"));
     box.appendChild(r);
@@ -773,6 +787,10 @@ body.dragging .drop.over{border-color:var(--you)}
   // 返事を保存する。最新スナップショット（items[id]）の履歴（replies）に足し、最新の返事を reply・replyNote・repliedAt・replyId に入れる。
   function saveReply(btn, id, d, reply, note){
     var cur = (items && items[id]) || d;
+    if(isProcessing(cur)){
+      say("Claude is processing this reply.");
+      return;
+    }
     // 開いたあとに列か問いが変わっていたら保存しない。WAITING の項目にも、補足（窓口への言づて）を返せる。
     // WAITING の項目は askVersion が更新されないので、問い（ask）と待ち先（waitFor）も比べる。
     var stale = colOf(cur) !== colOf(d) || String(cur.askVersion || "") !== String(d.askVersion || "")
@@ -793,7 +811,7 @@ body.dragging .drop.over{border-color:var(--you)}
       links: Array.isArray(cur.links) ? cur.links : [],
       recommendedChoice: cur.recommendedChoice || "",
       stopReason: cur.stopReason || ""};
-    var patch = {reply: reply, replyNote: note, repliedAt: at, replyId: rid,
+    var patch = {reply: reply, replyNote: note, repliedAt: at, replyId: rid, sentAt: "", sentRepliedAt: "",
       replies: history(cur).concat([entry])};
     delete drafts[id];
     delete opened[id]; // 答えた項目は閉じて、REPLIED に移す。
@@ -803,7 +821,12 @@ body.dragging .drop.over{border-color:var(--you)}
   function write(btn, id, patch, done, onFail){
     if(!col) return;
     btn.disabled = true;
-    col.doc(id).update(patch).then(function(){ say(done || "Reply saved. When you are done answering, tell Claude \"答えた\" once in the chat."); }, function(err){
+    ++writeSeq;
+    col.doc(id).update(patch).then(function(){
+      ++writeSeq;
+      if(typeof col.onSnapshot !== "function"){ applyLocalPatch(id, patch); refresh(); }
+      say(done || "Reply saved. When you are done answering, tell Claude \"答えた\" once in the chat.");
+    }, function(err){
       if(onFail) onFail();
       btn.disabled = false;
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
@@ -823,8 +846,18 @@ body.dragging .drop.over{border-color:var(--you)}
     if(!col) return;
     if(btn) btn.disabled = true;
     var writes = hold ? unanchor(id, {}) : {};
+    var hp = {hold: hold, holdAt: hold ? new Date().toISOString() : ""};
+    ++writeSeq;
     Object.keys(writes).forEach(function(k){ col.doc(k).update(writes[k]); });
-    col.doc(id).update({hold: hold, holdAt: hold ? new Date().toISOString() : ""}).then(function(){ say(hold ? "Put on hold." : "Moved back to TODO."); }, function(err){
+    col.doc(id).update(hp).then(function(){
+      ++writeSeq;
+      if(typeof col.onSnapshot !== "function"){
+        Object.keys(writes).forEach(function(k){ applyLocalPatch(k, writes[k]); });
+        applyLocalPatch(id, hp);
+        refresh();
+      }
+      say(hold ? "Put on hold." : "Moved back to TODO.");
+    }, function(err){
       if(btn) btn.disabled = false;
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
     });
@@ -847,7 +880,12 @@ body.dragging .drop.over{border-color:var(--you)}
     writes[id] = {userAfter: pos > 0 ? order[pos - 1] : "", userMovedAt: now};
     if(extra) Object.keys(extra).forEach(function(f){ writes[id][f] = extra[f]; });
     // 並べ替えでは updatedAt を変えない（返事と同じく、待っている長さの目安を残す）。
-    Promise.all(Object.keys(writes).map(function(k){ return col.doc(k).update(writes[k]); })).then(function(){ say(extra ? "Moved back to TODO at that place." : "Moved. Your order stays until you choose Claude's order."); }, function(err){
+    ++writeSeq;
+    allThen(Object.keys(writes).map(function(k){ return col.doc(k).update(writes[k]); }), function(){
+      ++writeSeq;
+      if(typeof col.onSnapshot !== "function"){ Object.keys(writes).forEach(function(k){ applyLocalPatch(k, writes[k]); }); refresh(); }
+      say(extra ? "Moved back to TODO at that place." : "Moved. Your order stays until you choose Claude's order.");
+    }, function(err){
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
     });
     return true;
@@ -855,7 +893,12 @@ body.dragging .drop.over{border-color:var(--you)}
   document.getElementById("order-reset").addEventListener("click", function(){
     if(!col || !items) return;
     var ids = Object.keys(items).filter(function(k){ return k.charAt(0) !== "_" && hasPlace(items[k]); });
-    Promise.all(ids.map(function(k){ return col.doc(k).update({userAfter: null, userMovedAt: null}); })).then(function(){ say("Back to Claude's order."); }, function(err){
+    ++writeSeq;
+    allThen(ids.map(function(k){ return col.doc(k).update({userAfter: null, userMovedAt: null}); }), function(){
+      ++writeSeq;
+      if(typeof col.onSnapshot !== "function"){ ids.forEach(function(k){ applyLocalPatch(k, {userAfter: null, userMovedAt: null}); }); refresh(); }
+      say("Back to Claude's order.");
+    }, function(err){
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
     });
   });
@@ -913,13 +956,16 @@ body.dragging .drop.over{border-color:var(--you)}
       if(id.charAt(0) === "_") return;
       var d = items[id];
       var c = colOf(d);
-      if(c === "done" && !isToday(d.updatedAt) && id !== focus) return;
+      var unhandledDone = c === "done" && waitingForClaude(d) && !isDispatched(d) && !hasActiveDispatch(d);
+      if(c === "done" && !isToday(d.updatedAt) && id !== focus && !unhandledDone) return;
       groups[c].push([id, d]);
     });
-    // WAITING の項目に保存した未通知の返事も、TODO の下の REPLIED にまとめる（窓口が進めると WAITING に戻る）。
-    groups.waiting = groups.waiting.filter(function(p){
-      if(waitingForClaude(p[1]) && !isDispatched(p[1])){ groups.you.push(p); return false; }
-      return true;
+    // WAITING・DONE の項目に残った未処理（未配送）の返事も、TODO の下の REPLIED / PROCESSING に出して隠れないようにする。
+    ["waiting", "done"].forEach(function(colKey){
+      groups[colKey] = groups[colKey].filter(function(p){
+        if(waitingForClaude(p[1]) && !isDispatched(p[1]) && !hasActiveDispatch(p[1])){ groups.you.push(p); return false; }
+        return true;
+      });
     });
     // 作業セッションへ配送済みの項目（you / waiting 列を問わず）を先に抽出し、WAITING 先頭にまとめる。
     var dispatched = [];
@@ -935,11 +981,13 @@ body.dragging .drop.over{border-color:var(--you)}
       groups[c].sort(c === "you" ? byOrder : function(a, b){ return String(b[1].updatedAt || "").localeCompare(String(a[1].updatedAt || "")); });
       var ul = document.getElementById("col-" + c);
       ul.textContent = "";
-      var list = groups[c], answered = [];
+      var list = groups[c], answered = [], replied = [], processing = [];
       if(c === "you"){
-        // 未通知の返事（REPLIED）は TODO の下にまとめる。残りの項目の並びは、答えても動かない。
+        // 未通知の返事（REPLIED）と送信済みの処理中（PROCESSING）は TODO の下にまとめる。残りの項目の並びは、答えても動かない。
         answered = list.filter(function(p){ return waitingForClaude(p[1]); });
         answered.sort(function(a, b){ return isoCmp(b[1].repliedAt, a[1].repliedAt); });
+        replied = answered.filter(function(p){ return !isProcessing(p[1]); });
+        processing = answered.filter(function(p){ return isProcessing(p[1]); });
         list = list.filter(function(p){ return !waitingForClaude(p[1]); });
         var held = list.filter(function(p){ return p[1].hold; });
         list = groups[c] = arrange(list.filter(function(p){ return !p[1].hold; }));
@@ -962,24 +1010,75 @@ body.dragging .drop.over{border-color:var(--you)}
       }
       list.forEach(function(p){ put(ul, c, p); });
       if(!list.length && !(c === "waiting" && dispatched.length)) ul.appendChild(text("li", c === "you" ? "Nothing for you right now." : "None", "empty"));
-      if(answered.length){
-        var sep = document.createElement("li"); sep.className = "sep"; sep.appendChild(text("span", "REPLIED", "label")); sep.appendChild(document.createTextNode(String(answered.length)));
-        if(roomCan) sep.appendChild(sendButton(answered.map(function(p){ return p[0]; })));
+      if(replied.length){
+        var sep = document.createElement("li"); sep.className = "sep"; sep.appendChild(text("span", "REPLIED", "label")); sep.appendChild(document.createTextNode(String(replied.length)));
+        if(roomCan) sep.appendChild(sendButton(replied.map(function(p){ return p[0]; })));
         ul.appendChild(sep);
-        answered.forEach(function(p){ put(ul, "you", p); });
+        replied.forEach(function(p){ put(ul, "you", p); });
+      }
+      if(processing.length){
+        var psep = document.createElement("li"); psep.className = "sep"; psep.appendChild(text("span", "PROCESSING", "label")); psep.appendChild(document.createTextNode(String(processing.length)));
+        ul.appendChild(psep);
+        processing.forEach(function(p){ put(ul, "you", p); });
       }
       document.getElementById("n-" + c).textContent = String(c === "waiting" ? list.length + dispatched.length : list.length);
     });
   }
 
-  // REPLIED の返事を窓口に知らせる合図。窓口はこれを承認として扱わず、保存済みの返事を読み直す。
-  function sendButton(ids){
-    var b = text("button", "Send to Claude (" + ids.length + ")", "send");
+  // REPLIED の返事を窓口に知らせる合図。先に db に sentAt・sentRepliedAt を保存してロックしてから合図を送る（db 保存に失敗したら送らない）。
+  function sendButton(renderedIds){
+    var b = text("button", "Send to Claude (" + renderedIds.length + ")", "send");
     b.type = "button";
     b.addEventListener("click", function(){
+      if(!col || !room || !items) return;
+      var targets = Object.keys(items).filter(function(k){
+        if(k.charAt(0) === "_") return false;
+        var cur = items[k];
+        return waitingForClaude(cur) && !isDispatched(cur) && !hasActiveDispatch(cur) && !isProcessing(cur);
+      });
+      if(!targets.length){ refresh(); return; }
       b.disabled = true;
-      room.sendToClaudeSession({kind: "your-turn-replied", items: ids}, {deliver: "send", attachPresence: false})
-        .then(function(){ b.textContent = "Sent"; }, function(err){ b.disabled = false; say("Could not send (" + ((err && (err.code || err.message)) || "unknown") + ")."); });
+      var markAt = new Date().toISOString();
+      var patches = {};
+      var savedIds = [];
+      ++writeSeq;
+      allThen(targets.map(function(k){
+        var p = {sentAt: markAt, sentRepliedAt: items[k].repliedAt};
+        patches[k] = p;
+        return col.doc(k).update(p).then(function(){ savedIds.push(k); });
+      }), function(){
+        ++writeSeq;
+        if(typeof col.onSnapshot !== "function"){
+          targets.forEach(function(k){ applyLocalPatch(k, patches[k]); });
+          refresh();
+        }
+        room.sendToClaudeSession({kind: "your-turn-replied", items: targets}, {deliver: "send", attachPresence: false})
+          .then(function(){
+            say("Sent to Claude (" + targets.length + ").");
+          }, function(err){
+            var undoIds = targets.filter(function(k){ return items && items[k] && items[k].sentAt === markAt; });
+            if(undoIds.length){
+              ++writeSeq;
+              allThen(undoIds.map(function(k){ return col.doc(k).update({sentAt: "", sentRepliedAt: ""}); }), function(){
+                ++writeSeq;
+                if(typeof col.onSnapshot !== "function"){ undoIds.forEach(function(k){ applyLocalPatch(k, {sentAt: "", sentRepliedAt: ""}); }); refresh(); }
+              }, function(){});
+            }
+            b.disabled = false;
+            say("Could not send (" + ((err && (err.code || err.message)) || "unknown") + ").");
+          });
+      }, function(err){
+        var rb = savedIds.filter(function(k){ return items && items[k] && items[k].sentAt === markAt; });
+        if(rb.length){
+          ++writeSeq;
+          allThen(rb.map(function(k){ return col.doc(k).update({sentAt: "", sentRepliedAt: ""}); }), function(){
+            ++writeSeq;
+            if(typeof col.onSnapshot !== "function"){ rb.forEach(function(k){ applyLocalPatch(k, {sentAt: "", sentRepliedAt: ""}); }); refresh(); }
+          }, function(){});
+        }
+        b.disabled = false;
+        say("Could not save (" + ((err && (err.code || err.message)) || "unknown") + ").");
+      });
     });
     return b;
   }
@@ -1021,8 +1120,11 @@ body.dragging .drop.over{border-color:var(--you)}
     if(typeof col.onSnapshot === "function"){
       col.onSnapshot(onSnap, onErr);
     } else {
-      // onSnapshot がない表示では、開いている間だけ 30 秒ごとに読み直す。
-      var load = function(){ col.get().then(onSnap, onErr); };
+      // onSnapshot がない表示では、開いている間だけ 30 秒ごとに読み直す（書き込みより前に始めた古い読み直しは捨てる）。
+      var load = function(){
+        var seq = writeSeq;
+        col.get().then(function(snap){ if(seq === writeSeq) onSnap(snap); }, onErr);
+      };
       load();
       setInterval(function(){ if(!document.hidden) load(); }, 30000);
     }

@@ -88,5 +88,5 @@
 | 収集の証跡、未確認の発生源と計測日超過の検出 | `scripts/yt/board.py` · `scripts/yt/board_check.py` · `skills/board/assets/board.html` | 発生源ごとの収集手順: `skills/board/playbooks/collect.md` |
 | 判断履歴、採用率と撤回率、振り返りの案内、棚卸し | `scripts/yt/decisions.py` · `scripts/yt/retro_collect.py` · `scripts/yt/retro_reversals.py` · `scripts/yt/retro_metrics.py` · `scripts/yt/retro_audit.py` · `scripts/yt-decisions.test.sh` | 曖昧な候補の確定、剪定の承認: `skills/retro/SKILL.md` |
 | フックが止めた理由の記録（`~/.local/state/stop-log/stop-log.jsonl`、`hook` は `your-turn:<フック名>`） | `scripts/yt/stop_log.py` · `scripts/yt-stop-log.test.sh` | 集計は記録を読む側のツール |
-| プロフィールの注入と既定値の移行 | `scripts/yt/session_start.py` · `scripts/yt/setup_migrate.py` | 個人ルールの遵守: `skills/setup/SKILL.md` |
+| プロフィールの注入 | `scripts/yt/session_start.py` | 個人ルールの遵守: `skills/setup/SKILL.md` |
 | 初期設定の構文・配線・到達性の点検 | `scripts/yt/setup_check.py` · `scripts/yt-setup-check.test.sh` | セッション内の `read_db` 疎通: `skills/setup/SKILL.md` |

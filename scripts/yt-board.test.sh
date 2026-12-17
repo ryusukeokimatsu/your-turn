@@ -1286,4 +1286,32 @@ check "writes_accepts_done_without_binding: DONE に移す書き込みは束縛�
   "$(xb_writes '{"pr-acme-app-7": {"column": "done", "ask": "マージ済み", "doneBy": "user", "handled": true}}')" \
   "exit=0" yes
 
+# --- #36: 未処理の返事があるまま DONE に移すのを止め、sentAt・sentRepliedAt は FORBIDDEN で落とす ---
+PB="$WORK/proc-board"
+mkdir -p "$PB"
+echo '{"title":"PR 8","column":"you","rank":1,"rankReason":"r","ask":"?","reply":"A","repliedAt":"2026-12-10T01:00:00Z","handledAt":"","sentAt":"2026-12-10T01:01:00Z","sentRepliedAt":"2026-12-10T01:00:00Z"}' >"$PB/pr-8.json"
+check "writes_rejects_done_with_unhandled_reply: 未処理の返事を残したまま DONE に移せない" \
+  "$(echo '{"pr-8": {"column": "done", "ask": "済", "doneBy": "user"}}' | python3 -B "$YT" board writes --board "$PB" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
+check "writes_rejects_done_with_unhandled_reply: handled に日時でない文字列を渡してもすり抜けない" \
+  "$(echo '{"pr-8": {"column": "done", "ask": "済", "doneBy": "user", "handled": "true"}}' | python3 -B "$YT" board writes --board "$PB" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
+sent_out="$(echo '{"pr-8": {"column": "done", "ask": "済", "doneBy": "user", "handled": true, "sentAt": "x", "sentRepliedAt": "y"}}' | python3 -B "$YT" board writes --board "$PB" --changes - 2>/dev/null)"
+check "handled_marks_latest_reply_after_send: handled: true で DONE に移せ、sentAt・sentRepliedAt は書き込みに含めない" \
+  "$(jq -r '[(.[] | select(.doc_id=="pr-8") | .data | [has("sentAt"), has("sentRepliedAt"), .handledAt])][0] | map(tostring) | join("|")' <<<"$sent_out")" \
+  "false|false|2026-12-10T01:00:00Z" yes
+
+# --- #40: read_db 上限（1,000 件）に達した書き出しで見つからない ID を set にしない ---
+CAPB="$WORK/cap-board"
+mkdir -p "$CAPB"
+python3 - "$CAPB" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+for i in range(1000):
+    with open(os.path.join(d, f"done-{i}.json"), "w", encoding="utf-8") as f:
+        json.dump({"title": f"D{i}", "column": "done", "ask": "済", "no": i + 1, "updatedAt": "2026-12-01T00:00:00Z"}, f)
+PY
+check "writes_does_not_set_existing_item_missing_from_capped_export: 1,000 件上限に達した書き出しで未収録 ID の書き込みを set にせず止める" \
+  "$(echo '{"chat-z": {"rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CAPB" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
+check "上限に達した書き出しでも、収録済みの既存項目への update は通る" \
+  "$(echo '{"done-0": {"ask": "完了済み"}}' | python3 -B "$YT" board writes --board "$CAPB" --changes - 2>/dev/null | jq -r '.[] | select(.doc_id=="done-0") | .op')" "update" yes
+
 exit "$FAILED"

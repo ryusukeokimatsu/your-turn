@@ -49,10 +49,9 @@ def _build_parser() -> argparse.ArgumentParser:
     retro_sub.add_parser("nudge", help="未集計判断履歴に基づく振り返り案内判定", add_help=False)
     retro_sub.add_parser("watch", help="文書ルール導入後の再発監視 (add/list/close)", add_help=False)
 
-    setup = sub.add_parser("setup", help="設定点検と既定値移行 (check/migrate)")
+    setup = sub.add_parser("setup", help="設定の自己点検 (check)")
     setup_sub = setup.add_subparsers(dest="setup_cmd", required=True)
     setup_sub.add_parser("check", help="環境・設定の自己点検", add_help=False)
-    setup_sub.add_parser("migrate", help="profile.md の世代移行", add_help=False)
 
     hook = sub.add_parser("hook", help="Claude Code フック実行")
     hook_sub = hook.add_subparsers(dest="hook_cmd", required=True)
@@ -128,8 +127,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             fetchers = {
                 "meta": github_pack.fetch_pr_meta,
-                "diff": github_pack.pr_diff_unchanged,
-                "ci": github_pack.pr_ci_green,
+                "diff": github_pack.verify_pr_diff_unchanged,
+                "ci": github_pack.pr_checks_green,
             }
         return exec_op.main(rest, fetchers=fetchers)
     if group == "watch-pr":
@@ -186,7 +185,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             return decisions.main_watch(rem)
     if group == "setup":
-        if rest and rest[0] in ("check", "migrate"):
+        if rest and rest[0] == "check":
             sc, rem = rest[0], rest[1:]
         else:
             args, rem = p.parse_known_args(raw)
@@ -195,10 +194,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             from yt import setup_check
 
             return setup_check.main(rem)
-        if sc == "migrate":
-            from yt import setup_migrate
-
-            return setup_migrate.main(rem)
     if group == "hook":
         if rest and rest[0] in (
             "session-start",

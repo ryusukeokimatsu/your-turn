@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
-"""返事スナップショット（replies.jsonl）と git ログ／発言履歴から採用率・撤回率を計算し、散文棚卸し監査も行う。
-
-出典: 散文の棚卸し監査（--prose-audit）は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は skills/principles/references/pstack-LICENSE.txt）の no-prose の考え方を参考にした。
+"""返事スナップショット（replies.jsonl）と git ログ／発言履歴から採用率・撤回率を計算する。
 
 使い方:
   reversals.py --replies <replies.jsonl> [--messages <messages.jsonl>] [--repo <git-repo> ...]
                [--prs-json <prs.json>] [--profile <profile.md>] [--window-days 7]
                [--today YYYY-MM-DD] [--digest <calibration-digest.json>] [--json <out.json>]
-  reversals.py --prose-audit --skills <skills-dir> [--projects <transcripts-dir>] [--json <out.json>]
 """
 
 import argparse
 import collections
 import datetime
-import glob
 import json
 import os
 import re
@@ -29,13 +25,6 @@ from yt.retro_collect import coalesce_replies, is_excluded_reply
 PR_URL_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/(\d+)(?!\d)")
 LINEAR_ID_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
 GH_ISSUE_RE = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#\d+(?![A-Za-z0-9])")
-PROOF_STEP_RE = re.compile(
-    r"(?:証明の階段|Proof\s*(?:level|step))\s*[:：]\s*(?:([1-5])|(unproven|未証明))",
-    re.I,
-)
-MECHANICAL_WORDS_RE = re.compile(
-    r"(?:必ず.*(?:書く|付ける|入れる|含める)|禁止|してはならない|文字以内|行以内|JSON|フロントマター|拡張子|ファイル名|終了コード)"
-)
 
 
 # 撤回の原因。キーは JSON に残す値、値は --cause で受け付ける呼び名。
@@ -129,15 +118,6 @@ def classify_category(r: Dict[str, object]) -> str:
     if re.search(r"投稿|返信|送信|Slack|Chatwork", text, re.I):
         return "post"
     return "other"
-
-
-def extract_proof_step(detail: str) -> str:
-    m = PROOF_STEP_RE.search(detail or "")
-    if not m:
-        return ""
-    if m.group(1):
-        return f"step-{m.group(1)}"
-    return "unproven"
 
 
 def target_tokens(r: Dict[str, object]) -> Tuple[Set[str], Optional[Tuple[str, str]]]:
@@ -548,7 +528,6 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
 
     overall = new_bucket()
     by_cat: Dict[str, Dict[str, int]] = collections.defaultdict(new_bucket)
-    by_proof: Dict[str, Dict[str, int]] = collections.defaultdict(new_bucket)
     immature_adopted = 0
     early_observable = 0
     adopted_clean = 0
@@ -616,7 +595,6 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
             continue
         r_date = r_dt.date()
         cat = classify_category(r)
-        pstep = extract_proof_step(str(r.get("detail") or ""))
         has_rec = bool(str(r.get("recommended") or "").strip())
         out = classify_outcome(r)
         is_def = out == "deferred"
@@ -647,15 +625,6 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
                 b["withRecommendation"] += 1
             if adopted:
                 b["adopted"] += 1
-        if pstep:
-            bp = by_proof[pstep]
-            bp["totalReplies"] += 1
-            if is_def:
-                bp["deferred"] += 1
-            if eval_with_rec:
-                bp["withRecommendation"] += 1
-            if adopted:
-                bp["adopted"] += 1
 
         if not adopted:
             continue
@@ -685,13 +654,9 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
         else:
             overall["maturedAdopted"] += 1
             by_cat[cat]["maturedAdopted"] += 1
-            if pstep:
-                by_proof[pstep]["maturedAdopted"] += 1
             if is_code_obs:
                 overall["observableMatured"] += 1
                 by_cat[cat]["observableMatured"] += 1
-                if pstep:
-                    by_proof[pstep]["observableMatured"] += 1
 
         if not toks and pr_ref is None:
             continue
@@ -714,8 +679,6 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
             if is_immature:
                 overall["earlyReversed"] += 1
                 by_cat[cat]["earlyReversed"] += 1
-                if pstep:
-                    by_proof[pstep]["earlyReversed"] += 1
                 early_confirmed_list.append(
                     {
                         "id": str(r.get("id") or ""),
@@ -727,8 +690,6 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
             else:
                 overall["reversed"] += 1
                 by_cat[cat]["reversed"] += 1
-                if pstep:
-                    by_proof[pstep]["reversed"] += 1
                 confirmed_list.append(
                     {
                         "id": str(r.get("id") or ""),
@@ -856,7 +817,6 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
             k: finalize_bucket(v, has_reversal_source, is_non_code=(k not in CODE_CATEGORIES))
             for k, v in sorted(by_cat.items())
         },
-        "byProofStep": {k: finalize_bucket(v, has_reversal_source) for k, v in sorted(by_proof.items())},
         "confirmedReversals": confirmed_list,
         "earlyConfirmedReversals": early_confirmed_list,
         "ambiguousCandidates": candidate_list,
@@ -971,92 +931,8 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
     return 0
 
 
-def run_prose_audit(args: argparse.Namespace) -> int:
-    skills_dir = os.path.abspath(os.path.expanduser(args.skills))
-    if not os.path.isdir(skills_dir):
-        print(f"--skills ディレクトリが見つかりません: {skills_dir}", file=sys.stderr)
-        return 2
-    skills_real = os.path.realpath(skills_dir)
-    read_counts: Dict[str, int] = collections.Counter()
-    if args.projects and os.path.isdir(os.path.expanduser(args.projects)):
-        proj_dir = os.path.expanduser(args.projects)
-        for jpath in sorted(glob.glob(os.path.join(proj_dir, "**", "*.jsonl"), recursive=True)):
-            with open(jpath, errors="ignore") as f:
-                for line in f:
-                    if '"Read"' not in line:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    msg = rec.get("message") if isinstance(rec, dict) else None
-                    content = msg.get("content") if isinstance(msg, dict) else None
-                    if not isinstance(content, list):
-                        continue
-                    for blk in content:
-                        if not isinstance(blk, dict) or blk.get("type") != "tool_use" or blk.get("name") != "Read":
-                            continue
-                        inp = blk.get("input") or {}
-                        fp = str(inp.get("file_path") or "") if isinstance(inp, dict) else ""
-                        if not fp:
-                            continue
-                        fp_real = os.path.realpath(fp) if os.path.exists(fp) else fp
-                        if fp_real.startswith(skills_real + os.sep):
-                            rel_hit = os.path.relpath(fp_real, skills_real).replace(os.sep, "/")
-                            read_counts[rel_hit] += 1
-                        else:
-                            m = re.search(r"/skills/([a-z0-9_-]+/[^\s\"']+\.md)$", fp)
-                            if m:
-                                read_counts[m.group(1)] += 1
-
-    rows = []
-    for path in sorted(glob.glob(os.path.join(skills_dir, "**", "*.md"), recursive=True)):
-        rel = os.path.relpath(path, skills_dir).replace(os.sep, "/")
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-        byte_len = len(text.encode("utf-8"))
-        bullets = 0
-        mech_candidates = 0
-        for _, ln in iter_non_fenced_lines(text.splitlines()):
-            if re.match(r"^\s*(?:[-*]|\d+\.)\s+", ln):
-                bullets += 1
-                if MECHANICAL_WORDS_RE.search(ln):
-                    mech_candidates += 1
-        rows.append(
-            {
-                "file": rel,
-                "bytes": byte_len,
-                "claimBullets": bullets,
-                "mechanicalCandidates": mech_candidates,
-                "judgmentClaims": bullets - mech_candidates,
-                "transcriptReads": read_counts.get(rel, 0),
-            }
-        )
-
-    rows.sort(key=lambda r: (-int(r["bytes"]), str(r["file"])))
-    out_obj = {"totalFiles": len(rows), "totalBytes": sum(int(r["bytes"]) for r in rows), "files": rows}
-    if args.json:
-        out_p = os.path.abspath(os.path.expanduser(args.json))
-        os.makedirs(os.path.dirname(out_p) or ".", exist_ok=True)
-        with open(out_p, "w", encoding="utf-8") as f:
-            json.dump(out_obj, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-
-    print(f"# 散文ルールの棚卸し監査（計 {out_obj['totalFiles']} ファイル / {out_obj['totalBytes']} bytes）\n")
-    print("| ファイル | Bytes | 主張箇条数 | 機械化候補 | 判断事項 | 記録内 Read 数 |")
-    print("|---|---|---|---|---|---|")
-    for r in rows:
-        print(
-            f"| `{r['file']}` | {r['bytes']} | {r['claimBullets']} | {r['mechanicalCandidates']} | {r['judgmentClaims']} | {r['transcriptReads']} |"
-        )
-    return 0
-
-
 def main(argv: Optional[List[str]] = None, gh_commit_fetcher=None) -> int:
-    p = argparse.ArgumentParser(description="Calculate adoption/reversal rates and audit prose rules")
-    p.add_argument("--prose-audit", action="store_true")
-    p.add_argument("--skills", default="")
-    p.add_argument("--projects", default="")
+    p = argparse.ArgumentParser(description="Calculate adoption and reversal rates")
     p.add_argument("--replies", default="")
     p.add_argument("--since", default="")
     p.add_argument("--state-dir", default="")
@@ -1076,11 +952,6 @@ def main(argv: Optional[List[str]] = None, gh_commit_fetcher=None) -> int:
     if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
         print("--since は YYYY-MM-DD で指定してください", file=sys.stderr)
         return 2
-    if args.prose_audit:
-        if not args.skills:
-            print("--prose-audit には --skills が必要です", file=sys.stderr)
-            return 2
-        return run_prose_audit(args)
     return run_reversals(args, gh_commit_fetcher=gh_commit_fetcher)
 
 

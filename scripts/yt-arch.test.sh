@@ -143,11 +143,11 @@ fi
 
 help_errs=""
 for pair in \
-  "board:pending" "check:missing" "approval:grant" "watch-pr:owner/repo" "github:inspect-pr" \
+  "board:pending" "check:missing" "approval:grant" "exec:--dry-run" "watch-pr:owner/repo" "github:inspect-pr" \
   "retro collect:--replies-only" "retro reversals:--replies" "retro metrics:--day" \
   "retro sync-decisions:--board" "retro summary:--state-dir" "retro insights:--state-dir" \
   "retro audit:--skills" "retro nudge:--record" "retro watch:add" \
-  "setup check:--prereq-only" "setup migrate:--apply" \
+  "setup check:--prereq-only" \
   "hook session-start:usage: yt hook session-start" \
   "hook board-guard:usage: yt hook board-guard" \
   "hook path-guard:usage: yt hook path-guard" \

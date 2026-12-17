@@ -65,9 +65,6 @@ md_out="$(python3 -B "$YT" retro reversals --replies "$WORK/replies.jsonl" --rep
 check "推奨採用率・7日未満除外・番号前方一致の非誤爆・Revert PR の自己非撤回・Slack 項目の post 分類・破損行耐性が正確" \
   "$(jq -r '"\(.overall.withRecommendation)-\(.overall.adopted)-\(.overall.maturedAdopted)-\(.immatureAdoptedExcluded)-\(.overall.reversed)-\(.ambiguousCandidates | length)-\(.byCategory.post.adopted)"' "$WORK/rev.json")" "7-6-5-1-1-1-1"
 
-check "証明の階段別（step-2 / step-4）の内訳も自動集計される" \
-  "$(jq -r '"\(.byProofStep["step-2"].reversed)-\(.byProofStep["step-4"].reversed)"' "$WORK/rev.json")" "1-0"
-
 # --repo も --prs-json も無い場合は撤回率を 0% に偽装せず unknown (reversalVerified=false) を返すこと
 no_repo_md="$(python3 -B "$YT" retro reversals --replies "$WORK/replies.jsonl" --today 2026-12-06 --json "$WORK/norepo.json")"
 check "--repo / --prs-json 未指定時は撤回率を 0% とせず unknown（reversalVerified=false）にする" \
@@ -90,16 +87,7 @@ python3 -B "$YT" retro reversals --replies "$WORK/replies.jsonl" --repo "$WORK/r
 check "profile.md の撤回判定ウィンドウ（14日）を読み、14日未満の返事を分母除外する" \
   "$(jq -r '"\(.windowDays)-\(.overall.maturedAdopted)-\(.immatureAdoptedExcluded)"' "$WORK/rev14.json")" "14-2-4"
 
-# 4. P4: --prose-audit モードで Read tool_use のみを数え、存在しない --skills はエラー終了すること
-mkdir -p "$WORK/projects/proj1"
-printf '{"message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/x/skills/principles/references/test-first.md"}},{"type":"text","text":"mention /x/skills/principles/references/test-first.md in prose"}]}}\n' >"$WORK/projects/proj1/s1.jsonl"
-python3 -B "$YT" retro reversals --prose-audit --skills "$SKILLS_ROOT" --projects "$WORK/projects" --json "$WORK/audit.json" >/dev/null
-python3 -B "$YT" retro reversals --prose-audit --skills "$WORK/nonexistent" >/dev/null 2>&1
-rc_bad_skills=$?
-check "--prose-audit が実際の Read tool_use のみを数え、存在しない --skills は rc=2 で拒否する" \
-  "$(jq -r '[.files[] | select(.file == "principles/references/test-first.md") | .transcriptReads][0]' "$WORK/audit.json")-${rc_bad_skills}" "1-2"
-
-# 5. --replies 省略時に decisions-*.jsonl から自動読み込みし、空/不在時は rc=2 で拒否する
+# 4. --replies 省略時に decisions-*.jsonl から自動読み込みし、空/不在時は rc=2 で拒否する
 python3 -B "$YT" retro reversals --state-dir "$WORK/empty-dec" >/dev/null 2>&1
 rc_empty_dec=$?
 mkdir -p "$WORK/dec-auto"

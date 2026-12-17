@@ -11,6 +11,7 @@ import tempfile
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from yt.config import config_paths, is_pure_evidence_note, state_dir
+from yt.markdown_util import iter_non_fenced_lines
 from yt.retro_collect import (
     EXCLUDED_REPLIES,
     coalesce_replies,
@@ -19,8 +20,6 @@ from yt.retro_collect import (
     extract_recommendation,
     recommended as _extract_recommended,
 )
-
-from yt.markdown_util import iter_non_fenced_lines
 
 CURRENT_SCHEMA_VERSION = 2
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
@@ -58,10 +57,6 @@ def classify_domain(row: Dict[str, Any]) -> str:
     return "other"
 
 
-_PROOF_STAGE_LINE_RE = re.compile(
-    r"^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?(?:証明の階段|Proof[ \t]*(?:level|step))(?:\*\*)?[ \t]*[:：][ \t]*(?:[1-5]\b|unproven\b|未証明)",
-    re.I,
-)
 _ENV_WORD_RE = re.compile(
     r"(?:(?<![A-Za-z0-9_])(?:prod|production|staging|stg)(?![A-Za-z0-9_])|本番|商用)",
     re.I,
@@ -89,11 +84,6 @@ def classify_stop_reason(row: Dict[str, Any]) -> str:
         return "external"
     if did.startswith(("chat-", "proposal-", "note-", "measure-")) or POLICY_RE.search(text):
         return "policy"
-    detail = str(row.get("detail") or "")
-    if detail:
-        for _, ln in iter_non_fenced_lines(detail.splitlines()):
-            if _PROOF_STAGE_LINE_RE.match(ln):
-                return "irreversible"
     return "routine"
 
 
