@@ -35,11 +35,43 @@ POLICY_RE = re.compile(r"方針|設計|案|比較|優先|残す|外す|ルール
 SNAPSHOT_LIMIT = 500
 
 
+def _extract_bound_ops(row: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """choiceBindings から構造化された (action, kind) の一覧を取り出す。"""
+    cb = row.get("choiceBindings")
+    if not isinstance(cb, dict) or not cb:
+        return []
+    reply_s = str(row.get("reply") or "").strip()
+    entries = [cb[reply_s]] if (reply_s and reply_s in cb) else list(cb.values())
+    ops: List[Tuple[str, str]] = []
+    for raw in entries:
+        seq = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
+        for el in seq:
+            if not isinstance(el, dict) or el.get("__delete__") is True:
+                continue
+            act = str(el.get("action") or "").strip()
+            kind = str(el.get("kind") or ("post" if act == "external_post" else "")).strip()
+            if act:
+                ops.append((act, kind))
+    return ops
+
+
 def classify_domain(row: Dict[str, Any]) -> str:
     existing = str(row.get("domain") or "").strip()
     if existing:
         return existing
     did = str(row.get("id") or "").lower()
+    bound_ops = _extract_bound_ops(row)
+    if bound_ops:
+        acts = {a for a, _ in bound_ops}
+        if "merge" in acts:
+            return "pr_merge"
+        if "external_post" in acts:
+            kinds = {k for a, k in bound_ops if a == "external_post"}
+            if did.startswith("pr-") and kinds & {"approve", "request_changes"}:
+                return "pr_review"
+            return "external_post"
+        if "config_edit" in acts:
+            return "design_policy"
     reply_or_rec = f"{row.get('reply') or ''} {row.get('recommended') or ''}"
     text = f"{row.get('title') or ''} {reply_or_rec}"
     if re.search(r"マージ|merge", reply_or_rec, re.I):
@@ -73,6 +105,15 @@ def classify_stop_reason(row: Dict[str, Any]) -> str:
     # "routine" は後続の安全下限ガードで上位分類へ昇格できるよう短絡しない
     if existing in ("irreversible", "external", "policy"):
         return existing
+    bound_ops = _extract_bound_ops(row)
+    if bound_ops:
+        acts = {a for a, _ in bound_ops}
+        if acts & {"merge", "force_push", "deploy"}:
+            return "irreversible"
+        if "external_post" in acts:
+            return "external"
+        if "config_edit" in acts:
+            return "policy"
     did = str(row.get("id") or "").lower()
     action_text = f"{row.get('reply') or ''} {row.get('recommended') or ''}"
     text = f"{row.get('title') or ''} {action_text}"
@@ -191,8 +232,9 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
                 for e in raw_links
                 if isinstance((e.get("url") if isinstance(e, dict) else e), str) and (e.get("url") if isinstance(e, dict) else e).strip()
             ][:20]
+            cb_snap = data.get("choiceBindings") if isinstance(data.get("choiceBindings"), dict) and data.get("choiceBindings") else None
             prev = snaps.get(doc_id)
-            entry = {
+            entry: Dict[str, Any] = {
                 "state": str(data.get("state") or ""),
                 "askVersion": ask_ver,
                 "stopReason": stop_reason,
@@ -201,12 +243,15 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
                 "recommended": rec_guess,
                 "capturedAt": now_iso,
             }
+            if cb_snap:
+                entry["choiceBindings"] = cb_snap
             if (
                 prev is None
                 or prev.get("state") != entry["state"]
                 or prev.get("askVersion") != entry["askVersion"]
                 or prev.get("stopReason") != entry["stopReason"]
                 or prev.get("choices") != entry["choices"]
+                or prev.get("choiceBindings") != entry.get("choiceBindings")
                 or prev.get("links") != entry["links"]
                 or prev.get("recommended") != entry["recommended"]
             ):
@@ -395,6 +440,7 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                 adopted_val = bool(rec_val) and reply_val == rec_val
                 snap = snaps.get(key[0])
                 explicit_sr = str(r.get("stopReason") or "").strip()
+                cb_val = r.get("choiceBindings") if isinstance(r.get("choiceBindings"), dict) else None
                 r_av = str(r.get("askVersion") or "").strip()
                 links_val = [str(u) for u in r["links"] if isinstance(u, str) and u][:20] if isinstance(r.get("links"), list) else []
                 if isinstance(snap, dict):
@@ -417,6 +463,8 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                             adopted_val = bool(rec_val) and reply_val == rec_val
                         if not explicit_sr and snap.get("stopReason"):
                             explicit_sr = str(snap["stopReason"]).strip()
+                        if not cb_val and isinstance(snap.get("choiceBindings"), dict):
+                            cb_val = snap["choiceBindings"]
                         if not links_val and isinstance(snap.get("links"), list):
                             links_val = [str(u) for u in snap["links"] if isinstance(u, str) and u][:20]
                 rec: Dict[str, Any] = {
@@ -448,10 +496,11 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                 if r_av:
                     rec["askVersion"] = r_av
                 rec["outcome"] = classify_outcome(rec)
-                rec["domain"] = classify_domain(rec)
+                cls_probe = dict(rec, choiceBindings=cb_val) if cb_val else rec
+                rec["domain"] = classify_domain(cls_probe)
                 # stopReason は上流明示値と下流下限ガードの強い方を採用し、上流明示時のみ stopReasonExplicit=True を記録する
                 sr_rank = {"": 0, "routine": 1, "policy": 2, "external": 3, "irreversible": 4}
-                inferred_sr = classify_stop_reason(rec)
+                inferred_sr = classify_stop_reason(cls_probe)
                 if explicit_sr in ("irreversible", "external", "policy", "routine"):
                     final_sr = inferred_sr if sr_rank[inferred_sr] > sr_rank[explicit_sr] else explicit_sr
                     rec["stopReason"] = final_sr

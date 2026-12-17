@@ -2,6 +2,23 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [4.3.4] - 2026-12-17
+
+### 修正
+- **`yt.py exec` の `approve` で、区切られた下書き節が無いときは `detail` の説明文をレビュー本文に投稿せず本文なしで approve するよう修正しました**（`scripts/yt/approval.py`・`scripts/yt/exec_op.py`・`skills/board/references/items.md`）: `detail` に `---` 区切りの下書き節が無い `approve`（およびコメント投稿と束ねた選択肢で下書き節がコメント分しか無い `approve`）では `--body` を付けず、直接実行でも `detail` の説明文が投稿されないようにしました。あわせて `yt.py exec` のコメント・起票実行時に複数行の下書きの改行を保持するよう修正しました。
+- **マージ承認後に `base` ブランチを取り込んだ（Update branch）だけの PR が差分変化扱いで止まらないよう修正し、`gh api` の `PUT repos/<owner>/<repo>/pulls/<番号>/update-branch` も確認なしで通すようにしました**（`scripts/yt/packs/github.py`・`scripts/yt/stop_gate.py`）: `verify_pr_diff_unchanged` で `base` 取り込みに伴って変わる `index` の blob ID と `@@` ハンク行位置のみを正規化し、PR 自身の変更行・空白・バイナリ・権限が 1 箇所でも変わった場合は引き続き止めます。
+- **起票の下書きの 1 行目に「題名: 」「Title: 」などの見出しが付いていても承認照合と `yt.py exec` の起票が一致するよう修正しました**（`scripts/yt/approval.py`・`skills/board/references/items.md`）: 下書き 1 行目の見出し接頭辞を除いて題名を抽出し、`items.md` に起票下書きの標準形式を明記しました。
+- **列を変えない既存項目への変更で `waitFor: ""` を含めたときに `board writes` が空の `waitFor` を落とし、`board-guard` で拒否されないよう修正しました**（`scripts/yt/board.py`）。
+- **TODO の項目で `column` または `ask` を変える `board writes` に `choices`（および既存の束縛があるときの `choiceBindings`）を書き忘れた場合、警告なしに空にせずエラーで止めるようにしました**（`scripts/yt/board.py`）: 意図して空にする場合は `"choices": []`・`"choiceBindings": null` を明示します。
+
+### 改善
+- **証跡 URL 接頭辞（`approvalEvidenceUrlPrefixes`）設定時のマージ項目と `approval grant` の案内を改善しました**（`scripts/yt/approval.py`・`skills/board/references/items.md`）: 証跡が要る項目では最初から「補足には証跡の URL だけを貼る」と案内し、URL 以外の補足で止まったときも「補足を証跡の URL だけにして選び直す」案内を返します。
+- **コンパクション 1 回以上で毎回出ていた窓口交代の自動勧告（`sessionHealth.rotateRecommended`）を撤去し、窓口セッションのコンテキスト肥大化を防ぐ手順を追加しました**（`scripts/yt/board.py`・`skills/board/`・`skills/setup/SKILL.md`）: 窓口の切り替えは手動の「窓口を引き継いで」（`switch.md`）に一本化し、`setup` での `board.html` 全文読み込み回避・2 件以上の子セッションアーカイブのサブエージェント委任・窓口での個別調査の委任を明記しました。
+- **判断履歴（`decisions.py`）の種別・停止理由の分類で、散文への正規表現より先に `choiceBindings` の構造化フィールドを優先するようにしました**（`scripts/yt/decisions.py`・`scripts/yt/retro_collect.py`・`skills/board/assets/board.html`）。
+
+### 開発者向け
+- `.github/pull_request_template.md` にフック・停止ゲート・CI 検査を弱める／外す変更の対象と理由を明記するチェック項目を追加し、`stop_gate` の `PostToolUse` 処理で予期しない例外が発生した際に標準エラーへ警告を出すようにしました。
+
 ## [4.3.3] - 2026-12-17
 
 ### 改善

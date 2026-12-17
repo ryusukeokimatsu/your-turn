@@ -493,10 +493,23 @@ def _classify_gh(
         tgt = f"{rn_slug}#{rn_num}" if m_rn else (m_ro.group(1).lower() if m_ro else (eff_slug or f"gh:{eff_cwd}"))
         strict_ok = bool(single_clean and not repo_conflict and (m_rn or m_ro or (eff_slug and ep == "graphql")))
         f_keys = {k for k, _ in api_fields} if (api_fields and not bad_api and not has_input) else {"?"}
-        # gh pr create・edit と同じ書き込み（ラッパーは引数を足せるので除く）
-        if not (wrap or has_host) and ((m_ro and not bad_api and method in ("", "POST") and ep[m_ro.end(1):].rstrip("/") == "/pulls") or (
-            rn_kind == "pulls" and rn_tail in ("", "/") and method == "PATCH" and f_keys <= {"title", "body"}
-        )):
+        # gh pr create・edit・update-branch と同じ書き込み（ラッパーは引数を足せるので除く）
+        upd_br_ok = (
+            rn_kind == "pulls"
+            and rn_tail.rstrip("/") == "/update-branch"
+            and not bad_api
+            and method == "PUT"
+            and (
+                (not api_fields and not has_input)
+                or (not has_input and f_keys <= {"expected_head_sha"})
+                or (has_input and not api_fields and isinstance(in_obj, dict) and set(in_obj) <= {"expected_head_sha"})
+            )
+        )
+        if not (wrap or has_host) and (
+            (m_ro and not bad_api and method in ("", "POST") and ep[m_ro.end(1) :].rstrip("/") == "/pulls")
+            or (rn_kind == "pulls" and rn_tail in ("", "/") and method == "PATCH" and f_keys <= {"title", "body"})
+            or upd_br_ok
+        ):
             return None
         if rn_kind == "issues" and rn_tail.rstrip("/") == "/assignees" and method in ("", "POST") and f_keys <= {"assignees[]"}:
             return _hit("external_post", "gh api assignees", [tgt], selfOnly=not (wrap or has_host) and {v.lower() for _, v in api_fields})  # 自分だけなら _run で通す
@@ -843,8 +856,8 @@ def _run_post(failure: bool = False) -> int:
                 outcome = "done" if not failure else ("pending" if not_run else "unknown")
                 finish(_invocation_key(payload, os.getcwd()), outcome)
                 record_commit_from_post(payload, require_recent_ref=failure)
-    except Exception:
-        pass
+    except Exception as e:
+        sys.stderr.write(f"stop-gate-post warning: {e}\n")
     return 0
 
 def main_post() -> int: return _run_post(False)

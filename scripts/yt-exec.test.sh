@@ -137,6 +137,132 @@ assert pf_received["evidenceNote"] == "https://chat.example.com/c/1/p999999" and
 rc_pf_ok, res_pf_ok = exec_op.exec_approval(g3["granted"], fetchers=fetchers, runner=lambda argv: (0, "ok", ""), preflight_cmd="")
 assert rc_pf_ok == 0 and res_pf_ok["state"] == "done", res_pf_ok
 
+# 3b. #238: 下書き節の無い detail で approve すると本文なし（detail 説明文を漏らさない）。区切り節ありなら複数行改行を保持して投稿する
+ap_plain = write_item("approve-plain.json", {
+    "id": "pr-acme-app-238a",
+    "title": "acme/app#238 PR",
+    "url": "https://github.com/acme/app/pull/238",
+    "ask": "Approve してよいか",
+    "detail": "内部向けの判断メモ（外部に投稿してはいけない説明文）\nおすすめ: Approve する\n根拠: CI 緑",
+    "choices": ["Approve する", "やらない"],
+    "choiceBindings": {"Approve する": {"action": "external_post", "target": "acme/app#238", "kind": "approve"}},
+    "reply": "Approve する",
+    "repliedAt": "2026-12-16T10:03:00Z",
+})
+g_ap_plain = grant(ap_plain)
+# stop_gate でも内部 detail を本文にした approve は拒否され、本文なしは通る
+dec_leak, _ = approval.gate(
+    {"action": "external_post", "targets": ["acme/app#238"], "postKind": "approve", "postParts": ["B:内部向けの判断メモ（外部に投稿してはいけない説明文）"]},
+    "inv-leak", "tu-leak", "",
+)
+assert dec_leak == "deny", dec_leak
+ran_ap = []
+rc_ap1, _ = exec_op.exec_approval(g_ap_plain["granted"], runner=lambda argv: (ran_ap.append(argv), (0, "", ""))[1], preflight_cmd="")
+assert rc_ap1 == 0 and ran_ap[0] == ["gh", "pr", "review", "238", "-R", "acme/app", "--approve"], ran_ap
+
+ap_body = write_item("approve-body.json", {
+    "id": "pr-acme-app-238b",
+    "title": "acme/app#239 PR",
+    "url": "https://github.com/acme/app/pull/239",
+    "ask": "レビュー本文付きで Approve するか",
+    "detail": "おすすめ: Approve する\n根拠: CI 緑\n--- レビュー本文 ---\nLGTM です！\n\n2段落目のコメント\n---",
+    "choices": ["Approve する", "やらない"],
+    "choiceBindings": {"Approve する": {"action": "external_post", "target": "acme/app#239", "kind": "approve"}},
+    "reply": "Approve する",
+    "repliedAt": "2026-12-16T10:04:00Z",
+})
+g_ap_body = grant(ap_body)
+ran_ap2 = []
+rc_ap2, _ = exec_op.exec_approval(g_ap_body["granted"], runner=lambda argv: (ran_ap2.append(argv), (0, "", ""))[1], preflight_cmd="")
+assert rc_ap2 == 0 and ran_ap2[0] == ["gh", "pr", "review", "239", "-R", "acme/app", "--approve", "--body", "LGTM です！\n\n2段落目のコメント"], ran_ap2
+
+# 別選択肢（Request changes）用の 1 節下書きが Approve に混入しない
+ap_other_lbl = write_item("approve-other-lbl.json", {
+    "id": "pr-acme-app-238c",
+    "title": "acme/app#240 PR",
+    "url": "https://github.com/acme/app/pull/240",
+    "ask": "レビューするか",
+    "detail": "おすすめ: Approve する\n根拠: CI 緑\n--- 変更を依頼する ---\nテストを追加してください\n---",
+    "choices": ["Approve する", "変更を依頼する"],
+    "choiceBindings": {
+        "Approve する": {"action": "external_post", "target": "acme/app#240", "kind": "approve"},
+        "変更を依頼する": {"action": "external_post", "target": "acme/app#240", "kind": "request_changes"},
+    },
+    "reply": "Approve する",
+    "repliedAt": "2026-12-16T10:04:30Z",
+})
+g_ap_other = grant(ap_other_lbl)
+ran_ap3 = []
+rc_ap3, _ = exec_op.exec_approval(g_ap_other["granted"], runner=lambda argv: (ran_ap3.append(argv), (0, "", ""))[1], preflight_cmd="")
+assert rc_ap3 == 0 and ran_ap3[0] == ["gh", "pr", "review", "240", "-R", "acme/app", "--approve"], ran_ap3
+
+# 3c. #241: 起票下書きの 1 行目に「題名: 」があっても見出しを除いた題名と改行保持の本文で起票でき、MCP 照合も通る
+issue_lbl = write_item("issue-title-label.json", {
+    "id": "chat-241",
+    "title": "起票確認",
+    "url": "https://github.com/acme/app",
+    "ask": "起票するか",
+    "detail": "おすすめ: 起票する\n根拠: 再現確認済み\n--- 起票 ---\n題名: 見出し付きの起票タイトル\n\n## 結論\n\n1行目\n2行目\n---",
+    "choices": ["起票する", "やらない"],
+    "choiceBindings": {"起票する": {"action": "external_post", "target": "acme/app", "kind": "post"}},
+    "reply": "起票する",
+    "repliedAt": "2026-12-16T10:05:00Z",
+})
+g_iss = grant(issue_lbl)
+dec_mcp_iss, _ = approval.gate(
+    {"action": "external_post", "targets": ["acme/app"], "postKind": "post", "postParts": ["T:見出し付きの起票タイトル", "B:## 結論 1行目 2行目"]},
+    "inv-iss-mcp", "tu-iss-mcp", "",
+)
+assert dec_mcp_iss == "allow", dec_mcp_iss
+approval.finish("inv-iss-mcp", "pending")
+ran_iss = []
+rc_iss, _ = exec_op.exec_approval(g_iss["granted"], runner=lambda argv: (ran_iss.append(argv), (0, "", ""))[1], preflight_cmd="")
+assert rc_iss == 0 and ran_iss[0] == ["gh", "issue", "create", "-R", "acme/app", "--title", "見出し付きの起票タイトル", "--body", "## 結論\n\n1行目\n2行目"], ran_iss
+
+# 3d. #239: base 取り込み（Update branch）で index blob ID と @@ 行番号が変わっても PR の変更行が同じなら通り、1文字/空白/バイナリ変化は止まる
+from yt.packs import github as gh_pack
+import hashlib
+d_before = b"diff --git a/app.py b/app.py\nindex 1111111..2222222 100644\n--- a/app.py\n+++ b/app.py\n@@ -10,4 +10,5 @@ def f():\n     a = 1\n+    b = 2\n     return a\n"
+d_after_rebase = b"diff --git a/app.py b/app.py\nindex 9999999..8888888 100644\n--- a/app.py\n+++ b/app.py\n@@ -35,4 +35,5 @@ def other_ctx_hdr():\n     a = 1\n+    b = 2\n     return a\n"
+d_ws_tamper = b"diff --git a/app.py b/app.py\nindex 9999999..8888888 100644\n--- a/app.py\n+++ b/app.py\n@@ -35,4 +35,5 @@ def other_ctx_hdr():\n     a = 1\n+        b = 2\n     return a\n"
+d_bin_1 = b"diff --git a/a.png b/a.png\nindex 1111111..2222222 100644\nBinary files a/a.png and b/a.png differ\n"
+d_bin_2 = b"diff --git a/a.png b/a.png\nindex 1111111..3333333 100644\nBinary files a/a.png and b/a.png differ\n"
+assert gh_pack._canonicalize_pr_diff(d_before) == gh_pack._canonicalize_pr_diff(d_after_rebase)
+assert gh_pack._canonicalize_pr_diff(d_before) != gh_pack._canonicalize_pr_diff(d_ws_tamper)
+assert gh_pack._canonicalize_pr_diff(d_before) != gh_pack._canonicalize_pr_diff(d_before.replace(b"+    b = 2\n", b"+    b = 2\r\n"))
+assert gh_pack._canonicalize_pr_diff(d_bin_1) != gh_pack._canonicalize_pr_diff(d_bin_2)
+orig_cmp, orig_bytes = gh_pack._check_compare_caught_up, gh_pack.gh_bytes
+try:
+    gh_pack._check_compare_caught_up = lambda *a, **kw: True
+    sha_new = "b" * 40
+    pre_hash = hashlib.sha256(d_before).hexdigest()
+    gh_pack.gh_bytes = lambda args, timeout=2.5: d_before if args[-1].endswith(sha) else d_after_rebase
+    assert gh_pack.verify_pr_diff_unchanged("acme", "app", "42", "main", sha, sha_new, expected_diff_sha256=pre_hash) is True
+    gh_pack.gh_bytes = lambda args, timeout=2.5: d_before if args[-1].endswith(sha) else d_ws_tamper
+    assert gh_pack.verify_pr_diff_unchanged("acme", "app", "42", "main", sha, sha_new, expected_diff_sha256=pre_hash) is False
+finally:
+    gh_pack._check_compare_caught_up, gh_pack.gh_bytes = orig_cmp, orig_bytes
+
+# 3e. #242: approvalEvidenceUrlPrefixes 設定時に URL 以外の補足が付いていると「証跡の URL だけ」への修正案内を返す
+bad_note_item = write_item("bad-note.json", {
+    "id": "pr-acme-app-242",
+    "title": "acme/app#242",
+    "url": "https://github.com/acme/app/pull/242",
+    "state": sha,
+    "ask": "マージするか",
+    "detail": "おすすめ: マージする\n根拠: CI 緑",
+    "choices": ["マージする"],
+    "choiceBindings": {"マージする": {"action": "merge", "target": "acme/app#242"}},
+    "reply": "マージする",
+    "replyNote": "告知した https://chat.example.com/c/1/p123456",
+    "repliedAt": "2026-12-16T10:06:00Z",
+})
+try:
+    grant(bad_note_item)
+    raise AssertionError("expected SystemExit")
+except SystemExit as exc:
+    assert "証跡の URL だけ" in str(exc), exc
+
 print("OK_PY")
 PY
 )"

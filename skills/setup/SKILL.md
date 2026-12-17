@@ -41,7 +41,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
      - 手順 1 で確認した「いまの設定状況」（保護レベルと既存フック一覧・干渉候補の指摘・いまの設定値）を示したうえで、不足している新既定項目の補完およびほかに変えたい箇所があるかを 1 回で聞く（既存のボード URL を別所から引き継ぐ場合は取得元と URL を示して自分専用の個人ボードかを確認する）。
 
 3. **ボードを用意する。**
-   - 既存のボード URL が見つかった場合は、手順 2 で自分専用の個人ボードとして確認・承認されたものだけを `config.json` の `boardUrl` に引き継ぐ。`board.html` の画面更新が必要なときは、同じ `boardUrl` の Artifact に対して `board` スキルの `assets/board.html` で HTML 本体のみを上書き更新（in-place 更新）し、URL と保存済みアイテムを維持する（capabilities に `room` が無い既存のボードは、同じ更新で `{"db": {}, "user": {}, "room": {}}` にする）。
+   - 既存のボード URL が見つかった場合は、手順 2 で自分専用の個人ボードとして確認・承認されたものだけを `config.json` の `boardUrl` に引き継ぐ。公開中のボード HTML が同梱の `board` スキルの `assets/board.html` と一致するかの確認は、サブエージェントか一時ファイルでのハッシュ・差分比較で行い、`Read` 等で `board.html` 全文（約 70KB）を会話の文脈に読み込まない。画面更新が必要なときは、同じ `boardUrl` の Artifact に対して `assets/board.html` のファイルパス指定で HTML 本体のみを上書き更新（in-place 更新）し、URL と保存済みアイテムを維持する（capabilities に `room` が無い既存のボードは、同じ更新で `{"db": {}, "user": {}, "room": {}}` にする）。
    - 無ければ、組み込みの `artifact-capabilities` スキルを読み、`board` スキルの `assets/board.html` を capabilities `{"db": {}, "user": {}, "room": {}}` 付きで自分だけが見られる Artifact として公開する（`room` は、ページの「Send to Claude」ボタンが窓口へ合図を送るために使う）。Artifact を使えない環境（CLI 単体や Codex 等）では、ボード URL を空にし、会話への Markdown 出力で使う形にする。
 
 4. **設定を書き出し、自己点検を実行して完了を伝える。**

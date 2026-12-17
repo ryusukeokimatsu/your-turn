@@ -77,14 +77,14 @@ check "新規項目で空の waitFor なら column: you にし空の waitFor を
 check "新規項目で column が無く waitFor があれば column: waiting を補う" "$(jq -c '.[] | select(.doc_id == "wait-no-col")' <<<"$out_new")" '"column":"waiting"' yes
 HTML="$(cd "$(dirname "$0")/../skills/board/assets" && pwd)/board.html"
 check "board.html が実在し column 省略項目でも colOf(d) で Put on hold を出す" "$([ -f "$HTML" ] && cat "$HTML" || echo 'd.column === "you"')" 'd.column === "you"' no
-echo '{"pr-d-4": {"column": "you", "ask": "CI が落ちた", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/nohandled.json"
+echo '{"pr-d-4": {"column": "you", "ask": "CI が落ちた", "choices": ["直す"], "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/nohandled.json"
 check "進めた返事の無い今ある項目には、いまの handledAt を入れる" "$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/nohandled.json")" '"handledAt":' yes
 
 echo '{"pr-d-4": {"ask": "CI を待つ"}}' >"$WORK/nocolumn.json"
 out="$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/nocolumn.json")"
 check "列を変えない書き込みには column を入れない（書き出しのあとにユーザーが変えた列を戻さないため）" "$out" '"column"' no
 check "列を変えない待ちの項目では、waitFor を空にしない" "$out" '"waitFor"' no
-echo '{"pr-a-1": {"ask": "まだ決めない", "handled": "2026-12-02T02:00:00Z", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/nocolumn-todo.json"
+echo '{"pr-a-1": {"ask": "まだ決めない", "choices": ["待つ"], "handled": "2026-12-02T02:00:00Z", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/nocolumn-todo.json"
 out_todo="$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/nocolumn-todo.json")"
 check "列を変えない TODO の項目でも、waitFor を書き込みに入れない" "$out_todo" '"waitFor"' no
 # 生成した書き込みを board-guard に通す（TODO と WAITING の両方）
@@ -761,13 +761,13 @@ cat >"$WORK/s2-session.jsonl" <<'EOF'
 {"type":"assistant","isSidechain":true,"message":{"id":"msg_side","content":[]}}
 {"type":"system","subtype":"compact_boundary"}
 EOF
-s2_plan="$(python3 -B "$YT" board pending --board "$WORK/s2-board" --plan --session-log "$WORK/s2-session.jsonl")"
-check "Step2: board pending --plan が state/choices/choiceBindings/detailTruncated と重複排除済み sessionHealth を1発で返す" \
-  "$(jq -r '[.items[0].state, .items[0].recommendedChoice, .items[0].choiceBindings["マージする"].action, .items[0].detailTruncated, .sessionHealth.turns, .sessionHealth.compactions, .sessionHealth.rotateRecommended] | join("|")' <<<"$s2_plan")" \
-  "sha1234|マージする|merge|true|1|1|true" yes
+s2_plan="$(python3 -B "$YT" board pending --board "$WORK/s2-board" --plan)"
+check "Step2: board pending --plan が state/choices/choiceBindings/detailTruncated を1発で返し sessionHealth を出さない（#244）" \
+  "$(jq -r '[.items[0].state, .items[0].recommendedChoice, .items[0].choiceBindings["マージする"].action, .items[0].detailTruncated, has("sessionHealth")] | join("|")' <<<"$s2_plan")" \
+  "sha1234|マージする|merge|true|false" yes
 s2_writes_err="$(CLAUDE_TRANSCRIPT_PATH="$WORK/s2-session.jsonl" python3 -B "$YT" board writes --board "$WORK/s2-board" --changes - <<<'{"issue-STDIN-1": {"column": "you", "title": "stdin", "ask": "?", "rank": 1, "rankReason": "期限が 12/10"}}' 2>&1 >/dev/null)"
-check "Step2: board writes が CLAUDE_TRANSCRIPT_PATH 肥大化時に stderr へ switch.md 交代警告を出す" \
-  "$(grep -c 'switch.md' <<<"$s2_writes_err")" "1" yes
+check "Step2: board writes はコンパクション済みセッションでも switch.md の自動交代警告を出さない（#244）" \
+  "$(grep -c 'switch.md' <<<"$s2_writes_err")" "0" yes
 s2_env_file="$WORK/s2-claude-env.sh"
 CLAUDE_ENV_FILE="$s2_env_file" YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" python3 -B "$YT" hook session-start <<<'{"session_id":"sess-abc","transcript_path":"/tmp/sess-abc.jsonl"}' >/dev/null
 check "Step2: session-start が CLAUDE_ENV_FILE へ CLAUDE_SESSION_ID と CLAUDE_TRANSCRIPT_PATH を書き出す" \
@@ -819,10 +819,10 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
     for i in range(100):
         f.write(json.dumps({"type": "assistant", "message": {"id": f"msg_{i}", "content": []}}) + "\n")
 ' "$WORK/v340-100turns.jsonl"
-v340_plan="$(python3 -B "$YT" board pending --board "$WORK/v340-board" --plan --session-log "$WORK/v340-100turns.jsonl")"
-check "v3.4.0: 応答 100 回でもコンパクション 0 回なら rotateRecommended=false になり、ON HOLD 件数・セッション一覧を返す" \
-  "$(jq -r '[.sessionHealth.turns, .sessionHealth.compactions, .sessionHealth.rotateRecommended, .onHoldCount, .onHoldSessions[0].session] | join("|")' <<<"$v340_plan")" \
-  "100|0|false|1|session_hold_abc" yes
+v340_plan="$(python3 -B "$YT" board pending --board "$WORK/v340-board" --plan)"
+check "v3.4.0: board pending --plan が ON HOLD 件数・セッション一覧を返す" \
+  "$(jq -r '[has("sessionHealth"), .onHoldCount, .onHoldSessions[0].session] | join("|")' <<<"$v340_plan")" \
+  "false|1|session_hold_abc" yes
 
 if command -v node >/dev/null 2>&1; then
   html_links_chk="$(node -e '
@@ -954,6 +954,7 @@ const expected = ["new-top-1","new-top-2","todo-01","todo-02","todo-50",
   ...Array.from({length: 50}, (_, k) => k + 11).filter(n => n !== 50).map(n => "todo-" + String(n).padStart(2, "0")),
 ];
 console.log([JSON.stringify(entries) === JSON.stringify(expected), fn.manual(db["todo-05"]), db["todo-01"].updatedAt].join("|"));
+process.exit(0);
 ' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html" "$SPARSE_DIR" "$sparse_out")"
   check "v3.4.2: board.html 実ソートで 63 件の希望順位が完全一致し未変更項目の manual 手並べと updatedAt が保全される" \
     "$sparse_sort_chk" "true|true|2026-12-10T00:00:00Z" yes
@@ -1166,7 +1167,7 @@ rq() { python3 -B "$YT" board writes --board "$RQ" --changes - --now 2026-12-02T
 check "WAITING から TODO に戻した項目に rank が無いと止まる" \
   "$(echo '{"pr-w-9": {"column": "you", "ask": "レビュー待ち", "detail": "", "handled": true}}' | rq)" "exit=1" yes
 check "WAITING から TODO に戻した項目に rank と rankReason があれば通る" \
-  "$(echo '{"pr-w-9": {"column": "you", "ask": "レビュー待ち", "detail": "", "handled": true, "rank": 1, "rankReason": "#9 のマージ待ちで、リリースが止まっている"}}' | rq)" "exit=0" yes
+  "$(echo '{"pr-w-9": {"column": "you", "ask": "レビュー待ち", "choices": ["確認する"], "detail": "", "handled": true, "rank": 1, "rankReason": "#9 のマージ待ちで、リリースが止まっている"}}' | rq)" "exit=0" yes
 check "TODO に新しく置いた項目に rankReason が無いと止まる" \
   "$(echo '{"issue-n-1": {"title": "新規", "column": "you", "ask": "始めるか", "rank": 1}}' | rq)" "exit=1" yes
 check "TODO に新しく置いた項目に rank も rankReason も無いと止まる" \
@@ -1313,5 +1314,28 @@ check "writes_does_not_set_existing_item_missing_from_capped_export: 1,000 件�
   "$(echo '{"chat-z": {"rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CAPB" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
 check "上限に達した書き出しでも、収録済みの既存項目への update は通る" \
   "$(echo '{"done-0": {"ask": "完了済み"}}' | python3 -B "$YT" board writes --board "$CAPB" --changes - 2>/dev/null | jq -r '.[] | select(.doc_id=="done-0") | .op')" "update" yes
+
+# --- #240 & #243: column 省略時の空 waitFor 除去と、ask/column 変更時の choices・choiceBindings 消失防止 ---
+CB240="$WORK/cb-240-243"
+mkdir -p "$CB240"
+cat >"$CB240/pr-1.json" <<'J'
+{"title":"PR 1","column":"you","url":"https://github.com/acme/app/pull/1","ask":"マージするか","detail":"おすすめ: マージする\n根拠: `a.py:1`\n読んだもの: a.py","choices":["マージする","まだ待つ"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#1"}},"rank":1,"rankReason":"r","repliedAt":"2026-12-10T01:00:00Z","handledAt":"","reply":"マージする","replyNote":""}
+J
+cat >"$CB240/pr-w.json" <<'J'
+{"title":"PR W","column":"waiting","url":"https://github.com/acme/app/pull/2","ask":"CI 待ち","waitFor":"https://github.com/acme/app/pull/2 CI","detail":"CI 待ち","handledAt":""}
+J
+w240_out="$(echo '{"pr-1": {"detail": "おすすめ: マージする\n根拠: `a.py:2`\n読んだもの: a.py", "waitFor": "", "handled": true}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>/dev/null)"
+w240_req="$(jq -nc --argjson w "$w240_out" '{session_id: "b240", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/b240", db_op: "batch", writes: $w}}')"
+w240_bg="$(BOARD_GUARD_BOARD_ID=b240 BOARD_GUARD_STATE_DIR="$WORK/guard240" python3 -B "$YT" hook board-guard <<<"$w240_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+check "#240: column 省略の既存項目更新で空の waitFor を渡しちゃっても出力から落とし board-guard を通る" \
+  "$(jq -r '.[] | select(.doc_id=="pr-1") | .data | has("waitFor") | tostring' <<<"$w240_out")|${w240_bg}" "false|none" yes
+check "#243-1: TODO の項目で ask と detail だけ変えて choices を省略すると止まる" \
+  "$(echo '{"pr-1": {"ask": "選び直してほしい", "detail": "おすすめ: マージする\n根拠: `a.py:2`\n読んだもの: a.py", "handled": true, "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
+check "#243-2: TODO の項目で ask・detail・choices・choiceBindings を揃えて書けば通る" \
+  "$(echo '{"pr-1": {"ask": "選び直してほしい", "detail": "おすすめ: マージする\n根拠: `a.py:2`\n読んだもの: a.py", "choices": ["マージする", "まだ待つ"], "choiceBindings": {"マージする": {"action": "merge", "target": "acme/app#1"}}, "handled": true, "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>/dev/null | jq -r '.[] | select(.doc_id=="pr-1") | .op')" "update" yes
+check "#243-3: 既存 choiceBindings がある項目で ask を変えて choices だけ書き choiceBindings を省略すると止まる（null 明示なら通る）" \
+  "$(echo '{"pr-1": {"ask": "方針のみ聞く", "detail": "おすすめ: A案\n根拠: `a.py:2`\n読んだもの: a.py", "choices": ["A案", "B案"], "handled": true, "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>&1 >/dev/null; echo $?)|$(echo '{"pr-1": {"ask": "方針のみ聞く", "detail": "おすすめ: A案\n根拠: `a.py:2`\n読んだもの: a.py", "choices": ["A案", "B案"], "choiceBindings": null, "handled": true, "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>/dev/null | jq -r '.[] | select(.doc_id=="pr-1") | .op')" "1|update" yes
+check "#243-4: WAITING から TODO に移す書き込みで choices を省略すると止まり、\"choices\": [] 明示なら通る" \
+  "$(echo '{"pr-w": {"column": "you", "ask": "自由回答してほしい", "detail": "状況を書いてほしい", "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>&1 >/dev/null; echo $?)|$(echo '{"pr-w": {"column": "you", "ask": "自由回答してほしい", "detail": "状況を書いてほしい", "choices": [], "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>/dev/null | jq -r '.[] | select(.doc_id=="pr-w") | .op')" "1|update" yes
 
 exit "$FAILED"

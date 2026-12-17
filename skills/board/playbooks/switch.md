@@ -2,7 +2,7 @@
 
 [SKILL.md](../SKILL.md) の「窓口の決まり」と [../references/items.md](../references/items.md)（項目の書き方）に従う。
 
-ユーザーが「窓口を引き継いで」と言ったとき、または窓口セッションのコンパクションで交代を勧められたとき（`yt.py board pending --plan` の `sessionHealth.rotateRecommended: true`、`yt.py board writes` の標準エラーの警告 1 行）に、新しいセッションに窓口を移す。仕事の状態は GitHub、Issue の置き場、ボードに置いてあるので、新しい窓口はそこから読み直せる。
+ユーザーが「窓口を引き継いで」と言ったときに、新しいセッションに窓口を移す。仕事の状態は GitHub、Issue の置き場、ボードに置いてあるので、新しい窓口はそこから読み直せる。
 
 ## 古い窓口がすること
 

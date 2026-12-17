@@ -4,7 +4,7 @@ import argparse, datetime, fcntl, hashlib, json, os, re, sys, tempfile, time
 from contextlib import contextmanager
 from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 
-from yt.config import approval_dir, board_items_cache_path, is_pure_evidence_note, resolve_board_id
+from yt.config import approval_dir, approval_evidence_url_prefixes, board_items_cache_path, is_pure_evidence_note, resolve_board_id
 
 VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post", "config_edit")
 POST_KINDS = ("post", "approve", "request_changes", "close", "label", "reviewer")
@@ -232,10 +232,20 @@ def _draft_sections(detail: str) -> Tuple[List[str], bool, List[str], List[str]]
         return secs, True, secs, [kept[i].strip().lstrip("-").strip() for i in lbl]
     if len(lbl) == 1:
         end = d_idx[-1] if d_idx[-1] > lbl[0] else len(kept)
-        return ["\n".join(kept[lbl[0] + 1 : end]).strip()], True, [], []
+        sec_one = "\n".join(kept[lbl[0] + 1 : end]).strip()
+        return [sec_one], True, [sec_one], [kept[lbl[0]].strip().lstrip("-").strip()]
     if len(d_idx) >= 2:
         return ["\n".join(kept[d_idx[0] + 1 : d_idx[-1]]).strip()], True, [], []
     return ["\n".join(kept).strip()], False, [], []
+
+
+_TITLE_LABEL_RE = re.compile(r"^(?:題名|件名|タイトル|(?i:title|subject))\s*[:：]\s*")
+
+
+def _strip_title_label(line: str) -> str:
+    s = _ws(line)
+    cleaned = _ws(_TITLE_LABEL_RE.sub("", s, count=1))
+    return cleaned or s
 
 
 def _drafts_of(secs: List[str], delimited: bool) -> Tuple[List[str], List[List[str]]]:
@@ -247,7 +257,32 @@ def _drafts_of(secs: List[str], delimited: bool) -> Tuple[List[str], List[List[s
         sp = re.split(r"\n\s*\n", sec.strip(), maxsplit=1)
         sp = sp if len(sp) == 2 else sec.strip().split("\n", 1)
         if len(sp) == 2 and _ws(sp[0]) and _ws(sp[1]):
-            pairs.append([_ws(sp[0]), _ws(sp[1])])
+            raw_t, body_t = _ws(sp[0]), _ws(sp[1])
+            clean_t = _strip_title_label(raw_t)
+            if [clean_t, body_t] not in pairs:
+                pairs.append([clean_t, body_t])
+            if raw_t != clean_t and [raw_t, body_t] not in pairs:
+                pairs.append([raw_t, body_t])
+    return blocks, pairs
+
+
+def _raw_drafts_of(secs: List[str], delimited: bool) -> Tuple[List[str], List[List[str]]]:
+    """yt.py exec 用に改行を保持した下書きと [題名, 本文] の組を返す。"""
+    blocks: List[str] = []
+    pairs: List[List[str]] = []
+    for sec in secs:
+        parts = [sec] + ([] if delimited else re.split(r"\n\s*\n", sec))
+        for p in parts:
+            s = p.strip()
+            if s and s not in blocks:
+                blocks.append(s)
+        sp = re.split(r"\n\s*\n", sec.strip(), maxsplit=1)
+        sp = sp if len(sp) == 2 else sec.strip().split("\n", 1)
+        if len(sp) == 2 and _ws(sp[0]) and sp[1].strip():
+            clean_t = _strip_title_label(sp[0])
+            pair = [clean_t, sp[1].strip()]
+            if pair not in pairs:
+                pairs.append(pair)
     return blocks, pairs
 
 
@@ -481,7 +516,12 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
     if not ops_raw:
         _fail(f"{doc} の返事「{reply or '未選択'}」は操作に結びついていません。choiceBindings に操作を書いた選択肢をボードで選んでもらうと通ります。")
     if note and not is_pure_evidence_note(note):
-        _fail(f"{doc} の返事には補足（{note[:40]}）があるため自動では通しません。補足を読んで項目を出し直し、ボードで補足なしに選んでもらうと通ります。")
+        how = (
+            "補足を証跡の URL だけにしてボードで選び直してもらうと通ります。"
+            if approval_evidence_url_prefixes()
+            else "補足を読んで項目を出し直し、ボードで補足なしに選んでもらうと通ります。"
+        )
+        _fail(f"{doc} の返事には補足（{note[:40]}）があるため自動では通しません。{how}")
     err = validate_item_choice_bindings_scope(doc, item, item.get("choiceBindings"), choices=choices, require_choices=True)
     if err:
         _fail(f"{doc}: {err}")
@@ -497,19 +537,31 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
         _fail(f"最新のボードでは {doc} の返事が取り消された・変わった・進め済みのどれかです。board pending で読み直し、必要ならボードで選び直してもらうと通ります。")
     secs, delimited, labeled, labels = _draft_sections(str(item.get("detail") or ""))
     all_drafts = _drafts_of(secs, delimited)
+    all_raw_drafts = _raw_drafts_of(secs, delimited)
     post_idx = [i for i, o in enumerate(ops_raw) if o["action"] == "external_post" and o["kind"] == "post"]
+    draft_idx = [i for i, o in enumerate(ops_raw) if o["action"] == "external_post" and o["kind"] in ("post", "approve", "request_changes", "close")]
     # 見出しに選択肢の文字列を書いた節があれば、選んだ選択肢の節だけを文面にする（ほかの選択肢の下書きは使わない）
     other = [str(c).strip() for c in choices if str(c).strip() and str(c).strip() != reply]
     mine = [sec for lb, sec in zip(labels, labeled) if _ws(reply) and _ws(reply) in _ws(lb)]
     if any(any(_ws(c) in _ws(lb) for c in other) for lb in labels) or mine:
-        labeled, all_drafts = mine, _drafts_of(mine, True)
-    if len(labeled) >= 2 and post_idx and len(labeled) != len(post_idx):
+        labeled, all_drafts, all_raw_drafts = mine, _drafts_of(mine, True), _raw_drafts_of(mine, True)
+    mapped_idx = draft_idx if (len(labeled) >= 2 and len(labeled) == len(draft_idx)) else post_idx
+    if len(labeled) >= 2 and mapped_idx and len(labeled) != len(mapped_idx):
         _fail(f"{doc} の detail に下書きの節が {len(labeled)} つあり、選んだ「{reply}」の投稿 {len(post_idx)} 件とどれが対応するか決まりません。節の見出し（--- の行）に選択肢の文字列を書くか、選択肢ごとに項目を分けると通ります。")
-    per_op = len(labeled) >= 2 and len(labeled) == len(post_idx)
+    per_op = len(labeled) >= 2 and len(labeled) == len(mapped_idx)
     ops: List[Obj] = []
     for i, o in enumerate(ops_raw):
-        drafts, pairs = _drafts_of([labeled[post_idx.index(i)]], True) if (per_op and i in post_idx) else all_drafts
+        if per_op and i in mapped_idx:
+            sec_i = [labeled[mapped_idx.index(i)]]
+            drafts, pairs = _drafts_of(sec_i, True)
+            raw_drafts, raw_pairs = _raw_drafts_of(sec_i, True)
+        elif o["action"] == "external_post" and o["kind"] == "approve" and (not delimited or not all_drafts[0] or (post_idx and len(secs) <= len(post_idx))):
+            drafts, pairs, raw_drafts, raw_pairs = [], [], [], []
+        else:
+            drafts, pairs = all_drafts
+            raw_drafts, raw_pairs = all_raw_drafts
         op: Obj = dict(o, n=i + 1, key=norm_target(o["target"], o["action"]), state=PENDING, drafts=drafts, pairs=pairs,
+                                     rawDrafts=raw_drafts, rawPairs=raw_pairs,
                                      title="" if len(ops_raw) > 1 else _ws(item.get("title")))
         if o["action"] == "merge":
             _merge_op_fields(op, item, entry, pr_meta_fetcher)

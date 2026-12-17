@@ -14,6 +14,7 @@
 - [ ] 未計測の提案である（本文に「未計測の提案」と書き、`測り方:` の行か「測り方」の見出しで、導入後に何をどう数えるかを書いた） / Unmeasured proposal (write "Unmeasured proposal" and how to measure under `How to measure:`)
 - [ ] 該当しない（`skills/` の手順を変えない不具合修正・機能改善・ドキュメントのみ等） / N/A (no change to `skills/` procedures)
 
-## ローカル検証 / Local Checks
+## ローカル検証・安全性 / Local Checks & Safety
 
 - [ ] `CONTRIBUTING.md` の「3. 手元での検証」の全コマンドが終了コード `0` で通過した / All local check commands in `CONTRIBUTING.md` passed
+- [ ] フック・停止ゲート・CI 検査を弱める／外す変更を含む場合、その対象と理由を「目的」に明記した（含まない場合はそのままチェック） / If any hook, stop-gate, or CI check is weakened or removed, its scope and rationale are explicitly documented above

@@ -53,16 +53,18 @@ def _is_pr_target(rec: Obj, op: Obj) -> bool:
 
 
 def _pick_draft(op: Obj) -> str:
-    drafts = op.get("drafts")
-    if isinstance(drafts, list) and drafts:
-        return str(drafts[0])
+    for k in ("rawDrafts", "drafts"):
+        drafts = op.get(k)
+        if isinstance(drafts, list) and drafts:
+            return str(drafts[0])
     return ""
 
 
 def _pick_title_body(op: Obj) -> Tuple[str, str]:
-    pairs = op.get("pairs")
-    if isinstance(pairs, list) and pairs and isinstance(pairs[0], list) and len(pairs[0]) == 2:
-        return str(pairs[0][0]), str(pairs[0][1])
+    for k in ("rawPairs", "pairs"):
+        pairs = op.get(k)
+        if isinstance(pairs, list) and pairs and isinstance(pairs[0], list) and len(pairs[0]) == 2:
+            return str(pairs[0][0]), str(pairs[0][1])
     title = str(op.get("title") or "").strip()
     body = _pick_draft(op)
     return title, body
