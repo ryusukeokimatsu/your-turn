@@ -35,4 +35,3 @@ python3 -B <your-turnのパス>/scripts/yt.py retro collect --replies-only --boa
      ```bash
      rm -rf ~/.config/your-turn ~/.local/state/your-turn ~/.local/state/board-guard
      ```
-   - `~/.local/state/stop-log/stop-log.jsonl` はほかのツールと共有の置き場なので、your-turn だけを外すときは消さずに残す（your-turn の行は `hook` が `your-turn:` で始まる）。

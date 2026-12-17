@@ -8,7 +8,7 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 - **スキル手順・設定例と現行実装のずれを解消しました**（`skills/board/playbooks/answer.md`・`skills/work/playbooks/decide.md`・`skills/work/playbooks/build.md`・`skills/pair/references/partners/`・`skills/principles/references/records.md`・`skills/setup/SKILL.md`・`docs/configuration.md`）: `answer.md` の並列委任テンプレートを `yt.py exec` に揃え、`decide.md` に残っていた廃止済みの自由文 `ペア:` 行案内を除去し、`pair` 各相手の役割・見出し参照を `SKILL.md` の「役割と相手の選び方」に統一し、`records.md` で紐づく PR がある判断（完了・中断・クローズ・撤回の理由を含む）を Issue と PR の両方に残すよう明記し、`profile.md` の雛形を 3 見出し構成へ揃えました。
 
 ### 改善
-- **`README.md`・`README.en.md` の概要と導入案内を簡潔化し、旧版履歴 `docs/changelog-v3.md` を削除しました**（`README.md`・`README.en.md`・`CHANGELOG.md`）。
+- **利用者・寄稿者向け文書の重複を整理し、ボード画面とライフサイクル図を現行仕様に合わせて更新しました**（`README.md`・`README.en.md`・`docs/threat-model.md`・`docs/lifecycle.md`・`docs/faq.md`・`docs/uninstall.md`・`CONTRIBUTING.md`・`images/hero.png`・`images/ogp.png`・`images/lifecycle-ja-*.svg`）: `README` の概要・導入案内と `docs/threat-model.md`・`CONTRIBUTING.md` の重複記述を簡潔化し、旧版履歴 `docs/changelog-v3.md` を削除しました。あわせて `hero.png`・`ogp.png`・`lifecycle-ja-*.svg` を現行のボード UI（項番 `#N`・`読んだもの:`・`Send to Claude`）と `yt.py exec` の流れに更新しました。
 
 ## [4.3.0] - 2026-12-17
 
