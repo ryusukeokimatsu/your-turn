@@ -160,7 +160,6 @@ body.dragging .drop.over{border-color:var(--you)}
   //   rank: TODO の中のおすすめの順番（数。小さいほど上）。付け方は board スキルの playbooks/collect/rank.md（新しく置く項目と、前後関係が変わる項目に付ける）。付けない項目は、順番のある項目のあとに updatedAt の新しい順で出す。
   //   rankReason: その順番にした理由を、どの事実で上にしたかで 1 行（改行なし）。することの下に薄く出す。rank を書くときは必ず書く。
   //   source: 集める手順で作った項目では "board"。ほかの手順とセッションが作った項目では入れない。session: 作業のセッションが自分の仕事について聞く項目では、そのセッションの ID（返事はそのセッションが読む）。doneBy: ユーザーの返事で済みにした項目では "user"。
-  //   assignedToMe: 集める手順で、自分が assignee の Linear の Issue として読んだ項目では true。停止ゲートは、この項目の Issue への人のメンションの無いコメントを止めない。ページは使わない。
   //   doneReason: 紐づく PR の本文に未チェックの確認項目を意図して残したまま DONE にする理由。ページは使わない。
   //   handledAt: 進めた返事の repliedAt の値。updatedAt: 書いた日時（ISO 8601）。
   // scripts/yt.py board writes が書く欄（Claude は直接書かない）:

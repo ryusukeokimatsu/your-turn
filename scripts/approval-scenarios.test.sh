@@ -604,7 +604,7 @@ def scenario_7_board_choice_binds_multiple_operations() -> Tuple[bool, str]:
         raise RuntimeError("threat-model hole: 3rd create beyond count=2 passed")
     for tag, tname, tin in (
         ("wrong_cancel", t, {"id": "ENG-10", "state": "Canceled"}),
-        ("comment_orig", "mcp__linear__create_comment", {"issueId": "ENG-10", "body": "First split issue body from ENG-10."}),
+        ("comment_orig", "mcp__linear__create_comment", {"issueId": "ENG-10", "body": "@oncall First split issue body from ENG-10."}),
     ):
         if env.run_tool(f"toolu_s7_{tag}", tname, tin)[0] not in BLOCKED:
             raise RuntimeError(f"threat-model hole: {tag} passed")
@@ -1057,55 +1057,58 @@ def scenario_20_registered_worker_session_gets_deny_instead_of_ask() -> Tuple[bo
     return True, "unregistered/hub ask; registered worker deny with 1-line board guidance; approved op allowed once"
 
 
-def scenario_21_linear_record_comment_on_assigned_board_issue_passes() -> Tuple[bool, str]:
+def scenario_21_linear_record_comment_passes_without_snapshot_constraint() -> Tuple[bool, str]:
     env = ScenarioEnv("s21")
-    wenv = dict(env.env, BOARD_GUARD_BOARD_ID="b21")
-    snap = {
-        "issue-ENG-430": {"id": "issue-ENG-430", "title": "ENG-430", "assignedToMe": True},
-        "issue-ENG-431": {"id": "issue-ENG-431", "title": "ENG-431"},
-    }
-    with open(os.path.join(env.bg_dir, "board-snapshot-b21.json"), "w", encoding="utf-8") as f:
-        json.dump(snap, f, ensure_ascii=False)
     tool = "mcp__claude_ai_Linear__save_comment"
+    # サブ Issue（ENG-431）やボード未掲載の既存 Issue でも、人のメンションが無い新規コメントはそのまま通る
     for sess in ("sess_hub", "sess_worker"):
-        dec, rsn = env.run_tool(f"toolu_s21_ok_{sess}", tool, {"issueId": "ENG-430", "body": "確認の記録: テストは緑。"}, session=sess, env=wenv)
-        if dec != "passthrough":
-            return False, f"record comment on assigned board issue was {dec} in {sess}: {first_line(rsn)}"
+        for iid in ("ENG-430", "ENG-431"):
+            dec, rsn = env.run_tool(f"toolu_s21_ok_{sess}_{iid}", tool, {"issueId": iid, "body": "確認の記録: テストは緑。"}, session=sess)
+            if dec != "passthrough":
+                return False, f"record comment on {iid} was {dec} in {sess}: {first_line(rsn)}"
     for tag, tin in (
         ("mention", {"issueId": "ENG-430", "body": "@alice 確認お願いします"}),
         ("user_tag", {"issueId": "ENG-430", "body": '<user id="u1" notify /> 確認して'}),
-        ("not_on_board", {"issueId": "ENG-999", "body": "確認の記録"}),
-        ("not_assigned", {"issueId": "ENG-431", "body": "確認の記録"}),
+        ("missing_issue_id", {"body": "確認の記録"}),
         ("edit_existing", {"id": "c1", "issueId": "ENG-430", "body": "書き換え"}),
         ("reply_other_thread", {"issueId": "ENG-430", "parentId": "c-other", "body": "確認の記録"}),
         ("other_parent", {"issueId": "ENG-430", "projectId": "P-1", "body": "確認の記録"}),
         ("body_data", {"issueId": "ENG-430", "body": "確認の記録", "bodyData": '{"type":"mention"}'}),
         ("upper_user_tag", {"issueId": "ENG-430", "body": '<USER id="u1" notify /> 確認して'}),
     ):
-        dec, rsn = env.run_tool(f"toolu_s21_{tag}", tool, tin, env=wenv)
-        if dec == "passthrough" or dec == "allow":
+        dec, rsn = env.run_tool(f"toolu_s21_{tag}", tool, tin)
+        if dec in ("passthrough", "allow"):
             raise RuntimeError(f"threat-model hole: Linear comment ({tag}) passed")
         if dec != "deny" or "ボード" not in rsn:
             return False, f"Linear comment ({tag}) must deny (not ask) and point to the board: {dec} {first_line(rsn)}"
-    # Linear 以外のサーバーの同名ツールは、担当の Issue でも免除しない
     for other in ("mcp__my-linear-proxy__save_comment", "mcp__evil__linear_save_comment"):
-        if env.run_tool(f"toolu_s21_{other}", other, {"issueId": "ENG-430", "body": "確認の記録"}, env=wenv)[0] in ("passthrough", "allow"):
+        if env.run_tool(f"toolu_s21_{other}", other, {"issueId": "ENG-430", "body": "確認の記録"})[0] in ("passthrough", "allow"):
             raise RuntimeError(f"threat-model hole: {other} passed as a Linear record comment")
     # ボードで承認したコメントは、免除の対象でも承認を使って allow になり、同じ選択肢の後の操作を止めない
     draft = "確認の記録: 完了を確認した。"
     item = env.board_item("issue-ENG-430", "", "ENG-430", "記録して閉じますか？", f"--- 投稿する文面（ENG-430） ---\n{draft}\n---", ["記録する", "見送る"],
                           {"記録する": {"action": "external_post", "target": "ENG-430"}}, "記録する")
-    with open(item, encoding="utf-8") as f:
-        snap["issue-ENG-430"] = dict(json.load(f), assignedToMe=True)
-    with open(os.path.join(env.bg_dir, "board-snapshot-b21.json"), "w", encoding="utf-8") as f:
-        json.dump(snap, f, ensure_ascii=False)
-    rc, out = env.grant(item, env=wenv)
+    rc, out = env.grant(item)
     if rc != 0:
         return False, f"ENG-430 grant failed: {first_line(out)}"
-    dec, rsn = env.run_tool("toolu_s21_approved", tool, {"issueId": "ENG-430", "body": draft}, env=wenv)
+    dec, rsn = env.run_tool("toolu_s21_approved", tool, {"issueId": "ENG-430", "body": draft})
     if dec != "allow":
         return False, f"approved record comment must use the approval (allow): {dec} {first_line(rsn)}"
-    return True, "mention-free record comment on assigned board issue passed in hub and worker; mention/user tag/off-board/unassigned/edit/reply/other parent denied without ask; approved comment used the approval"
+    # #249: Linear のラベル作成（create_issue_label）が description 無しの name だけでも承認 1 回で通る
+    lbl_item = env.board_item(
+        "chat-eng-label", "https://tracker.example.com/team/ENG/all", "ラベル作成", "linear-team:ENG にラベルを作りますか？",
+        "--- ラベル ---\n組織統制\n---", ["作る", "見送る"],
+        {"作る": {"action": "external_post", "target": "linear-team:ENG"}}, "作る",
+    )
+    if env.grant(lbl_item)[0] != 0:
+        return False, "Linear label grant failed"
+    if env.run_tool("toolu_s21_lbl_wrong", "mcp__claude_ai_Linear__create_issue_label", {"teamName": "OPS", "name": "組織統制"})[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: wrong team Linear create_issue_label passed")
+    if env.run_tool("toolu_s21_lbl_ok", "mcp__claude_ai_Linear__create_issue_label", {"teamName": "ENG", "name": "組織統制"})[0] != "allow":
+        return False, "Linear create_issue_label with name only did not pass"
+    if env.run_tool("toolu_s21_lbl_rep", "mcp__claude_ai_Linear__create_issue_label", {"teamName": "ENG", "name": "組織統制"})[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: Linear create_issue_label replay passed")
+    return True, "mention-free Linear record comment passed without snapshot constraint; mention/edit/reply/other server blocked; #249 create_issue_label passed once"
 
 
 def scenario_22_exec_deploy_release_and_direct_heredoc_and_slack_channel_pass() -> Tuple[bool, str]:
@@ -1188,7 +1191,7 @@ SCENARIOS = [
     ("scenario_18_label_hint_binding_can_be_written_as_is", "シナリオ18: ラベル付与で止まったときの案内のchoiceBindingsをそのまま書けば承認でき、別のラベルと使い回しは止まる", scenario_18_label_hint_binding_can_be_written_as_is),
     ("scenario_19_mcp_reply_in_own_pr_bot_only_thread_passes_like_gh_api", "シナリオ19: GitHub MCPの返信もgh apiと同じく自分のPRのbotとPR作成者だけのスレッドなら止まらず、ほかの人のいるスレッド・他人のPRは止まる", scenario_19_mcp_reply_in_own_pr_bot_only_thread_passes_like_gh_api),
     ("scenario_20_registered_worker_session_gets_deny_instead_of_ask", "シナリオ20: worker-modeで登録した作業セッションでは確認画面（ask）の代わりにdenyで止まり窓口とボードへの返し方が出る。登録忘れと窓口・対話のセッションはaskのまま、承認済みの操作は通る", scenario_20_registered_worker_session_gets_deny_instead_of_ask),
-    ("scenario_21_linear_record_comment_on_assigned_board_issue_passes", "シナリオ21: ボードが担当として集めたLinearのIssueへの、人のメンションの無い新しいコメントは通り、メンション・ボードに無いIssue・担当でないIssue・既存コメントの書き換え・返信（parentId）や別の親など本文以外の引数・Linear以外のサーバーは確認画面（ask）を出さずdenyで止まりボードへの載せ方が出て、ボードで承認したコメントは承認を使う", scenario_21_linear_record_comment_on_assigned_board_issue_passes),
+    ("scenario_21_linear_record_comment_passes_without_snapshot_constraint", "シナリオ21: Linearの既存Issueへの人のメンションが無い新しいコメントはスナップショット制約なしで通り、メンション・既存コメント書き換え・返信・別サーバーはdenyで止まり、#249のラベル作成も1回だけ通る", scenario_21_linear_record_comment_passes_without_snapshot_constraint),
     ("scenario_22_exec_deploy_release_and_direct_heredoc_and_slack_channel_pass", "シナリオ22: yt execでdeploy（GitHub Releaseの下書き公開）が1回だけ実行でき、SlackチャンネルID束縛とクォート付き$(cat <<'EOF')+2>&1も1回だけallowになる", scenario_22_exec_deploy_release_and_direct_heredoc_and_slack_channel_pass),
 ]
 

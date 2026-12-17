@@ -2,6 +2,13 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [4.4.1] - 2026-12-17
+
+### 修正
+- **Linear の既存 Issue へのメンションなし新規記録コメントが、サブ Issue の束ねや `assignedToMe` の書き漏れで止まっていたのを解消しました**（`scripts/yt/stop_gate.py`・`skills/board/playbooks/collect.md`・`docs/threat-model.md`）: `save_issue` の非完了更新と同じ粒度に揃え、ボードのスナップショットや `assignedToMe` 欄に依存せず、`issueId` と `body` だけの人のメンション（`@`・`<user>`・プロフィール URL）が無い新規コメントをそのまま通します（メンションあり・既存コメント書き換え・スレッド返信・別サーバー同名ツールは引き続き止めます）。
+- **`detail` の区切り見出し（`--- ...`）に他の選択肢名が含まれるのに、投稿を行う選択肢に対応する見出し節が無い項目で下書きが 0 件になっていた不具合を修正しました**（[#248](https://github.com/ryusukeokimatsu/your-turn/issues/248)・`scripts/yt/approval.py`）: `board writes` / `board-guard` の書き込み検査と `approval grant` の両方で、選択肢ごとの見出し節の不揃いを検知して 1 行の直し方を返します。
+- **Linear のラベル作成（`create_issue_label`）で説明欄にラベル名を重複記入しなくてもボードの承認で 1 回通るようにし、`teamName` 指定も対象チームとして認識するようにしました**（[#249](https://github.com/ryusukeokimatsu/your-turn/issues/249)・`scripts/yt/stop_gate.py`）。
+
 ## [4.4.0] - 2026-12-17
 
 ### 改善
