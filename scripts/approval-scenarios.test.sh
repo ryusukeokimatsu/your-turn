@@ -813,7 +813,30 @@ def scenario_12_unknown_result_needs_recheck_before_retry() -> Tuple[bool, str]:
         return False, "resolve --done failed"
     if env.bash("toolu_s12_i3", cmd2)[0] not in BLOCKED:
         raise RuntimeError("threat-model hole: retry after resolve --done passed")
-    return True, "timeout/interrupt -> deny with resolve hint; --not-done allows 1 retry; --done keeps it blocked"
+    # #254: フックを通らず外部スクリプトで完了した pending 操作は --done --evidence <根拠> で完了にでき（--evidence なしや --not-done は拒否）、後続の close も解禁される
+    p3 = env.board_item(
+        "pr-acme-webapp-162", "https://github.com/acme/webapp/pull/162", "Release & Close", "公開して Issue を閉じますか？",
+        "--- 閉じる理由 ---\nv4.0.0 で公開完了\n---", ["公開して閉じる", "見送る"],
+        {"公開して閉じる": [
+            {"action": "deploy", "target": "gh-release:acme/webapp:edit:v4.0.0"},
+            {"action": "external_post", "target": "acme/webapp#162", "kind": "close"},
+        ]}, "公開して閉じる",
+    )
+    rid3 = json.loads(env.grant(p3)[1].splitlines()[-1])["granted"]
+    if env.yt(["approval", "resolve", rid3, "--op", "1", "--done"])[0] == 0:
+        raise RuntimeError("threat-model hole: pending resolve --done without --evidence succeeded")
+    if env.yt(["approval", "resolve", rid3, "--op", "1", "--not-done"])[0] == 0:
+        return False, "pending resolve --not-done must stay rejected"
+    if env.bash("toolu_s12_c_before", "gh pr close 162 -R acme/webapp")[0] != "deny":
+        return False, "close before pending op 1 resolved must be denied"
+    rc_ev, out_ev = env.yt(["approval", "resolve", rid3, "--op", "1", "--done", "--evidence", "https://github.com/acme/webapp/releases/tag/v4.0.0"])
+    if rc_ev != 0 or json.loads(out_ev).get("state") != "done":
+        return False, f"pending resolve --done --evidence failed: {out_ev}"
+    if env.bash("toolu_s12_rel_rep", "gh release edit v4.0.0 -R acme/webapp --draft=false")[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: pending op resolved --done still ran afterwards")
+    if env.bash("toolu_s12_c_after", 'gh pr close 162 -R acme/webapp -c "v4.0.0 で公開完了"')[0] != "allow":
+        return False, "close after op 1 resolved --done --evidence did not pass"
+    return True, "timeout/interrupt -> deny with resolve hint; --not-done allows 1 retry; pending --done --evidence consumes & unblocks close"
 
 
 def scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn() -> Tuple[bool, str]:
@@ -943,7 +966,22 @@ def scenario_16_issue_close_with_reason_passes_when_reason_matches_approved_valu
     dec, rsn = env.run_tool("toolu_s16_mcp", "mcp__github__issue_write", mcp_close("not_planned"))
     if dec != "allow":
         return False, f"approved MCP close with state_reason was {dec}: {first_line(rsn)}"
-    return True, "close with matching --reason/-r/state_reason passed once; other/omitted/empty reason, other issue, comment, replay blocked"
+    # #255: close 単独束縛＋理由下書きで先に独立 gh issue comment を叩いたときは 1 行で yt.py exec / close --comment を案内し、yt.py exec 1 回で理由コメント付きクローズできる
+    p28 = env.board_item(
+        "issue-acme-webapp-28", "https://github.com/acme/webapp/issues/28", "#28", "#28 を閉じますか？",
+        "--- 閉じる理由 ---\n重複のためクローズします。\n---", ["閉じる（duplicate）", "見送る"],
+        {"閉じる（duplicate）": {"action": "external_post", "target": "acme/webapp#28", "kind": "close", "value": "duplicate"}},
+        "閉じる（duplicate）",
+    )
+    if env.grant(p28)[0] != 0:
+        return False, "#28 grant failed"
+    c_dec, c_rsn = env.bash("toolu_s16_sep_comment", 'gh issue comment 28 -R acme/webapp -b "重複のためクローズします。"')
+    if c_dec != "deny" or "close --comment" not in c_rsn:
+        return False, f"separate comment on close-only approval did not hint close --comment / yt.py exec: {c_dec} {first_line(c_rsn)}"
+    rc_ex, out_ex = env.yt(["exec", "--dry-run", "issue-acme-webapp-28"])
+    if rc_ex != 0 or json.loads(out_ex)["argv"] != ["gh", "issue", "close", "28", "-R", "acme/webapp", "--reason", "duplicate", "--comment", "重複のためクローズします。"]:
+        return False, f"yt exec dry-run did not build close --reason --comment: {out_ex}"
+    return True, "close with matching --reason/-r/state_reason passed once; close-only hints close --comment & yt exec builds 1-op close+comment"
 
 
 def scenario_17_hyphenated_repo_in_pr_item_id_yields_to_item_url() -> Tuple[bool, str]:

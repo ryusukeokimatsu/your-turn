@@ -656,7 +656,14 @@ def gate(hit: Obj, inv: str, tool_use_id: str, transcript_path: str, fetchers: O
             if op.get("action") != action or op.get("key") not in keys:
                 continue
             if not _kind_value_matches(op, kind, parts if isinstance(parts, list) else None):
-                near = near or f"ボード項目 {rec['item']} の承認（{op.get('kind') or action}）と、種類か値が違います"
+                if op.get("kind") == "close" and kind == "post" and op.get("state") in (PENDING, RUNNING):
+                    near = near or (
+                        f"ボード項目 {rec['item']} の承認は close のみです（独立したコメント投稿は別束縛）。"
+                        "GitHub の Issue / PR は `yt.py exec` または `gh issue/pr close --comment` なら現在の close 承認 1 回で理由コメント付きで閉じられます"
+                        "（Linear のメンションなし新規記録コメントは承認不要）"
+                    )
+                else:
+                    near = near or f"ボード項目 {rec['item']} の承認（{op.get('kind') or action}）と、種類か値が違います"
                 continue
             if merge and op.get("state") in (PENDING, RUNNING):
                 why = _merge_check(op, next(m[1] for m in merge if m[0] == op["key"]), fetchers, dl)
@@ -744,21 +751,31 @@ def config_edit_approved(paths: List[str]) -> bool:
 
 def cmd_resolve(args: argparse.Namespace) -> int:
     p = os.path.join(approval_dir(), f"{args.record}.json")
+    ev = str(getattr(args, "evidence", "") or "").strip()
     with _lock(approval_dir()):
         rec = next((r for q, r in _records(approval_dir()) if q == p), None)
         if rec is None or not 1 <= args.op <= len(rec["ops"]):
             _fail(f"承認記録 {args.record} の操作 {args.op} がありません。`yt.py approval status` で記録と操作の番号を確かめると通ります。")
         op = rec["ops"][args.op - 1]
-        if op.get("state") not in (RUNNING, UNKNOWN):
-            _fail(f"操作 {args.op} は {op.get('state')} です。resolve は実行中か結果不明の操作にだけ使えます。")
-        if op.get("state") == RUNNING and args.not_done:
+        st_cur = op.get("state")
+        if args.done and st_cur == PENDING:
+            if not ev:
+                _fail(f"操作 {args.op} は pending です。フックを通らず外部で済ませた操作を --done にするときは、送信先で確認した根拠（URL など）を `--evidence <根拠>` で添えてください。")
+        elif st_cur not in (RUNNING, UNKNOWN):
+            _fail(f"操作 {args.op} は {st_cur} です。resolve は実行中・結果不明の操作、または `--done --evidence <根拠>` つきの pending 操作にだけ使えます。")
+        if st_cur == RUNNING and args.not_done:
             out = _transcript_outcome(str(op.get("tp") or ""), str(op.get("tu") or ""))
             if out == "executed" or (out == "none" and time.time() - float(op.get("at") or 0) < STALE_RUNNING_SECONDS):
                 _fail(f"操作 {args.op} は{'実行済みの記録があります' if out == 'executed' else 'まだ実行中の可能性があります'}。"
                       f"{'送信先で結果を確かめて --done にする' if out == 'executed' else '実行が終わるのを待つ（' + str(STALE_RUNNING_SECONDS // 60) + ' 分たっても結果が無ければ --not-done を受け付ける）'}と通ります。")
         op["state"] = DONE if args.done else PENDING
+        if args.done and ev:
+            op["resolvedEvidence"] = ev
         _write(p, rec)
-    print(json.dumps({"record": args.record, "op": args.op, "state": op["state"]}, ensure_ascii=False))
+    res: Obj = {"record": args.record, "op": args.op, "state": op["state"]}
+    if args.done and ev:
+        res["evidence"] = ev
+    print(json.dumps(res, ensure_ascii=False))
     return 0
 
 
@@ -769,9 +786,10 @@ def main(argv: Optional[List[str]] = None, pr_meta_fetcher: PrMetaFetcher = None
     gr.add_argument("--from-board", required=True, help="項目の JSON・read_db の書き出しフォルダ・項目 ID")
     gr.add_argument("--board-item", default="", help="書き出しフォルダから選ぶ項目 ID")
     sub.add_parser("status", help="記録と操作ごとの状態を出す")
-    rs = sub.add_parser("resolve", help="実行中・結果不明の操作を、送信先を読み直した結果で直す")
+    rs = sub.add_parser("resolve", help="実行中・結果不明（または外部で完了確認済みの pending）操作を、送信先を読み直した結果で直す")
     rs.add_argument("record")
     rs.add_argument("--op", type=int, required=True)
+    rs.add_argument("--evidence", default="", help="pending の操作を --done にするときに必須の確認根拠（URL など）")
     g = rs.add_mutually_exclusive_group(required=True)
     g.add_argument("--done", action="store_true")
     g.add_argument("--not-done", action="store_true")
