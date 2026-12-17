@@ -2,6 +2,12 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [4.4.3] - 2026-12-17
+
+### 改善
+- **フックを通らない外部スクリプト等で完了した承認操作（`pending`）を、確認根拠つきで `done` にできるようにしました**（[#254](https://github.com/ryusukeokimatsu/your-turn/issues/254)・`scripts/yt/approval.py`・`skills/board/playbooks/answer.md`）: `yt.py approval resolve <記録> --op <番号> --done --evidence <確認先URL等>` で `pending` 操作を完了として消費でき、同じ選択肢の後続 `close` 操作や完了後の記録整理が詰まらないようになります（`--evidence` なしおよび `--not-done` は引き続き拒否します）。
+- **「閉じる」選択肢（`kind: "close"`）で理由コメントの別送による選び直し 1 往復が起きないよう手順と停止ゲートの案内を改善しました**（[#255](https://github.com/ryusukeokimatsu/your-turn/issues/255)・`scripts/yt/approval.py`・`skills/board/references/items.md`）: `detail` の `--- 閉じる理由 ---` 節に理由を書けば GitHub は `yt.py exec`（`gh issue/pr close --comment`）で `close` 単独承認のまま 1 回で理由コメント付きクローズができ（Linear のメンションなし理由コメントも `close` 単独で通過）、誤って別コマンドのコメント投稿を先に実行したときも停止ゲートが `yt.py exec` / `close --comment` への切り替えを 1 行で案内します。
+
 ## [4.4.2] - 2026-12-17
 
 ### 改善
