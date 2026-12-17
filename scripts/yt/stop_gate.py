@@ -3,7 +3,7 @@
 import hashlib, json, os, re, shlex, shutil, subprocess, sys, time
 from typing import Callable, Dict, List, Optional, Tuple
 
-from yt.approval import FULL_HEX_OID_RE, GH_RELEASE_RE, GRANT, NOT_RUN_ERROR_RE, SLUG_ONLY_RE, UNKNOWN_ERROR_RE, _snapshot, finish, gate
+from yt.approval import FULL_HEX_OID_RE, GH_RELEASE_RE, GRANT, NOT_RUN_ERROR_RE, SLUG_ONLY_RE, UNKNOWN_ERROR_RE, finish, gate
 
 HDoc = Tuple[str, bool, bool]
 BotThreadChecker = Optional[Callable[..., bool]]
@@ -730,7 +730,7 @@ def _extract_mcp_targets(tool_name: str, ti: dict) -> Tuple[List[str], bool]:
     tgts = ([f"{o}/{r}#{pn}" if pn.isdigit() else f"{o}/{r}"] if (o and r) else []) + [
         ti[k].strip() for k in ("channel", "channel_id", "channelId", "room_id", "to", "id", "issueId", "issue_id", "identifier", "session_id") if isinstance(ti.get(k), str) and ti[k].strip()
     ]
-    team = _s(ti, "team", "teamId")
+    team = _s(ti, "team", "teamId", "teamName")
     if team and not any(ti.get(k) for k in ("id", "issueId", "issue_id", "identifier")):
         tgts.append(f"linear-team:{team}")
     return (tgts, True) if tgts else ([tool_name], False)
@@ -777,9 +777,9 @@ def _detect_mcp_hits(tool_name: str, ti: object, bot_check: BotThreadChecker = N
         return []
     tgts, concrete = ([str(ti["urlOrId"]).strip()], True) if ("submit_diff_review" in tl and _s(ti, "urlOrId")) else _extract_mcp_targets(tool_name, ti)
     m_parts = [f"S:{st_l or _s(ti, 'state_reason').replace('_',' ')}"] if m_kind == "close" else []
-    # 担当の Linear Issue への記録のコメントは承認不要
-    iid, lc = "issue-" + _s(ti, "issueId").lower(), re.fullmatch(r"mcp__(?:claude_ai_)?linear__(?:save|create)_comment", tl)
-    free = lc and set(ti) <= {"issueId", "body"} and not re.search(r"@\w|<\s*user|/profiles/", _s(ti, "body"), re.I) and any(k.lower() == iid and isinstance(v, dict) and v.get("assignedToMe") is True for k, v in (_snapshot()[0] or {}).items())
+    # Linear の既存 Issue への、人のメンションが無い新規コメント（進捗・確認記録）は承認不要（save_issue の非完了更新と同じ粒度）
+    lc = re.fullmatch(r"mcp__(?:claude_ai_)?linear__(?:save|create)_comment", tl)
+    free = bool(lc and _s(ti, "issueId") and set(ti) <= {"issueId", "body"} and not re.search(r"@\w|<\s*user|/profiles/", _s(ti, "body"), re.I))
     return [_hit("external_post", tool_name, tgts, postKind=m_kind, postParts=m_parts, strictAllow=concrete, noAsk=bool(lc), free=free)]
 
 

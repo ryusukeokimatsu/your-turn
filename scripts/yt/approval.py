@@ -199,6 +199,35 @@ def _check_item_target_scope(doc_id: str, item: Obj, act: str, raw_target: str, 
     return None
 
 
+def _check_choice_heading_drafts(item: Obj, cb_val: object, choices: object = None) -> Optional[str]:
+    """detail の区切り見出し（--- ...）に選択肢名を書いたとき、下書き必須の選択肢が 0 件にならないか確かめる（#248）。"""
+    if str(item.get("column") or "you") in ("waiting", "done"):
+        return None
+    detail = str(item.get("detail") or "").strip()
+    if not detail:
+        return None
+    live = strip_tombstones_dict(cb_val)
+    all_choices = [str(c).strip() for c in (choices if isinstance(choices, list) else list(live.keys())) if str(c).strip()]
+    if len(all_choices) < 2:
+        return None
+    _secs, _delim, labeled, labels = _draft_sections(detail)
+    if not labels:
+        return None
+    for k, b in live.items():
+        ops_k = expand_choice_binding_ops(b) or []
+        if not any(o["action"] == "external_post" and o["kind"] in ("post", "request_changes") for o in ops_k):
+            continue
+        other = [c for c in all_choices if c != k]
+        if any(any(_ws(c) in _ws(lb) for c in other) for lb in labels):
+            mine = [sec for lb, sec in zip(labels, labeled) if _ws(k) and _ws(k) in _ws(lb)]
+            if not _raw_drafts_of(mine, True)[0]:
+                return (
+                    f"detail の区切り見出し（--- ...）に他の選択肢名が含まれていますが、投稿を行う選択肢 {k!r} に対応する見出し節がありません。"
+                    "選択肢ごとに見出し節を揃えるか、見出しから選択肢名を外してください"
+                )
+    return None
+
+
 def validate_item_choice_bindings_scope(
     doc_id: str, item: Obj, cb_val: object, choices: object = None,
     require_choices: bool = False, allow_all_deleted: bool = False, scope_known: bool = True,
@@ -211,7 +240,7 @@ def validate_item_choice_bindings_scope(
             err = _check_item_target_scope((doc_id or "").strip(), item, op["action"], op["target"], scope_known=scope_known, label=k)
             if err:
                 return err
-    return None
+    return _check_choice_heading_drafts(item, cb_val, choices=choices)
 
 
 # ---- 下書き（承認した文面） ----
@@ -518,6 +547,8 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
     mine = [sec for lb, sec in zip(labels, labeled) if _ws(reply) and _ws(reply) in _ws(lb)]
     if any(any(_ws(c) in _ws(lb) for c in other) for lb in labels) or mine:
         labeled, all_raw_drafts = mine, _raw_drafts_of(mine, True)
+        if not all_raw_drafts[0] and any(o["action"] == "external_post" and o["kind"] in ("post", "request_changes") for o in ops_raw):
+            _fail(f"{doc} の detail の見出し（--- ...）に他の選択肢名が含まれているため、選んだ「{reply}」の下書きが 0 件になりました。見出しを選択肢ごとに揃えて項目を出し直すと通ります。")
     mapped_idx = draft_idx if (len(labeled) >= 2 and len(labeled) == len(draft_idx)) else post_idx
     if len(labeled) >= 2 and mapped_idx and len(labeled) != len(mapped_idx):
         _fail(f"{doc} の detail に下書きの節が {len(labeled)} つあり、選んだ「{reply}」の投稿 {len(post_idx)} 件とどれが対応するか決まりません。節の見出し（--- の行）に選択肢の文字列を書くか、選択肢ごとに項目を分けると通ります。")

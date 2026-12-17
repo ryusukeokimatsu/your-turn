@@ -317,6 +317,31 @@ try:
 except SystemExit as exc:
     assert "マージ先" in str(exc), exc
 
+# 3g. #248: detail の区切り見出し（--- ...）に他の選択肢名が含まれるのに投稿を行う選択肢の見出し節が無い場合は validate_item_choice_bindings_scope と cmd_grant の両方で拒否する
+bad_248 = {
+    "id": "chat-248",
+    "column": "you",
+    "title": "起票案",
+    "url": "https://github.com/acme/app",
+    "ask": "どちらで起票するか",
+    "detail": "おすすめ: A案で起票する\n根拠: 確認済み\n--- 起票本文 ---\nA案の件名\n\nA案の本文\n---\n--- B案で起票する場合の文面 ---\nB案の件名\n\nB案の本文\n---",
+    "choices": ["A案で起票する", "B案で起票する"],
+    "choiceBindings": {
+        "A案で起票する": {"action": "external_post", "target": "acme/app", "kind": "post"},
+        "B案で起票する": {"action": "external_post", "target": "acme/app", "kind": "post"},
+    },
+    "reply": "A案で起票する",
+    "repliedAt": "2026-12-16T10:10:00Z",
+}
+err_248 = approval.validate_item_choice_bindings_scope("chat-248", bad_248, bad_248["choiceBindings"], choices=bad_248["choices"], require_choices=True)
+assert err_248 and "A案で起票する" in err_248, err_248
+p_248 = write_item("bad-248.json", bad_248)
+try:
+    grant(p_248)
+    raise AssertionError("expected #248 SystemExit")
+except SystemExit as exc:
+    assert "A案で起票する" in str(exc) or "下書き" in str(exc), exc
+
 print("OK_PY")
 PY
 )"

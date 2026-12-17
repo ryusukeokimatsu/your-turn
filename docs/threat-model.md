@@ -33,7 +33,7 @@
 - `config.json` の `personalRepos` に登録した自分専用リポジトリへの `gh issue create|comment|edit`
 - `gh pr create`・`gh pr edit`（題名・本文のみ）・PR ブランチへの `base` 取り込み（`PUT repos/<owner>/<repo>/pulls/<番号>/update-branch`）・自分自身の `assignees` 追加と同等な `gh api` 呼び出し
 - 自分の PR で、bot と自分だけが発言しているレビュースレッドへのメンション（`@`）なし返信
-- ボードが自分の担当（`assignedToMe: true`）として集めた Linear Issue への、メンションなし新規コメント（条件外は二重承認を避けるため `deny` で止め、ボード掲載を促す）
+- Linear の既存 Issue への、メンションなし新規コメント（`issueId` と `body` のみ。メンション・既存コメント書き換え・スレッド返信などの条件外は二重承認を避けるため `deny` で止め、ボード掲載を促す）
 
 ## 承認記録と構造化実行
 
