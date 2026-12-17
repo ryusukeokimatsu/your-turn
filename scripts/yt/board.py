@@ -301,68 +301,6 @@ def _is_forwarded(item, pending_replies):
     return bool(latest_at) and iso_ge(fwd, latest_at)
 
 
-def _inspect_session_health(session_log: str = ""):
-    """現在の窓口セッション記録（--session-log / CLAUDE_TRANSCRIPT_PATH / CLAUDE_SESSION_ID）から応答数・コンパクション発生を軽量計測する。"""
-    target = os.path.expanduser(session_log) if session_log else ""
-    if not target:
-        env_tp = os.environ.get("CLAUDE_TRANSCRIPT_PATH", "").strip()
-        if env_tp:
-            target = os.path.expanduser(env_tp)
-    if not target:
-        sid = os.environ.get("CLAUDE_SESSION_ID", "").strip()
-        if sid and re.fullmatch(r"[A-Za-z0-9_.-]+", sid):
-            proj_root = os.path.expanduser("~/.claude/projects")
-            hits = glob.glob(os.path.join(proj_root, "*", f"{sid}.jsonl"))
-            if hits:
-                target = hits[0]
-    if not target or not os.path.isfile(target):
-        return None
-    seen_turns = set()
-    anon_turns = 0
-    compactions = 0
-    compact_summaries = 0
-    try:
-        with open(target, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if '"assistant"' in line:
-                    try:
-                        d = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(d, dict) or d.get("type") != "assistant" or d.get("isSidechain"):
-                        continue
-                    msg = d.get("message") if isinstance(d.get("message"), dict) else {}
-                    turn_key = msg.get("id") or d.get("requestId") or d.get("uuid")
-                    if isinstance(turn_key, str) and turn_key:
-                        seen_turns.add(turn_key)
-                    else:
-                        anon_turns += 1
-                elif '"compact_boundary"' in line or '"isCompactSummary"' in line:
-                    try:
-                        d = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(d, dict):
-                        continue
-                    if d.get("type") == "system" and d.get("subtype") == "compact_boundary":
-                        compactions += 1
-                    elif d.get("isCompactSummary") is True and not d.get("isSidechain"):
-                        compact_summaries += 1
-    except OSError:
-        return None
-    if compactions == 0 and compact_summaries > 0:
-        compactions = compact_summaries
-    turns = len(seen_turns) + anon_turns
-    rotate = compactions >= 1
-    res = {"turns": turns, "compactions": compactions, "rotateRecommended": rotate}
-    if rotate:
-        res["message"] = (
-            f"この窓口セッションでコンパクション（{compactions} 回）が発生しています。"
-            "このラウンドのボード反映完了後に switch.md に従って新しいセッションへ窓口を引き継いでください（`窓口を引き継いで <このセッションID>`）。"
-        )
-    return res
-
-
 def _waiting_findings(folder, github_provider=None):
     """WAITING・ON HOLD の待ち先を照合し、動かす判断が要る項目だけを [{section, items}] で返す（check done・woken と同じ判定）。
     返事の保存では updatedAt が進まず、外の変化もボードに出ないため、差分読みだけでは拾えない。"""
@@ -506,9 +444,6 @@ def pending(args, github_provider=None):
             "items": plan_items,
             "waiting": _waiting_findings(args.board, github_provider),
         }
-        sess_health = _inspect_session_health(getattr(args, "session_log", ""))
-        if sess_health is not None:
-            manifest["sessionHealth"] = sess_health
         json.dump(manifest, sys.stdout, ensure_ascii=False, indent=2)
         print()
         return
@@ -829,7 +764,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                     f'この返事を踏まえた更新・聞き直しなら "handled": "{old_replied}"（または "handled": true）を指定してください'
                 )
         moved = old is not None and any(k in change and change[k] != old.get(k) for k in ("column", "ask"))
-        # 列か ask が変わるときに既存 detail を意図せず空で潰す事故を防ぐ（done 移行と明示 detail: "" は許可）
+        # 列か ask が変わるときに既存 detail・choices・choiceBindings を意図せず空で潰す事故を防ぐ
         if (
             moved
             and "detail" not in change
@@ -840,6 +775,22 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 f"{item_id}: column または ask を変える変更に detail がありません（既存の detail が空で消えます）。"
                 '引き継ぐ本文を detail に書くか、意図的に空にするときは "detail": "" を明示してください'
             )
+        eff_target_col = change.get("column") if "column" in change else ((old.get("column") or "you") if old is not None else "you")
+        old_choices = [str(c) for c in ((old or {}).get("choices") or []) if isinstance(c, str) and c.strip()]
+        old_cb = strip_tombstones_dict((old or {}).get("choiceBindings")) if old is not None else {}
+        if moved and eff_target_col not in ("waiting", "done"):
+            if "choices" not in change and (old_choices or (old or {}).get("column") == "waiting"):
+                sys.exit(
+                    f"{item_id}: TODO の項目で column または ask を変える変更に choices がありません（choices が空になります）。"
+                    '選択肢を choices に書くか、意図的に空にするときは "choices": [] を明示してください'
+                )
+            if "choices" in change and "choiceBindings" not in change and old_cb:
+                new_ch = [str(c) for c in (change.get("choices") or []) if isinstance(c, str) and c.strip()]
+                if new_ch:
+                    sys.exit(
+                        f"{item_id}: column または ask を変える変更に choices だけがあり choiceBindings がありません（既存の choiceBindings が空で消えます）。"
+                        '引き続き使う束縛を choiceBindings に書くか、意図的に外すときは "choiceBindings": null を明示してください'
+                    )
         # 列か ask が変わるときだけ、前の聞き方の欄を空にする。どちらも変わらなければ、指定した欄だけを書く
         # （ユーザーが付けた hold などを、関係の無い書き込みで消さないため）
         cleaned = {k: v for k, v in change.items() if k not in FORBIDDEN}
@@ -936,7 +887,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 data["column"] = "waiting" if has_wait else "you"
                 if not has_wait and (raw_wait is None or isinstance(raw_wait, str)):
                     data.pop("waitFor", None)
-            elif "waitFor" not in change:
+            elif "waitFor" not in change or change.get("waitFor") is None or (
+                isinstance(change.get("waitFor"), str) and not change["waitFor"].strip()
+            ):
                 data.pop("waitFor", None)
         handled = change.get("handled")
         if handled is not None and not isinstance(handled, bool):
@@ -1043,9 +996,6 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 + "\n".join(soft_problems),
                 file=sys.stderr,
             )
-    sess_health = _inspect_session_health()
-    if sess_health and sess_health.get("rotateRecommended"):
-        print(f"⚠️ {sess_health['message']}", file=sys.stderr)
     if assigned:
         # 報告で項目を項番のリンクで指すため、この書き込みで振った項番を出す（--out では書き込みの中身を出さないため）。
         print("項番: " + ", ".join(f"{iid}=#{n}" for iid, n in assigned.items()), file=sys.stderr)
@@ -1125,7 +1075,6 @@ def main(argv=None, github_provider=None):
     pp.add_argument("--plan", action="store_true", help="項目ごとのルーティング・session・url・state・choices・detail・ファイルパスを含む JSON マニフェストを出力する")
     pp.add_argument("--include-forwarded", action="store_true", help="--plan 時に配送済み（forwardedAt >= repliedAt）の項目も items に含める")
     pp.add_argument("--full-detail", action="store_true", help="--plan 時に detail を省略せず全文出力する")
-    pp.add_argument("--session-log", default="", help="--plan 時に指定したセッション JSONL のコンパクション発生有無（応答数も集計）から交代推奨を判定する")
     sub.add_parser("waiting").add_argument("--board", required=True)
     w = sub.add_parser("writes")
     w.add_argument("--board", required=True)

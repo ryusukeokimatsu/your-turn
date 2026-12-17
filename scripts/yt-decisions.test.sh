@@ -929,4 +929,19 @@ check "v3.4.0: --since 指定時も前期間を as_of_rows から比較し N と
   "$(jq -r '[.overall.counts.adopted_clean, .overall.counts.adopted_modified, (.steeringExamples|length), .trend.previous.evaluated, .trend.recent.evaluated, .trend.sufficientSample] | join("|")' <<<"$tr_json")|$(grep -c 'N=2 vs 前 7 日 N=2' <<<"$tr_md")|$(grep -c '標本不足' <<<"$tr_md")" \
   "2|0|0|2|2|false|1|1"
 
+# v4.3.4: decisions.py が散文正規表現より先に choiceBindings の構造化 action/kind から domain・stopReason を分類する
+CB_DEC_BOARD="$WORK/cb-dec-board"
+CB_DEC_STATE="$WORK/cb-dec-state"
+mkdir -p "$CB_DEC_BOARD" "$CB_DEC_STATE"
+cat >"$CB_DEC_BOARD/pr-acme-app-90.json" <<'EOF'
+{"title":"ログ整理の件","url":"https://github.com/acme/app/pull/90","column":"done","replies":[{"replyId":"r90","askVersion":"av90","repliedAt":"2026-12-15T01:00:00Z","reply":"Ship it","replyNote":"","state":"s90","detail":"おすすめ: Ship it","choices":["Ship it","Wait"],"choiceBindings":{"Ship it":{"action":"merge","target":"acme/app#90"}}}]}
+EOF
+cat >"$CB_DEC_BOARD/pr-acme-app-91.json" <<'EOF'
+{"title":"マージ前の確認PR","url":"https://github.com/acme/app/pull/91","column":"done","replies":[{"replyId":"r91","askVersion":"av91","repliedAt":"2026-12-15T02:00:00Z","reply":"OK","replyNote":"","state":"s91","detail":"おすすめ: OK","choices":["OK","Hold"],"choiceBindings":{"OK":{"action":"external_post","target":"acme/app#91","kind":"approve"}}}]}
+EOF
+python3 -B "$YT" retro sync-decisions --board "$CB_DEC_BOARD" --state-dir "$CB_DEC_STATE" >/dev/null
+check "v4.3.4: decisions sync が散文語彙に惑わされず choiceBindings から pr_merge/irreversible と pr_review/external を分類する" \
+  "$(jq -sr 'map("\(.id):\(.domain):\(.stopReason)") | join("|")' "$CB_DEC_STATE/decisions-2026-12.jsonl")" \
+  "pr-acme-app-90:pr_merge:irreversible|pr-acme-app-91:pr_review:external"
+
 exit "$FAILED"

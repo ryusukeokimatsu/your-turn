@@ -139,6 +139,49 @@ def _check_compare_caught_up(owner: str, repo: str, left_ref: str, right_ref: st
     return str(cmp_obj.get("status") or "") in ("ahead", "identical") and behind_val == 0
 
 
+_DIFF_INDEX_RE = re.compile(rb"^index [0-9a-f]+\.\.[0-9a-f]+(?: ([0-7]+))?$")
+_DIFF_HUNK_RE = re.compile(rb"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@.*$")
+
+
+def _canonicalize_pr_diff(raw: bytes) -> bytes:
+    """base 取り込み（Update branch）で変わる index の blob ID と @@ ハンク行位置だけを正規化し、変更行・改行コード・空白・バイナリ・権限は完全に保持する。"""
+    if not raw or not raw.strip():
+        return b""
+    lines = raw.split(b"\n")
+    blocks: List[List[bytes]] = []
+    cur: List[bytes] = []
+    for ln in lines:
+        if ln.startswith(b"diff --git ") and cur:
+            blocks.append(cur)
+            cur = [ln]
+        else:
+            cur.append(ln)
+    if cur:
+        blocks.append(cur)
+
+    out: List[bytes] = []
+    for blk in blocks:
+        has_hunk = any(_DIFF_HUNK_RE.match(ln) for ln in blk)
+        is_binary = any(ln.startswith((b"Binary files ", b"GIT binary patch")) for ln in blk)
+        if not has_hunk or is_binary:
+            out.extend(blk)
+            continue
+        for ln in blk:
+            m_idx = _DIFF_INDEX_RE.match(ln)
+            if m_idx:
+                mode = m_idx.group(1)
+                out.append(b"index " + mode if mode else b"index")
+                continue
+            m_hk = _DIFF_HUNK_RE.match(ln)
+            if m_hk:
+                old_c = m_hk.group(1) or b"1"
+                new_c = m_hk.group(2) or b"1"
+                out.append(b"@@ -" + old_c + b" +" + new_c + b" @@")
+                continue
+            out.append(ln)
+    return b"\n".join(out)
+
+
 def verify_pr_diff_unchanged(
     owner: str,
     repo: str,
@@ -150,7 +193,7 @@ def verify_pr_diff_unchanged(
     timeout: float = 6.0,
     base_sha: str = "",
 ) -> bool:
-    """承認済み head SHA から現在 head SHA への変化が、現在の base を取り込んだ上で生 unified diff バイト列（SHA-256）不変かを検証する（失敗時は fail-closed で False）。"""
+    """承認済み head SHA から現在 head SHA への変化が、現在の base を取り込んだ上で PR の変更差分不変かを検証する（失敗時は fail-closed で False）。"""
     _ = num
     app = (approved_sha or "").strip().lower()
     cur = (current_sha or "").strip().lower()
@@ -191,13 +234,16 @@ def verify_pr_diff_unchanged(
     if not diff_new or not diff_new.strip():
         return False
 
-    h_old = hashlib.sha256(diff_old).hexdigest()
-    h_new = hashlib.sha256(diff_new).hexdigest()
-    if h_old != h_new:
+    c_old = _canonicalize_pr_diff(diff_old)
+    c_new = _canonicalize_pr_diff(diff_new)
+    if not c_old or c_old != c_new:
         return False
     exp = (expected_diff_sha256 or "").strip().lower()
-    if exp and len(exp) == 64 and h_new != exp:
-        return False
+    if exp and len(exp) == 64:
+        h_old_raw = hashlib.sha256(diff_old).hexdigest()
+        h_new_raw = hashlib.sha256(diff_new).hexdigest()
+        if exp not in (h_old_raw, h_new_raw):
+            return False
     return True
 
 

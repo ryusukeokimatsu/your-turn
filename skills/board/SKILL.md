@@ -17,7 +17,7 @@ license: MIT
 | 「さあやるぞ」「更新して」「ボードを更新して」「整理して」「今どうなってる？」 | [playbooks/collect.md](playbooks/collect.md) |
 | 「答えた」、またはボードの「Send to Claude」から合図（`your-turn-replied`）が届いた | 下の「返事を任せる」（窓口は手順のファイルを読まない） |
 | 「始めて」、または `board pending --plan` の `route` が `dispatch_session` | [playbooks/dispatch.md](playbooks/dispatch.md) |
-| 「窓口を引き継いで」、または交代の勧め（`sessionHealth.rotateRecommended: true` か `writes` の警告） | [playbooks/switch.md](playbooks/switch.md) |
+| 「窓口を引き継いで」 | [playbooks/switch.md](playbooks/switch.md) |
 | 作業のセッションが自分の仕事の項目を書き換える | 下の「自分の項目を書き換える」 |
 
 ほかのセッションで Issue を始めるよう言われたときは、ボードを集めず、そのセッションで work スキルを使う。
@@ -47,18 +47,17 @@ YOUR TURN!!! の返事を 1 回分進めてほしい。先に ~/.config/your-tur
 始める前に、Artifact（read_db・write_db）と、返事に要る道具（send_message・create_session など）を呼べるかを確かめる。呼べないものがあれば、何も進めずに、呼べない道具の名前だけを返す。
 報告はこの形だけにする。
 1. 進めた項目ごとに 1 行（ID と項番 #<no>、したこと、ユーザーに残ったこと。アーカイブしたセッションはその名前。項番は書き出しの no か pending --plan の no、この回で振った項目は board writes の標準エラーの「項番:」の行）
-2. 交代の勧め（pending --plan の sessionHealth.rotateRecommended か writes の警告）。無ければ「なし」
-3. 返事で決まったこと（置き場に残す候補）。無ければ「なし」
+2. 返事で決まったこと（置き場に残す候補）。無ければ「なし」
 ```
 
-窓口は、報告の 1 を項目ごとに会話で出し（返事のない項目には触れない）、3 は principles スキルの `references/records.md` に従って置き場に残す案を出す。2 があれば [playbooks/switch.md](playbooks/switch.md) に従う。任された側が道具を呼べないと返したときと、任せる相手を立てられないときだけ、窓口が [playbooks/answer.md](playbooks/answer.md) を読んで手順 1 から進める。
+窓口は、報告の 1 を項目ごとに会話で出し（返事のない項目には触れない）、2 は principles スキルの `references/records.md` に従って置き場に残す案を出す。任された側が道具を呼べないと返したときと、任せる相手を立てられないときだけ、窓口が [playbooks/answer.md](playbooks/answer.md) を読んで手順 1 から進める。
 
 ## 窓口の決まり
 
 窓口（YOUR TURN!!! を集めるセッション）は 1 日じゅう続き、返事のたびに呼ばれる。文脈は小さく保つ。
 
 - **聞く場所を分ける。** 承認（止まる所・優先規則に当たるもの）、選択肢と根拠を並べて決めるもの、あとで答えてよいものはボードの TODO に載せて聞く（会話で出たものも、ユーザーがその場の即実行を求めたときを除いてボードに載せる）。いまの会話の続きですぐ答えが返るもの（言葉の確かめ、会話に出した文面の直し）だけを会話で聞く。停止ゲート・設定保護の対象の承認は、ボードに保存された返事だけで得る（[references/stop-rules.md](references/stop-rules.md)）。Artifact を使えないときやその場の即実行を求められたときは、操作をそのまま実行し、停止ゲートの確認でユーザーに Yes を選んでもらう。
-- **生の出力を窓口に入れない。** 大きくなりうる出力（`gh` の一覧、Linear・Slack の検索、`list_sessions`、`read_db` の一覧）はファイルに書き出すか、サブエージェントに読ませ、窓口は要約と判断に要る項目だけを読む。
+- **生の出力を窓口に入れない。** 大きくなりうる出力（`gh` の一覧、Linear・Slack の検索、`list_sessions`、`read_db` の一覧、変更 JSON の全文）はファイルに書き出すか、サブエージェントに読ませ、窓口は要約と判断に要る項目だけを読む。窓口セッションの会話で個別のコード調査・スレッド確認・文書作成を頼まれたときも、窓口自身がファイル群やスレッドを直接読まず、サブエージェントか作業のセッションに任せて結果だけを受け取る。
 - **ボードの定型処理は `scripts/yt.py board` に任せる。** 返事と待ち先は `pending --plan`、書き込みは `writes --out`。項番（`no`）を振るのは、窓口の `writes` だけにする（ほかのセッションが同じ書き出しから振ると番号が重なるため）。
 - **定型のサブエージェントには安いモデル**（`sonnet` か `haiku`）を指定する。判断を伴う裏取りには指定しない。
 - **窓口で仕組みを変えない。** 仕組み（規則、`profile.md`、スキル、フック、ボードのページ）を直す案は、メモの「次にすること」（`profile.md` に置き場の指定があるとき）かボードの TODO に 1 行で出し、別のセッションで直す（足すより先に、外せる仕組みを探す）。

@@ -289,6 +289,11 @@ def doc_replies(doc_id, data):
             rec_out["askVersion"] = ask_ver
         if stop_reason:
             rec_out["stopReason"] = stop_reason
+        cb_raw = h.get("choiceBindings") if in_history else None
+        if not isinstance(cb_raw, dict) and (unmoved_single or (ask_ver and ask_ver == compute_ask_version(str(data.get("detail") or ""), data.get("choices") or [], data.get("choiceBindings")))):
+            cb_raw = data.get("choiceBindings")
+        if isinstance(cb_raw, dict) and cb_raw:
+            rec_out["choiceBindings"] = cb_raw
         links_u = _extract_link_urls(h.get("links") if in_history else None) or _extract_link_urls(data.get("links"))
         if links_u:
             rec_out["links"] = links_u
