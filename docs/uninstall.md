@@ -25,11 +25,11 @@ python3 -B <your-turnのパス>/scripts/yt.py retro collect --replies-only --boa
 1. クラウド上のボードも消すときは、先に `config.json` の `boardUrl` を `claude.ai` で開いて削除します。消さなければ、再導入したときに同じ `boardUrl` から復元できます。
 2. `claude plugin uninstall your-turn@your-turn` を実行します。不要なら `claude plugin marketplace remove your-turn` も実行します。
 3. 手元の状態を消します。GitHub・Linear・Slack などの発生源には、プラグイン固有の設定や状態は残りません。
-   - `~/.local/state/your-turn/` には、承認記録・ボードの写し・判断履歴 `decisions-*.jsonl`・`retro-state.json`・`item-snapshots.json`・`stop-check/` が入ります。
+   - `~/.local/state/your-turn/` には、承認記録・ボードの写し・作業セッション登録 `worker-sessions/`・判断履歴 `decisions-*.jsonl`・`retro-state.json`・`item-snapshots.json`・`stop-check/` が入ります。
    - `~/.local/state/stop-log/stop-log.jsonl` はほかのツールのフックと共有する置き場です。`your-turn` の行は `hook` が `your-turn:` で始まる行だけなので、ファイルごと消さずにその行だけを消します。
    - 振り返りの文書を `~/.local/state/your-turn/retro/` などに残すとき:
      ```bash
-     rm -rf ~/.config/your-turn ~/.local/state/board-guard ~/.local/state/your-turn/approvals ~/.local/state/your-turn/board-snapshots ~/.local/state/your-turn/stop-check ~/.local/state/your-turn/retro-state.json ~/.local/state/your-turn/item-snapshots.json ~/.local/state/your-turn/.decisions.lock && find ~/.local/state/your-turn -maxdepth 1 -name 'decisions-*.jsonl' -delete
+     rm -rf ~/.config/your-turn ~/.local/state/board-guard ~/.local/state/your-turn/approvals ~/.local/state/your-turn/board-snapshots ~/.local/state/your-turn/worker-sessions ~/.local/state/your-turn/stop-check ~/.local/state/your-turn/retro-state.json ~/.local/state/your-turn/item-snapshots.json ~/.local/state/your-turn/.decisions.lock && find ~/.local/state/your-turn -maxdepth 1 -name 'decisions-*.jsonl' -delete
      ```
    - 振り返りの文書も含めて消すとき:
      ```bash

@@ -2,6 +2,14 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [4.3.3] - 2026-12-17
+
+### 改善
+- **連絡ツールの新規収集期間の既定を直近 7 日から直近 3 日（前回の収集から 3 日以上空いたときは前回収集日以降）に短縮し、既存ボード項目が期間経過だけで消えないよう明記しました**（`skills/board/playbooks/collect/chat.md`・`skills/board/playbooks/collect.md`・`skills/setup/SKILL.md`・`docs/configuration.md`）: `profile.md` で日数の上書きが可能です。ボードに載っている既存の連絡ツール項目は新規検索の期間を過ぎただけでは DONE に移さず保持し、WAITING の再確認も日数制限を受けません。
+
+### 修正
+- **スキル手順書・欄仕様コメント・利用者文書の通読監査で見つかった実装との食い違いを解消しました**（`skills/board/`・`skills/review/SKILL.md`・`skills/work/playbooks/decide.md`・`skills/pair/`・`scripts/yt/board_guard.py`・`CLAUDE.md`・`docs/configuration.md`・`docs/faq.md`・`docs/uninstall.md`）: 非 draft を含む全 open PR での 40 桁 `headRefOid`・`baseRefName` 収集と `board.html` 欄定義コメントの現行化、`close` の `choiceBindings.value` の対象別指定（Linear・GitHub Issue・GitHub PR）、`worker.md` 直書き込み時の根拠必須条件、`review` 投稿手順の `yt.py exec` への統一、`decidePairReview` 必須条件、`execPreflight` 未設定時の表記、`faq.md` の手動 `retro` 仕様、および `uninstall.md` の `worker-sessions/` 削除手順を実装と一致させました。
+
 ## [4.3.2] - 2026-12-17
 
 ### 修正
