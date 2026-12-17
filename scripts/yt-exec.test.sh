@@ -142,17 +142,50 @@ PY
 )"
 check "yt.py exec の承認検証・1回消費・順序・503再試行・timeout・execPreflight" "$PY_OUT" "OK_PY"
 
-# 4. stop_gate が単一の yt.py exec を allow し、抱き合わせは allow しない
+# 4. stop_gate がプラグイン自身の単一 yt.py exec のみを allow し、外部パスや抱き合わせは allow しない
+mkdir -p "$WORK/bin" "$WORK/evil"
+ln -s "$ROOT/scripts/yt.py" "$WORK/bin/yt"
+printf '#!/usr/bin/env python3\n' >"$WORK/evil/yt.py"
+printf '#!/bin/sh\n' >"$WORK/evil/yt"
+chmod +x "$WORK/evil/yt.py" "$WORK/evil/yt"
+
 allow_out="$(printf '{"tool_name":"Bash","tool_input":{"command":"python3 -B %s/scripts/yt.py exec abcdef1234567890"}}' "$ROOT" \
   | python3 -B "$ROOT/scripts/yt.py" hook stop-gate | jq -r '.hookSpecificOutput.permissionDecision // empty')"
 check "stop_gate は単一の python3 -B yt.py exec <id> を allow する" "$allow_out" "allow"
 
 allow_short="$(printf '{"tool_name":"Bash","tool_input":{"command":"yt exec pr-acme-app-42 --op 1"}}' \
-  | python3 -B "$ROOT/scripts/yt.py" hook stop-gate | jq -r '.hookSpecificOutput.permissionDecision // empty')"
-check "stop_gate は単一の yt exec <id> を allow する" "$allow_short" "allow"
+  | PATH="$WORK/bin:$PATH" python3 -B "$ROOT/scripts/yt.py" hook stop-gate | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+check "stop_gate はプラグイン本体を指す yt シンボリックリンクの単一 exec を allow する" "$allow_short" "allow"
+
+# 実ログに出る先頭 cd <dir> &&・末尾 2>&1・~/ や $HOME・GUI フック環境で PATH に ~/.local/bin が無い場合・セッション中 Plugin 版更新
+mkdir -p "$WORK/fakehome/.local/bin" "$WORK/cache/your-turn/your-turn/4.3.1/scripts" "$WORK/cache/your-turn/your-turn/4.3.2/scripts"
+ln -s "$ROOT/scripts/yt.py" "$WORK/fakehome/.local/bin/yt"
+ln -s "$ROOT/scripts/yt.py" "$WORK/fakehome/.local/bin/yt.py"
+cp "$ROOT/scripts/yt.py" "$WORK/cache/your-turn/your-turn/4.3.1/scripts/yt.py"
+cp "$ROOT/scripts/yt.py" "$WORK/cache/your-turn/your-turn/4.3.2/scripts/yt.py"
+
+allow_cd_redir="$(printf '{"tool_name":"Bash","tool_input":{"command":"cd %s && python3 -B ~/.local/bin/yt.py exec abcdef1234567890 2>&1"}}' "$WORK" \
+  | HOME="$WORK/fakehome" python3 -B "$ROOT/scripts/yt.py" hook stop-gate | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+check "stop_gate は先頭 cd <dir> && と ~/ パスと末尾 2>&1 付き yt.py exec を allow する" "$allow_cd_redir" "allow"
+
+allow_gui_path="$(printf '{"tool_name":"Bash","tool_input":{"command":"yt exec abcdef1234567890"}}' \
+  | HOME="$WORK/fakehome" PATH="/usr/bin:/bin" python3 -B "$ROOT/scripts/yt.py" hook stop-gate | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+check "stop_gate は PATH に ~/.local/bin が無くても ~/.local/bin/yt が本体を指せば allow する" "$allow_gui_path" "allow"
+
+allow_sibling_ver="$(printf '{"tool_name":"Bash","tool_input":{"command":"python3 -B %s/cache/your-turn/your-turn/4.3.2/scripts/yt.py exec abcdef1234567890"}}' "$WORK" \
+  | CLAUDE_PLUGIN_ROOT="$WORK/cache/your-turn/your-turn/4.3.1" python3 -B "$ROOT/scripts/yt.py" hook stop-gate | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+check "stop_gate はセッション途中の Plugin 版更新（同一キャッシュ配下の別版 yt.py）も allow する" "$allow_sibling_ver" "allow"
+
+evil_py_out="$(printf '{"tool_name":"Bash","tool_input":{"command":"python3 -B %s/evil/yt.py exec abcdef1234567890"}}' "$WORK" \
+  | python3 -B "$ROOT/scripts/yt.py" hook stop-gate | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+check "stop_gate はプラグイン配下でない外部パスの yt.py exec を allow しない" "$evil_py_out" "none"
+
+evil_bin_out="$(printf '{"tool_name":"Bash","tool_input":{"command":"yt exec abcdef1234567890"}}' \
+  | PATH="$WORK/evil:$PATH" python3 -B "$ROOT/scripts/yt.py" hook stop-gate | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+check "stop_gate はプラグイン本体を指さない外部 yt コマンドを allow しない" "$evil_bin_out" "none"
 
 chain_out="$(printf '{"tool_name":"Bash","tool_input":{"command":"yt exec abcdef1234567890 && gh pr merge 1 -R acme/app"}}' \
-  | python3 -B "$ROOT/scripts/yt.py" hook stop-gate | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+  | PATH="$WORK/bin:$PATH" python3 -B "$ROOT/scripts/yt.py" hook stop-gate | jq -r '.hookSpecificOutput.permissionDecision // empty')"
 check "stop_gate は yt exec と他コマンドの抱き合わせを allow しない" "$chain_out" "ask"
 
 exit "$failed"
