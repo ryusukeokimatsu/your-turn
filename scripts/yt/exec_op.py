@@ -45,10 +45,11 @@ def _default_runner(argv: List[str]) -> Tuple[int, str, str]:
 
 def _is_pr_target(rec: Obj, op: Obj) -> bool:
     url = str(rec.get("url") or "")
+    op_tgt = str(op.get("target") or "")
     item_id = str(rec.get("item") or "").lower()
-    if "/pull/" in url:
+    if "/pull/" in op_tgt or "/pull/" in url:
         return True
-    if "/issues/" in url:
+    if "/issues/" in op_tgt or "/issues/" in url:
         return False
     return item_id.startswith("pr-")
 
@@ -106,6 +107,19 @@ def _build_comment(ctx: Obj) -> BuildResult:
     return ["gh", str(ctx["sub"]), "comment", str(ctx["num"]), "-R", str(ctx["slug"]), "--body", draft], draft, ""
 
 
+def _build_pr_reply(ctx: Obj) -> BuildResult:
+    draft, cid = _pick_draft(ctx["op"]), str(ctx["value"])  # type: ignore[arg-type]
+    if not cid or not cid.isdigit():
+        return None, "", f"{ctx['key']} の reply に返信先コメントの数値 ID（value）がありません"
+    if not draft:
+        return None, "", f"{ctx['key']} の返信に承認済み本文がありません"
+    return ["gh", "api", "-X", "POST", f"repos/{ctx['slug']}/pulls/{ctx['num']}/comments/{cid}/replies", "-f", f"body={draft}"], draft, ""
+
+
+def _build_pr_ready(ctx: Obj) -> BuildResult:
+    return ["gh", "pr", "ready", str(ctx["num"]), "-R", str(ctx["slug"])], "", ""
+
+
 def _build_close(ctx: Obj) -> BuildResult:
     draft, value, sub = _pick_draft(ctx["op"]), str(ctx["value"]), str(ctx["sub"])  # type: ignore[arg-type]
     argv = ["gh", sub, "close", str(ctx["num"]), "-R", str(ctx["slug"])]
@@ -159,6 +173,8 @@ COMMAND_BUILDERS: Dict[str, Callable[[Obj], BuildResult]] = {
     "merge": _build_merge,
     "external_post:pr:approve": _build_pr_approve,
     "external_post:pr:request_changes": _build_pr_request_changes,
+    "external_post:pr:reply": _build_pr_reply,
+    "external_post:pr:ready_for_review": _build_pr_ready,
     "external_post:pr:post": _build_comment,
     "external_post:issue:post": _build_comment,
     "external_post:pr:close": _build_close,
@@ -194,7 +210,7 @@ def _resolve_command_route(rec: Obj, op: Obj, head_sha: str = "") -> Tuple[str, 
             owner, repo, num = m_num.groups()
             sub = "pr" if _is_pr_target(rec, op) else "issue"
             ctx.update(slug=f"{owner}/{repo}", num=num, sub=sub)
-            route = f"external_post:{'pr' if kind in ('approve', 'request_changes', 'reviewer') else sub}:{kind}"
+            route = f"external_post:{'pr' if kind in ('reply', 'approve', 'request_changes', 'reviewer', 'ready_for_review') else sub}:{kind}"
             if route not in COMMAND_BUILDERS:
                 return "", ctx, f"未対応の external_post kind です: {kind}"
             return route, ctx, ""

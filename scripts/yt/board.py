@@ -803,7 +803,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 sys.exit(f"{item_id}: stopReason は irreversible / external / policy / routine（または空文字）で書く（{sr_val!r}）")
         eff_cb = cleaned["choiceBindings"] if "choiceBindings" in cleaned else (None if moved else (old or {}).get("choiceBindings"))
         eff_choices = cleaned.get("choices") if "choices" in cleaned else (None if moved else (old or {}).get("choices"))
-        if eff_cb is not None and ("choiceBindings" in cleaned or "choices" in cleaned or "url" in cleaned or "repo" in cleaned):
+        if eff_cb is not None and ("choiceBindings" in cleaned or "choices" in cleaned or "detail" in cleaned or "url" in cleaned or "repo" in cleaned):
             preview_item = dict(old or {})
             if moved:
                 for ck, cv in CLEAR.items():

@@ -7,7 +7,10 @@ from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 from yt.config import approval_dir, board_items_cache_path, resolve_board_id
 
 VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post", "config_edit")
-POST_KINDS = ("post", "approve", "request_changes", "close", "label", "reviewer")
+POST_KINDS = ("post", "reply", "approve", "request_changes", "close", "label", "reviewer", "ready_for_review")
+REQ_DRAFT_KINDS = ("post", "reply", "request_changes")
+OPT_DRAFT_KINDS = ("post", "reply", "approve", "request_changes", "close")
+NO_DRAFT_KINDS = ("label", "reviewer", "ready_for_review")
 WHEN_VALUES = ("ci-green",)
 PENDING, RUNNING, DONE, UNKNOWN = "pending", "running", "done", "unknown"
 PR_URL_RE = re.compile(r"https://github\.com/([^/\s\"']+)/([^/\s\"']+)/pull/(\d+)(?!\d)")
@@ -80,7 +83,13 @@ def expand_choice_binding_ops(raw_b: object) -> Optional[List[Dict[str, str]]]:
             return None
         if isinstance(cnt, bool) or not isinstance(cnt, int) or not 1 <= cnt <= 50 or len(ops) + cnt > 50:
             return None
-        if (act == "external_post" and kind not in POST_KINDS) or (act != "external_post" and kind) or (kind in ("label", "reviewer") and not value.strip()):
+        if (
+            (act == "external_post" and kind not in POST_KINDS)
+            or (act != "external_post" and kind)
+            or (kind in ("label", "reviewer", "reply") and not value.strip())
+            or (kind == "reply" and not value.strip().isdigit())
+            or (kind == "ready_for_review" and value.strip())
+        ):
             return None
         if when and (act != "merge" or when not in WHEN_VALUES):
             return None
@@ -106,7 +115,7 @@ def validate_choice_bindings(cb_val: object, choices: object = None, require_cho
             return f"choiceBindings のキー {k!r} が choices に含まれていません（choices の文字列と一致させてください）"
         if not expand_choice_binding_ops(b):
             return (f"choiceBindings[{k!r}] には action・非空 target と、任意で count（1〜50）・kind（external_post のみ: {'/'.join(POST_KINDS)}。"
-                    "label と reviewer は value 必須）・when（merge のみ: ci-green）を持つオブジェクトか非空配列を指定してください")
+                    "label・reviewer・reply［返信先コメントの数値 ID］は value 必須、ready_for_review は value 不要）・when（merge のみ: ci-green）を持つオブジェクトか非空配列を指定してください")
     return None
 
 
@@ -202,8 +211,15 @@ def _check_item_target_scope(doc_id: str, item: Obj, act: str, raw_target: str, 
     return None
 
 
+def _is_gh_exec_draft_op(o: Obj) -> bool:
+    if o.get("action") != "external_post" or o.get("kind") not in REQ_DRAFT_KINDS:
+        return False
+    key = norm_target(str(o.get("target") or ""), "external_post")
+    return bool(SLUG_NUM_RE.fullmatch(key) or (o.get("kind") == "post" and SLUG_ONLY_RE.fullmatch(key)))
+
+
 def _check_choice_heading_drafts(item: Obj, cb_val: object, choices: object = None) -> Optional[str]:
-    """detail の区切り見出し（--- ...）に選択肢名を書いたとき、下書き必須の選択肢が 0 件にならないか確かめる（#248）。"""
+    """detail の区切り見出し節と各選択肢の投稿・返信操作の対応が崩れていないか確かめる（#248・#258）。"""
     if str(item.get("column") or "you") in ("waiting", "done"):
         return None
     detail = str(item.get("detail") or "").strip()
@@ -211,23 +227,40 @@ def _check_choice_heading_drafts(item: Obj, cb_val: object, choices: object = No
         return None
     live = strip_tombstones_dict(cb_val)
     all_choices = [str(c).strip() for c in (choices if isinstance(choices, list) else list(live.keys())) if str(c).strip()]
-    if len(all_choices) < 2:
-        return None
     _secs, _delim, labeled, labels = _draft_sections(detail)
-    if not labels:
-        return None
     for k, b in live.items():
         ops_k = expand_choice_binding_ops(b) or []
-        if not any(o["action"] == "external_post" and o["kind"] in ("post", "request_changes") for o in ops_k):
-            continue
+        req_idx = [i for i, o in enumerate(ops_k) if o["action"] == "external_post" and o["kind"] in REQ_DRAFT_KINDS]
+        gh_req_idx = [i for i, o in enumerate(ops_k) if _is_gh_exec_draft_op(o)]
+        draft_idx = [i for i, o in enumerate(ops_k) if o["action"] == "external_post" and o["kind"] in OPT_DRAFT_KINDS]
+        has_reply = any(o["action"] == "external_post" and o["kind"] == "reply" for o in ops_k)
         other = [c for c in all_choices if c != k]
-        if any(any(_ws(c) in _ws(lb) for c in other) for lb in labels):
-            mine = [sec for lb, sec in zip(labels, labeled) if _ws(k) and _ws(k) in _ws(lb)]
-            if not _raw_drafts_of(mine, True)[0]:
+        mine = [sec for lb, sec in zip(labels, labeled) if _ws(k) and _ws(k) in _ws(lb)]
+        has_choice_headings = bool(labels) and (any(any(_ws(c) in _ws(lb) for c in other) for lb in labels) or bool(mine))
+        if has_choice_headings:
+            if req_idx and not _raw_drafts_of(mine, True)[0]:
                 return (
                     f"detail の区切り見出し（--- ...）に他の選択肢名が含まれていますが、投稿を行う選択肢 {k!r} に対応する見出し節がありません。"
                     "選択肢ごとに見出し節を揃えるか、見出しから選択肢名を外してください"
                 )
+            eff_labeled, eff_secs = mine, mine
+        else:
+            eff_labeled, eff_secs = labeled, _secs
+        if has_reply and (not _delim or not _raw_drafts_of(eff_secs, True)[0]):
+            return f"choiceBindings[{k!r}] のスレッド返信（kind: 'reply'）には detail に --- 返信 --- … --- の区切り節で返信本文を書いてください"
+        mapped_idx = draft_idx if (len(eff_labeled) >= 2 and len(eff_labeled) == len(draft_idx)) else (gh_req_idx if (len(eff_labeled) >= 2 and len(eff_labeled) == len(gh_req_idx)) else req_idx)
+        if len(gh_req_idx) >= 2 and len(eff_labeled) not in (len(gh_req_idx), len(req_idx), len(draft_idx)):
+            return (
+                f"choiceBindings[{k!r}] に GitHub の投稿・返信操作が {len(gh_req_idx)} 件ありますが、detail の見出し付き区切り節（--- 見出し ---）が {len(eff_labeled)} 節です。"
+                "操作ごとに見出し付きの区切り節を同数並べてください"
+            )
+        if len(eff_labeled) >= 2 and mapped_idx and len(eff_labeled) != len(mapped_idx):
+            return (
+                f"choiceBindings[{k!r}] の投稿・返信操作（{len(req_idx)} 件）と detail の見出し付き区切り節（{len(eff_labeled)} 節）の対応が決まりません。"
+                "操作数と見出し節の数を揃えるか、選択肢ごとに見出しへ選択肢名を入れてください"
+            )
+        if len(eff_labeled) >= 2 and len(eff_labeled) == len(mapped_idx) and any(i in req_idx and not _raw_drafts_of([eff_labeled[pos]], True)[0] for pos, i in enumerate(mapped_idx)):
+            return f"choiceBindings[{k!r}] に対応する detail の区切り節に本文が空の節があります。すべての投稿・返信節に本文を入れてください"
     return None
 
 
@@ -313,7 +346,7 @@ def _kind_value_matches(op: Obj, kind: str, parts: Optional[List[str]]) -> bool:
         tag, val = (p[0], p[2:]) if (len(p) > 1 and p[1] == ":" and p[0] in split) else ("B", p)
         if _ws(val):
             split[tag].append(_ws(val))
-    if kind in ("label", "reviewer"):
+    if kind in ("label", "reviewer", "reply"):
         want = {x.strip().lstrip("@").lower() for x in str(op["value"]).split(",") if x.strip()}
         got = {x.strip().lstrip("@").lower() for b in split["B"] for x in b.split(",") if x.strip()}
         return not split["T"] and got == want
@@ -542,27 +575,37 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
     if isinstance(cur_snap, dict) and (_reply_token(cur_snap) != rid_reply or not _unhandled(cur_snap)):
         _fail(f"最新のボードでは {doc} の返事が取り消された・変わった・進め済みのどれかです。board pending で読み直し、必要ならボードで選び直してもらうと通ります。")
     secs, delimited, labeled, labels = _draft_sections(str(item.get("detail") or ""))
+    eff_secs = secs
     all_raw_drafts = _raw_drafts_of(secs, delimited)
-    post_idx = [i for i, o in enumerate(ops_raw) if o["action"] == "external_post" and o["kind"] == "post"]
-    draft_idx = [i for i, o in enumerate(ops_raw) if o["action"] == "external_post" and o["kind"] in ("post", "approve", "request_changes", "close")]
+    req_idx = [i for i, o in enumerate(ops_raw) if o["action"] == "external_post" and o["kind"] in REQ_DRAFT_KINDS]
+    gh_req_idx = [i for i, o in enumerate(ops_raw) if _is_gh_exec_draft_op(o)]
+    draft_idx = [i for i, o in enumerate(ops_raw) if o["action"] == "external_post" and o["kind"] in OPT_DRAFT_KINDS]
     # 見出しに選択肢の文字列を書いた節があれば、選んだ選択肢の節だけを文面にする（ほかの選択肢の下書きは使わない）
     other = [str(c).strip() for c in choices if str(c).strip() and str(c).strip() != reply]
     mine = [sec for lb, sec in zip(labels, labeled) if _ws(reply) and _ws(reply) in _ws(lb)]
     if any(any(_ws(c) in _ws(lb) for c in other) for lb in labels) or mine:
-        labeled, all_raw_drafts = mine, _raw_drafts_of(mine, True)
-        if not all_raw_drafts[0] and any(o["action"] == "external_post" and o["kind"] in ("post", "request_changes") for o in ops_raw):
+        labeled, eff_secs, all_raw_drafts = mine, mine, _raw_drafts_of(mine, True)
+        if not all_raw_drafts[0] and req_idx:
             _fail(f"{doc} の detail の見出し（--- ...）に他の選択肢名が含まれているため、選んだ「{reply}」の下書きが 0 件になりました。見出しを選択肢ごとに揃えて項目を出し直すと通ります。")
-    mapped_idx = draft_idx if (len(labeled) >= 2 and len(labeled) == len(draft_idx)) else post_idx
+    if any(o["action"] == "external_post" and o["kind"] == "reply" for o in ops_raw) and (not delimited or not all_raw_drafts[0]):
+        _fail(f"{doc} のスレッド返信（kind: 'reply'）には detail に --- 返信 --- … --- の区切り節で返信本文を書いて項目を出し直すと通ります。")
+    mapped_idx = draft_idx if (len(labeled) >= 2 and len(labeled) == len(draft_idx)) else (gh_req_idx if (len(labeled) >= 2 and len(labeled) == len(gh_req_idx)) else req_idx)
+    if len(gh_req_idx) >= 2 and len(labeled) not in (len(gh_req_idx), len(req_idx), len(draft_idx)):
+        _fail(f"{doc} の選んだ「{reply}」には GitHub の投稿・返信が {len(gh_req_idx)} 件ありますが、detail の見出し付き区切り節が {len(labeled)} 節しかありません。操作ごとに見出し節（--- 見出し ---）を揃えて項目を出し直すと通ります。")
     if len(labeled) >= 2 and mapped_idx and len(labeled) != len(mapped_idx):
-        _fail(f"{doc} の detail に下書きの節が {len(labeled)} つあり、選んだ「{reply}」の投稿 {len(post_idx)} 件とどれが対応するか決まりません。節の見出し（--- の行）に選択肢の文字列を書くか、選択肢ごとに項目を分けると通ります。")
+        _fail(f"{doc} の detail に下書きの節が {len(labeled)} つあり、選んだ「{reply}」の投稿・返信 {len(req_idx)} 件とどれが対応するか決まりません。節の見出し（--- の行）に選択肢の文字列を書くか、選択肢ごとに項目を分けると通ります。")
     per_op = len(labeled) >= 2 and len(labeled) == len(mapped_idx)
+    if per_op and any(i in req_idx and not _raw_drafts_of([labeled[pos]], True)[0] for pos, i in enumerate(mapped_idx)):
+        _fail(f"{doc} の detail の区切り節に本文が空の節があります。すべての投稿・返信節に本文を入れて項目を出し直すと通ります。")
     ops: List[Obj] = []
     for i, o in enumerate(ops_raw):
         if per_op and i in mapped_idx:
             sec_i = [labeled[mapped_idx.index(i)]]
             raw_drafts, raw_pairs = _raw_drafts_of(sec_i, True)
-        elif (o["action"] == "deploy" and not delimited) or (
-            o["action"] == "external_post" and o["kind"] == "approve" and (not delimited or not all_raw_drafts[0] or (post_idx and len(secs) <= len(post_idx)))
+        elif (
+            (o["action"] == "deploy" and not delimited)
+            or (o["action"] == "external_post" and o["kind"] in NO_DRAFT_KINDS)
+            or (o["action"] == "external_post" and o["kind"] in ("approve", "close") and (not delimited or not all_raw_drafts[0] or (req_idx and len(eff_secs) <= len(req_idx))))
         ):
             raw_drafts, raw_pairs = [], []
         else:
@@ -715,7 +758,7 @@ def gate(hit: Obj, inv: str, tool_use_id: str, transcript_path: str, fetchers: O
     bind = {"action": action, "target": tgt}
     if action == "external_post" and kind not in ("", "post", "opaque"):
         bind["kind"] = kind
-    if kind in ("label", "reviewer") and parts:
+    if kind in ("label", "reviewer", "reply") and parts:
         bind["value"] = ",".join(map(str, parts))
     return "ask", ((near + "。") if near else f"{hit.get('label') or action}（{tgt}）はボードで選ばれていません。") + (
         f"ボードの TODO に choiceBindings {json.dumps(bind, ensure_ascii=False)} の選択肢を載せ、選んで保存されたら `{GRANT}` で通ります（人がその場で許可するならこの確認で Yes）。")
