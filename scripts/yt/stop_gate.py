@@ -733,6 +733,8 @@ def _extract_mcp_targets(tool_name: str, ti: dict) -> Tuple[List[str], bool]:
     team = _s(ti, "team", "teamId", "teamName")
     if team and not any(ti.get(k) for k in ("id", "issueId", "issue_id", "identifier")):
         tgts.append(f"linear-team:{team}")
+    elif not tgts and "linear" in tool_name.lower() and "create_issue_label" in tool_name.lower():
+        tgts.append("linear-workspace")
     return (tgts, True) if tgts else ([tool_name], False)
 
 
@@ -769,6 +771,8 @@ def _detect_mcp_hits(tool_name: str, ti: object, bot_check: BotThreadChecker = N
         need_ext, m_kind = (_s(ti, "state").lower() == "closed"), "close"
     elif ("calendar" in tl or "gcal" in tl) and re.search(r"(?:create_event|update_event|patch_event)", tl):
         need_ext, m_kind = bool(ti.get("attendees")), "post"
+    elif "linear" in tl and "create_issue_label" in tl:
+        need_ext, m_kind = True, "label"
     else:
         ev = _s(ti, "event", "decision").upper()
         m_kind = {"": "post", "COMMENT": "post", "APPROVE": "approve", "REQUEST_CHANGES": "request_changes", "APPROVED": "approve", "CHANGESREQUESTED": "request_changes", "COMMENTED": "post"}.get(ev, "unknown-event") if "review" in tl else "post"
@@ -776,7 +780,8 @@ def _detect_mcp_hits(tool_name: str, ti: object, bot_check: BotThreadChecker = N
     if not need_ext:
         return []
     tgts, concrete = ([str(ti["urlOrId"]).strip()], True) if ("submit_diff_review" in tl and _s(ti, "urlOrId")) else _extract_mcp_targets(tool_name, ti)
-    m_parts = [f"S:{st_l or _s(ti, 'state_reason').replace('_',' ')}"] if m_kind == "close" else []
+    lbl_name = _s(ti, "name")
+    m_parts: Optional[List[str]] = [f"S:{st_l or _s(ti, 'state_reason').replace('_',' ')}"] if m_kind == "close" else ([lbl_name] if (m_kind == "label" and lbl_name) else (None if m_kind == "label" else []))
     # Linear の既存 Issue への、人のメンションが無い新規コメント（進捗・確認記録）は承認不要（save_issue の非完了更新と同じ粒度）
     lc = re.fullmatch(r"mcp__(?:claude_ai_)?linear__(?:save|create)_comment", tl)
     free = bool(lc and _s(ti, "issueId") and set(ti) <= {"issueId", "body"} and not re.search(r"@\w|<\s*user|/profiles/", _s(ti, "body"), re.I))

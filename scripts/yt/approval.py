@@ -191,6 +191,9 @@ def _check_item_target_scope(doc_id: str, item: Obj, act: str, raw_target: str, 
         return None
     if key.startswith("linear-team:"):
         return None if (not scope_known or _linear_team_grounded(item, key.split(":", 1)[1])) else f"{pfx}Linear チーム（{key}）の根拠（Team の URL か本文の {key}）を項目に書いてください"
+    if key == "linear-workspace":
+        blob = " ".join(str(item.get(k) or "") for k in ("url", "ask", "detail"))
+        return None if (not scope_known or "linear-workspace" in blob.lower() or bool(re.search(r"https?://linear\.app/", blob, re.I))) else f"{pfx}Linear ワークスペース（linear-workspace）の根拠（Linear の URL か本文の linear-workspace）を項目に書いてください"
     if SLUG_NUM_RE.fullmatch(key) and primary and not local_doc and (key not in primary or len(primary) > 1):
         return f"{pfx}対象（{key}）が項目の主対象（{', '.join(sorted(primary))}）と違います。対象ごとに項目を分けてください"
     m_rel = GH_RELEASE_RE.fullmatch(key)

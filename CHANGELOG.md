@@ -2,6 +2,13 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [4.4.2] - 2026-12-17
+
+### 改善
+- **Linear のラベル作成（`create_issue_label`）でラベル名（`name`）を `kind: "label"` の構造値として照合し、チーム省略のワークスペース共通ラベル（`linear-workspace`）にも対応しました**（[#249](https://github.com/ryusukeokimatsu/your-turn/issues/249)・`scripts/yt/stop_gate.py`・`scripts/yt/approval.py`・`skills/board/references/items.md`）: 未承認で止まったときの案内が `{"action": "external_post", "target": "linear-team:<KEY>", "kind": "label", "value": "<ラベル名>"}`（チーム未指定時は `target: "linear-workspace"`）になり、承認したラベル名だけが 1 回通り、別名やワークスペースへの昇格は止まります。
+- **スマホアプリなど `Send to Claude` ボタンが使えない表示で、REPLIED にチャットから「答えた」と送る案内を表示するようにしました**（[#253](https://github.com/ryusukeokimatsu/your-turn/issues/253)・`skills/board/assets/board.html`・`docs/daily-guide.md`・`docs/daily-guide.en.md`）。
+- **完了・取消以外の既存 Linear Issue 更新（他者への担当割り当てや多数の一括変更など）が停止ゲートの機械照合対象外であり、ボードの返事（`choiceBindings` 不要）を合意として進める扱いを手順書に明記しました**（[#251](https://github.com/ryusukeokimatsu/your-turn/issues/251)・`skills/board/references/stop-rules.md`・`skills/board/references/items.md`）。
+
 ## [4.4.1] - 2026-12-17
 
 ### 修正

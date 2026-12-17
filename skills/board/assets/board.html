@@ -32,7 +32,7 @@ section.you .fold>summary{color:var(--you)}
 ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .empty{font-size:12px;color:var(--sub);padding:6px 0}
 .sep{font-size:12px;font-weight:700;color:var(--sub);padding:14px 0 4px;border-bottom:1px solid var(--line)}
-.sep .send{margin-left:10px;font-weight:400}
+.sep .send,.sep .send-hint{margin-left:10px;font-weight:400}
 button{font:inherit;font-size:12px;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:0;padding:2px 10px;cursor:pointer;white-space:nowrap}
 button:hover{border-color:var(--ink)}
 button:focus-visible,a:focus-visible,summary:focus-visible,textarea:focus-visible{outline:2px solid var(--link);outline-offset:2px}
@@ -129,7 +129,7 @@ body.dragging .drop.over{border-color:var(--you)}
     <dt>Chat prompts</dt>
     <dd><code>さあやるぞ</code> / <code>更新して</code> — collect &amp; refresh &middot; <code>答えた</code> — run saved replies &middot; <code>今どうなってる？</code> — read-only status &middot; <code>整理して</code> — archive prior-day DONE &amp; completed, linked child sessions</dd>
     <dt>On this board</dt>
-    <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong> &rarr; <strong>Send to Claude</strong> (moves to <strong>PROCESSING</strong> and locks editing until handled; <strong>Release</strong> unlocks after 15 min if stuck). <strong>Won't do</strong> / <strong>Already done</strong> are choices too: Claude checks the source before moving to DONE. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts unsent replies.</dd>
+    <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong> &rarr; <strong>Send to Claude</strong> (or send <code>答えた</code> in chat on mobile/views without the button; moves to <strong>PROCESSING</strong> and locks editing until handled; <strong>Release</strong> unlocks after 15 min if stuck). <strong>Won't do</strong> / <strong>Already done</strong> are choices too: Claude checks the source before moving to DONE. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts unsent replies.</dd>
     <dt>Live status &amp; settings</dt>
     <dd>Run <code>/your-turn:help</code> in Claude Code for live protection level, prerequisites, and config status; <code>/your-turn:setup</code> to change settings. Keys: <code>?</code> toggles help, <code>Esc</code> closes.</dd>
   </dl>
@@ -191,7 +191,7 @@ body.dragging .drop.over{border-color:var(--you)}
   // 読むときは Artifact ツールの read_db（db_op: list、collection: items）、書くときは write_db（set か update。複数は batch）を使う。
   // ページを公開し直すときは、capabilities に {"db": {}, "user": {}, "room": {}} を渡す前に、組み込みの artifact-capabilities スキルを読む。
   // REPLIED の「Send to Claude (N)」は、room の sendToClaudeSession で窓口に {kind: "your-turn-replied", items: [項目の ID]} を送る。運ぶのは「返事を読んで」の合図だけで、
-  // 承認の根拠は db に保存した返事のまま（窓口は合図を受けたら board pending で保存済みの返事を読む）。送れない表示ではボタンを出さない（今までどおり「答えた」と打つ）。
+  // 承認の根拠は db に保存した返事のまま（窓口は合図を受けたら board pending で保存済みの返事を読む）。送れない表示ではボタンの代わりに「チャットで『答えた』と送る」案内を出す。
   var COLS = ["you", "waiting", "done"];
   var statusEl = document.getElementById("status");
   var helpDrawer = document.getElementById("help-drawer");
@@ -230,7 +230,7 @@ body.dragging .drop.over{border-color:var(--you)}
   });
   var items = null;
   var col = null;
-  var room = null, roomCan = false; // 窓口へ合図を送る room（送れない表示では roomCan が false で「送る」を出さない）
+  var room = null, roomCan = false, roomState = "no-room"; // 窓口へ合図を送る room（送れない表示では roomCan が false で代替案内を出す）
   var opened = {}; // 開いている行。描き直しても開いたままにする。
   var rowAt = {}; // 描いた行 {ID: {li, det, fold}}。URL の #<項番> で開く行を探すのに使う。
   var jumpKey = null; // まだ開いていない URL の # の行き先（項番か項目の ID）。開いたら null に戻し、更新のたびに送り直さない。
@@ -1013,6 +1013,7 @@ body.dragging .drop.over{border-color:var(--you)}
       if(replied.length){
         var sep = document.createElement("li"); sep.className = "sep"; sep.appendChild(text("span", "REPLIED", "label")); sep.appendChild(document.createTextNode(String(replied.length)));
         if(roomCan) sep.appendChild(sendButton(replied.map(function(p){ return p[0]; })));
+        else { var sh = text("span", "Saved — send \"答えた\" (or \"Replied\") in chat", "send-hint"); sh.setAttribute("data-room-state", roomState); sep.appendChild(sh); }
         ul.appendChild(sep);
         replied.forEach(function(p){ put(ul, "you", p); });
       }
@@ -1095,15 +1096,17 @@ body.dragging .drop.over{border-color:var(--you)}
   if(window.addEventListener) window.addEventListener("hashchange", function(){ jumpKey = hashKey() || null; if(items) refresh(); });
   var timer = setTimeout(function(){ if(!items) say("Could not connect to the data."); }, 10000);
   if(!window.claude || !window.claude.use){ clearTimeout(timer); say("This view cannot read the data."); return; }
-  // room は capabilities に無い・使えない表示では null か失敗になる。そのときは「送る」を出さない。
+  // room は capabilities に無い・使えない表示では null か失敗になる。そのときは「送る」の代わりにチャットでの案内を出す。
   function when(v, ok){ return v && typeof v.then === "function" ? v.then(ok, function(){}) : ok(v); }
   try {
     when(window.claude.use("room"), function(r){
-      if(!r || typeof r.canSendToClaudeSession !== "function") return;
+      if(!r){ roomState = "null"; if(items) refresh(); return; }
+      if(typeof r.canSendToClaudeSession !== "function"){ roomState = "no-fn"; if(items) refresh(); return; }
       when(r.canSendToClaudeSession(), function(c){
         room = r;
+        roomState = String(c || "empty");
         roomCan = c === "available" || c === "available_if_opened";
-        if(roomCan && items) refresh();
+        if(items) refresh();
       });
     });
   } catch(e){}

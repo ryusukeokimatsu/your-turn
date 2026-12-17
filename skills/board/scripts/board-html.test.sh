@@ -1070,13 +1070,15 @@ run_js_suite() {
   check "${label}: JS テストスイートが最後まで完走した" "$ran_done" "1"
 }
 
-# room で送れない表示（canSendToClaudeSession が available でない）では「Send to Claude」を出さない
+# room で送れない表示（canSendToClaudeSession が available でない）では「Send to Claude」の代わりにチャット送信の案内を出す
 { echo 'var __ROOM_CAN = "unavailable";'; cat "$WORK/harness.js" "$WORK/script.js"; cat <<'JS'
 __DOCS = {"r-1": {title: "返事済み", ask: "?", choices: ["A"], reply: "A", repliedAt: new Date(Date.now() - 1000).toISOString(), handledAt: "", updatedAt: new Date().toISOString()}};
 __emitSnap();
 var hiddenSend = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); }).length;
-var hiddenOut = "OK\troom で送れない表示では「Send to Claude」を出さない（今までどおり「答えた」と打つ）\t" + hiddenSend + "\t0";
-if(hiddenSend !== 0) hiddenOut = hiddenOut.replace(/^OK/, "NG");
+var hintSpans = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "SPAN" && /\bsend-hint\b/.test(x.className || ""); });
+var hintOk = hintSpans.length === 1 && hintSpans[0].textContent.indexOf("答えた") >= 0 && hintSpans[0].getAttribute("data-room-state") === "unavailable";
+var gotVal = hiddenSend + "|" + (hintOk ? "hint-ok" : "hint-ng");
+var hiddenOut = (gotVal === "0|hint-ok" ? "OK" : "NG") + "\troom で送れない表示では「Send to Claude」を出さずチャットで「答えた」と送る案内を出す\t" + gotVal + "\t0|hint-ok";
 if(typeof process !== "undefined" && process.stdout){ process.stdout.write(hiddenOut + "\nDONE\tcompleted\tyes\tyes\n"); } else { hiddenOut + "\nDONE\tcompleted\tyes\tyes"; }
 JS
 } >"$WORK/runner-noroom.js"

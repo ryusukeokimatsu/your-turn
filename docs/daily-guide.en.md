@@ -20,11 +20,11 @@ The top section lists only the items you decide. Click an item to open:
 ## 3. How to Reply
 
 1. **An option works as is**: Click the option button and press `Save reply`.
-2. **You want to add a condition or change**: Type it in the box, then press `Save reply`. A reply with a note does not run the approved action in that round. Claude reads the note and re-asks the item, so pick again (a note that contains only an evidence link you configured counts as no note).
+2. **You want to add a note or condition**: Pick an option, type in the box, and press `Save reply`. Claude reads the note: if it is context or an evidence link, the approved action proceeds; if it changes conditions or asks a question, Claude updates the item so you can pick again.
 3. **Nothing to do, or already handled**: Pick `Won't do` or `Already done` and press `Save reply`. Claude checks the source Issue or PR before moving the item to DONE, and asks whether to close your own Issue or PR if it is still open.
 4. **Later**: Press `Put on hold` to move the item out of your active list.
 5. **Something to say about a WAITING item**: Open the item, type in the box, and press `Save reply` (for example, "please nudge them" or "this changed"). The item moves to REPLIED and returns to WAITING after Claude handles it.
-6. **After saving replies**: Press `Send to Claude (N)` under REPLIED, or send "Replied" in chat. The button and "Replied" only signal Claude to start reading; the approval is the reply you saved on the Decision Page. Messages to people and merges or deployments run only when you approved them, and Claude reports what completed.
+6. **After saving replies**: Press `Send to Claude (N)` under REPLIED, or send "Replied" in chat on views where the button is unavailable (such as the mobile app). The button and "Replied" only signal Claude to start reading; the approval is the reply you saved on the Decision Page. Messages to people and merges or deployments run only when you approved them, and Claude reports what completed.
 
 ## 4. Common Chat Phrases
 
@@ -34,5 +34,5 @@ The top section lists only the items you decide. Click an item to open:
 
 ## Tips: Operating from Your Phone
 
-- Run `claude remote-control --permission-mode auto` in a terminal on your computer to create a session connected through Remote Control. You can operate that session from your computer or from the session list under the Code tab in the Claude app on your phone. Your Decision Page also works on your phone.
+- Run `claude remote-control --permission-mode auto` in a terminal on your computer to create a session connected through Remote Control. You can operate that session from your computer or from the session list under the Code tab in the Claude app on your phone. Your Decision Page also works on your phone (in the mobile app, `Send to Claude` is not shown under REPLIED; after saving replies, send "Replied" in chat).
 - `--permission-mode auto` lets Claude Code's automatic review decide whether operations may run. Merges, force pushes, major deployments, and messages or posts to people proceed only when approved on your Decision Page. Anything not on the page stops at an on-the-spot confirmation (how auto mode treats that confirmation follows Claude Code's own behavior). Ordinary file edits, pushes, and local deletions are left to the automatic review, so use it only in trusted folders.
