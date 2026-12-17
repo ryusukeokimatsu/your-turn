@@ -16,7 +16,7 @@
 
 ## 実装・検査の制約
 
-CI が強制する規則の一覧は `CONTRIBUTING.md` の「作法一覧」が正本。実装中に破りやすいものを次に挙げる。
+CI が強制する規則の一覧は `CONTRIBUTING.md` の「4. 検査スクリプトが強制する主な規則」が正本。実装中に破りやすいものを次に挙げる。
 
 - `scripts/yt/` は Python 3.9 標準ライブラリのみ。`cli.py` と `packs/` 以外は `yt.packs` を import しない。
 - シェルスクリプトは最初の `cd` より前に `unset CDPATH` を置く。

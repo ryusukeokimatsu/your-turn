@@ -28,14 +28,14 @@
 
 | 対象 | 書く場所 | 既定値 | 設定の書き方 |
 |---|---|---|---|
-| **連携ツールと読む範囲** | `profile.md` | 接続済みツールから自動選択 | `課題の置き場`・`連絡ツール`・`予定ツール`・`メモの置き場`・`振り返りの置き場` を箇条書きで指定し、使わない項目は `なし` と書く |
+| **連携ツールと読む範囲** | `profile.md` | 接続済みツールから自動選択（連絡ツールの新規収集は直近 3 日、3 日超空き時は前回収集以降） | `課題の置き場`・`連絡ツール`（対象範囲や収集日数の上書きも可）・`予定ツール`・`メモの置き場`・`振り返りの置き場` を箇条書きで指定し、使わない項目は `なし` と書く |
 | **会話の口調** | `profile.md` の `- 会話の口調:` | 標準文体で注入なし | `ギャル口調` や好みの口調を記載する。未記入・`標準`・`なし` では口調を注入しない。コード・PR・Issue・文書は常に標準文体になる |
 | **止まる条件と委任の強さ** | `profile.md` の `- 委任の強さ:` と `- 優先する規則:` | [stop-rules.md](../skills/board/references/stop-rules.md) を下限とし、`委任の強さ` は `標準` | `標準` は 4 条件で止まり、draft PR の作成や bot のレビュー対応は聞かずに進める。`慎重` は加えて PR の draft 解除と Issue の状態変更でも確認する。`最小委任` は加えてブランチへの push・draft PR の作成・bot スレッドへの返信など外部に残る書き込みをすべて確認する。どれを選んでも下限は緩まない。`優先する規則` には自分のルールファイルと節名を追加の制約として書く |
 | **スキルの基準** | `config.json` の `requiredSkills` と `profile.md` | 同梱の `principles`・`pair` を読ませる | 併用は `["your-turn:principles", "my-plugin:principles"]` のように実在スキル名を並べて追加フォルダを `profile.md` に書く。差し替えは自前スキル名のみを指定し、外部 CLI を禁止する環境では `pair` を空配列にしない |
 | **任意機能パック** | `config.json` の `packs`（`github`・`pair`） | `github: true`、`pair: false` | `packs.github` を `false` にすると GitHub の収集・PR 操作・`gh` の検査を省く。`packs.pair` は外部モデル CLI の有効・無効で、真偽値を書けば `profile.md` の `外部モデル（pair）` より優先する |
 | **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | `packs.pair` が未指定のときに使う。Codex や `agy` を呼ぶなら `使う` と書き、`agy --settings` に渡す許可 JSON のパスがあれば併記する |
 | **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `"off"` | 既定 `"off"` は `decide` 項目の書き込みに `pair` 欄を強制しない。`"all"`（または `true`）で常時強制、`"auto"` で外部モデル（`pair`）有効時のみ強制できる |
-| **構造化実行の事前検査** | `config.json` の `execPreflight` | `""`（なし） | `yt.py exec` の実行直前に呼ぶコマンド文字列。標準入力に操作の構造化 JSON（`action`・`target`・`body`・`evidenceNote`・`argv` 等）を渡し、非 0 終了時は実行を止める |
+| **構造化実行の事前検査** | `config.json` の `execPreflight` | 未設定（キー省略） | `yt.py exec` の実行直前に呼ぶ非空のコマンド文字列（使わないときはキー自体を書かない）。標準入力に操作の構造化 JSON（`action`・`target`・`body`・`evidenceNote`・`argv` 等）を渡し、非 0 終了時は実行を止める |
 | **個人専用メモリポジトリ** | `config.json` の `personalRepos` | `[]` | `["owner/my-private-notes"]` のように自分専用の非公開リポジトリを書くと、そこへの `gh issue create\|comment\|edit` を停止ゲートで止めない |
 | **承認証跡 URL 接頭辞** | `config.json` の `approvalEvidenceUrlPrefixes` | `[]` | `https://...` の接頭辞の配列。補足（`replyNote`）がこの URL だけの返事は、補足なしの承認として扱う |
 | **撤回判定ウィンドウ** | `profile.md` の `- 撤回判定ウィンドウ:` | `7日` | 採用した推奨への撤回チェック期間を `14日` のように日数で指定する |

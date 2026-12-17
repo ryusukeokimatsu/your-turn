@@ -63,7 +63,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
      - ボード: `config.json` の `boardUrl`（Artifact を使わない環境では「なし（会話に出力）」）
      - 課題の置き場: <Linear / GitHub Issues / Jira / Notion / なし>
      - 連絡ツール: <Slack / Chatwork / Discord / Teams / なし>
-       - 読む範囲: 自分宛てメンション、DM、自分が発言・開始したスレッド、担当 Issue・PR にリンクされたスレッド（必要に応じて調整）
+       - 読む範囲: 自分宛てメンション、DM、自分が発言・開始したスレッド、担当 Issue・PR にリンクされたスレッド（新規収集は既定で直近 3 日・3 日以上空いたときは前回収集以降。必要に応じて調整）
      - 予定ツール: <Google Calendar / Outlook / なし>
      - メモの置き場: <フォルダパス（複数可） または なし>
      - 振り返りの置き場: <フォルダパス または なし>

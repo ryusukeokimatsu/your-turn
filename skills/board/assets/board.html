@@ -153,7 +153,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   stopReason: 止めた理由の区分（"irreversible" | "external" | "policy" | "routine"）。
   //   choiceBindings: 選ぶと停止ゲート・設定保護の操作を行う選択肢と、その操作（{"<選択肢>": {action, target, ...} か、その配列}）。ページは使わない。
   //   choiceWork: 選ぶと作業のセッションで進める選択肢と、work スキルの手順書（{"<選択肢>": "build" | "decide" | "pr-fix"}）。ページは使わない。
-  //   state: 項目を書いたときの対象の版。PR は「head のコミットの SHA の先頭 7 桁:base のブランチ名:draft か ready」、
+  //   state: 項目を書いたときの対象の版。PR は「40 桁の head コミット SHA:base のブランチ名:draft か ready」（あわせて headRefOid・baseRefName・diffSha256 も可）、
   //          Issue は updatedAt、Slack は問いかけの発言の ts。
   //   waitFor: 待ちの項目で、待つ対象（URL、Issue の ID、セッションの ID、日付）と、それに何が起きたら動かすか。
   //   hold: TODO の項目を ON HOLD に出すときは true。ユーザーも画面で切り替える（ドラッグか、ボタン）。
@@ -170,22 +170,22 @@ body.dragging .drop.over{border-color:var(--you)}
   //   askVersion: 聞き方（detail・choices・choiceBindings）の版。ページは、返事を保存する直前に版が変わっていないかを確かめ、replies にも写す。
   //   holdAt: ON HOLD にした時刻。ページで出し入れしたときはページが書く。
   // ユーザーが画面で書く欄（Claude は書かない。書くと scripts/yt.py hook board-guard が止める）:
-  //   reply: 選んだ答え。replyNote: 補足。repliedAt: 返事を保存した日時。この 3 つは最新の返事である。Claude が進めた返事（handledAt が repliedAt 以降）は、返事の欄に出さない。返事の保存では updatedAt を変えない（並び順を動かさないため）。
+  //   reply: 選んだ答え。replyNote: 補足。repliedAt: 返事を保存した日時。replyId: 返事ごとの一意 ID。これらは最新の返事である。Claude が進めた返事（handledAt が repliedAt 以降）は、返事の欄に出さない。返事の保存では updatedAt を変えない（並び順を動かさないため）。
   //   userAfter: ユーザーが TODO の中で手で動かした項目の、すぐ上に置いた項目の ID（いちばん上なら空の文字列）。userMovedAt: 手で動かした日時。
   //             手で動かした位置は、Claude の順番より先に使う。ただし、その項目を Claude が書き換えたあと（updatedAt が userMovedAt より新しい）と、
   //             すぐ上に置いた項目が TODO に出ていないときは使わず、Claude の順番に戻す。並べ替えでは、動かした項目に書く。動かした項目を
   //             すぐ上に置いていた項目には、動かす前のすぐ上の項目を書き直す（いっしょに動かないため）。並べ替えでは updatedAt を変えない。
   //             「Use Claude's order」で、全部の項目の 2 つを空（null）に戻す。Claude は書かない。
-  //   replies: 返事の履歴 [{repliedAt, reply, replyNote, state, detail, choices}]。保存のたびに末尾に足し、上書きしない。state・detail・choices は、返事をしたときの項目の値である
+  //   replies: 返事の履歴 [{replyId, askVersion, repliedAt, reply, replyNote, state, diffSha256, detail, choices, links, recommendedChoice, stopReason}]。保存のたびに末尾に足し、上書きしない。state・detail・choices 等は、返事をしたときの項目の値である
   //            （項目の detail と choices は列を移すと書き換わるので、そのとき出ていたおすすめと選べる答えは、ここにだけ残る。retro が数える）。
   //            この欄の無い項目（以前に書いた項目）は、repliedAt があれば、いまの reply・replyNote・repliedAt を 1 件目とする履歴として扱う。
-  //   返事を取り消すと、replies から取り消した返事を外す。進めていない返事が残れば、その最新を reply・replyNote・repliedAt に戻す。
-  //   残らなければ、reply と replyNote を空にし、repliedAt を handledAt（無ければ空）にそろえる。
+  //   返事を取り消すと、replies から取り消した返事を外す。進めていない返事が残れば、その最新を reply・replyNote・repliedAt・replyId に戻す。
+  //   残らなければ、reply と replyNote と replyId を空にし、repliedAt を handledAt（無ければ空）にそろえる。
   //   sentAt・sentRepliedAt: 「Send to Claude」で送るときにページが先に書く処理中の印（送った日時と、その時点の repliedAt）。
   //                          handledAt か forwardedAt が追いつくまで PROCESSING に出して編集と再送を止め、15 分過ぎたら「Release」で解除できる。
   // TODO の並びは、rank の小さい順。同じ数と、rank の無い項目どうしは updatedAt の新しい順。rank の無い項目は、ある項目のあとに出す。
   // そのうえで、手で動かした項目を、すぐ上に置いた項目の直後に出す（同じ項目の直後に置いた項目が複数あれば、あとに動かしたほうを上に出す）。
-  // Claude が今ある項目を書き換えるときは、返事の欄（reply、replyNote、repliedAt、replies）と userAfter・userMovedAt を書き込みに入れない（scripts/yt.py board writes）。
+  // Claude が今ある項目を書き換えるときは、返事の欄（reply、replyNote、repliedAt、replyId、sentAt、sentRepliedAt、replies）と userAfter・userMovedAt を書き込みに入れない（scripts/yt.py board writes）。
   // TODO のうち、返事を保存して Claude がまだ進めていない項目は、列の下の「REPLIED」にまとめ、件数に数えない。
   // TODO のうち、hold が true の項目は、その下の「ON HOLD」に出し、TODO の件数に数えない。
   // DONE の項目のうち、画面に出すのは updatedAt が今日のものだけ。

@@ -217,7 +217,7 @@ def _unbound_external_choices(doc_id: str, choices: Any, cb_val: Any, work_val: 
         if MERGE_CHOICE_RE.search(c):
             ex = {"action": "merge", "target": "owner/repo#番号"}
         elif CLOSE_CHOICE_RE.search(c):
-            ex = {"action": "external_post", "kind": "close", "target": "owner/repo#番号 か Linear の ID", "value": "移す状態（Linear のみ）"}
+            ex = {"action": "external_post", "kind": "close", "target": "owner/repo#番号 か Linear の ID", "value": "移す状態（Linear は Done/Canceled、GitHub Issue は completed/not planned、PR は省略）"}
         else:
             ex = {"action": "external_post", "target": "owner/repo#番号・linear-team:<KEY>・チャンネル ID のどれか"}
         examples.append(f"{json.dumps(c, ensure_ascii=False)}: {json.dumps(ex, ensure_ascii=False)}")
