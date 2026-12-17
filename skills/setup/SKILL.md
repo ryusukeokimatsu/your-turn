@@ -59,7 +59,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
      # YOUR TURN!!! 運用プロフィール
      <!-- your-turn-defaults: 2 -->
 
-     ## 使うツールと読む範囲
+     ## ボードと連携ツール
      - ボード: `config.json` の `boardUrl`（Artifact を使わない環境では「なし（会話に出力）」）
      - 課題の置き場: <Linear / GitHub Issues / Jira / Notion / なし>
      - 連絡ツール: <Slack / Chatwork / Discord / Teams / なし>
@@ -67,13 +67,15 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
      - 予定ツール: <Google Calendar / Outlook / なし>
      - メモの置き場: <フォルダパス（複数可） または なし>
      - 振り返りの置き場: <フォルダパス または なし>
+     - 外部モデル（pair）: <使う（Codex / Gemini 等。agy の許可 JSON 差し替えがあればパスも併記） または 使わない>
 
-     ## スキルの拡張・優先する規則
+     ## 優先する規則
      - 委任の強さ: <標準（4 条件を下限として止まり、draft PR や bot 対応は自動で進める） / 慎重 / 最小委任>
      - 会話の口調: <標準 / ギャル口調 / ギャル口調（追加条件） / 好みの口調 / なし（CLAUDE.md に従う）>
      - 優先する規則: <指定があればファイルと節名。無ければ既定（同梱 stop-rules.md を下限とする）>
+
+     ## スキル別の個人拡張
      - スキルの拡張・差し替え（principles の追加基準など）: <extend / replace があれば対象とフォルダパス・スキル名。無ければ なし>
-     - 外部モデル（pair）: <使う（Codex / Gemini 等。agy の許可 JSON 差し替えがあればパスも併記） または 使わない>
      - その他の個人運用: <あれば箇条書き>
      ```
    - **自己点検（必須）**:

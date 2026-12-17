@@ -1,92 +1,66 @@
 # YOUR TURN!!! 仕組みと承認の境界
 
-止める操作をどう判定し、承認で何を防ぎ何を防がないか、どの決まりをどのファイルが守っているかをまとめます。
+止める操作の判定、承認で防ぐ範囲と防がない範囲、対応する実装ファイルをまとめます。詳細な条件はコードとテストが正本です。
 
 ## 前提
 
-- 使う人は 1 人。本人のマシンで、本人のアカウントで動く。
-- 承認の目的は、本人が意図していない外部操作を AI が行わないことである。攻撃者からの防御ではない。フックと承認記録はガードレールであり、悪意あるエージェントを閉じ込めるサンドボックスではない。
-- 収集と実行は常駐ではなく、チャットの「さあやるぞ」「答えた」やボードの「Send to Claude」で合図した回ごとに進む。
-- 止まる条件は [stop-rules.md](../skills/board/references/stop-rules.md) の 4 条件を下限とし、個人の条件はその上に足すだけで緩めない。
-- 外部ツールや対象プロジェクトに固有の安全境界（環境の分離、ブランチ保護、DB マイグレーションの検査など）は本体で解析せず、対象リポジトリの CI・Rulesets・Environments・lint・`CODEOWNERS` に置く。
+- 本人のマシン・本人のアカウントで 1 人が使う個人用ガードレールであり、悪意ある攻撃者を閉じ込めるサンドボックスではない。
+- 承認の目的は、本人が意図していない外部操作を AI が勝手に実行しないことにある。
+- 収集と実行は常駐せず、「さあやるぞ」「答えた」やボードの「Send to Claude」の合図ごとに進む。
+- 止まる条件は [stop-rules.md](../skills/board/references/stop-rules.md) の 4 条件を下限とし、個人設定はその上に足すだけで緩めない。
+- 環境分離・ブランチ保護・DB マイグレーション検査など対象プロジェクト固有の安全境界は、対象リポジトリの CI・Rulesets・Environments・lint・`CODEOWNERS` に置く。
 
 ## 停止ゲートの判定
 
-停止ゲート（`yt.py hook stop-gate`）は、Bash と MCP の呼び出しを実行前に判定します。`~/.config/your-turn/config.json` が無い間は働きません。
+停止ゲート（`scripts/yt.py` の `hook stop-gate`）は、Bash と MCP の呼び出しを実行前に判定します（`~/.config/your-turn/config.json` 作成前は動作しません）。会話の発言は承認の根拠にしません。
 
 | 場合 | 返すもの |
 |---|---|
-| ボードの返事から作った承認記録に一致する単一の操作 | `allow`（その操作を 1 回だけ通す） |
-| 記録はあるが、版・文面・実行状態が合わない | `deny` |
-| ボードに無い操作、複数の操作の抱き合わせ | `ask`（その場の確認。`claude -p` などの無人実行では拒否になる。`worker-mode` で登録した作業のセッションでは `deny`） |
+| ボードの承認記録に一致する単一の操作（または単一の `yt.py exec <承認ID>`） | `allow`（1 回だけ通す） |
+| 承認記録はあるが、版・文面・実行状態が合わない | `deny` |
+| ボードに無い操作、複数の停止対象操作の抱き合わせ | `ask`（`worker-mode` 登録済みの作業セッションでは確認画面を出さず `deny`） |
 | 停止の対象でない操作 | 何も返さない（Claude Code 標準の権限確認に従う） |
 
-`deny` と `ask` の理由の 1 行には、ボードのどの項目・選択肢で通るかが出ます。会話の発言は承認の根拠にしません。
+停止の対象は次の 4 種類です。
 
-停止の対象は次の操作です。Bash は各セグメントの先頭のコマンドと最小限のサブコマンドで判定します。
+- **マージ**: PR のマージと自動マージ設定（`gh pr merge`・`gh api`・GitHub MCP・Linear MCP `merge_diff`）
+- **強制 push**: `git push --force` など履歴を書き換える push
+- **反映・削除**: デプロイ CLI・タスクランナー、`gh release` の作成・編集・削除・アセット操作、Issue 削除、Remote セッション削除
+- **外部への書き込み**: PR レビュー・コメント・ラベル付与、Issue 作成・クローズ・完了系状態変更、チャット送信・投稿、参加者つき予定の作成
 
-- **マージ**: `gh pr merge`（`--match-head-commit <SHA>` 付きのときだけ承認で通る）、`gh api` のマージ、GitHub MCP の `merge_pull_request`・`set_auto_merge`、Linear MCP の `merge_diff`（head の版を指定できないため常に `ask`）
-- **強制 push**: `git push --force` など
-- **反映**: デプロイ CLI・スクリプト・タスクランナー、`gh release` の `create`・`new`・`edit`・`upload`・`delete`・`delete-asset`、Issue の削除、Remote セッションの削除（`delete_session`）
-- **外部への書き込み**: PR のレビューとコメント、ラベル付与、Issue の作成とクローズ（GitHub MCP の `issue_write`、Linear の完了系の状態変更を含む）、Linear MCP の `submit_diff_review`、チャットへの送信・投稿、参加者のいる予定の作成
+次の操作は承認なしで通ります（別ホスト指定・ラッパー越し・`bash -c` やコマンド置換内・複数操作の抱き合わせを除く）。
 
-次の操作は承認なしで通ります。
+- `config.json` の `personalRepos` に登録した自分専用リポジトリへの `gh issue create|comment|edit`
+- `gh pr create`・`gh pr edit`（題名・本文のみ）・自分自身の `assignees` 追加と同等な `gh api` 呼び出し
+- 自分の PR で、bot と自分だけが発言しているレビュースレッドへのメンション（`@`）なし返信
+- ボードが自分の担当（`assignedToMe: true`）として集めた Linear Issue への、メンションなし新規コメント（条件外は二重承認を避けるため `deny` で止め、ボード掲載を促す）
 
-- `config.json` の `personalRepos` に書いた自分専用リポジトリへの `gh issue create|comment|edit`（`gh issue view > file`・`cat` など読むだけの処理と同じコマンドに並べても通る。承認の要る操作を並べれば、その操作で止まる）
-- `gh` のサブコマンドなら止まらない書き込みを `gh api` で行うもの: PR の作成（番号の無い `repos/<owner>/<repo>/pulls` への POST。`gh pr create` と同じ）、PR の題名と本文だけの更新（`repos/<owner>/<repo>/pulls/<番号>` への PATCH で、フィールドが `title`・`body` だけ。`gh pr edit` と同じ）、自分（gh の認証ユーザー）だけを担当者に足す `repos/<owner>/<repo>/issues/<番号>/assignees` への POST（ほかの人を足すときは止まる。どれも、`--hostname` で別のホストを指すとき、`xargs` などのラッパー越しや `bash -c`・`eval`・コマンド置換の中のときは止まる）
-- 自分の PR で、bot と自分（PR の作成者）だけが発言しているレビュースレッドへの返信（`gh api .../comments/<ID>/replies` と GitHub MCP の `add_reply_to_pull_request_comment`。ほかの人が 1 人でも発言していれば止まる。返信の本文に `@` があるとき、MCP でリアクションなどほかの引数を足すときも止まる）
-- ボードが自分の担当として集めた Linear の Issue（項目に `assignedToMe: true`）への、人のメンション（`@`・`<user …>`・プロフィールの URL）の無い新しいコメント。メンションがあるとき、ボードに無い Issue・担当の印の無い Issue、既存のコメントの書き換え、`issueId` と `body` 以外の引数（返信の `parentId`・別の親・`bodyData` など）、Linear 以外のサーバーの同名ツールは止まり、確認画面（`ask`）は出さず `deny` にする（ボードとの二重承認にしないため。窓口がボードの TODO に載せる）。ボードで承認したコメントは、免除の対象でも承認を使う。残るリスク: 担当の印は、ボードを書くエージェントが Linear の assignee を読んで付けるもので、ユーザーの返事には結びつかない。エージェントが誤って、または注入された指示で印を付けると、その Issue への人のメンションの無いコメントは承認なしで通る
+## 承認記録と構造化実行
 
-`yt.py approval worker-mode` で登録した作業のセッションでは、確認（`ask`）の代わりに `deny` で止め、理由の 1 行の先頭で、窓口に知らせてボードに載せてもらうよう促します（作業のセッションでは確認画面に答える人がいないため）。止める操作は変わりません。登録していないセッション（窓口・対話のセッション、登録を忘れた作業のセッション）は `ask` のままです。
+- 窓口は `yt.py approval grant --from-board` で、ボードの保存済み返事と選んだ選択肢の `choiceBindings` から操作ごとの承認記録を `~/.local/state/your-turn/approvals/` に作る。補足（`replyNote`）つきの返事からは記録を作らない（`approvalEvidenceUrlPrefixes` に一致する証跡 URL のみの補足を除く）。
+- 承認済みの GitHub 操作は `yt.py exec <承認ID>` が承認記録の構造化データから直接引数を組んで検証・実行する（`config.json` の `execPreflight` で事前検査コマンドを挟める）。
+- 記録は時間では切れず、返事の取り消し・項目の書き換え・処理完了（`handled`）で失効する（ボード上の取り消しは次回の読み直し時に反映される）。
+- PR のマージは base が一致し、head SHA が承認時と同一か同一 base 上の 3-dot diff が不変のときだけ通す（`"when": "ci-green"` は加えて CI 全通過を要求）。
+- 実行後フック（`stop-gate-post`・`stop-gate-failure`）が状態を更新する。送信先が拒否した失敗は再試行でき、結果不明（タイムアウト等）の操作は送信先を確認して `yt.py approval resolve` するまで止まる。
 
-## 承認記録
+## 防ぐもの・防がないもの
 
-- 窓口が `yt.py approval grant --from-board` で、ボードに保存された返事から、選んだ選択肢の `choiceBindings` の操作ごとに記録を作る（`~/.local/state/your-turn/approvals/`）。
-- 記録は項目・返事・項目の版・対象・文面・PR の head SHA に結び付く。時間では切れず、返事の取り消しと項目の書き換えで無効になる。ボード上の取り消しが効くのは、次にボードを読み直したとき（`read_db` と `board pending`）である。対象が違う操作は、その対象の記録が無いものとして `ask` で止まる。
-- 補足（`replyNote`）つきの返事からは記録を作らない。`approvalEvidenceUrlPrefixes` に合う証跡 URL だけの補足は除く。
-- 実行後のフック（`stop-gate-post`・`stop-gate-failure`）が操作を実行済み・未実行・結果不明にする。送信先が受け付けなかったと分かる失敗は再実行でき、結果不明の操作は送信先を読み直して `yt.py approval resolve` で直すまで止まる。
-- PR のマージは、マージ先（base）が承認したときと同じで、head が承認したものと同じか同じ base 上の差分が変わっていないときだけ通す。夜間委任（`"when": "ci-green"`）は、さらに CI がすべて通ったときだけ通す。
+**防ぐもの**
+- 選んだ選択肢・対象・文面と異なる操作の実行（AI の取り違え・文面のすり替わり・未承認操作の混入）
+- 承認後に対象が変化した状態での実行（PR の実質差分変化後のマージなど）
+- 同一承認記録の使い回し
 
-## 防ぐもの
+**防がないもの**
+- 本人による意図的なフック迂回、その場の確認（`ask`）での承認、本人設定の自動許可、ローカル状態やボード DB の改ざん
+- `gh release` の本文（`--notes` 等）や添付ファイル内容の照合（承認はリポジトリ・サブコマンド・タグ単位）
+- フックが動かない環境（Codex・Antigravity 単体利用など）やフック内部の捕捉済み例外による素通り（`PreToolUse` は `onFailure: "block"` で異常終了・タイムアウトを遮断する。`yt.py setup check` は実行時の素通りを検知しない）
 
-- **AI の勘違い**: ユーザーの返事と違う選択肢を実行する、または承認した対象と別の対象に実行する。
-- **承認に無い操作の実行**: 選択肢や承認対象の一覧に無い操作を、承認があるものとして実行する。
-- **文面のすり替わり**: 承認した文面と、実際に送る文面がすり替わる。
-- **承認後の対象の変化**: 承認したあとに対象が変わる（PR の head や実質差分が変わったあとのマージなど）。
-- **承認の使い回し**: 承認レコードを何度も使い回す（外部 API のエラーなどで実行自体が失敗した操作を、承認済みの同じ内容で再試行することは使い回しに含めない）。
+## 主な実装ファイル
 
-## 防がないもの
-
-- 本人が、自分のマシンで、意図してフックを迂回すること。
-- 本人がボードに保存した返事そのものが偽物であること（ボードの DB やローカルの状態ファイルの改ざんなどは対象外）。
-- 作業セッションのメッセージ割り込みや走っているターン途中での到着など、やり取りのタイミング（承認の根拠はボードに保存された返事であり、会話の順序やターンを開始した主体は問わない）。
-- GitHub Release の本文と添付ファイルの中身。Release の操作（`gh release create`・`new`・`delete`・`edit`・`upload`・`delete-asset`）の承認は、リポジトリ・サブコマンド・タグ（`gh-release:owner/repo:edit:v4.0.0`）に結び付け、別のタグ・別のサブコマンドへの実行は止める（`new` は `create` と同じ扱いで、承認は `:create:` で書く）が、`--notes`・`--notes-file`・`edit --tag` での付け替え先・アップロードするファイルは照合しない（`gh release` の独自オプションを解析しないため）。
-- その場の確認（`ask`）で本人が Yes を選んだ操作、および本人が設定した自動許可（`PermissionRequest` フックなど）で通った操作。
-- フックが動かない環境（Codex・Antigravity の単体利用、旧版の Claude Code）と、フックの中で捕まえた例外による素通り。`PreToolUse` のフックは `onFailure: "block"` で、起動失敗・非 0 終了・タイムアウトは止める側に倒す。`yt.py setup check` は実行時の素通りを検知しない。
-
-この範囲の外を突く指摘は、レビューで「対象外」として扱う。
-
-## レビューの合否と指摘の分類
-
-承認まわりの変更のレビューには、この仕様とシナリオのテスト（`scripts/approval-scenarios.test.sh`）の結果を渡し、指摘を次の 3 つに分ける。
-
-1. **価値を壊す**: ユーザーが承認した操作を通し切るシナリオのテストが失敗する。
-2. **通常運用で実害のある穴**: 上の「防ぐもの」が通常運用で再現できる形で破られる。
-3. **対象外**: 上の「防がないもの」、nits、理論上のレアケース（悪意ある迂回や特殊なシェル構文の組み合わせ等）。
-
-合否は、**シナリオのテストがすべて緑で、通常運用で実害のある穴が無いこと**で決める。「対象外」の指摘は直さず、原則 1 往復で終える。
-
-## 決まりとそれを守るファイル
-
-細部はコードとテストが正本です。
-
-| 決まり | 守るファイル | 手順に任せる部分 |
-|---|---|---|
-| 承認の無いマージ・強制 push・反映・外部投稿を止め、ボードの返事で 1 回だけ通す | `scripts/yt/exec_op.py` · `scripts/yt/stop_gate.py` · `scripts/yt/approval.py` · `scripts/yt/packs/github.py` · `scripts/yt-exec.test.sh` · `scripts/stop-gate.test.sh` · `scripts/approval-scenarios.test.sh` | 未登録のコマンド、方針変更や範囲逸脱の判断: [stop-rules.md](../skills/board/references/stop-rules.md) |
-| 内部状態の直接編集を止め、設定ファイルの編集はボードで選んだ `config_edit` の記録が有効なあいだ（返事を進めるか、取り消し・書き換えまで）だけ、承認したパス（ディレクトリなら配下）に何度でも許す。未 push のコミットを知らせる | `scripts/yt/path_guard.py` · `scripts/yt/stop_check.py` · `scripts/yt-path-guard.test.sh` · `scripts/yt-stop-check.test.sh` | 追跡外のブランチや作業外の変更 |
-| ボードの返事欄の偽造、根拠の無い推奨、下書きの無い投稿の承認、ペアに当てていない `decide` の推奨を止める | `scripts/yt/board_guard.py` · `scripts/yt-board-guard.test.sh` | 根拠の妥当性・読みやすさ: `skills/board/SKILL.md` |
-| 収集の証跡、未確認の発生源と計測日超過の検出 | `scripts/yt/board.py` · `scripts/yt/board_check.py` · `skills/board/assets/board.html` | 発生源ごとの収集手順: `skills/board/playbooks/collect.md` |
-| 判断履歴、採用率と撤回率、振り返りの案内、棚卸し | `scripts/yt/decisions.py` · `scripts/yt/retro_collect.py` · `scripts/yt/retro_reversals.py` · `scripts/yt/retro_metrics.py` · `scripts/yt/retro_audit.py` · `scripts/yt-decisions.test.sh` | 曖昧な候補の確定、剪定の承認: `skills/retro/SKILL.md` |
-| フックが止めた理由の記録（`~/.local/state/stop-log/stop-log.jsonl`、`hook` は `your-turn:<フック名>`） | `scripts/yt/stop_log.py` · `scripts/yt-stop-log.test.sh` | 集計は記録を読む側のツール |
-| プロフィールの注入 | `scripts/yt/session_start.py` | 個人ルールの遵守: `skills/setup/SKILL.md` |
-| 初期設定の構文・配線・到達性の点検 | `scripts/yt/setup_check.py` · `scripts/yt-setup-check.test.sh` | セッション内の `read_db` 疎通: `skills/setup/SKILL.md` |
+| 役割 | 実装 |
+|---|---|
+| 承認記録・構造化実行・停止ゲート | `scripts/yt/approval.py` · `scripts/yt/exec_op.py` · `scripts/yt/stop_gate.py` · `scripts/yt/packs/github.py` |
+| 設定・内部状態の保護と未 push 検知 | `scripts/yt/path_guard.py` · `scripts/yt/stop_check.py` |
+| ボード書き込み検査・項番・状態遷移 | `scripts/yt/board.py` · `scripts/yt/board_guard.py` · `scripts/yt/board_check.py` · `skills/board/assets/board.html` |
+| 判断履歴・振り返り集計・停止ログ | `scripts/yt/decisions.py` · `scripts/yt/retro_reversals.py` · `scripts/yt/retro_metrics.py` · `scripts/yt/retro_audit.py` · `scripts/yt/stop_log.py` |
+| セッション開始注入・初期設定点検 | `scripts/yt/session_start.py` · `scripts/yt/setup_check.py` |

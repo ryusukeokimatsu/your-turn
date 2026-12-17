@@ -6,7 +6,7 @@
 
 <p align="center"><strong>朝、ボードを開くと「自分が決めること」が根拠と選択肢つきで並んでいる。</strong><br><a href="README.en.md">English</a></p>
 
-GitHub・Linear・Slack などの手元の連携ツールと並列の作業セッションから、自分の判断待ちをブラウザ上の個人用ボード 1 枚に集める、「判断の集約」を行う Claude Code プラグインです。ボードで選択肢を選んで保存し、ボードの「Send to Claude」ボタンを押す（またはチャットで「答えた」と伝える）と、保存した返事を Claude が読み、承認した操作や作業セッションを進めます（承認の根拠はボードに保存した返事で、ボタンは読み始めの合図です）。
+GitHub・Linear・Slack などの連携ツールと並列の作業セッションから、自分の判断待ちを個人用ボード 1 枚に集める Claude Code プラグインです。ボードで選択肢を保存して「Send to Claude」を押す（または「答えた」と送る）と、保存済みの返事を承認の根拠として操作や作業セッションを進めます。
 
 推奨の採用・見送り・撤回が集計され、収集条件・止める条件・スキルが見直されていくことで、「何を任せ、どこで止めるかの判断」が育ちます。実運用での計測結果を[記事](https://zenn.dev/ryskokmt/articles/db91969413acf9)にまとめています。
 
@@ -21,7 +21,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-インストール後は Claude Code のデスクトップアプリで `/your-turn:setup` を実行します。setup が設定を聞いて `~/.config/your-turn/config.json` と `profile.md` を作り、ボードを作ってその URL を出します（ブックマークしておきます）。setup が `config.json` を作るまで、マージや外部投稿を止める停止ゲートは働きません。版を固定して入れるときは [docs/configuration.md](docs/configuration.md) の「版を固定して入れる」を参照してください。
+導入後は Claude Code デスクトップアプリで `/your-turn:setup` を実行し、設定（`~/.config/your-turn/config.json`・`profile.md`）とボード URL を作成します（`config.json` 作成前は停止ゲートが働きません。版固定は [docs/configuration.md](docs/configuration.md#版を固定して入れる)）。
 
 判断待ちのボードと並列の作業セッションは、デスクトップアプリのセッションで動きます。
 

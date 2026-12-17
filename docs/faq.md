@@ -64,5 +64,5 @@
 | `[WARN] Plugin フックなし` | スキル単体で入れたためフックが無い。停止ゲートを使うにはプラグインとして入れる |
 | `[NG] 必須コマンド ...` / `必須ツール ...` / `連携 ...` | 表示された不足を解消する。`[承認後実行可]` は `/your-turn:setup` なら承認後に AI が実行し、ターミナルなら自分で実行する。`[本人操作・完了待ち]` のログインや認可は本人が済ませてから再実行する |
 | `[NG] 設定ファイルがありません` / `プロフィールがありません` | 初期設定が終わっていない。`/your-turn:setup` を実行する |
-| `[NG] config.json の ...` | `config.json` の形式を直す。`boardUrl`（文字列）、`requiredSkills`（`principles`・`pair` の文字列配列）、`packs`（`github`・`pair` の真偽値）、`personalRepos`（`owner/repo` の文字列配列）、`approvalEvidenceUrlPrefixes`（`https://` で始まる文字列配列）、`decidePairReview`（`"auto"`・`"all"`・`"off"` か真偽値）を確かめる |
+| `[NG] config.json の ...` | [configuration.md](configuration.md#設定キー) の「設定キー」に合わせて `config.json` の型・形式を直す |
 | `[NG] hooks.json ...` / `フック動作` | `claude plugin update your-turn@your-turn` で更新・再インストールし、`~/.claude/settings.json` に旧版の手動フックが残っていれば消す |

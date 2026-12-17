@@ -8,7 +8,7 @@
   </defs>
   <rect x="20" y="22" width="186" height="152" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
   <text x="32" y="48" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="13" font-weight="700">1. 届き、証跡が残る</text>
-  <text x="32" y="78" fill="#0969da" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">GitHub PR #42</text>
+  <text x="32" y="78" fill="#0969da" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">#1 GitHub PR #42</text>
   <text x="32" y="101" fill="#57606a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">_receipt: PRs 1→1 (ok)</text>
   <text x="32" y="124" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">TODO に項目作成</text>
   <text x="32" y="147" fill="#57606a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">未確認ソースは赤字表示</text>
@@ -16,15 +16,15 @@
   <rect x="238" y="22" width="186" height="152" fill="#ffe8d1" stroke="#bc4c00" stroke-width="1.5"/>
   <text x="250" y="48" fill="#bc4c00" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="13" font-weight="700">2. その場で確認し選ぶ</text>
   <text x="250" y="78" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">おすすめ: マージする</text>
-  <text x="250" y="101" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">根拠: CI 緑・テスト通過</text>
+  <text x="250" y="101" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">読んだもの: CI・差分</text>
   <text x="250" y="124" fill="#57606a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">リスク: 低 / 原典URL付</text>
   <text x="250" y="147" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">[✓ マージする] Save</text>
   <line x1="428" y1="98" x2="450" y2="98" stroke="#57606a" stroke-width="1.5" marker-end="url(#lc-arr-ja-light)"/>
   <rect x="456" y="22" width="186" height="152" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
-  <text x="468" y="48" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="13" font-weight="700">3. トークン検証と実行</text>
-  <text x="468" y="78" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">チャット「答えた」</text>
-  <text x="468" y="101" fill="#0969da" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">yt.py approval 1回券発行</text>
-  <text x="468" y="124" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">yt.py hook stop-gate</text>
+  <text x="468" y="48" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="13" font-weight="700">3. 承認記録と実行</text>
+  <text x="468" y="78" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">Send to Claude / 答えた</text>
+  <text x="468" y="101" fill="#0969da" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">approval grant 記録発行</text>
+  <text x="468" y="124" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">yt.py exec / stop-gate</text>
   <text x="468" y="147" fill="#57606a" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, Hiragino Sans, Noto Sans JP, sans-serif" font-size="11.5">承認なき実行は毎回遮断</text>
   <line x1="646" y1="98" x2="668" y2="98" stroke="#57606a" stroke-width="1.5" marker-end="url(#lc-arr-ja-light)"/>
   <rect x="674" y="22" width="186" height="152" fill="#f6f8fa" stroke="#1a7f37" stroke-width="1.5"/>
