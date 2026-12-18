@@ -1003,4 +1003,102 @@ check "v5.0.0: watch --signal stop-log:<hook> の発火件数/発火ゼロ廃止
   "$(jq -r '.watches | map("\(.id):\(.signal):\(.fireCount // .evaluation):\(if has("zeroFire") then (.zeroFire | tostring) else "-" end):\(.target)") | join("|")' <<<"$v5_watch_json")|$(grep -c '🛡️ `w-hook-active`' <<<"$v5_watch_md")|$(grep -c '⚪ `w-hook-zero`' <<<"$v5_watch_md")|$(grep -c '⏳ `w-manual`' <<<"$v5_watch_md")" \
   "w-hook-active:stop-log:public-post-guard:2:false:hooks/public-post-guard.py|w-hook-zero:stop-log:legacy-unused-guard:0:true:hooks/legacy.py|w-manual:manual:unknown:-:CLAUDE.md|1|1|1"
 
+# v5.0.2: undoneReplies による同期済み返事の取消、stop-log:board-guard の your-turn: 正規化、あとで×2 の multiRound 非計上、--tz 対応
+V502_BOARD="$WORK/v502-board"
+V502_STATE="$WORK/v502-state"
+V502_STOPLOG="$WORK/v502-stop-log.jsonl"
+mkdir -p "$V502_BOARD" "$V502_STATE"
+cat >"$V502_BOARD/pr-acme-undo-1.json" <<'EOF'
+{
+  "title": "PR undo test",
+  "column": "you",
+  "url": "https://github.com/acme/app/pull/501",
+  "detail": "おすすめ: A で進める\n読んだもの: https://github.com/acme/app/pull/501\n根拠: PR #501",
+  "choices": ["A で進める", "B で進める"],
+  "recommendedChoice": "A で進める",
+  "askVersion": "av1",
+  "reply": "B で進める",
+  "replyId": "rid-undo-1",
+  "repliedAt": "2026-12-18T16:00:00Z",
+  "handledAt": "",
+  "replies": [{"replyId": "rid-undo-1", "askVersion": "av1", "repliedAt": "2026-12-18T16:00:00Z", "reply": "B で進める", "recommendedChoice": "A で進める"}]
+}
+EOF
+cat >"$V502_BOARD/issue-hold-twice.json" <<'EOF'
+{
+  "title": "Hold twice test",
+  "column": "you",
+  "detail": "おすすめ: 着手する\n読んだもの: https://github.com/acme/app/issues/502\n根拠: #502",
+  "choices": ["着手する", "あとで"],
+  "recommendedChoice": "着手する",
+  "askVersion": "av2",
+  "reply": "あとで",
+  "repliedAt": "2026-12-18T17:00:00Z",
+  "handledAt": "",
+  "replies": [
+    {"askVersion": "av1", "repliedAt": "2026-12-18T15:30:00Z", "reply": "あとで", "recommendedChoice": "着手する"},
+    {"askVersion": "av2", "repliedAt": "2026-12-18T17:00:00Z", "reply": "あとで", "recommendedChoice": "着手する"}
+  ]
+}
+EOF
+python3 -B "$YT" retro sync-decisions --board "$V502_BOARD" --state-dir "$V502_STATE" >/dev/null
+# Undo して 10 分後に A で進める を選び直す
+cat >"$V502_BOARD/pr-acme-undo-1.json" <<'EOF'
+{
+  "title": "PR undo test",
+  "column": "you",
+  "url": "https://github.com/acme/app/pull/501",
+  "detail": "おすすめ: A で進める\n読んだもの: https://github.com/acme/app/pull/501\n根拠: PR #501",
+  "choices": ["A で進める", "B で進める"],
+  "recommendedChoice": "A で進める",
+  "askVersion": "av1",
+  "reply": "A で進める",
+  "replyId": "rid-final-2",
+  "repliedAt": "2026-12-18T16:10:00Z",
+  "handledAt": "2026-12-18T16:10:00Z",
+  "undoneReplies": [{"repliedAt": "2026-12-18T16:00:00Z", "replyId": "rid-undo-1"}],
+  "replies": [{"replyId": "rid-final-2", "askVersion": "av1", "repliedAt": "2026-12-18T16:10:00Z", "reply": "A で進める", "recommendedChoice": "A で進める"}]
+}
+EOF
+python3 -B "$YT" retro sync-decisions --board "$V502_BOARD" --state-dir "$V502_STATE" >/dev/null
+python3 -B "$YT" retro watch add --state-dir "$V502_STATE" --id w-bg-short --label "ボード保護" --signal "stop-log:board-guard" --since 2026-12-18 >/dev/null
+echo '{"ts":"2026-12-18T16:05:00Z","hook":"your-turn:board-guard","decision":"deny","reason":"blocked"}' >"$V502_STOPLOG"
+v502_sum="$(python3 -B "$YT" retro summary --state-dir "$V502_STATE" --since 2026-12-19 --tz +09:00 --json)"
+v502_ins="$(STOP_LOG_FILE="$V502_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V502_STATE" --now 2026-12-19T00:00:00Z --json -)"
+check "v5.0.2: Undo 済み返事が母数から消え、あとで×2 は複数往復合意に入らず、stop-log:board-guard が your-turn:board-guard を数え、--tz +09:00 が効く" \
+  "$(jq -r '[.withRecommendation, .adopted, .rejected, .multiRoundBoardCount] | join("|")' <<<"$v502_sum")|$(jq -r '.watches[0] | "\(.signal)|\(.fireCount)|\(.zeroFire)"' <<<"$v502_ins")" \
+  "1|1|0|0|stop-log:your-turn:board-guard|1|false"
+
+# Undo 前の古いボード書き出しを再同期 (--reconcile 含む) したり retro collect の read_db に残っていても Undo 済み返事が復活しない
+V502_STALE="$WORK/v502-stale-board"
+V502_PROJ="$WORK/v502-projects/proj1"
+V502_COL_OUT="$WORK/v502-collect-out"
+mkdir -p "$V502_STALE" "$V502_PROJ"
+cat >"$V502_STALE/pr-acme-undo-1.json" <<'EOF'
+{
+  "title": "PR undo test",
+  "column": "you",
+  "url": "https://github.com/acme/app/pull/501",
+  "detail": "おすすめ: A で進める\n読んだもの: https://github.com/acme/app/pull/501\n根拠: PR #501",
+  "choices": ["A で進める", "B で進める"],
+  "recommendedChoice": "A で進める",
+  "askVersion": "av1",
+  "reply": "B で進める",
+  "replyId": "rid-undo-1",
+  "repliedAt": "2026-12-18T16:00:00Z",
+  "handledAt": "",
+  "replies": [{"replyId": "rid-undo-1", "askVersion": "av1", "repliedAt": "2026-12-18T16:00:00Z", "reply": "B で進める", "recommendedChoice": "A で進める"}]
+}
+EOF
+python3 -B "$YT" retro sync-decisions --board "$V502_STALE" --state-dir "$V502_STATE" --reconcile >/dev/null
+cat >"$V502_PROJ/sess.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-12-18T16:01:00Z","message":{"content":[{"type":"tool_use","id":"tu_1","name":"Artifact","input":{"action":"read_db"}}]}}
+{"type":"user","timestamp":"2026-12-18T16:01:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_1","content":"ok"}]},"toolUseResult":{"db_read":{"docs":[{"id":"pr-acme-undo-1","data":{"title":"PR undo test","reply":"B で進める","replyId":"rid-undo-1","repliedAt":"2026-12-18T16:00:00Z","detail":"おすすめ: A で進める","choices":["A で進める","B で進める"]}}]}}}
+EOF
+python3 -B "$YT" retro collect --projects "$WORK/v502-projects" --board "$V502_STALE" --state-dir "$V502_STATE" --since 2026-12-19 --tz +09:00 --out "$V502_COL_OUT" >/dev/null
+v502_after_stale="$(python3 -B "$YT" retro summary --state-dir "$V502_STATE" --since 2026-12-19 --tz +09:00 --json)"
+check "v5.0.2: Undo 前の古いボード書き出しや過去 read_db が残っていても取消済み返事が復活しない" \
+  "$(jq -r '[.withRecommendation, .adopted, .rejected] | join("|")' <<<"$v502_after_stale")|$(jq -sr 'map("\(.id):\(.reply)") | join(",")' "$V502_COL_OUT/replies.jsonl")" \
+  "1|1|0|issue-hold-twice:あとで,pr-acme-undo-1:A で進める,issue-hold-twice:あとで"
+
 exit "$FAILED"

@@ -235,6 +235,16 @@ def doc_replies(doc_id, data):
     if not doc_id or doc_id.startswith("_") or not isinstance(data, dict):
         return []
     history = [h for h in data.get("replies") or [] if isinstance(h, dict)]
+    undone_ats = set()
+    undone_ids = set()
+    for u in data.get("undoneReplies") or []:
+        if isinstance(u, dict):
+            u_at = _clean_str(u.get("repliedAt")).strip()
+            u_id = _clean_str(u.get("replyId")).strip()
+            if u_at:
+                undone_ats.add(u_at)
+            if u_id:
+                undone_ids.add(u_id)
     done_by = _clean_str(data.get("doneBy"))
     handled_at = _clean_str(data.get("handledAt")).strip()
     out = []
@@ -246,6 +256,9 @@ def doc_replies(doc_id, data):
             continue
         ra = raw_at.strip()
         if not ISO_DATE_RE.match(ra):
+            continue
+        reply_id_cand = _clean_str(h.get("replyId")).strip()
+        if ra in undone_ats or (reply_id_cand and reply_id_cand in undone_ids):
             continue
         if not in_history and ra in seen_at:
             continue
@@ -539,7 +552,7 @@ def coalesce_replies(rows, window_sec=900, reclick_sec=180):
     return kept
 
 
-def exported_replies(folder, strict=False):
+def exported_replies(folder, strict=False, undone_ats=None, undone_ids=None):
     """read_db の out_dir で書き出したフォルダの、項目の返事。ファイル名を項目の ID とする。"""
     if strict:
         if not folder or not os.path.isdir(folder):
@@ -577,11 +590,28 @@ def exported_replies(folder, strict=False):
                 sys.exit(f"{path}: JSON のルートがオブジェクトではない")
             continue
         data = data.get("data") if isinstance(data.get("data"), dict) else data
+        _record_doc_undone(doc_id, data, undone_ats, undone_ids)
         out += doc_replies(doc_id, data)
     return out
 
 
-def board_replies(content, result):
+def _record_doc_undone(doc_id, data, undone_ats, undone_ids):
+    if undone_ats is None and undone_ids is None:
+        return
+    if not doc_id or doc_id.startswith("_") or not isinstance(data, dict):
+        return
+    for u in data.get("undoneReplies") or []:
+        if not isinstance(u, dict):
+            continue
+        u_at = _clean_str(u.get("repliedAt")).strip()
+        u_id = _clean_str(u.get("replyId")).strip()
+        if u_at and undone_ats is not None:
+            undone_ats.add((doc_id, u_at))
+        if u_id and undone_ids is not None:
+            undone_ids.add((doc_id, u_id))
+
+
+def board_replies(content, result, undone_ats=None, undone_ids=None):
     """read_db の結果に入った文書のうち、返事のあるもの。"""
     docs = []
     db = result.get("db_read") if isinstance(result, dict) else None
@@ -591,7 +621,7 @@ def board_replies(content, result):
         x.get("text", "") for x in content or [] if isinstance(x, dict) and x.get("type") == "text"]
     for t in texts:
         for line in t.splitlines():
-            if line.startswith("{") and "repliedAt" in line:
+            if line.startswith("{") and ("repliedAt" in line or "undoneReplies" in line):
                 try:
                     docs.append(json.loads(line))
                 except ValueError:
@@ -605,6 +635,7 @@ def board_replies(content, result):
         if not doc_id or doc_id.startswith("_"):
             continue
         data = doc.get("data") if isinstance(doc.get("data"), dict) else {}
+        _record_doc_undone(doc_id, data, undone_ats, undone_ids)
         out += doc_replies(doc_id, data)
     return out
 
@@ -618,7 +649,7 @@ def table(title, counters, where):
         print(f"\n{where}")
 
 
-def count_skill_commits(skills_dir, since):
+def count_skill_commits(skills_dir, since, tz_str=""):
     """スキルのフォルダが git 管理下にあれば、そのフォルダのコミット数を返す。無ければ None。"""
     real = os.path.realpath(skills_dir)
     if not os.path.isdir(real):
@@ -630,7 +661,8 @@ def count_skill_commits(skills_dir, since):
     rel = os.path.relpath(real, os.path.realpath(repo))
     cmd = ["git", "-C", repo, "log"]
     if since:
-        since_arg = f"{since}T00:00:00Z" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(since)) else since
+        q_since = _qualify_since_with_tz(str(since), tz_str)
+        since_arg = f"{q_since}T00:00:00Z" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", q_since) else q_since
         cmd += ["--since", since_arg]
     cmd.append("--oneline")
     if rel != ".":
@@ -639,11 +671,14 @@ def count_skill_commits(skills_dir, since):
     return len(log.stdout.splitlines()) if log.returncode == 0 else None
 
 
-def decisions_replies(sdir):
-    """状態フォルダの decisions-*.jsonl（追記専用の判断履歴）から返事レコードを読む。"""
+def _decisions_replies_with_undone(state_dir: str):
+    """状態フォルダの decisions-*.jsonl から (返事リスト, 取消済み (id, repliedAt), 取消済み (id, replyId)) を返す。"""
+    sdir = os.path.expanduser(state_dir) if state_dir else _default_state_dir()
     if not sdir or not os.path.isdir(sdir):
-        return []
-    out = []
+        return [], set(), set()
+    by_key = {}
+    undone_ats = set()
+    undone_ids = set()
     for path in sorted(glob.glob(os.path.join(sdir, "decisions-*.jsonl"))):
         try:
             with open(path, encoding="utf-8", errors="ignore") as f:
@@ -656,11 +691,18 @@ def decisions_replies(sdir):
                         continue
                     if not isinstance(d, dict):
                         continue
-                    if str(d.get("kind") or "board_reply").strip() != "board_reply":
-                        continue
                     did = _clean_str(d.get("id")).strip()
                     ra = _clean_str(d.get("repliedAt")).strip()
                     if not did or did.startswith("_") or not ISO_DATE_RE.match(ra):
+                        continue
+                    if d.get("undone") is True:
+                        by_key.pop((did, ra), None)
+                        undone_ats.add((did, ra))
+                        u_rid = _clean_str(d.get("replyId")).strip()
+                        if u_rid:
+                            undone_ids.add((did, u_rid))
+                        continue
+                    if str(d.get("kind") or "board_reply").strip() != "board_reply":
                         continue
                     reply_s = _clean_str(d.get("reply"))
                     note_s = _clean_str(d.get("replyNote"))
@@ -694,17 +736,37 @@ def decisions_replies(sdir):
                     links_u = _extract_link_urls(d.get("links"))
                     if links_u:
                         rec_row["links"] = links_u
-                    out.append(rec_row)
+                    merge_reply(by_key, rec_row)
         except OSError:
             continue
-    return out
+    return list(by_key.values()), undone_ats, undone_ids
 
 
-def _since_match(replied_at: str, since: str) -> bool:
+def decisions_replies(state_dir: str):
+    """状態フォルダの decisions-*.jsonl（追記専用の判断履歴）から返事レコードを読む。"""
+    rows, _, _ = _decisions_replies_with_undone(state_dir)
+    return rows
+
+
+TZ_OFFSET_RE = re.compile(r"^(?:Z|[+-]\d{2}:\d{2})$")
+
+
+def _qualify_since_with_tz(since: str, tz_str: str = "") -> str:
+    s = (since or "").strip()
+    if not s or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return s
+    tz = (tz_str or "").strip()
+    if not tz or tz in ("Z", "+00:00", "-00:00"):
+        return s
+    return f"{s}T00:00:00{tz}"
+
+
+def _since_match(replied_at: str, since: str, tz_str: str = "") -> bool:
     if not since:
         return True
+    q_since = _qualify_since_with_tz(since, tz_str)
     dt = _parse_iso_utc(replied_at)
-    since_dt = _parse_iso_utc(since)
+    since_dt = _parse_iso_utc(q_since)
     if dt is not None and since_dt is not None:
         return dt >= since_dt
     return replied_at[:10] >= since
@@ -718,7 +780,8 @@ def _reply_sort_key(r):
 
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("--since", default="", help="この日（UTC）以降の記録を数える。YYYY-MM-DD（省略時は全期間）")
+    p.add_argument("--since", default="", help="この日以降の記録を数える。YYYY-MM-DD（省略時は全期間）")
+    p.add_argument("--tz", default="+00:00", help="--since の日付境界の時差（例: +09:00、既定 +00:00）")
     p.add_argument("--out", required=True, help="messages.jsonl と replies.jsonl を書き出すフォルダ")
     p.add_argument("--projects", default=os.path.expanduser("~/.claude/projects"))
     p.add_argument("--skills", default=DEFAULT_SKILLS)
@@ -733,16 +796,23 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.since):
         sys.exit("--since は YYYY-MM-DD で書く")
+    if a.tz and not TZ_OFFSET_RE.fullmatch(a.tz.strip()):
+        sys.exit("--tz は +09:00 または Z の形で書く")
     if a.replies_only and not a.board:
         sys.exit("--replies-only には --board を 1 つ以上指定する")
     sdir = os.path.expanduser(a.state_dir) if a.state_dir else _default_state_dir()
 
+    dec_rows, undone_ats, undone_ids = _decisions_replies_with_undone(sdir)
     replies = {}
     if a.replies_only:
         for folder in a.board:
-            for r in exported_replies(folder, strict=True):
-                if _since_match(r["repliedAt"], a.since):
+            for r in exported_replies(folder, strict=True, undone_ats=undone_ats, undone_ids=undone_ids):
+                if _since_match(r["repliedAt"], a.since, a.tz):
                     merge_reply(replies, r)
+        for k in list(replies.keys()):
+            r_id = str(replies[k].get("replyId") or "").strip()
+            if k in undone_ats or (r_id and (k[0], r_id) in undone_ids):
+                replies.pop(k, None)
         os.makedirs(a.out, exist_ok=True)
         out_path = os.path.join(a.out, "replies.jsonl")
         fd, tmp_path = tempfile.mkstemp(dir=a.out, prefix=".replies.", suffix=".tmp")
@@ -796,7 +866,7 @@ def main(argv=None):
                             continue
                         if x.get("type") == "text":
                             last_assistant = x.get("text", "")
-                        if x.get("type") != "tool_use" or (a.since and (not ts_has_date or ts[:10] < a.since)):
+                        if x.get("type") != "tool_use" or (a.since and (not ts_has_date or not _since_match(ts, a.since, a.tz))):
                             continue
                         name, inp = x.get("name") or "", x.get("input") or {}
                         if name == "Skill" and inp.get("skill"):
@@ -820,10 +890,10 @@ def main(argv=None):
                 elif d.get("type") == "user" and isinstance(content, list) and read_db_calls:
                     for x in content:
                         if isinstance(x, dict) and x.get("type") == "tool_result" and x.get("tool_use_id") in read_db_calls:
-                            for r in board_replies(x.get("content"), d.get("toolUseResult")):
-                                if not a.since or r["repliedAt"][:10] >= a.since:
+                            for r in board_replies(x.get("content"), d.get("toolUseResult"), undone_ats=undone_ats, undone_ids=undone_ids):
+                                if _since_match(r["repliedAt"], a.since, a.tz):
                                     merge_reply(replies, r)
-                if d.get("type") == "user" and (not a.since or (ts_has_date and ts[:10] >= a.since)) and typed_by_human(d):
+                if d.get("type") == "user" and (not a.since or (ts_has_date and _since_match(ts, a.since, a.tz))) and typed_by_human(d):
                     text = text_of(content)
                     text = REMINDER.sub("", text or "").strip()
                     if not text:
@@ -841,12 +911,16 @@ def main(argv=None):
             used_in[where][s] += 1
 
     for folder in a.board:
-        for r in exported_replies(folder):
-            if _since_match(r["repliedAt"], a.since):
+        for r in exported_replies(folder, undone_ats=undone_ats, undone_ids=undone_ids):
+            if _since_match(r["repliedAt"], a.since, a.tz):
                 merge_reply(replies, r)
-    for r in decisions_replies(sdir):
-        if _since_match(r["repliedAt"], a.since):
+    for r in dec_rows:
+        if _since_match(r["repliedAt"], a.since, a.tz):
             merge_reply(replies, r)
+    for k in list(replies.keys()):
+        r_id = str(replies[k].get("replyId") or "").strip()
+        if k in undone_ats or (r_id and (k[0], r_id) in undone_ids):
+            replies.pop(k, None)
 
     final_replies = [
         r for r in coalesce_replies(sorted(replies.values(), key=_reply_sort_key))
@@ -862,9 +936,11 @@ def main(argv=None):
         for r in final_replies:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    changes = count_skill_commits(skills_dir, a.since)
+    changes = count_skill_commits(skills_dir, a.since, a.tz)
     noted = sum(1 for r in final_replies if r["replyNote"])
-    period_label = f"{a.since} 以降、UTC" if a.since else "全期間、UTC"
+    tz_s = (a.tz or "").strip()
+    tz_label = "UTC" if (not tz_s or tz_s in ("Z", "+00:00", "-00:00")) else f"UTC{tz_s}"
+    period_label = f"{a.since} 以降、{tz_label}" if a.since else f"全期間、{tz_label}"
     print(f"# 数えた結果（{period_label}）\n")
     print(f"- 人が打った発言: {len(messages)} 件（セッション {len(sessions)} 本）")
     if changes is not None:

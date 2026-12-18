@@ -182,4 +182,13 @@ run_stop_hook post-bash-failure "s-fail-never" "$WORK/repo" 'false && git commit
 check "PostToolUseFailure で git commit 未実行（直近 reflog 無し）なら既存未 push があっても誤記録しない" "$(run_stop_check "s-fail-never" false "$WORK/repo")" "allow"
 git -C "$WORK/repo" push -q origin main
 
+# v5.0.2: upstream (@{u}) 未設定の新規ブランチでも、remote があるリポなら初回未 push コミットを検出し block する
+git -C "$WORK/repo" checkout -q -b feat/first-push-missing
+printf 'first-branch\n' >>"$WORK/repo/a.txt"
+git -C "$WORK/repo" commit -q -am "first commit on new branch"
+run_stop_hook post-bash "s-new-branch" "$WORK/repo" 'git commit -am "first commit on new branch"'
+check "v5.0.2: upstream 未設定の新規ブランチの初回 push 忘れも block する" "$(run_stop_check "s-new-branch" false "$WORK/repo")" "block"
+git -C "$WORK/repo" push -q -u origin feat/first-push-missing
+check "v5.0.2: 新規ブランチの初回 push 完了後は allow する" "$(run_stop_check "s-new-branch" false "$WORK/repo")" "allow"
+
 exit "$FAILED"

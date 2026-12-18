@@ -110,6 +110,9 @@ def _is_board_tool_use(item, board_id):
     if name == "Skill":
         return str(inp.get("skill") or "").strip() in BOARD_SKILLS
     if name == "Artifact" and inp.get("action") in ("read_db", "write_db"):
+        # 作業セッションによる自項目 1 件の単発 get は窓口の収集・進行と区別する
+        if inp.get("action") == "read_db" and inp.get("db_op") == "get":
+            return False
         url = str(inp.get("url") or "")
         if board_id and url:
             return board_id in url
@@ -153,6 +156,13 @@ def read_session(path, tz, until=None, board_id=""):
                 continue
             content = msg.get("content")
             if not d.get("isSidechain") and isinstance(content, list):
+                for x in content:
+                    if isinstance(x, dict) and x.get("type") == "tool_use" and x.get("name") == "Skill":
+                        sk_name = str((x.get("input") or {}).get("skill") or "").strip() if isinstance(x.get("input"), dict) else ""
+                        if sk_name in BOARD_SKILLS:
+                            events.append(("board_skill",))
+                        elif sk_name in ("your-turn:work", "work"):
+                            events.append(("work_skill",))
                 if not has_window_marker and any(_is_board_tool_use(x, board_id) for x in content):
                     events.append(("window",))
                     has_window_marker = True
@@ -234,6 +244,10 @@ def turns_of(events, seen, seen_tools=None):
 
 
 def is_window(path, events):
+    if any(e[0] == "board_skill" for e in events):
+        return True
+    if any(e[0] == "work_skill" for e in events):
+        return False
     return any((e[0] == "in" and e[1] == "集める") or e[0] == "window" for e in events)
 
 

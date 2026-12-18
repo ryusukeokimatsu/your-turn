@@ -367,14 +367,28 @@ def _unpushed_ref_status(repo_dir: str, ref_name: str) -> Optional[Tuple[int, st
             text=True,
             timeout=3,
         )
-        if up.returncode != 0:
-            return None
-        cnt_r = subprocess.run(
-            ["git", "-C", repo_dir, "rev-list", "--count", f"{up_ref}@{{u}}..{target_ref}"],
-            capture_output=True,
-            text=True,
-            timeout=3,
-        )
+        if up.returncode == 0:
+            cnt_r = subprocess.run(
+                ["git", "-C", repo_dir, "rev-list", "--count", f"{up_ref}@{{u}}..{target_ref}"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+        else:
+            rem_r = subprocess.run(
+                ["git", "-C", repo_dir, "remote"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if rem_r.returncode != 0 or not rem_r.stdout.strip():
+                return None
+            cnt_r = subprocess.run(
+                ["git", "-C", repo_dir, "rev-list", "--count", target_ref, "--not", "--remotes"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
         head_r = subprocess.run(
             ["git", "-C", repo_dir, "rev-parse", target_ref],
             capture_output=True,
@@ -448,9 +462,9 @@ def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
         for r, ref, cnt, _ in pending
     ]
     return (
-        "このセッションでコミットしたリポジトリに、上流追跡ブランチへ未 push のコミットが残っています:\n"
+        "このセッションでコミットしたリポジトリに、リモートへ未 push のコミットが残っています:\n"
         + "\n".join(lines)
-        + "\npush するか、このまま止める場合は停止を続行してください。"
+        + "\npush するか（止まる条件や委任の強さで承認が要る push はボードやユーザーに確認）、このまま止める場合は停止を続行してください。"
     )
 
 

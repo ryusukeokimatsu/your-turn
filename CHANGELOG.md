@@ -2,6 +2,20 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [5.0.2] - 2026-12-19
+
+### 修正・改善
+- **ボード進行・ブラウザ UI・未 push 検知の競合と境界を修正しました**（`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`scripts/yt/stop_check.py`・`skills/board/assets/board.html`・`skills/board/playbooks/answer.md`）:
+  - 作業セッションへの中継記録（`forwarded: true`）だけの更新で `handledAt` を出力パッチに含めないようにし、並行して先に完了した作業セッションの `handledAt` を古い値で巻き戻さないようにしました（`board-guard` でも処理済み返事への遅れた `forwardedAt` 上書きを遮断）。
+  - `board.html` の `saveReply` で開いた時点の `state`・`diffSha256` が変わっていたときも保存を止めて最新版の再確認を求めるようにし、複数件「Send to Claude」の部分失敗時は全書き込みの確定を待ってから成功分の `PROCESSING` ロックを解除するようにしました。
+  - `dispatch_session` に補足（`replyNote`）が付いている場合、起動前に質問・前提変更・開始保留でないかを確認する手順を `answer.md` に明記しました。
+  - `stop-check` で上流追跡（`@{u}`）が未設定の新規ブランチでも、リモートを持つリポジトリなら初回未 push コミット（`--not --remotes`）を検知するようにし、通知文面にも止まる条件・委任の強さの確認を添えました。
+- **判断履歴・ガードレール監視・振り返り集計の計器精度と文書整合を改善しました**（`scripts/yt/decisions.py`・`scripts/yt/retro_collect.py`・`scripts/yt/retro_reversals.py`・`scripts/yt/retro_metrics.py`・`docs/threat-model.md`・`docs/lifecycle.md`）:
+  - ボードで「Undo reply」した返事を `undoneReplies` で追跡し、すでに `decisions-YYYY-MM.jsonl` に同期済みだった場合も追記専用の取消レコード（`undone: true`）で採用率・非採用数の集計母数から除外するようにしました。
+  - `yt.py retro watch` の `--signal stop-log:<hook>` で同梱フックの短縮名（`board-guard` / `path-guard` / `stop-check`）を正式記録名 `your-turn:<hook>` に正規化し、稼働中のガードが「発火 0 件（廃止候補）」と誤判定されないようにしました。
+  - `multiRoundBoardCount`（複数往復合意）から見送り（`deferred`）のみの項目を除外し、`retro metrics` の窓口判定から `work` 作業セッションおよび単一項目 `get` 読み取りを除外しました。また `retro collect` / `summary` / `insights` / `reversals` に `--tz`（日付境界の時差指定）を追加しました。
+  - `docs/threat-model.md` と `docs/lifecycle.md` の `board-guard` 検査欄表記を実装に合わせ、`onFailure: "block"` が有効となる Claude Code の版要件（v2.1.295 以降）を明記しました。
+
 ## [5.0.1] - 2026-12-18
 
 ### 修正・改善

@@ -312,6 +312,7 @@ def _existing_keys(sdir: str) -> Set[Tuple[str, str]]:
                         did = str(obj.get("id") or "").strip()
                         rat = str(obj.get("repliedAt") or "").strip()
                         if did and rat:
+                            # undone=True の取消レコードも既知キーに残し、古い書き出しからの再追記を防ぐ
                             keys.add((did, rat))
         except OSError:
             continue
@@ -386,7 +387,10 @@ def _load_existing_map(sdir: str) -> Dict[Tuple[str, str], Dict[str, Any]]:
                         continue
                     key = (str(obj.get("id") or ""), str(obj.get("repliedAt") or ""))
                     if key[0] and key[1]:
-                        by_key[key] = _merge_decision_record(by_key.get(key), obj)
+                        if obj.get("undone") is True:
+                            by_key.pop(key, None)
+                        else:
+                            by_key[key] = _merge_decision_record(by_key.get(key), obj)
         except OSError:
             continue
     return by_key
@@ -412,12 +416,45 @@ def _merge_decision_record(prev: Optional[Dict[str, Any]], cur: Dict[str, Any]) 
     return base
 
 
+def _collect_undone_targets(board_dirs: List[str]) -> Tuple[Set[Tuple[str, str]], Set[Tuple[str, str]]]:
+    undone_ats: Set[Tuple[str, str]] = set()
+    undone_ids: Set[Tuple[str, str]] = set()
+    for folder in board_dirs:
+        if not folder or not os.path.isdir(folder):
+            continue
+        for path in sorted(glob.glob(os.path.join(folder, "**", "*.json"), recursive=True)):
+            doc_id = os.path.splitext(os.path.basename(path))[0]
+            if not doc_id or doc_id.startswith("_"):
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    raw = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(raw, dict):
+                continue
+            data = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+            if not isinstance(data, dict):
+                continue
+            for u in data.get("undoneReplies") or []:
+                if not isinstance(u, dict):
+                    continue
+                u_at = str(u.get("repliedAt") or "").strip()
+                u_id = str(u.get("replyId") or "").strip()
+                if u_at:
+                    undone_ats.add((doc_id, u_at))
+                if u_id:
+                    undone_ids.add((doc_id, u_id))
+    return undone_ats, undone_ids
+
+
 def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, reconcile: bool = False) -> int:
     """Append unseen board decisions (excluding Already done / 済んだ) into decisions-YYYY-MM.jsonl.
     reconcile=True のときは既存の未解決・旧スキーマレコードに対して再解決結果を append-only で追記する。
     """
     sdir = _resolve_state_dir(out_dir)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
+    undone_ats, undone_ids = _collect_undone_targets(board_dirs)
     collected: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for folder in board_dirs:
         if not folder or not os.path.isdir(folder):
@@ -428,6 +465,9 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                 continue
             key = (str(r.get("id") or "").strip(), str(r.get("repliedAt") or "").strip())
             if not key[0] or not key[1]:
+                continue
+            r_rid = str(r.get("replyId") or "").strip()
+            if key in undone_ats or (r_rid and (key[0], r_rid) in undone_ids):
                 continue
             prev_c = collected.get(key)
             if prev_c is None or (not prev_c.get("detail") and r.get("detail")) or (not prev_c.get("recommended") and r.get("recommended")):
@@ -442,14 +482,25 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
             snaps = _load_snapshots_unlocked(sdir)
             if _capture_board_snapshots(board_dirs, snaps, now_iso):
                 _save_snapshots_unlocked(sdir, snaps)
-            if not collected:
+            if not collected and not undone_ats and not undone_ids:
                 return 0
-            existing_map = _load_existing_map(sdir) if reconcile else {}
-            seen = set(existing_map.keys()) if reconcile else _existing_keys(sdir)
+            need_full_map = reconcile or bool(undone_ats or undone_ids)
+            existing_map = _load_existing_map(sdir) if need_full_map else {}
+            seen = _existing_keys(sdir)
             by_month: Dict[str, List[Dict[str, Any]]] = {}
+            if undone_ats or undone_ids:
+                for (e_id, e_ra), e_rec in sorted(existing_map.items()):
+                    e_rid = str(e_rec.get("replyId") or "").strip()
+                    if (e_id, e_ra) in undone_ats or (e_rid and (e_id, e_rid) in undone_ids):
+                        tomb: Dict[str, Any] = {"id": e_id, "repliedAt": e_ra, "undone": True, "recordedAt": now_iso}
+                        if e_rid:
+                            tomb["replyId"] = e_rid
+                        by_month.setdefault(_month_key(e_ra), []).append(tomb)
+                        existing_map.pop((e_id, e_ra), None)
+                        seen.add((e_id, e_ra))
             for key, r in sorted(collected.items(), key=lambda kv: (kv[1]["repliedAt"], kv[0][0])):
                 is_existing = key in seen
-                if is_existing and not reconcile:
+                if is_existing and (not reconcile or key not in existing_map):
                     continue
                 detail_val = str(r.get("detail") or "")
                 choices_val = [c for c in (r.get("choices") or []) if isinstance(c, str) and c]
@@ -589,14 +640,27 @@ def load_non_board_decisions(out_dir: Optional[str] = None) -> List[Dict[str, An
     return rows
 
 
+BUILTIN_STOP_LOG_HOOKS = ("board-guard", "path-guard", "stop-check")
+
+
+def _normalize_stop_log_hook(hk_name: str) -> str:
+    s = (hk_name or "").strip()
+    if s in BUILTIN_STOP_LOG_HOOKS:
+        return f"your-turn:{s}"
+    return s
+
+
 def count_multi_round_board_items(rows: List[Dict[str, Any]]) -> int:
     by_id: Dict[str, Set[str]] = {}
+    decided_ids: Set[str] = set()
     for r in rows:
         did = str(r.get("id") or "").strip()
         av = str(r.get("askVersion") or "").strip()
         if did and av:
             by_id.setdefault(did, set()).add(av)
-    return sum(1 for avs in by_id.values() if len(avs) >= 2)
+            if classify_outcome(r) != "deferred":
+                decided_ids.add(did)
+    return sum(1 for did, avs in by_id.items() if len(avs) >= 2 and did in decided_ids)
 
 
 def load_retro_state(out_dir: Optional[str] = None) -> Dict[str, Any]:
@@ -1067,6 +1131,7 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--since", default="", help="集計開始日時（YYYY-MM-DD または ISO8601。省略時は retro-state.json）")
     p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
     p.add_argument("--update-cursor", action="store_true", help="集計済み履歴を retro-state.json に記録する")
+    p.add_argument("--tz", default="+00:00", help="--since が YYYY-MM-DD のときの日付境界時差（例: +09:00、既定 +00:00）")
     p.add_argument("--measured-item", action="append", default=[], help="個別計測完了を記録するボード項目 ID（複数指定可）")
     p.add_argument("--json", action="store_true", help="JSON 形式で出力する")
     args = p.parse_args(argv)
@@ -1077,6 +1142,9 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
     raw_board_rows = load_decisions(out_dir=sdir, coalesce=False)
     all_nb_rows = load_non_board_decisions(out_dir=sdir)
     since = (args.since or "").strip()
+    tz_s = (args.tz or "+00:00").strip()
+    if tz_s and not re.fullmatch(r"(?:Z|[+-]\d{2}:\d{2})", tz_s):
+        sys.exit("--tz は +09:00 または Z の形で指定してください")
     existing_keys = set(str(k) for k in (state.get("summarized_keys") or []) if isinstance(k, str))
     has_summarized_keys = "summarized_keys" in state and isinstance(state.get("summarized_keys"), list)
     cursor = str(state.get("last_retro_at") or "").strip()
@@ -1084,17 +1152,18 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
     if since:
         if not ISO_DATE_RE.match(since) or _parse_iso_utc(since) is None:
             sys.exit("--since は有効な YYYY-MM-DD（または ISO8601）で指定してください")
+        since_cmp = f"{since}T00:00:00{tz_s}" if (re.fullmatch(r"\d{4}-\d{2}-\d{2}", since) and tz_s not in ("Z", "+00:00", "-00:00")) else since
         rows = [
             r for r in all_rows
-            if _ts_ge(str(r.get("repliedAt") or ""), since)
+            if _ts_ge(str(r.get("repliedAt") or ""), since_cmp)
         ]
         raw_window_rows = [
             r for r in raw_board_rows
-            if _ts_ge(str(r.get("repliedAt") or ""), since)
+            if _ts_ge(str(r.get("repliedAt") or ""), since_cmp)
         ]
         nb_rows = [
             r for r in all_nb_rows
-            if _ts_ge(str(r.get("repliedAt") or ""), since)
+            if _ts_ge(str(r.get("repliedAt") or ""), since_cmp)
         ]
         window_label = f"{since} 以降"
     else:
@@ -1573,7 +1642,8 @@ def build_insights(
 
 def main_insights(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="yt retro insights")
-    p.add_argument("--since", default="", help="この日（UTC）以降の判断を集計（YYYY-MM-DD）")
+    p.add_argument("--since", default="", help="この日以降の判断を集計（YYYY-MM-DD）")
+    p.add_argument("--tz", default="+00:00", help="--since の日付境界の時差（例: +09:00、既定 +00:00）")
     p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
     p.add_argument("--days", type=int, default=7, help="トレンド比較の窓日数（既定 7）")
     p.add_argument("--now", default="", help="基準日時の上書き（YYYY-MM-DD または ISO8601）")
@@ -1615,11 +1685,16 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             r for r in all_nb_rows
             if not str(r.get("repliedAt") or "") or not _ts_gt(str(r.get("repliedAt") or ""), now_iso)
         ]
+    tz_ins = (args.tz or "+00:00").strip()
+    if tz_ins and not re.fullmatch(r"(?:Z|[+-]\d{2}:\d{2})", tz_ins):
+        print("--tz は +09:00 または Z の形で指定してください", file=sys.stderr)
+        return 2
     rows = as_of_rows
     raw_rows = raw_as_of
     nb_rows = nb_as_of
     if args.since:
-        since_iso = f"{args.since}T00:00:00Z"
+        since_tz = "Z" if tz_ins in ("", "Z", "+00:00", "-00:00") else tz_ins
+        since_iso = f"{args.since}T00:00:00{since_tz}"
         rows = [r for r in as_of_rows if _ts_ge(str(r.get("repliedAt") or ""), since_iso)]
         raw_rows = [r for r in raw_as_of if _ts_ge(str(r.get("repliedAt") or ""), since_iso)]
         nb_rows = [r for r in nb_as_of if _ts_ge(str(r.get("repliedAt") or ""), since_iso)]
@@ -1947,13 +2022,16 @@ def evaluate_watches(
                 )
                 continue
             sl_counts = summarize_stop_log(since_iso=since_s, log_path=stop_log_path, until_iso=now_iso)
-            fire_n = int(sl_counts.get(hk_name, 0))
+            canon_hk = _normalize_stop_log_hook(hk_name)
+            fire_n = int(sl_counts.get(canon_hk, 0))
+            if canon_hk != hk_name:
+                fire_n += int(sl_counts.get(hk_name, 0))
             results.append(
                 {
                     "id": wid,
                     "label": str(w.get("label") or wid),
                     "signal": sig,
-                    "hook": hk_name,
+                    "hook": canon_hk,
                     "target": target_s,
                     "since": since_s,
                     "domain": str(w.get("domain") or ""),
@@ -2090,6 +2168,8 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
                 file=sys.stderr,
             )
             return 2
+        if sig.startswith("stop-log:"):
+            sig = "stop-log:" + _normalize_stop_log_hook(sig[len("stop-log:"):])
         since_iso = _normalize_watch_since(args.since)
         if not since_iso:
             print(f"--since の形式が不正です: {args.since}", file=sys.stderr)
