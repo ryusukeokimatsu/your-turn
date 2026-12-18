@@ -7,6 +7,9 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 ### 修正
 - **`yt.py approval resolve --done` で完了にした操作の記録と確認根拠（`--evidence`）が、返事の処理完了後に承認記録ファイルが削除されても消えないよう修正しました**（`scripts/yt/approval.py`・`scripts/yt/path_guard.py`・`docs/threat-model.md`）: `handled` 更新に伴う承認記録の失効（`.json` → `.used`）で `resolvedEvidence` ごと消えていたのを、`~/.local/state/your-turn/resolved-approvals.jsonl`（権限 `0600`、`path-guard` で直接編集を保護）へ 1 行ずつ追記保持するようにし、振り返りで抜き打ち確認できるようにしました。
 
+### 開発者向け
+- **`CLAUDE.md` の停止ゲート説明を v4.4 の仕様（種類・対象・構造値＋1 回消費）に揃え、AI コードレビュー用の `REVIEW.md`（致命傷の定義・CI 検査済み項目の除外・Nit 5 件上限）を追加しました**（`CLAUDE.md`・`REVIEW.md`）。
+
 ## [4.4.4] - 2026-12-18
 
 ### 修正
