@@ -169,6 +169,7 @@ def _load_docs(tool: Dict[str, Any]) -> List[Dict[str, Any]]:
             docs.append({"doc_id": str(w.get("doc_id") or ""), "op": "delete", "data": {}})
             continue
         if op not in ("set", "update"):
+            docs.append({"doc_id": str(w.get("doc_id") or "_unknown"), "op": f"unsupported:{op}", "data": {}})
             continue
         data = w.get("data")
         if not isinstance(data, dict):
@@ -668,7 +669,7 @@ def validate_write_docs(
     reply_lines: List[str] = []
     for entry in docs:
         doc_id = entry["doc_id"]
-        if entry["op"] == "delete":
+        if entry["op"] == "delete" or str(entry["op"]).startswith("unsupported:"):
             continue
         d = entry["data"]
         if any(k in d for k in FORBIDDEN_USER_FIELDS) and not _is_valid_mark_sent(entry, ref_now, existing_items):
@@ -727,6 +728,12 @@ def validate_write_docs(
 
     for entry in docs:
         doc_id = entry["doc_id"]
+        if str(entry["op"]).startswith("unsupported:"):
+            bad_op = str(entry["op"]).split(":", 1)[1]
+            hard_problems.append(
+                f"- {doc_id}: 未対応の書き込み操作（op={bad_op}）は許可されていません。scripts/yt.py board writes で生成した set / update（または delete）を使ってください"
+            )
+            continue
         if entry["op"] == "delete":
             old_del = working_existing.get(doc_id) if isinstance(working_existing, dict) else None
             if isinstance(old_del, dict):
@@ -820,6 +827,13 @@ def validate_write_docs(
                 hard_problems.append(
                     f"- {doc_id}: すでに処理済みの返事（handledAt: {old_hnd_for_fwd} >= forwardedAt: {fwd_s}）に後から配送印（forwardedAt）を書くことはできません"
                 )
+        if "handledAt" in d and isinstance(old_item, dict):
+            old_hnd_prev = str(old_item.get("handledAt") or "").strip()
+            new_hnd_cur = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
+            if old_hnd_prev and (not new_hnd_cur or iso_gt(old_hnd_prev, new_hnd_cur)):
+                hard_problems.append(
+                    f"- {doc_id}: すでに進んだ handledAt（{old_hnd_prev}）をより古い値（{new_hnd_cur or '空'}）に巻き戻すことはできません。read_db で最新のボードを書き出し直してください"
+                )
         col = d.get("column") if d.get("column") is not None else (old_item.get("column") if isinstance(old_item, dict) and old_item.get("column") is not None else "you")
         detail = d.get("detail")
         wait_for_raw = d["waitFor"] if "waitFor" in d else (old_item.get("waitFor") if isinstance(old_item, dict) else None)
@@ -853,10 +867,16 @@ def validate_write_docs(
                         and not bool(BOT_REPLY_ASK_RE.search(old_ask_s))
                     )
                 )
-                g_keys = ("column", "ask", "choices", "detail") if old_is_ext_post else ("column", "ask", "choices")
+                g_keys = (
+                    ("column", "ask", "choices", "detail", "url", "state", "diffSha256")
+                    if old_is_ext_post
+                    else ("column", "ask", "choices", "url", "state", "diffSha256")
+                )
                 changed_protected_q = any(k in d and d[k] != old_item.get(k) for k in g_keys)
+                strict_g_keys = ("detail", "url", "state", "diffSha256") if old_is_ext_post else ("url", "state", "diffSha256")
+                changed_strict_q = any(k in d and d[k] != old_item.get(k) for k in strict_g_keys)
                 new_hnd_s = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
-                if old_is_ext_post:
+                if old_is_ext_post or changed_strict_q:
                     hnd_ok = bool(new_hnd_s) and iso_ge(new_hnd_s, old_rep_s)
                 else:
                     hnd_ok = bool(new_hnd_s) and (not old_hnd_s or iso_gt(new_hnd_s, old_hnd_s))

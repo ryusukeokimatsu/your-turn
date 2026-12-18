@@ -2,6 +2,22 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [5.0.3] - 2026-12-19
+
+### 修正・改善
+- **ボード返事の競合・差し替え防止と判断進行の整合を強化しました**（`hooks/hooks.json`・`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`scripts/yt/setup_check.py`・`skills/board/assets/board.html`・`skills/board/worker.md`）:
+  - `board-guard` の対象マッチャに `ArtifactData` を追加し、`collection: "items"` への未対応 `db_op`（`str_replace` 等）、`handledAt` の巻き戻し、および未処理返事がある項目の `url`・`state`・`diffSha256` 差し替えを遮断するようにしました。
+  - `board writes` で `ask`・`column`・`choices` を変えず `handled` も指定しない部分更新では `handledAt` を出力パッチに含めないようにし、並行セッションの完了時刻を上書きしないようにしました。
+  - `board pending --plan` で返事保存後に対象の `state` や `askVersion` が変わっていた場合は `stale: true` を付けて作業セッションへの自動転送を止め、窓口での再確認（`handle_in_hub`）へ回すようにしました。
+  - `board.html` の `saveReply` で全列の `ask` 変更および別タブで先に保存された `repliedAt` の上書きを防止し、作業セッションが返事を自分でポーリングするときも送信確定済み（`sentAt` / `sentRepliedAt`）を確認するようにしました。
+- **判断履歴・振り返り集計の計器精度を修正しました**（`scripts/yt/decisions.py`・`scripts/yt/retro_collect.py`・`scripts/yt/retro_reversals.py`）:
+  - `domain` が `pr_merge` / `release_deploy` / `external_post` / `design_policy` の項目で `stopReason: "routine"` が指定されても対応する安全下限へ昇格し、マージや外部投稿が AI 委譲候補に混入しないようにしました。
+  - 単一項目に対する複数回の保留（`あとで`）が見送りノイズ源（`noiseSources`）やしきい値を水増ししないよう項目 ID 単位で集計し、`retro watch` の再発件数から登録時の種項目（`seedId`）と導入前ベースライン項目の自己再発を除外しました。
+  - `retro record` の同日・同一内容の重複追記を防止し、`retro reversals` で直前成熟コホートの確定撤回項目への `--cause` 指定に対応するとともに `test:` / `docs:` 等のコミット題名に含まれる `revert` 語の誤検出を除外しました。
+- **スキル指示とドキュメントを簡素化しました**（`README.md`・`README.en.md`・`docs/`・`skills/`）:
+  - `README.md` / `README.en.md` の価値説明と Zenn 計測記事への導線を整理し、`docs/output-usage.md` を 4 つの具体的な活用例（AI 委任・ガードレール化・他リポジトリへの横展開・不要制約とノイズの削除）から始まる構成に改訂しました。
+  - `skills/` 配下から個別事象のパッチ記述・固定サブエージェントモデル指定・字数や箱数の数値縛り・移行期の旧版表現を削り、`retro` のタイムゾーン指定（`--tz`）を揃えました。
+
 ## [5.0.2] - 2026-12-19
 
 ### 修正・改善

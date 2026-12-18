@@ -1101,4 +1101,91 @@ check "v5.0.2: Undo 前の古いボード書き出しや過去 read_db が残っ
   "$(jq -r '[.withRecommendation, .adopted, .rejected] | join("|")' <<<"$v502_after_stale")|$(jq -sr 'map("\(.id):\(.reply)") | join(",")' "$V502_COL_OUT/replies.jsonl")" \
   "1|1|0|issue-hold-twice:あとで,pr-acme-undo-1:A で進める,issue-hold-twice:あとで"
 
+# --- v5.0.3: domain 下限強制(pr_merge×routine→irreversible)、retro record 同日重複防止、単一項目あとで×2 の noiseSources 非誤爆、watch seedId 自己再発除外 ---
+V503_BOARD="$WORK/v503-board/items"
+V503_STATE="$WORK/v503-state"
+mkdir -p "$V503_BOARD" "$V503_STATE"
+for i in $(seq 1 10); do
+  cat >"$V503_BOARD/pr-acme-app-${i}.json" <<EOF
+{
+  "title": "PR #${i}",
+  "column": "done",
+  "url": "https://github.com/acme/app/pull/${i}",
+  "domain": "pr_merge",
+  "stopReason": "routine",
+  "detail": "おすすめ: マージする\n根拠: PR #${i}\n読んだもの: https://github.com/acme/app/pull/${i}",
+  "choices": ["マージする", "やらない"],
+  "recommendedChoice": "マージする",
+  "reply": "マージする",
+  "replyId": "rid-m-${i}",
+  "repliedAt": "2026-12-18T10:$(printf '%02d' "$i"):00Z",
+  "handledAt": "2026-12-18T10:$(printf '%02d' "$i"):00Z",
+  "replies": [{"replyId": "rid-m-${i}", "repliedAt": "2026-12-18T10:$(printf '%02d' "$i"):00Z", "reply": "マージする", "recommendedChoice": "マージする", "domain": "pr_merge", "stopReason": "routine"}]
+}
+EOF
+done
+cat >"$V503_BOARD/issue-defer-same.json" <<'EOF'
+{
+  "title": "単一保留案件",
+  "column": "you",
+  "domain": "issue_triage",
+  "stopReason": "routine",
+  "detail": "おすすめ: 進める\n根拠: #1",
+  "choices": ["進める", "やらない"],
+  "recommendedChoice": "進める",
+  "reply": "あとで",
+  "repliedAt": "2026-12-18T12:05:00Z",
+  "handledAt": "",
+  "replies": [
+    {"replyId": "rid-d1", "repliedAt": "2026-12-18T12:00:00Z", "reply": "あとで", "recommendedChoice": "進める", "domain": "issue_triage", "stopReason": "routine"},
+    {"replyId": "rid-d2", "repliedAt": "2026-12-18T12:05:00Z", "reply": "あとで", "recommendedChoice": "進める", "domain": "issue_triage", "stopReason": "routine"}
+  ]
+}
+EOF
+cat >"$V503_BOARD/pr-watch-seed.json" <<'EOF'
+{
+  "title": "Watch 種項目 magic-watch-token",
+  "column": "you",
+  "domain": "pr_review",
+  "stopReason": "external",
+  "detail": "おすすめ: 承認する\n根拠: #1",
+  "choices": ["承認する", "差し戻す"],
+  "recommendedChoice": "承認する",
+  "reply": "差し戻す",
+  "repliedAt": "2026-12-17T13:00:00Z",
+  "handledAt": "",
+  "replies": [
+    {"replyId": "rid-ws1", "repliedAt": "2026-12-17T13:00:00Z", "reply": "差し戻す", "choices": ["承認する", "差し戻す"], "recommendedChoice": "承認する", "domain": "pr_review", "stopReason": "external"}
+  ]
+}
+EOF
+python3 -B "$YT" retro sync-decisions --board "$WORK/v503-board" --state-dir "$V503_STATE" >/dev/null
+python3 -B "$YT" retro watch add --state-dir "$V503_STATE" --id w-seed --label "種項目の再発除外" --domain pr_review --match "magic-watch-token" --seed-id pr-watch-seed --since 2026-12-18 >/dev/null
+cat >"$V503_BOARD/pr-watch-seed.json" <<'EOF'
+{
+  "title": "Watch 種項目 magic-watch-token",
+  "column": "you",
+  "domain": "pr_review",
+  "stopReason": "external",
+  "detail": "おすすめ: 承認する\n根拠: #1",
+  "choices": ["承認する", "差し戻す"],
+  "recommendedChoice": "承認する",
+  "reply": "差し戻す",
+  "repliedAt": "2026-12-18T13:00:00Z",
+  "handledAt": "",
+  "replies": [
+    {"replyId": "rid-ws1", "repliedAt": "2026-12-17T13:00:00Z", "reply": "差し戻す", "choices": ["承認する", "差し戻す"], "recommendedChoice": "承認する", "domain": "pr_review", "stopReason": "external"},
+    {"replyId": "rid-ws2", "repliedAt": "2026-12-18T13:00:00Z", "reply": "差し戻す", "choices": ["承認する", "差し戻す"], "recommendedChoice": "承認する", "domain": "pr_review", "stopReason": "external"}
+  ]
+}
+EOF
+python3 -B "$YT" retro sync-decisions --board "$WORK/v503-board" --state-dir "$V503_STATE" >/dev/null
+rec1="$(python3 -B "$YT" retro record --state-dir "$V503_STATE" --kind failed_autonomy --title "同一日重複テスト" --domain issue_triage --at 2026-12-18T14:00:00Z)"
+rec2="$(python3 -B "$YT" retro record --state-dir "$V503_STATE" --kind failed_autonomy --title "同一日重複テスト" --domain issue_triage --at 2026-12-18T15:00:00Z)"
+rec3="$(python3 -B "$YT" retro record --state-dir "$V503_STATE" --kind failed_autonomy --title "同一日重複テスト" --domain pr_review --at 2026-12-18T15:05:00Z)"
+v503_ins="$(python3 -B "$YT" retro insights --state-dir "$V503_STATE" --now 2026-12-19T00:00:00Z --json -)"
+check "v5.0.3: pr_merge×routine は irreversible に昇格して委譲候補に入らず、単一項目のあとで×2 は noiseSources に入らず、watch の同一質問再保存は自己再発に数えず、retro record 同日同領域重複のみ抑止し別領域は記録する" \
+  "$(jq -r '[(.delegationMap.delegateCandidates | length), (.noiseSources | length), .watches[0].recurrenceCount] | join("|")' <<<"$v503_ins")|$(jq -r '.appended' <<<"$rec1")|$(jq -r '.appended' <<<"$rec2")|$(jq -r '.appended' <<<"$rec3")" \
+  "0|0|0|true|false|true"
+
 exit "$FAILED"

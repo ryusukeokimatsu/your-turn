@@ -20,7 +20,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
    - 接続済みの MCP（Linear、Slack、Chatwork、Google Calendar、Outlook 等）と手順 1 の `--prereq-only` 結果（`packs.github` が `false` のときは `gh` 検査が省略される）、既存のスキル・Plugin（`~/.claude/skills/`、`~/.agents/skills/`、`~/.claude/settings.json` の `enabledPlugins` と `hooks`）を確かめる（コードの PR / Issue を使わない管理職・非エンジニア環境でも、Slack・Chatwork・Linear・カレンダーを標準の収集対象としてそのまま選べる）。
    - **保護レベルと既存フック・権限境界の棚卸し（「いまの設定状況」に含める）**: 現在の実行環境で YOUR TURN!!! のフック（`yt.py hook board-guard`・`yt.py hook path-guard`・`yt.py hook post-bash`・`yt.py hook post-bash-failure`・`yt.py hook stop-check`・`yt.py hook session-start`）が実際に効いているか（Claude Code Plugin として有効か、`/plugin disable` で停止中か、Codex・Antigravity・単体スキル環境で未動作か）を確かめる。あわせて `~/.claude/settings.json`（および作業リポジトリの `.claude/settings.json`・`.claude/settings.local.json`）の `hooks`・`permissions`・`autoMode` と `~/.claude/hooks/` を読み取り専用で調べ、調査報告（「いまの設定状況」）に次の 2 点を必ず含める（自動での削除・書き換え・競合解決は行わない）。
      1. **保護レベルと役割分担**: YOUR TURN!!! のフックは **ボードの返事・判断履歴の保護と未 push コミット検知** を担い、個別 CLI / MCP コマンドの実行制限は Claude Code 本体の `permissions` / `autoMode`・個人フック・対象リポジトリの CI / Rulesets が担うこと、**Codex・Antigravity 単体ではフック不在であること**、および **実行時 fail-open の検知は `setup check` の範囲外であること** を同じ表示で明示する。
-     2. **既存フックの一覧と干渉候補の指摘**: 登録されている既存フックの一覧（イベント・matcher・スクリプト）と、YOUR TURN!!! の動作と干渉しうる物（`Artifact`・`Bash`・`mcp__*` に対する `deny` 系・承認要求系のフック、および旧版の重複フック）の指摘。
+     2. **既存フックの一覧と干渉候補の指摘**: 登録されている既存フックの一覧（イベント・matcher・スクリプト）と、YOUR TURN!!! の動作と干渉しうる物（`Artifact`・`Bash`・`mcp__*` に対する `deny` 系・承認要求系のフック）の指摘。
 
    | 項目 | 既定値 | 後から変える場所（今決めなくてよいもの） |
    |---|---|---|
@@ -36,7 +36,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
 2. **必須の確認だけを 1 回で聞く（既定値のまま進めてよい形にする）。**
    - **新規作成時**:
      - 個人の `CLAUDE.md` / `AGENTS.md` に自前の承認ルール節が見つかった場合は、それを `- 優先する規則:` に記録するかの確認を含める。
-     - 手順 1 で確認した「いまの設定状況」（保護レベルと既存フック一覧・干渉候補の指摘）、組み立てた既定値の一覧、適用される **止まる条件と委任の強さ（`標準` / `慎重` / `最小委任`）**、既存のボード URL が見つかった場合は **その取得元と URL を示して自分専用の個人ボードかの確認**（および旧版の重複フック整理案がある場合はその内容）だけを簡潔に示し、「**このまま既定値で進めてよいか**（変えたい項目があるときだけ指定。連絡範囲・メモ置き場・スキル拡張などは今決めなくてよく、あとから `profile.md` で変えられる）」と 1 回で聞く。
+     - 手順 1 で確認した「いまの設定状況」（保護レベルと既存フック一覧・干渉候補の指摘）、組み立てた既定値の一覧、適用される **止まる条件と委任の強さ（`標準` / `慎重` / `最小委任`）**、既存のボード URL が見つかった場合は **その取得元と URL を示して自分専用の個人ボードかの確認**だけを簡潔に示し、「**このまま既定値で進めてよいか**（変えたい項目があるときだけ指定。連絡範囲・メモ置き場・スキル拡張などは今決めなくてよく、あとから `profile.md` で変えられる）」と 1 回で聞く。
    - **既存設定の更新時**:
      - 手順 1 で確認した「いまの設定状況」（保護レベルと既存フック一覧・干渉候補の指摘・いまの設定値）を示したうえで、不足している新既定項目の補完およびほかに変えたい箇所があるかを 1 回で聞く（既存のボード URL を別所から引き継ぐ場合は取得元と URL を示して自分専用の個人ボードかを確認する）。
 
@@ -80,7 +80,7 @@ YOUR TURN!!! の初期設定と差分更新を行い、`~/.config/your-turn/conf
      ```
    - **自己点検（必須）**:
      1. `python3 -B <プラグインのルート>/scripts/yt.py setup check --project "$PWD" --active-mcp "<このセッションで利用可能な MCP 名のカンマ区切り。無ければ none>"` を実行し、必須ツール（`python3`、`packs.github` 有効時は `gh` と認証状態と `git`）・使う連携ごとの前提・`config.json`・`profile.md`・フック登録と `yt.py hook session-start` 単体実行・ボード URL の点検結果を取得する。
-     2. ボード URL（`config.json` の `boardUrl`、または旧 `profile.md` から引き継いだ URL）を使う環境では、その URL に対して Artifact ツールの `read_db`（`db_op: "list"`, `collection: "items"`）を 1 回実行し、ボード DB に実際に到達できるかも確かめる。
+     2. ボード URL（`config.json` の `boardUrl`）を使う環境では、その URL に対して Artifact ツールの `read_db`（`db_op: "list"`, `collection: "items"`）を 1 回実行し、ボード DB に実際に到達できるかも確かめる。
      3. 完了報告には、**前提条件の確認結果の要約**（必須ツールと今回使う連携ごとの確認結果）、点検結果（`[NG]` が無いか。ボード利用時は全項目 `[OK]`、会話出力モードや単体スキル導入時は該当項目のみ `[WARN]`）、現在の実行環境での **保護レベル**（YOUR TURN!!! のフックが実際に効いているか、個別コマンドの実行境界は Claude Code の `permissions` / `autoMode` や対象リポジトリ側の設定と組み合わせること、Codex・Antigravity 単体ではフック不在であること、実行時 fail-open の検知は `setup check` の範囲外であること）、およびボード到達確認の結果を含めてユーザーに表示する。`[NG]` があれば原因と直し方をその場で案内し、`[承認後実行可]` は承認を経て実行・`[本人操作・完了待ち]` は本人の完了を待って解消を確認してから完了とする。
    - **日常運用のターミナル不要確認**: 完了案内では、以降の日常運用は **ボード画面（ブラウザまたはスマホアプリ）で選択肢に答えてボードの「Send to Claude」ボタンを押す（またはチャットで「さあやるぞ」「答えた」と伝える）だけで完結し、ターミナル操作を日常に要求しない** こと（非エンジニア利用者には `docs/daily-guide.md`（毎日の使い方）を渡せること）、後から変えたい項目は `~/.config/your-turn/profile.md` の該当行の編集または `/your-turn:setup` の再実行でいつでも変えられること、一時停止は `/plugin disable your-turn` で行えることを伝えて基本設定を完了する。
 

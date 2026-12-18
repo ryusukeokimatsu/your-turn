@@ -239,4 +239,25 @@ check "v3.4.0 (#169): retro reversals が JSON の since と Markdown 見出し�
   "$(jq -r '.since' "$WORK/dpr.json")|$(grep -c '開始日: 2026-12-06' <<<"$dpr_md")" \
   "2026-12-06|1"
 
+# v5.0.3 回帰: matureCohort の確定撤回項目に --cause を付けられ、test: cover revert behavior (#99) は誤確定しない
+MOCK_V503="$WORK/mock-v503"
+mkdir -p "$MOCK_V503" "$WORK/v503-rev-state"
+cat >"$MOCK_V503/gh" <<'EOF'
+#!/bin/sh
+if [ "$1" = "api" ]; then
+  printf '[{"sha":"aa11","commit":{"committer":{"date":"2026-12-04T10:00:00Z"},"message":"chore: revert \\"feat #99\\" (#102)"}},{"sha":"bb22","commit":{"committer":{"date":"2026-12-11T10:00:00Z"},"message":"test: cover revert behavior (#105)"}}]\n'
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$MOCK_V503/gh"
+cat >"$WORK/v503-rev-state/decisions-2026-12.jsonl" <<'EOF'
+{"id":"pr-acme-app-99","repliedAt":"2026-12-01T09:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://github.com/acme/app/pull/99","work":"","title":"PR #99","choices":["マージする","やめる"],"detail":"おすすめ: マージする","schemaVersion":2}
+{"id":"pr-acme-app-105","repliedAt":"2026-12-10T09:00:00Z","reply":"マージする","recommended":"マージする","adopted":true,"url":"https://github.com/acme/app/pull/105","work":"","title":"PR #105","choices":["マージする","やめる"],"detail":"おすすめ: マージする","schemaVersion":2}
+EOF
+PATH="$MOCK_V503:$PATH" python3 -B "$YT" retro reversals --state-dir "$WORK/v503-rev-state" --since 2026-12-06 --today 2026-12-12 --cause "pr-acme-app-99=判断ミス" --json "$WORK/v503-rev.json" >/dev/null
+check "v5.0.3: matureCohort の確定撤回 ID に --cause を指定でき、test: cover revert behavior (#105) は早期撤回に誤算入しない" \
+  "$(jq -r '[(.earlyConfirmed | length), .matureCohort.confirmedReversals[0].cause] | join("|")' "$WORK/v503-rev.json")" \
+  "0|judgment"
+
 exit "$FAILED"

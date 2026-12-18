@@ -366,8 +366,18 @@ def pending(args, github_provider=None):
                     "forwardedAt": str(item.get("forwardedAt") or ""),
                 })
                 continue
-            summary[route] += 1
             latest = uh[-1]
+            latest_st = str(latest.get("state") or "").strip()
+            cur_st = str(item.get("state") or "").strip()
+            latest_av = str(latest.get("askVersion") or "").strip()
+            cur_av = str(item.get("askVersion") or "").strip()
+            is_stale_reply = bool(
+                (latest_st and cur_st and latest_st != cur_st)
+                or (latest_av and cur_av and latest_av != cur_av)
+            )
+            if is_stale_reply and route not in ("close_only", "hold"):
+                route = "handle_in_hub"
+            summary[route] += 1
             if route != "handle_in_hub" and len(uh) == 1:
                 # 判断の要らない項目は、次の一手に要る欄だけを返す（窓口の文脈を小さく保つ）
                 slim = {"id": item_id, "firstRepliedAt": str(uh[0].get("repliedAt") or ""), "route": route,
@@ -423,6 +433,8 @@ def pending(args, github_provider=None):
                     for h in uh
                 ],
             }
+            if is_stale_reply:
+                plan_entry["stale"] = True
             if str(item.get("domain") or "").strip():
                 plan_entry["domain"] = str(item.get("domain")).strip()
             if str(item.get("stopReason") or "").strip():
@@ -808,17 +820,37 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 or old_has_cb_ext
                 or (bool(POST_ASK_RE.search(old_ask_s)) and not bool(BOT_REPLY_ASK_RE.search(old_ask_s)))
             )
-            guarded_keys = ("column", "ask", "choices", "detail") if old_has_ext_post else ("column", "ask", "choices")
+            guarded_keys = (
+                ("column", "ask", "choices", "detail", "url", "state", "diffSha256")
+                if old_has_ext_post
+                else ("column", "ask", "choices", "url", "state", "diffSha256")
+            )
             if old.get("choiceWork"):
                 # 作業のセッションへ回す返事は、返事のあとに対象・手順書を変えると別の作業への委任になる
-                guarded_keys = guarded_keys + ("choiceWork", "url", "work", "state")
+                guarded_keys = guarded_keys + ("choiceWork", "work")
             changed_q_or_col = any(
                 k in change and change[k] != old.get(k)
                 for k in guarded_keys
             )
+            strict_keys = ("detail", "url", "state", "diffSha256") if old_has_ext_post else ("url", "state", "diffSha256")
+            if old.get("choiceWork"):
+                strict_keys = strict_keys + ("choiceWork", "work")
+            changed_strict = any(k in change and change[k] != old.get(k) for k in strict_keys)
             handled_val = change.get("handled")
-            has_valid_handled = (handled_val is True) or (isinstance(handled_val, str) and bool(handled_val.strip()))
-            if has_unhandled and changed_q_or_col and not has_valid_handled:
+            if handled_val is True:
+                eff_handled = old_replied
+            elif isinstance(handled_val, str) and handled_val.strip():
+                eff_handled = handled_val.strip()
+            else:
+                eff_handled = ""
+            has_any_handled = bool(eff_handled) and (not old_handled or iso_gt(eff_handled, old_handled))
+            has_full_handled = bool(eff_handled) and not iso_gt(old_replied, eff_handled)
+            if has_unhandled and changed_strict and not has_full_handled:
+                sys.exit(
+                    f"{item_id}: 未処理の返事（repliedAt: {old_replied}）が残っている項目の {'/'.join(strict_keys)} は最新の返事まで handled にしないと変えられません。"
+                    f'この返事を踏まえた更新・聞き直しなら "handled": "{old_replied}"（または "handled": true）を指定してください'
+                )
+            if has_unhandled and changed_q_or_col and not has_any_handled:
                 sys.exit(
                     f"{item_id}: 未処理の返事（repliedAt: {old_replied}）が残っている項目の {'/'.join(guarded_keys)} は handled 無しで変えられません。"
                     f'この返事を踏まえた更新・聞き直しなら "handled": "{old_replied}"（または "handled": true）を指定してください'
@@ -1015,6 +1047,8 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             if set(change) <= {"handled", "forwarded"} and (old.get("column") or "you") == "waiting":
                 # WAITING の項目の返事を進めただけでは updatedAt を進めない（check woken が、その間に届いたレビューを取りこぼすため）。
                 data.pop("updatedAt", None)
+            if not handled_changed and "handled" not in change and not any(k in data for k in ("ask", "column", "choices")):
+                data.pop("handledAt", None)
             if not handled_changed and eff_changed and eff_changed <= ORDER_ONLY and "handled" not in change and "forwarded" not in change:
                 data.pop("updatedAt", None)
                 data.pop("handledAt", None)

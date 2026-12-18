@@ -1,49 +1,12 @@
 # YOUR TURN!!! 判断履歴の活用
 
-ボードで保存した返事（推奨の採用・差し戻し・見送り・複数往復した項目）は、`Already done` / `済んだ` と `Undo reply` で取り消した返事を除き、`~/.local/state/your-turn/decisions-YYYY-MM.jsonl` に自動で追記されます。会話で合意した設計判断や AI の自律実行での失敗も `yt.py retro record` で同じ履歴に記録できます。`/your-turn:retro` と `yt.py retro` は、この履歴とセッションログ・停止ログを集計し、**対象リポジトリへのガードレール追加**・**AI への委任範囲の更新**・**不要になったガードレールやノイズ源の削減**の判断材料を出します。
+ボードで保存した返事は `~/.local/state/your-turn/decisions-YYYY-MM.jsonl` に自動で追記されます（`Already done` / `済んだ` と `Undo reply` で取り消した返事は除外）。会話での合意や自律実行の失敗も `yt.py retro record` で同じ履歴に残せます。`/your-turn:retro`（内部で `yt.py retro` を実行）を使うと、この履歴から次の 4 つの見直しを行えます。
 
-## コマンド一覧
+## 活用例
 
-コマンドは `python3 -B <your-turnのパス>/scripts/yt.py` に続けて実行します。いずれも既存の設定やファイルを自動削除しません。
+### 1. 採用率の高い判断を AI に任せる
 
-| 知りたいこと | コマンド | 出力 | 主な使い道 |
-|---|---|---|---|
-| 未集計分の採用率・複数往復項目・ボード外記録の件数 | `retro summary [--since YYYY-MM-DD] [--tz +09:00] [--json] [--update-cursor]` | ボード推奨採用率、複数往復した項目数（同一 ID で `askVersion` 2 個以上かつ見送り以外を含む項目）、ボード外記録、非採用一覧 | 非採用や自律失敗が出た項目を確認し、詳細分析の対象を絞る |
-| 任せてよい領域・人が握る領域・仕組み化と見直しの候補 | `retro insights [--since YYYY-MM-DD] [--tz +09:00] [--strict]` | 4 象限アウトカム、`domain × stopReason` の委譲マップ、要仕組み化候補、見送りノイズ源、`watch` 監視結果 | 委任拡大、対象リポジトリへの CI / lint PR、収集条件の絞り込み、ルール押し下げを決める |
-| 会話での合意や自律実行の失敗を記録する | `retro record --kind <agreed\|failed_autonomy\|other_decision> --title <要約> [--domain <domain>] [--url <URL>]` | `decisions-YYYY-MM.jsonl` への追記（ボード採用率・撤回率の分母とは分離） | 自律失敗を委譲候補からの除外（反証）と要仕組み化候補の抽出に使う |
-| 追加したルールやフックの再発・停止を追跡する | `retro watch add --id <id> --label <説明> [--match <正規表現>\|--signal stop-log:<hook>\|--signal manual] [--target <置き場>]` / `list` / `close <id>` | 文書ルールの再発件数、フックの停止記録件数（0 件＝廃止点検候補）、手動点検対象（`insights` に表示） | 再発した文書ルールを CI へ押し下げ、不要化したガードレールを撤去して `close` する |
-| 採用後に revert や手戻りが起きたか | `retro reversals [--repo <path>\|--auto-repo] [--since YYYY-MM-DD] [--tz +09:00] [--cause <ID>=<原因>] [--json <out.json>]` | 判定ウィンドウ（既定 7 日）経過後の確定 revert 率、期間未満の早期確定、人が判定する曖昧候補・再浮上候補 | 委譲候補に確定撤回が無いことを確かめ、原因を付与した結果を残す場合は `--cause <ID>=判断ミス\|材料ミス\|状況変化` と `--json <out.json>` を併用する |
-| 使っていない MCP・スキル・許可・停止ゼロのフック | `retro audit --since YYYY-MM-DD [--tz +09:00] [--json]` | 期間内に 0 呼び出しの MCP・未使用スキル・未使用 `permissions.allow` 候補・停止ログのフック別件数 | 使っていない連携・過剰な常時許可・役目を終えた個人フックを点検して削除する |
-| 設定変更の前後で窓口セッションの負荷が減ったか | `retro metrics --day YYYY-MM-DD [--tz +09:00] [--strict-cost]` | 1 日の読み取りトークン、「答えた」1 回あたりの応答数、ツール呼び出し回数 | 同規模の稼働日どうしで比較し、応答数や読み直しを増やしている手順を削る |
-| ボード書き出しから手動で履歴を同期する | `retro sync-decisions --board <dir> [--reconcile]` | `decisions-YYYY-MM.jsonl` への追記（通常は `board pending` 実行時に自動同期される） | 書き出し済みの `items` / `archive` フォルダを後から取り込む |
-
-### 集計分母の規則
-
-- 推奨なしの報告（`no_recommendation`）・選択肢未解決（`unresolved_choice`）・自由相談（`freeform`）・見送り（`deferred`）、および `retro record` のボード外レコードは、ボード推奨採用率と撤回率の分母に含めず別集計にする（`retro insights` の 4 象限・委譲マップの評価分母は評価対象＋見送り）。
-- コード履歴で revert を検証できない非コード案件（投稿・Issue 整理・方針決定など）の撤回率は `n/a（非コード）`、検証元（ローカルクローンや GitHub API のコミット履歴）を取得できない場合は `unknown`、成熟した検証可能件数が 0 件の場合は `-`、`manual` 監視や停止ログ未生成時は `unknown` と表示し、`0%` と扱わない。判定ウィンドウ未満の採用は撤回率の分母に含めない。
-- 選択肢形式の返事のうち `recommended` 未解決が 5% を超えると、`summary`・`insights`・`reversals` の冒頭に `⚠️ 計器異常` を表示する。
-
-## 具体例：出力から何が分かり、どう使うか
-
-### 例 1：繰り返す差し戻しと自律失敗を、対象リポジトリの CI に押し下げる
-
-`yt.py retro insights` の「要仕組み化・較正」には、差し戻し（`rejected` / `adopted_modified` 2 件以上）や `retro record --kind failed_autonomy` で記録した自律失敗が領域つきで出ます。
-
-```text
-### 🟡 要仕組み化・較正（別軸のアクション候補：修正・非採用 2 件以上、見送り 3 件以上、または自律失敗 1 件以上）
-- `pr_merge × irreversible`: 修正/非採用 2 件・見送り 0 件（評価 2 件） [🔴判断は人間維持・前段のフィルタ/材料集めを仕組み化] → 対象リポ `acme/payments` の CI/Rulesets/lint 強化 PR を検討
-  - pr-acme-payments-45 (rejected): `INDEX 作成の CONCURRENTLY 指定漏れ`
-  - pr-acme-payments-41 (rejected): `マイグレーションのロック影響が未確認`
-- `pr_review × routine`: 修正/非採用 0 件・見送り 0 件・自律失敗 1 件（評価 0 件） → 自律失敗の再発防止ガードレール（lint/テスト/境界見直し）を検討
-  - rec-fail-1 (failed_autonomy): `DDL を含む PR でロック確認前にレビュー依頼を出した`
-```
-
-- **分かること**: `acme/payments` のマイグレーション PR で DDL ロック確認漏れによる差し戻しが 2 件発生しており、`pr_review × routine` でも関連する自律失敗 `rec-fail-1` が 1 件記録されている（失敗レコードの `url` で同一リポジトリかを照合できる）。また `pr_merge × irreversible` には `[🔴判断は人間維持]` が付いており、マージ判断そのものではなく前段検査を機械化すべき領域だと分かる。
-- **使い方**: 個人の `profile.md` に注意書きを足すのではなく、`acme/payments` リポジトリにマイグレーション lint（`CREATE INDEX` の `CONCURRENTLY` 必須検査など）を追加する PR を出す（生の `decisions-*.jsonl` はコミットせず、該当 PR の事実だけを根拠に添える）。暫定で文書ルールを置いた場合は `yt.py retro watch add --id ddl-lock-doc --label "DDL ロック確認" --match "マイグレーション|インデックス" --domain pr_merge --target CLAUDE.md` で再発監視に登録する。
-
-### 例 2：実績とコード検証が揃った定型判断だけを AI 委任へ広げる
-
-`yt.py retro insights` の「委譲マップ」と、同じ期間・対象の `yt.py retro reversals` を並べて確認します。
+`yt.py retro insights` の委譲マップと `yt.py retro reversals` の撤回率を並べて見ます。
 
 ```text
 ## 2. 委譲マップ（domain × stopReason / 責任軸は排他 3 分類・漏れなし）
@@ -63,49 +26,82 @@
 | review | 15 | 0 | 15 (100.0%) | 14 (14) | 0 (0.0%) |
 ```
 
-- **分かること**: `pr_review × routine` は 15 件中 93.3% が無修正採用であり、同じ対象の `review` 採用分のうち 7 日経過した 14 件すべてがコード検証され確定撤回が `0 (0.0%)` である（`review` 行は全 `stopReason` を含むため、他分類が混在する場合は対象 ID を照合する）。一方、`issue_triage × routine` はボード上の無修正採用が 100.0% でも、`failed_autonomy` が 1 件記録されているため自動で `🟢` から外れて `⚪` に留まっている（非コードのため撤回率欄も `0%` ではなく `n/a（非コード）` と明示される）。
-- **使い方**: `pr_review × routine` の定型範囲だけを `profile.md`（または Claude Code の `autoMode` / `permissions`）で確認不要の自動進行に広げる。`issue_triage × routine` は委任を広げず、記録された自律失敗の原因を先に塞ぐ。
+- **分かること**: `pr_review × routine` は無修正採用 93.3% かつ 7 日経過後の確定 revert も 0 件である一方、`issue_triage × routine` は自律失敗が 1 件あるため委譲候補から自動で外れている。
+- **すること**: `pr_review × routine` の定型範囲だけを `profile.md` や Claude Code の `permissions` で自動進行に広げ、`issue_triage` は失敗の原因を先に直す。
 
-### 例 3：見送りが集中する通知源を確かめ、朝のボードのノイズを減らす
+### 2. 繰り返す失敗や差し戻しをガードレールにする
 
-`yt.py retro insights` の「不要提案・見送り（ノイズ）の発生源分析」は、見送り 3 件以上（または見送り率 50% 以上かつ 2 件以上）の発生源を URL・チャンネル単位で抽出します。
+`yt.py retro insights` の「要仕組み化・較正」には、差し戻し 2 件以上または自律失敗 1 件以上の領域が出ます。
+
+```text
+### 🟡 要仕組み化・較正（別軸のアクション候補：修正・非採用 2 件以上、見送り 3 件以上、または自律失敗 1 件以上）
+- `pr_merge × irreversible`: 修正/非採用 2 件・見送り 0 件（評価 2 件） [🔴判断は人間維持・前段のフィルタ/材料集めを仕組み化] → 対象リポ `acme/payments` の CI/Rulesets/lint 強化 PR を検討
+  - pr-acme-payments-45 (rejected): `INDEX 作成の CONCURRENTLY 指定漏れ`
+  - pr-acme-payments-41 (rejected): `マイグレーションのロック影響が未確認`
+- `pr_review × routine`: 修正/非採用 0 件・見送り 0 件・自律失敗 1 件（評価 0 件） → 自律失敗の再発防止ガードレール（lint/テスト/境界見直し）を検討
+  - rec-fail-1 (failed_autonomy): `DDL を含む PR でロック確認前にレビュー依頼を出した`
+```
+
+- **分かること**: `acme/payments` のマイグレーション PR で DDL ロック確認漏れが繰り返し起きており、マージ判断自体は人間が握ったまま前段の検査を機械化すべきだと分かる。
+- **すること**: `profile.md` に注意書きを足すのではなく、`acme/payments` に `CONCURRENTLY` 必須 lint の PR を出し、`yt.py retro watch add` で再発監視に登録する。
+
+### 3. 効いたルールをリポジトリやチームへ広げる
+
+導入したルールや前段の検査を `yt.py retro watch add` に登録しておくと、`yt.py retro insights` でボード判断の通過件数と再発件数を追跡できます。
+
+```text
+## 4. ガードレール・文書ルール台帳と再発・廃止監視（active: 2 件）
+- ✅ `ddl-lock-pr-check`（マイグレーション PR のロック確認 / 2026-12-06 以降 / 置き場 `acme/payments PR テンプレート・lint`）: 再発 0 件（導入前ベースライン: 2 件 / 監視期間の通過判断: 8 件（対象一致 4 件））
+- 🔴 `api-breaking-doc`（破壊的変更の確認 / 2026-12-06 以降 / 置き場 `CLAUDE.md`）: **再発 1 件**（導入前ベースライン: 1 件 / 監視期間の通過判断: 2 件（対象一致 1 件））→ **2 回目到達：散文追記ではなくフィルタ・CI・検査へ押し下げ対象**
+```
+
+- **分かること**: `acme/payments` のマイグレーション判断 4 件でロック確認漏れの差し戻しが再発 0 件に収まった一方、`CLAUDE.md` の文書ルール `api-breaking-doc` は同じ差し戻しが再発している。
+- **すること**: 差し戻しが止まった `acme/payments` の lint・PR テンプレートを別リポジトリや組織テンプレートへ横展開し、`api-breaking-doc` は OpenAPI 差分 CI へ押し下げて文書から削る。
+
+### 4. 不要になった制約やノイズを外す
+
+`yt.py retro insights` のノイズ分析・`watch` 台帳と、`yt.py retro audit` の未使用一覧を見ます。
 
 ```text
 ## 3. 不要提案・見送り（ノイズ）の発生源分析
 - `slack:C01ALERTS`: 見送り 4/4 件（見送り率 100.0%）
-```
 
-- **分かること**: Slack チャンネル `C01ALERTS` 由来の 4 件すべてが見送り（`やらない`・`あとで`・`保留` 等）に分類されている。
-- **使い方**: 該当項目の返事が一時保留ではなく恒久的な対応不要（`やらない`）であることを確認したうえで、`~/.config/your-turn/profile.md` の `- 連絡ツール:` から `C01ALERTS` を外すか自分宛てメンション時のみ収集する条件に絞る。
-
-### 例 4：再発した文書ルールと、停止ゼロのフック・未使用権限を整理する
-
-`yt.py retro insights` のセクション 4（`watch` 台帳）と `yt.py retro audit --since YYYY-MM-DD` で、導入後のガードレールと設定を点検します。
-
-```text
-## 4. ガードレール・文書ルール台帳と再発・廃止監視（active: 2 件）
-- 🔴 `ddl-lock-doc`（DDL ロック確認の文書ルール / 2026-12-06 以降 / 置き場 `CLAUDE.md`）: **再発 1 件**（導入前ベースライン: 1 件 / 監視期間の通過判断: 1 件（対象一致 1 件））→ **2 回目到達：散文追記ではなくフィルタ・CI・検査へ押し下げ対象**
-  - pr-acme-payments-45 (2026-12-08, `rejected`): 推奨 `マージする` → 返事 `やり直す` / `INDEX 作成の CONCURRENTLY 指定漏れ`
+## 4. ガードレール・文書ルール台帳と再発・廃止監視（active: 1 件）
 - ⚪ `staging-env-guard`（staging 環境変数フック / 2026-12-01 以降 / `staging-env-guard` / 置き場 `~/.claude/hooks/staging-env-guard.sh`）: 発火 0 件 → 不要化・廃止候補の点検対象
 ```
 
 ```text
 # 振り返り棚卸し監査（2026-12-01、UTC+09:00）
 - 集計期間: 2026-12-01 〜 2026-12-18（18 日間）
-
 ## 0 呼び出しの MCP サーバー
 - `pagerduty` (0 calls)
-
 ## 未使用候補の permissions.allow ルール（読み取り専用・自動削除なし）
 - `Bash(npm run db-seed *)`
-
-## フック発火実績（stop-log / 発火数と廃止・見直し確認）
-- `your-turn:board-guard`: 1 件の停止
-- 期間内発火 0 件の個人フック（抑止中か不要化の点検候補）: `staging-env-guard`
 ```
 
-- **分かること**: `CLAUDE.md` に置いた散文ルール `ddl-lock-doc` は、該当項目 `pr-acme-payments-45` の返事を見ると同じロック確認漏れで差し戻されており（`🔴` 2 回目到達）、文書だけでは防げていない。一方、個人フック `staging-env-guard` は 18 日間の停止ログ記録が 0 件であり（正常通過は `stop-log` に載らないため対象操作の有無もあわせて確認する）、MCP `pagerduty` と `Bash(npm run db-seed *)` の常時許可も 18 日間一度も使われていない。
-- **使い方**: `ddl-lock-doc` は散文を書き足さず対象リポジトリの CI に移したうえで `CLAUDE.md` から削り、`yt.py retro watch close ddl-lock-doc --reason "acme/payments CI へ移行"` で閉じる。保護対象の環境やスクリプト自体が使われていないと確認できた `staging-env-guard.sh`・`pagerduty` MCP・不要な `permissions.allow` は設定から削除し、`yt.py retro watch close staging-env-guard --reason "staging 廃止に伴い撤去"` で台帳を閉じる。
+- **分かること**: Slack の `C01ALERTS` は全件見送りになっており、MCP `pagerduty` と `db-seed` の常時許可は 18 日間 0 回、個人フック `staging-env-guard` も停止記録が 0 件である（正常通過は停止ログに載らないため、保護対象の環境自体が廃止済みかをあわせて確認する）。
+- **すること**: `profile.md` の収集対象から `C01ALERTS` を絞り、不要になったフック・未使用 MCP・`permissions.allow` を設定から削除して `yt.py retro watch close` で台帳を閉じる。
+
+## コマンド一覧
+
+各コマンドは `python3 -B <your-turnのパス>/scripts/yt.py <コマンド>` で実行します（オプションの詳細は `-h` で確認できます）。既存の設定やファイルを自動削除することはありません。
+
+| コマンド | 出るもの | 主な使い道 |
+|---|---|---|
+| `retro summary` | 推奨採用率、複数往復した項目数、ボード外記録の件数、非採用一覧 | 前回以降の全体像を見て深掘り対象を絞る |
+| `retro insights` | 4 象限アウトカム、委譲マップ、要仕組み化候補、見送りノイズ源、`watch` 監視結果 | 委任拡大、CI / lint 化、横展開、ノイズ削減を決める |
+| `retro reversals` | 判定ウィンドウ（既定 7 日）経過後の確定 revert 率、早期確定、曖昧候補 | 委譲候補に手戻りが無いことを確かめ、撤回原因を残す |
+| `retro record` | 会話での合意（`agreed`）や自律失敗（`failed_autonomy`）の履歴追記 | ボード外の重要合意や自律失敗を振り返り集計に載せる |
+| `retro watch` | ルールやフックの再発・発火監視の登録（`add`）・一覧（`list`）・終了（`close`） | 入れた直しの効きを数え、定着や廃止を判定する |
+| `retro audit` | 期間内に 0 呼び出しの MCP、未使用スキル、未使用 `permissions.allow`、フック停止件数 | 使っていない連携・権限・フックを棚卸しする |
+| `retro metrics` | 1 日の読み取りトークン、「答えた」1 回あたりの応答数、ツール呼び出し回数 | 手順や設定を変えた前後で窓口の負荷を比べる |
+| `retro sync-decisions` | 書き出し済みボードフォルダからの手動同期（通常は `board pending` で自動同期） | 過去の `items` / `archive` 書き出しを履歴に取り込む |
+
+### 集計の前提
+
+- 推奨なし・選択肢未解決・自由相談・見送り、および `retro record` で追記したボード外記録は、ボード推奨採用率と撤回率の分母に含めず別集計にします。
+- コード履歴で revert を検証できない非コード案件は `n/a（非コード）`、履歴未取得は `unknown`、判定ウィンドウ（既定 7 日）未満の採用は分母外とし、いずれも `0%` として扱いません。
+- 選択肢形式の返事で推奨の解決失敗が 5% を超えると、出力の冒頭に `⚠️ 計器異常` を出します。
 
 ## データの形
 
@@ -155,7 +151,7 @@
 }
 ```
 
-`decisions-YYYY-MM.jsonl` のボード回答 1 行（`outcome` は `adopted_clean`・`adopted_modified`・`rejected`・`deferred`・`unresolved_choice`・`no_recommendation`・`freeform` のいずれか）:
+`decisions-YYYY-MM.jsonl` のボード回答 1 行（`outcome` は `adopted_clean`・`adopted_modified`・`rejected`・`deferred`・`unresolved_choice`・`no_recommendation`・`freeform`）:
 
 ```json
 {
@@ -181,10 +177,9 @@
 }
 ```
 
-同一の `[.id, .repliedAt]` が複数行ある場合は最後の行が最新です（`Undo reply` で取り消された返事には `"undone": true` の行が追記されます）。生の履歴行を `jq` で確認するときは次のように畳み込みます（`yt.py retro` はこれに加えて同一質問への短時間の押し直しも統合します）。
+同じ `[.id, .repliedAt]` が複数行ある場合は末尾の行が最新です（取り消された返事には `"undone": true` が追記されます）。生の JSONL から差し戻し行だけを抜き出す例:
 
 ```bash
-# 推奨と違う選択肢を選んだ生のボード回答行を一覧する
 jq -s -r 'group_by([.id, .repliedAt]) | map(last) | .[] | select(.undone != true and (.kind // "board_reply") == "board_reply" and .outcome == "rejected") | "\(.repliedAt) | \(.id) | \(.url // "") | 推奨:\(.recommended) -> 選択:\(.reply) \(.replyNote // "")"' \
   ~/.local/state/your-turn/decisions-*.jsonl
 ```
