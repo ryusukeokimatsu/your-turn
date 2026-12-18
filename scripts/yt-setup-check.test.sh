@@ -110,7 +110,7 @@ out_gh_off_remote="$(PATH="$WORK/probe-gh-bin:$PATH" YOUR_TURN_CONFIG_DIR="$WORK
 check "packs.github=false 時は gh を一切呼ばず OK・rc=0 で検査を省略する" \
   "$([ ! -e "$WORK/gh-called" ] && echo uncalled || echo called)-$(grep -c '^\[NG\]' <<<"$out_gh_off_remote")-$(grep -c '^\[WARN\].*(gh)' <<<"$out_gh_off_remote")-$(grep -c 'packs\.github=false のため検査を省略' <<<"$out_gh_off_remote")-$(tail -n 1 <<<"$out_gh_off_remote")" "uncalled-0-0-1-rc=0"
 
-# packs.github が有効（既定）なら git も必須（停止ゲートが origin の宛先を git remote で確かめる）。git の無い PATH では NG を出す
+# packs.github が有効（既定）なら git も必須（stop-check と PR・ブランチ操作が remote を確かめる）。git の無い PATH では NG を出す
 mkdir -p "$WORK/nogit-bin"
 ln -s "$(command -v python3)" "$WORK/nogit-bin/python3"
 cp "$WORK/mock-bin/gh" "$WORK/nogit-bin/gh"

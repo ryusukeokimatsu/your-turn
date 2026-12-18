@@ -12,11 +12,10 @@ WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
 export YOUR_TURN_STATE_DIR="$WORK/state"
-export YOUR_TURN_APPROVAL_DIR="$WORK/state/approvals"
 export BOARD_GUARD_STATE_DIR="$WORK/bg-state"
 export YOUR_TURN_CONFIG_DIR="$WORK/cfg"
 export STOP_LOG_FILE="$WORK/log/stop-log.jsonl"
-mkdir -p "$WORK/state/approvals" "$WORK/bg-state" "$WORK/cfg" "$WORK/proj"
+mkdir -p "$WORK/state" "$WORK/bg-state" "$WORK/cfg" "$WORK/proj"
 
 FAILED=0
 check() {
