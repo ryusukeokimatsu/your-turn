@@ -1338,4 +1338,17 @@ check "#243-3: 既存 choiceBindings がある項目で ask を変えて choices
 check "#243-4: WAITING から TODO に移す書き込みで choices を省略すると止まり、\"choices\": [] 明示なら通る" \
   "$(echo '{"pr-w": {"column": "you", "ask": "自由回答してほしい", "detail": "状況を書いてほしい", "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>&1 >/dev/null; echo $?)|$(echo '{"pr-w": {"column": "you", "ask": "自由回答してほしい", "detail": "状況を書いてほしい", "choices": [], "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>/dev/null | jq -r '.[] | select(.doc_id=="pr-w") | .op')" "1|update" yes
 
+# --- #262: 既存と同じ column と空の waitFor を書いたとき column が落ちず board-guard を通る ---
+cat >"$CB240/pr-stale-wf.json" <<'J'
+{"title":"PR Stale WF","column":"you","url":"https://github.com/acme/app/pull/3","ask":"確認中","waitFor":"session_old_123","detail":"状況","choices":[],"rank":2,"rankReason":"r","handledAt":""}
+J
+w262_out="$(echo '{"pr-stale-wf": {"column": "you", "waitFor": "", "detail": "待ち解消"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>/dev/null)"
+w262_req="$(jq -nc --argjson w "$w262_out" '{session_id: "b262", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/b262", db_op: "batch", writes: $w}}')"
+w262_bg="$(BOARD_GUARD_BOARD_ID=b262 BOARD_GUARD_STATE_DIR="$WORK/guard262" python3 -B "$YT" hook board-guard <<<"$w262_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+check "#262: 既存と同じ column (you) と空の waitFor を書いても出力に column が残り board-guard を通る" \
+  "$(jq -r '.[] | select(.doc_id=="pr-stale-wf") | [.data.column, .data.waitFor] | join("|")' <<<"$w262_out")|${w262_bg}" "you||none" yes
+w262_wait_out="$(echo '{"pr-w": {"column": "waiting", "waitFor": "https://github.com/acme/app/pull/2 レビュー完了"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>/dev/null)"
+check "#262-2: WAITING のまま waitFor だけ別の対象に変える更新では不要な column 再送をしない" \
+  "$(jq -r '.[] | select(.doc_id=="pr-w") | (.data | has("column") | tostring) + "|" + .data.waitFor' <<<"$w262_wait_out")" "false|https://github.com/acme/app/pull/2 レビュー完了" yes
+
 exit "$FAILED"

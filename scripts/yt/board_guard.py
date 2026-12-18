@@ -8,7 +8,7 @@ import re
 import sys
 import tempfile
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from yt.approval import (
     choice_bindings_has_action,
@@ -17,7 +17,7 @@ from yt.approval import (
     strip_tombstones_dict,
     validate_item_choice_bindings_scope,
 )
-from yt.config import board_items_cache_path, decide_pair_mode, resolve_board_id
+from yt.config import board_handled_cache_path, board_items_cache_path, decide_pair_mode, resolve_board_id
 
 SKEW_SECONDS = 120
 FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "replyId", "userAfter", "userMovedAt", "sentAt", "sentRepliedAt")
@@ -281,17 +281,64 @@ def apply_update_patch(old_item: Optional[Dict[str, Any]], patch: Dict[str, Any]
     return out
 
 
+def _load_handled_watermarks(board_id: str = "") -> Dict[str, str]:
+    bid = (board_id or resolve_board_id()).strip()
+    if not bid:
+        return {}
+    p = board_handled_cache_path(bid)
+    try:
+        with open(p, encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            return {str(k): str(v) for k, v in raw.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _save_handled_watermarks(wm: Dict[str, str], board_id: str = "") -> None:
+    bid = (board_id or resolve_board_id()).strip()
+    if not bid:
+        return
+    p = board_handled_cache_path(bid)
+    parent = os.path.dirname(p)
+    try:
+        os.makedirs(parent, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".board-hnd.", suffix=".tmp", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(wm, f, ensure_ascii=False)
+            os.replace(tmp, p)
+        except Exception:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+    except OSError:
+        pass
+
+
 def save_board_snapshot_for_guard(items_map: Dict[str, Any], board_id: str = "") -> None:
     """read_db 書き出しを読んだ時点のボード項目スナップショットを保存し、直 write_db(update) の不整合検知に使う。"""
     bid = (board_id or resolve_board_id()).strip()
     if not bid or not isinstance(items_map, dict):
         return
     snap_path = board_items_cache_path(bid)
-    clean = {
-        str(k): v
-        for k, v in items_map.items()
-        if isinstance(k, str) and k and not k.startswith("_") and isinstance(v, dict)
-    }
+    wm = _load_handled_watermarks(bid)
+    wm_changed = False
+    clean: Dict[str, Dict[str, Any]] = {}
+    for k, v in items_map.items():
+        if not (isinstance(k, str) and k and not k.startswith("_") and isinstance(v, dict)):
+            continue
+        sk = str(k)
+        nh = str(v.get("handledAt") or "").strip()
+        wh = wm.get(sk, "")
+        if nh and (not wh or iso_gt(nh, wh)):
+            wm[sk] = nh
+            wm_changed = True
+        elif wh and (not nh or iso_gt(wh, nh)):
+            v = dict(v, handledAt=wh)
+        clean[sk] = v
+    if wm_changed:
+        _save_handled_watermarks(wm, bid)
     parent = os.path.dirname(snap_path)
     try:
         os.makedirs(parent, exist_ok=True)
@@ -324,25 +371,53 @@ def load_board_snapshot_for_guard(board_id: str = "") -> Optional[Dict[str, Dict
     return None
 
 
-def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = "") -> None:
+def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = "") -> Tuple[Optional[Dict[str, Dict[str, Any]]], Dict[str, str]]:
     bid = (board_id or resolve_board_id()).strip()
     if not bid:
-        return
+        return None, {}
     cur = load_board_snapshot_for_guard(bid)
-    if cur is None:
-        return
+    wm = _load_handled_watermarks(bid)
+    wm_changed = False
+    touched: Dict[str, Dict[str, Any]] = {}
+    touched_hnd: Dict[str, str] = {}
+    cur_changed = False
     for entry in docs:
         doc_id = str(entry.get("doc_id") or "").strip()
         if not doc_id or doc_id.startswith("_"):
+            continue
+        if entry.get("op") == "delete":
+            if cur is not None and doc_id in cur:
+                cur.pop(doc_id, None)
+                cur_changed = True
+            if doc_id in wm:
+                wm.pop(doc_id, None)
+                wm_changed = True
             continue
         d = entry.get("data")
         if not isinstance(d, dict):
             continue
         if entry.get("op") == "set":
-            cur[doc_id] = dict(d)
-        elif entry.get("op") == "update":
+            if doc_id in wm:
+                wm.pop(doc_id, None)
+                wm_changed = True
+            continue
+        # PreToolUse 時点で set を cur に入れると通信失敗時の再試行が「既存項目への set」で止まるため、update と handledAt 水位のみ記録する
+        hnd_s = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
+        if entry.get("op") == "update" and hnd_s:
+            prev_h = wm.get(doc_id, "")
+            if not prev_h or iso_gt(hnd_s, prev_h):
+                wm[doc_id] = hnd_s
+                wm_changed = True
+            touched_hnd[doc_id] = wm.get(doc_id, hnd_s)
+        if entry.get("op") == "update" and cur is not None and doc_id in cur:
             cur[doc_id] = apply_update_patch(cur.get(doc_id), d)
-    save_board_snapshot_for_guard(cur, bid)
+            touched[doc_id] = cur[doc_id]
+            cur_changed = True
+    if wm_changed:
+        _save_handled_watermarks(wm, bid)
+    if cur is not None and cur_changed:
+        save_board_snapshot_for_guard(cur, bid)
+    return (touched or None), touched_hnd
 
 
 def _missing_todo_rank(
@@ -679,17 +754,23 @@ def validate_write_docs(
     return [], [], problems
 
 
-def _revoke_stale_approvals(docs: List[Dict[str, Any]]) -> None:
-    """write_db が許可される直前に、質問・本文・選択肢・束縛を書き換える（または消す）項目の承認記録を消す。"""
+def _revoke_stale_approvals(
+    docs: List[Dict[str, Any]],
+    touched_snap: Optional[Dict[str, Dict[str, Any]]] = None,
+    touched_hnd: Optional[Dict[str, str]] = None,
+) -> None:
+    """write_db が許可される直前に、質問・本文・選択肢・束縛を書き換える（または消す）項目および handledAt で処理済みになった項目の承認記録を消す。"""
     doc_ids = [
         str(e.get("doc_id") or "") for e in docs
         if e.get("doc_id") not in ("_receipt", "_seq") and (e.get("op") == "delete" or (isinstance(e.get("data"), dict) and any(k in e["data"] for k in ("ask", "detail", "choices", "choiceBindings"))))
     ]
-    if doc_ids:
+    partial = {k: v for k, v in (touched_snap or {}).items() if isinstance(v, dict)}
+    hmarks = dict(touched_hnd or {})
+    if doc_ids or partial or hmarks:
         try:
             from yt.approval import revoke_records
 
-            revoke_records(doc_ids=doc_ids)
+            revoke_records(doc_ids=doc_ids, partial_active=partial or None, handled_watermarks=hmarks or None)
         except Exception:
             pass
 
@@ -734,7 +815,8 @@ def run() -> int:
         return 0
 
     if not problems:
-        _revoke_stale_approvals(docs)
+        touched_snap, touched_hnd = update_board_snapshot_for_guard(docs, board_id)
+        _revoke_stale_approvals(docs, touched_snap, touched_hnd)
         return 0
 
     _deny(

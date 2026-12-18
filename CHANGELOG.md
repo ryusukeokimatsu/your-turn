@@ -2,6 +2,14 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [4.4.6] - 2026-12-18
+
+### 修正
+- **処理済みの返事や返事後に head SHA が進んだ PR から承認記録が作られる・実行される穴を修正しました**（[#261](https://github.com/ryusukeokimatsu/your-turn/issues/261)・`scripts/yt/approval.py`・`scripts/yt/exec_op.py`・`scripts/yt/board_guard.py`・`skills/board/`・`docs/threat-model.md`）:
+  - `yt.py approval grant --from-board` からローカル写し単体による `<項目ID>` 発行を廃止し、`read_db` で書き出した項目の JSON ファイル（または書き出しフォルダ）の指定を必須にしました。あわせて `board-guard` が `write_db` を許可する時点でローカル写し（`board-snapshots`）と完了済み記録の失効を即時更新し、古い書き出しファイルを渡された場合も処理済み返事からの発行を拒否します。
+  - PR のマージ承認で `state`（または `headRefOid`）の 40 桁 head SHA を必須にし（現在 head へのフォールバックを廃止）、`approval grant`・`stop-gate`・`yt.py exec` のすべてで GitHub 上の現在の head SHA と `--match-head-commit` が返事時点の `headSha` と一致するときだけ通すようにしました（返事後に push や `base` 取り込みで head が変わったときは最新の `state` で選び直しを求めます）。
+- **`yt.py board writes` で既存と同じ `column` と空の `waitFor` を書いたときに `column` が差分から落ちて `board-guard` に止められていた不具合を修正しました**（[#262](https://github.com/ryusukeokimatsu/your-turn/issues/262)・`scripts/yt/board.py`）: `waitFor` が変化する更新では `column` が既存と同じ値でも出力に残し、待ちでない項目の `waitFor` クリアが 1 回で通るようにしました。
+
 ## [4.4.5] - 2026-12-18
 
 ### 修正

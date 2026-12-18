@@ -960,10 +960,13 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         op = "update" if item_id in board else "set"
         if op == "update":
             keep_choices_with_cb = "choiceBindings" in data and ("choiceBindings" not in old or old.get("choiceBindings") != data["choiceBindings"])
+            keep_col_with_wait = "waitFor" in data and data.get("column") != "waiting" and ("waitFor" not in old or old.get("waitFor") != data["waitFor"])
             for k in list(data.keys()):
                 if k in ("updatedAt", "handledAt"):
                     continue
                 if keep_choices_with_cb and k == "choices":
+                    continue
+                if keep_col_with_wait and k == "column":
                     continue
                 if k in old and old[k] == data[k]:
                     del data[k]

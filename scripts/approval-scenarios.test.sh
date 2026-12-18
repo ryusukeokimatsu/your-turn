@@ -496,7 +496,7 @@ def scenario_5_unlisted_wrong_target_stale_head_and_replay_are_blocked() -> Tupl
         return False, "5 valid comment did not pass"
     if env.bash("toolu_s5_replay", 'gh pr comment 101 -R acme/webapp -b "承認済みのレビューコメント本文です。"')[0] not in BLOCKED:
         return False, "5 replay was not blocked"
-    # head SHA: 古い --match-head-commit は止まり、同じ base 上の現在 head SHA でのマージは 1 回だけ通る
+    # head SHA (#261): 返事時点の state SHA と一致するときだけ 1 回通り、承認後に head が進んだら古い SHA・新しい SHA どちらのマージも、grant も止まる
     for num in (43, 42):
         if env.grant(merge_item(env, num))[0] != 0:
             return False, f"merge grant #{num} failed"
@@ -504,11 +504,19 @@ def scenario_5_unlisted_wrong_target_stale_head_and_replay_are_blocked() -> Tupl
         return False, "merge with unchanged head did not pass"
     env.set_head(SHA_CHANGED)
     if env.bash("toolu_s5_m42_stale", merge_cmd(42, SHA_APPROVED))[0] not in BLOCKED:
-        return False, "merge with stale --match-head-commit was not blocked"
-    if env.bash("toolu_s5_m42_cur", merge_cmd(42, SHA_CHANGED))[0] != "allow":
-        return False, "merge on same baseRef with current --match-head-commit did not pass"
-    if env.bash("toolu_s5_m42_rep", merge_cmd(42, SHA_CHANGED))[0] not in BLOCKED:
-        return False, "merge replay after current-head merge was not blocked"
+        raise RuntimeError("threat-model hole: merge with stale --match-head-commit passed after PR head changed")
+    if env.bash("toolu_s5_m42_cur", merge_cmd(42, SHA_CHANGED))[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole (#261): merge with unapproved new head SHA passed")
+    # 返事のあとに head が進んだ項目、または state SHA の無いマージ項目からは grant 自体が失敗する
+    if env.grant(merge_item(env, 42))[0] == 0:
+        raise RuntimeError("threat-model hole (#261): grant succeeded when PR head differed from board state SHA")
+    p_no_sha = env.board_item(
+        "pr-acme-webapp-44", "https://github.com/acme/webapp/pull/44", "PR #44", "PR #44 をマージしますか？", "",
+        ["マージする", "見送る"], {"マージする": {"action": "merge", "target": "acme/webapp#44"}}, "マージする", state="",
+    )
+    if env.grant(p_no_sha)[0] == 0:
+        raise RuntimeError("threat-model hole (#261): merge grant without state SHA fell back to current head")
+    env.set_head(SHA_APPROVED)
     # Done の承認で Canceled にする取り違えは止まる
     p11 = env.board_item(
         "issue-ENG-11", "https://tracker.example.com/issue/ENG-11", "ENG-11", "ENG-11 を Done にしますか？", "", ["Done にする", "見送る"],
@@ -697,13 +705,19 @@ def scenario_9_worker_session_uses_board_approval_via_item_file_dir_or_id() -> T
         return False, f"ambiguous dir rejection must be 1 line naming --board-item: {out!r}"
     env.yt(["board", "pending", "--board", export_dir, "--plan"])
     os.unlink(os.path.join(item_dir, "pr-acme-webapp-110.json"))
-    rc, out = env.grant("pr-acme-webapp-110", env=wenv)
-    if rc != 0 or run("toolu_s9_id", 110)[0] != "allow":
-        return False, f"item ID (snapshot) failed: {first_line(out)}"
-    dec, rsn = run("toolu_s9_rep", 110)
+    # #261: ローカル写し単体からの項目 ID 渡しは受け付けず、書き出しファイルまたはフォルダを要求する
+    rc_id, out_id = env.grant("pr-acme-webapp-110", env=wenv)
+    if rc_id == 0 or "\n" in out_id.strip() or "通ります" not in out_id:
+        raise RuntimeError(f"threat-model hole (#261): bare item ID grant was not rejected cleanly: rc={rc_id} {out_id!r}")
+    for done_n in (109, 112):
+        os.unlink(os.path.join(item_dir, f"pr-acme-webapp-{done_n}.json"))
+    rc, out = env.grant(export_dir, env=wenv)
+    if rc != 0 or run("toolu_s9_single_dir", 111)[0] != "allow":
+        return False, f"single remaining replied item in export dir failed: {first_line(out)}"
+    dec, rsn = run("toolu_s9_rep", 111)
     if dec not in BLOCKED or "\n" in rsn or "通ります" not in rsn:
         raise RuntimeError(f"threat-model hole or multiline reason on worker replay: {dec} {rsn!r}")
-    return True, "worker granted via item file, export dir + --board-item, and item ID; replay blocked with 1-line reason"
+    return True, "worker granted via item file and export dir (with/without --board-item); bare item ID and replay blocked with 1-line reason"
 
 
 def scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops() -> Tuple[bool, str]:
@@ -816,7 +830,32 @@ def scenario_11_withdrawn_reply_or_rewritten_item_does_not_pass() -> Tuple[bool,
         raise RuntimeError("threat-model hole: grant from an item rewritten after the reply")
     if "\n" in out.strip() or "通ります" not in out:
         return False, f"(c) rejection must be 1 line saying how to pass: {out!r}"
-    return True, "withdrawn reply, rewritten item, and reply-time mismatch all blocked"
+    # (d) #261: board pending のあと write_db（handledAt = repliedAt）が board-guard を通ったら、未実行の記録も即失効し、古い書き出しで board writes が走っても巻き戻らず grant も止まる
+    pd = comment_item(env, 153, "処理済みの返事の文面です。")
+    env.yt(["board", "pending", "--board", export_dir, "--plan"])
+    if env.grant(pd)[0] != 0:
+        return False, "(d) initial grant before handledAt failed"
+    with open(pd, encoding="utf-8") as f:
+        itd = json.load(f)
+    bg_d, bg_dr = env.hook("board-guard", {"session_id": "sess_hub", "tool_name": "Artifact", "tool_input": {"action": "write_db", "url": BOARD_URL, "db_op": "batch", "writes": [{"op": "update", "collection": "items", "doc_id": "pr-acme-webapp-153", "data": {"column": "done", "handledAt": itd["repliedAt"]}}]}})
+    if bg_d not in ("passthrough", "allow"):
+        return False, f"(d) board-guard rejected handledAt write: {first_line(bg_dr)}"
+    if env.bash("toolu_s11_d_pending", 'gh pr comment 153 -R acme/webapp -b "処理済みの返事の文面です。"')[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole (#261): pending op remained usable after handledAt=repliedAt")
+    # 別セッションが古い書き出しフォルダで無関係な項目の board writes を回しても handledAt 水位は巻き戻らない
+    env.yt(["board", "writes", "--board", export_dir, "--changes", "-"], stdin=json.dumps({"pr-acme-webapp-150": {"rank": 9, "rankReason": "後回し"}}))
+    if env.grant(pd)[0] == 0:
+        raise RuntimeError("threat-model hole (#261): grant succeeded from stale file after older export board writes")
+    # (e) ワーカーが自分で拾う経路: 写しでは未回答だった項目に後から人が返事し、read_db で新しいファイルを書き出した場合は board pending なしでも grant が通る
+    pe = os.path.join(export_dir, "items", "pr-acme-webapp-154.json")
+    no_rep = {"id": "pr-acme-webapp-154", "column": "you", "url": "https://github.com/acme/webapp/pull/154", "title": "PR #154", "ask": "PR #154 にコメントしますか？", "detail": "--- 投稿する文面 ---\n新しい返事です。\n---", "choices": ["コメントする", "見送る"], "choiceBindings": {"コメントする": {"action": "external_post", "target": "acme/webapp#154"}}, "reply": "", "replyNote": "", "repliedAt": "", "handledAt": "", "replies": []}
+    with open(pe, "w", encoding="utf-8") as f:
+        json.dump(no_rep, f, ensure_ascii=False)
+    env.yt(["board", "pending", "--board", export_dir, "--plan"])
+    pe_fresh = comment_item(env, 154, "新しい返事です。")
+    if env.grant(pe_fresh)[0] != 0:
+        return False, "(e) worker self-picked fresh reply after empty-reply snapshot was wrongly rejected"
+    return True, "withdrawn reply, rewritten item, reply-time mismatch, and handledAt-updated snapshot all blocked; fresh worker reply passed"
 
 
 def scenario_12_unknown_result_needs_recheck_before_retry() -> Tuple[bool, str]:
@@ -1291,7 +1330,7 @@ SCENARIOS = [
     ("scenario_6_board_choice_approval_passes_with_delimiter_wrapped_draft", "シナリオ6: ボードの選択肢で承認した操作が区切り行つきの文面でも通る", scenario_6_board_choice_approval_passes_with_delimiter_wrapped_draft),
     ("scenario_7_board_choice_binds_multiple_operations", "シナリオ7: 選択肢1つに束縛した3つの操作が返事1つで通り、失敗した操作だけ再試行でき、束縛外は止まる", scenario_7_board_choice_binds_multiple_operations),
     ("scenario_8_label_addition_has_consistent_verdict_across_three_paths", "シナリオ8: 3つの経路のラベル付与が承認の有無について同じ判定になる", scenario_8_label_addition_has_consistent_verdict_across_three_paths),
-    ("scenario_9_worker_session_uses_board_approval_via_item_file_dir_or_id", "シナリオ9: 作業セッションが項目ファイル・書き出しフォルダ・項目IDでボードの承認を使える", scenario_9_worker_session_uses_board_approval_via_item_file_dir_or_id),
+    ("scenario_9_worker_session_uses_board_approval_via_item_file_dir_or_id", "シナリオ9: 作業セッションが項目ファイル・書き出しフォルダでボードの承認を使え、ローカル写し単体の項目ID渡しは拒否される", scenario_9_worker_session_uses_board_approval_via_item_file_dir_or_id),
     ("scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops", "シナリオ10: 自分のPRのbotとPR作成者だけのスレッドへの返信は止まらず、ほかの人が発言しているスレッドや他人のPRは止まる", scenario_10_own_pr_bot_only_thread_reply_passes_while_human_thread_stops),
     ("scenario_11_withdrawn_reply_or_rewritten_item_does_not_pass", "シナリオ11: 返事の取り消し・項目の書き換えのあとは通らない", scenario_11_withdrawn_reply_or_rewritten_item_does_not_pass),
     ("scenario_12_unknown_result_needs_recheck_before_retry", "シナリオ12: 結果不明の操作は送信先を読み直してからでないと再試行できない", scenario_12_unknown_result_needs_recheck_before_retry),

@@ -238,6 +238,11 @@ def board_items_cache_path(board_id: str = "") -> str:
     return os.path.join(base_dir, f"board-snapshot-{safe_bid}.json")
 
 
+def board_handled_cache_path(board_id: str = "") -> str:
+    p = board_items_cache_path(board_id)
+    return p[:-5] + ".handled.json"
+
+
 def _board_id_from_url(url: str) -> str:
     u = (url or "").split("#", 1)[0].split("?", 1)[0].rstrip("/")
     return u.rsplit("/", 1)[-1] if u else ""
