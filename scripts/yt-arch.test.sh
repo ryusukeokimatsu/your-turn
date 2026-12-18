@@ -323,7 +323,7 @@ EOF
 fi
 rm -rf "$mut_work"
 if [ -z "$mut_errs" ]; then
-  echo "ok   AC4-3: 複製対照確認のうえ全フック個別（stop-gate/post/failure/board-guard/path-guard/stop-check）故障注入時に確実に失敗する"
+  echo "ok   AC4-3: 複製対照確認のうえ全フック個別（board-guard/path-guard/post-bash/post-bash-failure/stop-check）故障注入時に確実に失敗する"
 else
   echo "FAIL AC4-3: 故障注入検査に失敗したフックテストがある:$mut_errs"
   FAILED=1

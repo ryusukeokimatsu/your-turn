@@ -80,7 +80,7 @@ def _pkg_install_hint(cmd: str) -> str:
 
 def _cmd_why(cmd: str) -> str:
     if cmd == "python3":
-        return "統合 CLI（scripts/yt.py）・全 5 系統フック（session-start / stop-gate / board-guard / path-guard / stop-check）・設定移行・集計に必要です"
+        return "統合 CLI（scripts/yt.py）・全フック（session-start / board-guard / path-guard / post-bash / post-bash-failure / stop-check）・設定点検・集計に必要です"
     return "YOUR TURN!!! の基本動作に必要です"
 
 

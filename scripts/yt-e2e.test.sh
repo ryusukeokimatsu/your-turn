@@ -1,10 +1,9 @@
 #!/bin/bash
-# your-turn 単体 1 ループ E2E 検証（AC 4-1）:
-#   出題（board writes + hook board-guard）→ Artifact DB 反映（set / update + __delete__）→
-#   選択肢変更（古い choiceBindings 残骸ゼロ & 返事欄保全）→ ユーザー回答（links + 証跡 URL replyNote）→
-#   pending --plan → セッション間 send_message 通過 → update-branch 差分不変での approval grant →
-#   stop-gate（禁止マージ方式 deny → 別 PreToolUse deny 回復 → 正当コマンド allow → PostToolUse 消費 → 再送 ask）→
-#   handled 反映 → decisions-YYYY-MM.jsonl / retro insights --strict / retro reversals 計器精度までを一気通貫検証する。
+# your-turn 単体 1 ループ E2E 検証（v5.0.0）:
+#   出題（board writes + hook board-guard + domain/stopReason）→ Artifact DB 反映（set / update + __delete__）→
+#   選択肢変更（手並べ userMovedAt と返事欄の保全）→ 実 board.html saveReply（links + 証跡 URL replyNote + domain/stopReason 保存）→
+#   mark-sent PROCESSING ロック → pending --plan（forward_session）→ retro record（agreed / failed_autonomy の分母隔離）→
+#   handled 反映 → decisions-YYYY-MM.jsonl / retro summary / retro insights --strict / retro reversals 計器精度までを一気通貫検証する。
 set -euo pipefail
 unset CDPATH
 
