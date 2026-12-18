@@ -411,11 +411,12 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
         from yt.retro_collect import _reply_sort_key, _since_match, decisions_replies, merge_reply
 
         sdir = os.path.expanduser(args.state_dir) if args.state_dir else _default_state_dir()
+        tz_s = getattr(args, "tz", "+00:00") or "+00:00"
         merged_all: Dict[Tuple[str, str], Dict[str, object]] = {}
         merged: Dict[Tuple[str, str], Dict[str, object]] = {}
         for r in decisions_replies(sdir):
             merge_reply(merged_all, r)
-            if _since_match(str(r.get("repliedAt") or ""), args.since or ""):
+            if _since_match(str(r.get("repliedAt") or ""), args.since or "", tz_s):
                 merge_reply(merged, r)
         all_state_replies = [
             r for r in coalesce_replies(sorted(merged_all.values(), key=_reply_sort_key)) if not is_excluded_reply(r)
@@ -427,7 +428,8 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
     if args.replies and args.since:
         from yt.retro_collect import _since_match
 
-        replies = [r for r in replies if _since_match(str(r.get("repliedAt") or ""), args.since)]
+        tz_s = getattr(args, "tz", "+00:00") or "+00:00"
+        replies = [r for r in replies if _since_match(str(r.get("repliedAt") or ""), args.since, tz_s)]
     replies = [r for r in coalesce_replies(replies) if not is_excluded_reply(r)]
 
     # --since が直近ウィンドウのみを覆う場合、直前の成熟コホート（[today-2W+1, today-W] の W 日間）も decisions-*.jsonl から補完取得する
@@ -939,6 +941,7 @@ def main(argv: Optional[List[str]] = None, gh_commit_fetcher=None) -> int:
     p = argparse.ArgumentParser(description="Calculate adoption and reversal rates")
     p.add_argument("--replies", default="")
     p.add_argument("--since", default="")
+    p.add_argument("--tz", default="+00:00", help="--since の日付境界の時差（例: +09:00、既定 +00:00）")
     p.add_argument("--state-dir", default="")
     p.add_argument("--messages", default="")
     p.add_argument("--repo", action="append")
@@ -955,6 +958,9 @@ def main(argv: Optional[List[str]] = None, gh_commit_fetcher=None) -> int:
 
     if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
         print("--since は YYYY-MM-DD で指定してください", file=sys.stderr)
+        return 2
+    if args.tz and not re.fullmatch(r"(?:Z|[+-]\d{2}:\d{2})", args.tz.strip()):
+        print("--tz は +09:00 または Z の形で指定してください", file=sys.stderr)
         return 2
     return run_reversals(args, gh_commit_fetcher=gh_commit_fetcher)
 

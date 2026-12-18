@@ -86,7 +86,7 @@ CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False,
 # push のあとにレビュー・CI の往復がある作業を、窓口やサブエージェントで途切れさせないため（pending --plan の dispatch_session）。
 WORK_PLAYBOOKS = ("build", "decide", "pr-fix")
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
-FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "sentAt", "sentRepliedAt", "askVersion", "userAfter", "userMovedAt", "no", "choiceBindings"}
+FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "undoneReplies", "sentAt", "sentRepliedAt", "askVersion", "userAfter", "userMovedAt", "no", "choiceBindings"}
 # no: 項目の項番。board writes が新しい項目（と項番の無い既存の項目）にだけ振り、変更からは書かない（並べ替えや書き換えで変わらないため）。
 # 振った最後の番号は SEQ_ID の文書の lastNo に残す（DONE の退避で items から消えた項目の番号を振り直さないため）。
 SEQ_ID = "_seq"
@@ -944,9 +944,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             data["handledAt"] = old["repliedAt"]
         elif isinstance(handled, str):
             data["handledAt"] = handled
-        elif not keep_updated_at or "forwarded" in change:
+        elif not keep_updated_at and "forwarded" not in change:
             # 進めた返事が無いときは、いまの handledAt（新しい項目は空）を入れる。board-guard は、ask・column・choices を
-            # 書くのに handledAt の無い書き込みを止めるため。rank / rankReason のみの更新（keep_updated_at）では
+            # 書くのに handledAt の無い書き込みを止めるため。rank / rankReason または forwarded のみの更新では
             # handledAt を書かず、他セッションが先に進めた handledAt を古い値で巻き戻さない。
             data["handledAt"] = old.get("handledAt") or ""
         if "forwarded" in change:

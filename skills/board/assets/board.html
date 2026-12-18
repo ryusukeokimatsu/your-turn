@@ -240,9 +240,10 @@ body.dragging .drop.over{border-color:var(--you)}
   var RELEASE_MS = 15 * 60 * 1000;
   function allThen(list, onOk, onErr){
     if(!list.length){ onOk(); return; }
-    var left = list.length, failed = false;
+    var left = list.length, firstErr = null;
     list.forEach(function(p){
-      p.then(function(){ if(!failed && --left === 0) onOk(); }, function(err){ if(!failed){ failed = true; onErr(err); } });
+      p.then(function(){ if(--left === 0) firstErr ? onErr(firstErr) : onOk(); },
+             function(err){ if(!firstErr) firstErr = err || new Error("failed"); if(--left === 0) onErr(firstErr); });
     });
   }
   function applyLocalPatch(id, patch){
@@ -729,9 +730,10 @@ body.dragging .drop.over{border-color:var(--you)}
         // 進めていない返事がほかにも残っていれば、その最新を返事の欄に戻す。Claude は repliedAt を見て進める。
         var rest = kept.filter(function(h){ return !cur.handledAt || isoCmp(h.repliedAt, cur.handledAt) > 0; });
         var last = rest[rest.length - 1];
+        var undoneList = (Array.isArray(cur.undoneReplies) ? cur.undoneReplies : []).concat([{repliedAt: cur.repliedAt || "", replyId: cur.replyId || ""}]).slice(-20);
         var patch = last
-          ? {reply: last.reply || "", replyNote: last.replyNote || "", repliedAt: last.repliedAt, replyId: last.replyId || "", sentAt: "", sentRepliedAt: "", replies: kept}
-          : {reply: "", replyNote: "", repliedAt: cur.handledAt || "", replyId: "", sentAt: "", sentRepliedAt: "", replies: kept};
+          ? {reply: last.reply || "", replyNote: last.replyNote || "", repliedAt: last.repliedAt, replyId: last.replyId || "", sentAt: "", sentRepliedAt: "", replies: kept, undoneReplies: undoneList}
+          : {reply: "", replyNote: "", repliedAt: cur.handledAt || "", replyId: "", sentAt: "", sentRepliedAt: "", replies: kept, undoneReplies: undoneList};
         // 返事の無い状態に戻すときは、取り消した補足だけを下書きに残す（選択だけ直したいときに、補足を書き直さずに済むように）。
         // 選択は下書きに入れないので外れる。項目が取り消す前か後の状態のときだけ下書きを使う（replyBox）。
         var undoDraft = null;
@@ -777,7 +779,7 @@ body.dragging .drop.over{border-color:var(--you)}
     return d.repliedAt ? [{repliedAt: d.repliedAt, reply: d.reply || "", replyNote: d.replyNote || "", state: d.state || ""}] : [];
   }
   // 下書きは、書き始めたときの問い（askKey）を覚えておく。保存の前に、問いが変わっていないかを比べるため。
-  function askKey(d){ return [colOf(d), d.askVersion || "", d.ask || "", d.waitFor || ""].join("\u0001"); }
+  function askKey(d){ return [colOf(d), d.askVersion || "", d.ask || "", d.waitFor || "", d.state || "", d.diffSha256 || ""].join("\u0001"); }
   // 手で触った下書きは、Undo reply が残したものでも、ふつうの書きかけとして扱う（undoTo・undoFrom を外す）。
   function draftFor(id, d){ var x = drafts[id] = drafts[id] || {}; if(!x.base) x.base = askKey(d); delete x.undoTo; delete x.undoFrom; return x; }
   function makeReplyId(){
@@ -793,6 +795,7 @@ body.dragging .drop.over{border-color:var(--you)}
     // 開いたあとに列か問いが変わっていたら保存しない。WAITING の項目にも、補足（窓口への言づて）を返せる。
     // WAITING の項目は askVersion が更新されないので、問い（ask）と待ち先（waitFor）も比べる。
     var stale = colOf(cur) !== colOf(d) || String(cur.askVersion || "") !== String(d.askVersion || "")
+      || String(cur.state || "") !== String(d.state || "") || String(cur.diffSha256 || "") !== String(d.diffSha256 || "")
       || (colOf(d) === "waiting" && (String(cur.ask || "") !== String(d.ask || "") || String(cur.waitFor || "") !== String(d.waitFor || "")));
     if(stale){
       say("Question was updated since opened. Please review the latest ask.");
@@ -1046,11 +1049,10 @@ body.dragging .drop.over{border-color:var(--you)}
       allThen(targets.map(function(k){
         var p = {sentAt: markAt, sentRepliedAt: items[k].repliedAt};
         patches[k] = p;
-        return col.doc(k).update(p).then(function(){ savedIds.push(k); });
+        return col.doc(k).update(p).then(function(){ savedIds.push(k); applyLocalPatch(k, p); });
       }), function(){
         ++writeSeq;
         if(typeof col.onSnapshot !== "function"){
-          targets.forEach(function(k){ applyLocalPatch(k, patches[k]); });
           refresh();
         }
         room.sendToClaudeSession({kind: "your-turn-replied", items: targets}, {deliver: "send", attachPresence: false})

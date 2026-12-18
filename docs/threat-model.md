@@ -15,7 +15,7 @@ YOUR TURN!!! が機械的に守る範囲（判断窓口と判断履歴の整合�
 
 | フック | 対象イベント | 守るもの |
 |---|---|---|
-| `yt.py hook board-guard` | `PreToolUse` (`Artifact`) | 未処理の返事（`repliedAt > handledAt`）の上書き・削除遮断、返事欄の AI 偽造遮断、並行書き込み時の項番（`no`）重複・`_seq.lastNo` 巻き戻し・同一対象 `url` / `session` の重複作成遮断、外部投稿（`domain: "external_post"` や `---` 節）の下書き省略防止、必須欄（根拠・原典・リスク・`waitFor`）の検査 |
+| `yt.py hook board-guard` | `PreToolUse` (`Artifact`) | 未処理の返事（`repliedAt > handledAt`）の上書き・削除遮断、返事欄の AI 偽造遮断、並行書き込み時の項番（`no`）重複・`_seq.lastNo` 巻き戻し・同一対象 `url` / `session` の重複作成遮断、外部投稿（`domain: "external_post"` や `---` 節）の下書き省略防止、必須欄（根拠・原典・`waitFor`）の検査 |
 | `yt.py hook path-guard` | `PreToolUse` (`Edit` / `Write` / `MultiEdit`) | `~/.local/state/your-turn/` の判断履歴・内部状態への直接編集を `deny` で遮断し、`~/.config/your-turn/`（`config.json`・`profile.md`）の編集をその場の確認（`ask`）で保護 |
 | `yt.py hook post-bash` / `post-bash-failure` / `stop-check` | `PostToolUse` / `PostToolUseFailure` (`Bash`)・`Stop` | そのセッション自身が作った `git commit` が未 push のまま終了しようとしたときに `block` で知らせ、作業ツリーの置き去りを防ぐ |
 | `yt.py hook session-start` | `SessionStart` | `profile.md`・`stop-rules.md`・`records.md` の参照先と会話の口調指定を注入する |
@@ -31,7 +31,7 @@ YOUR TURN!!! が機械的に守る範囲（判断窓口と判断履歴の整合�
 **`your-turn` 自身では防がず、Claude Code 本体や対象リポジトリ側に委ねるもの**
 - Bash や MCP ツールの個別コマンド実行の遮断・許可（Claude Code の `permissions` / `autoMode`、個人フック、および対象リポジトリの Rulesets・Environments・CI で制御する）
 - 本人による意図的なフック迂回、その場の確認（`ask`）での承認、ローカル状態やボード DB の直接操作
-- フックが動かない環境（Codex・Antigravity 単体利用など）やフック内部の捕捉済み例外による素通り（`PreToolUse` は `onFailure: "block"` で異常終了・タイムアウトを遮断する。`yt.py setup check` は実行時の素通りを検知しない）
+- フックが動かない環境（Codex・Antigravity 単体利用など）やフック内部の捕捉済み例外による素通り（`PreToolUse` は Claude Code v2.1.295 以降で有効な `onFailure: "block"` で異常終了・タイムアウトを遮断する。`yt.py setup check` は実行時の素通りを検知しない）
 
 ## 主な実装ファイル
 

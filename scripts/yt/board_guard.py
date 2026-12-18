@@ -33,7 +33,7 @@ PR_ID_NUM_RE = re.compile(r"^pr-[A-Za-z0-9_.-]+-([1-9][0-9]*)$")
 PR_URL_NUM_RE = re.compile(r"/pull/([1-9][0-9]*)(?:$|[/?#])")
 
 SKEW_SECONDS = 120
-FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "replyId", "userAfter", "userMovedAt", "sentAt", "sentRepliedAt")
+FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "replyId", "undoneReplies", "userAfter", "userMovedAt", "sentAt", "sentRepliedAt")
 HEADING_PREFIX = r"(?:^|\n)[ \t>]*(?:(?:#{1,6}|[-*+]|\d+[.)])[ \t]+)?[*_]{0,3}"
 RECOMMEND_RE = re.compile(
     HEADING_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))[*_]{0,3}(?:[ \t]*[:：]|[ \t]*\n(?:[ \t]*\n)*[ \t]*[^\n#\s])"
@@ -806,6 +806,7 @@ def validate_write_docs(
             state["forwardedAt"] = str(d.get("forwardedAt") or "").strip() if isinstance(d.get("forwardedAt"), str) else ""
         if "handledAt" in d:
             state["handledAt"] = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
+        old_item = working_existing.get(doc_id) if (working_existing is not None and entry["op"] == "update") else None
         fwd_s = state["forwardedAt"]
         hnd_s = state["handledAt"]
         if fwd_s and hnd_s and iso_ge(hnd_s, fwd_s):
@@ -813,7 +814,12 @@ def validate_write_docs(
                 f"- {doc_id}: forwardedAt（{fwd_s}）と handledAt（{hnd_s}）を同時に同じ時刻以上で書いている。"
                 "作業セッションへ中継した返事は handled を付けず forwarded: true のみ指定する（同時に書くとボード上で未回答 TODO に戻って見える）"
             )
-        old_item = working_existing.get(doc_id) if (working_existing is not None and entry["op"] == "update") else None
+        if fwd_s and isinstance(old_item, dict):
+            old_hnd_for_fwd = str(old_item.get("handledAt") or "").strip()
+            if old_hnd_for_fwd and iso_ge(old_hnd_for_fwd, fwd_s):
+                hard_problems.append(
+                    f"- {doc_id}: すでに処理済みの返事（handledAt: {old_hnd_for_fwd} >= forwardedAt: {fwd_s}）に後から配送印（forwardedAt）を書くことはできません"
+                )
         col = d.get("column") if d.get("column") is not None else (old_item.get("column") if isinstance(old_item, dict) and old_item.get("column") is not None else "you")
         detail = d.get("detail")
         wait_for_raw = d["waitFor"] if "waitFor" in d else (old_item.get("waitFor") if isinstance(old_item, dict) else None)
