@@ -54,8 +54,18 @@ _SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from yt.approval import choice_bindings_has_action, strip_tombstones_dict, validate_item_choice_bindings_scope
-from yt.board_guard import _parse_iso_epoch, iso_ge, iso_gt, save_board_snapshot_for_guard, specific_target_url, validate_write_docs
+from yt.board_guard import (
+    BOT_REPLY_ASK_RE,
+    POST_ASK_RE,
+    VALID_DOMAINS,
+    VALID_STOP_REASONS,
+    _parse_iso_epoch,
+    iso_ge,
+    iso_gt,
+    save_board_snapshot_for_guard,
+    specific_target_url,
+    validate_write_docs,
+)
 from yt.config import config_paths, resolve_board_id
 from yt.decisions import sync_board_decisions
 from yt.retro_collect import compute_ask_version
@@ -71,17 +81,16 @@ from yt.pr_checklist import (
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "holdAt": "", "doneBy": "",
          "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [],
          "rank": None, "rankReason": "", "pair": None,
-         "stopReason": "", "choiceBindings": None, "choiceWork": None, "recommendedChoice": "", "askVersion": ""}
+         "stopReason": "", "domain": "", "choiceBindings": None, "choiceWork": None, "recommendedChoice": "", "askVersion": ""}
 # choiceWork: 選ぶと作業のセッションで work スキルの手順書を進める選択肢（{"<選択肢>": "build" | "decide" | "pr-fix"}）。
 # push のあとにレビュー・CI の往復がある作業を、窓口やサブエージェントで途切れさせないため（pending --plan の dispatch_session）。
 WORK_PLAYBOOKS = ("build", "decide", "pr-fix")
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
-FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "sentAt", "sentRepliedAt", "askVersion", "userAfter", "userMovedAt", "no"}
+FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "sentAt", "sentRepliedAt", "askVersion", "userAfter", "userMovedAt", "no", "choiceBindings"}
 # no: 項目の項番。board writes が新しい項目（と項番の無い既存の項目）にだけ振り、変更からは書かない（並べ替えや書き換えで変わらないため）。
 # 振った最後の番号は SEQ_ID の文書の lastNo に残す（DONE の退避で items から消えた項目の番号を振り直さないため）。
 SEQ_ID = "_seq"
 READ_DB_EXPORT_CAP = 1000
-VALID_STOP_REASONS = {"", "irreversible", "external", "policy", "routine"}
 # 並べる順だけの欄。これだけを書く変更では updatedAt を変えない（updatedAt は中身を書いた日時で、待っている長さの目安に使う）。
 ORDER_ONLY = {"rank", "rankReason"}
 
@@ -238,24 +247,11 @@ def _best_effort_sync_decisions(board_dir: str) -> None:
         pass
 
 
-def _revoke_undone_approvals(board: dict, board_dir: str = "") -> None:
-    """最新のボードで返事が取り消された・変わった・項目が書き換えられた承認記録と、済んだ記録を消す。"""
-    if not board:
-        return
-    try:
-        from yt.approval import revoke_records
-
-        revoke_records(active={str(k): v for k, v in board.items() if isinstance(v, dict) and not str(k).startswith("_")})
-    except Exception:
-        pass
-
-
 def _dispatch_playbook(item, reply, reply_state=None):
-    """返事が choiceWork の選択肢で、承認の要る操作を束ねておらず、返事のときと対象の版が同じなら、その手順書。"""
+    """返事が choiceWork の選択肢で、返事のときと対象の版が同じなら、その手順書。"""
     cw = item.get("choiceWork")
     pb = cw.get(reply) if isinstance(cw, dict) and reply else None
-    cb = item.get("choiceBindings")
-    if pb not in WORK_PLAYBOOKS or (isinstance(cb, dict) and reply in strip_tombstones_dict(cb)):
+    if pb not in WORK_PLAYBOOKS:
         return ""
     if reply_state is not None and str(reply_state) != str(item.get("state") or ""):
         return ""
@@ -281,13 +277,12 @@ def _classify_route(item, pending_replies):
     return "handle_in_hub"
 
 
-def _validate_choice_work(item_id, cw, choices, bindings):
+def _validate_choice_work(item_id, cw, choices):
     if cw is None:
         return
     if not isinstance(cw, dict) or not cw:
         sys.exit(f"{item_id}: choiceWork は {{\"<選択肢>\": \"build\" | \"decide\" | \"pr-fix\"}} の形（消すときは null）で書く")
     valid = {str(c) for c in (choices or []) if isinstance(c, str)}
-    bound = set(strip_tombstones_dict(bindings)) if isinstance(bindings, dict) else set()
     for k, v in cw.items():
         if isinstance(v, dict) and v.get("__delete__") is True:
             continue
@@ -295,8 +290,6 @@ def _validate_choice_work(item_id, cw, choices, bindings):
             sys.exit(f"{item_id}: choiceWork の {k!r} は build / decide / pr-fix のどれかで書く（{v!r}）")
         if k not in valid:
             sys.exit(f"{item_id}: choiceWork の {k!r} が choices に無い。choices の文字列をそのまま書く")
-        if k in bound:
-            sys.exit(f"{item_id}: {k!r} は choiceBindings と choiceWork の両方にある。承認が要る操作と作業のセッションへ回す選択肢は分ける")
 
 
 def _is_forwarded(item, pending_replies):
@@ -336,7 +329,6 @@ def _waiting_findings(folder, github_provider=None):
 def pending(args, github_provider=None):
     _best_effort_sync_decisions(args.board)
     items_map, paths_map = _load_board_with_paths(args.board)
-    _revoke_undone_approvals(items_map, args.board)
     if getattr(args, "plan", False):
         include_forwarded = getattr(args, "include_forwarded", False)
         plan_items = []
@@ -395,7 +387,12 @@ def pending(args, github_provider=None):
                 plan_items.append(slim)
                 continue
             detail_full = str(item.get("detail") or "")
-            has_ext_post = choice_bindings_has_action(item.get("choiceBindings"), "external_post")
+            ask_s = str(item.get("ask") or "")
+            has_ext_post = (
+                str(item.get("domain") or "") == "external_post"
+                or "\n---" in detail_full
+                or (bool(POST_ASK_RE.search(ask_s)) and not bool(BOT_REPLY_ASK_RE.search(ask_s)))
+            )
             full_detail = getattr(args, "full_detail", False) or has_ext_post
             detail_limit = 600
             detail_out = detail_full if (full_detail or len(detail_full) <= detail_limit) else (detail_full[:detail_limit] + "…")
@@ -407,7 +404,7 @@ def pending(args, github_provider=None):
                 "url": str(item.get("url") or ""),
                 "work": str(item.get("work") or ""),
                 "state": str(item.get("state") or ""),
-                "ask": str(item.get("ask") or ""),
+                "ask": ask_s,
                 "column": str(item.get("column") or "you"),
                 "waitFor": str(item.get("waitFor") or ""),
                 "choices": item.get("choices") if isinstance(item.get("choices"), list) else [],
@@ -426,8 +423,10 @@ def pending(args, github_provider=None):
                     for h in uh
                 ],
             }
-            if isinstance(item.get("choiceBindings"), dict) and item.get("choiceBindings"):
-                plan_entry["choiceBindings"] = item["choiceBindings"]
+            if str(item.get("domain") or "").strip():
+                plan_entry["domain"] = str(item.get("domain")).strip()
+            if str(item.get("stopReason") or "").strip():
+                plan_entry["stopReason"] = str(item.get("stopReason")).strip()
             if _valid_no(item.get("no")):
                 plan_entry["no"] = item["no"]
             if not full_detail and len(detail_full) > detail_limit:
@@ -797,10 +796,19 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             old_replied = str(old.get("repliedAt") or "")
             old_handled = str(old.get("handledAt") or "")
             has_unhandled = bool(old_replied) and (not old_handled or iso_gt(old_replied, old_handled))
-            old_has_ext_post = choice_bindings_has_action(old.get("choiceBindings"), "external_post")
-            guarded_keys = ("column", "ask", "choices", "choiceBindings", "detail") if old_has_ext_post else (
-                "column", "ask", "choices", "choiceBindings"
+            old_ask_s = str(old.get("ask") or "")
+            old_det_s = str(old.get("detail") or "")
+            old_cb = old.get("choiceBindings")
+            old_has_cb_ext = isinstance(old_cb, dict) and any(
+                isinstance(bv, dict) and bv.get("action") == "external_post" for bv in old_cb.values()
             )
+            old_has_ext_post = (
+                str(old.get("domain") or "") == "external_post"
+                or "\n---" in old_det_s
+                or old_has_cb_ext
+                or (bool(POST_ASK_RE.search(old_ask_s)) and not bool(BOT_REPLY_ASK_RE.search(old_ask_s)))
+            )
+            guarded_keys = ("column", "ask", "choices", "detail") if old_has_ext_post else ("column", "ask", "choices")
             if old.get("choiceWork"):
                 # 作業のセッションへ回す返事は、返事のあとに対象・手順書を変えると別の作業への委任になる
                 guarded_keys = guarded_keys + ("choiceWork", "url", "work", "state")
@@ -816,7 +824,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                     f'この返事を踏まえた更新・聞き直しなら "handled": "{old_replied}"（または "handled": true）を指定してください'
                 )
         moved = old is not None and any(k in change and change[k] != old.get(k) for k in ("column", "ask"))
-        # 列か ask が変わるときに既存 detail・choices・choiceBindings を意図せず空で潰す事故を防ぐ
+        # 列か ask が変わるときに既存 detail・choices を意図せず空で潰す事故を防ぐ
         if (
             moved
             and "detail" not in change
@@ -829,20 +837,19 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             )
         eff_target_col = change.get("column") if "column" in change else ((old.get("column") or "you") if old is not None else "you")
         old_choices = [str(c) for c in ((old or {}).get("choices") or []) if isinstance(c, str) and c.strip()]
-        old_cb = strip_tombstones_dict((old or {}).get("choiceBindings")) if old is not None else {}
         if moved and eff_target_col not in ("waiting", "done"):
             if "choices" not in change and (old_choices or (old or {}).get("column") == "waiting"):
                 sys.exit(
                     f"{item_id}: TODO の項目で column または ask を変える変更に choices がありません（choices が空になります）。"
                     '選択肢を choices に書くか、意図的に空にするときは "choices": [] を明示してください'
                 )
-            if "choices" in change and "choiceBindings" not in change and old_cb:
-                new_ch = [str(c) for c in (change.get("choices") or []) if isinstance(c, str) and c.strip()]
-                if new_ch:
-                    sys.exit(
-                        f"{item_id}: column または ask を変える変更に choices だけがあり choiceBindings がありません（既存の choiceBindings が空で消えます）。"
-                        '引き続き使う束縛を choiceBindings に書くか、意図的に外すときは "choiceBindings": null を明示してください'
-                    )
+        if "choiceBindings" in change and change["choiceBindings"] is not None:
+            sys.exit(f"{item_id}: choiceBindings は v5.0.0 で廃止されました（domain と stopReason を指定してください）")
+        eff_url_chk = str(change["url"] if "url" in change else ((old or {}).get("url") or "")).strip()
+        m_id_pr = re.match(r"^pr-[A-Za-z0-9_.-]+-([1-9][0-9]*)$", item_id)
+        m_url_pr = re.search(r"/pull/([1-9][0-9]*)(?:$|[/?#])", eff_url_chk) if eff_url_chk else None
+        if m_id_pr and m_url_pr and m_id_pr.group(1) != m_url_pr.group(1):
+            sys.exit(f"{item_id}: PR 項目 ID（#{m_id_pr.group(1)}）と url（#{m_url_pr.group(1)}）の PR 番号が一致しません。別 PR は新しい項目として起票してください")
         # 列か ask が変わるときだけ、前の聞き方の欄を空にする。どちらも変わらなければ、指定した欄だけを書く
         # （ユーザーが付けた hold などを、関係の無い書き込みで消さないため）
         cleaned = {k: v for k, v in change.items() if k not in FORBIDDEN}
@@ -852,31 +859,15 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         if "stopReason" in cleaned:
             sr_val = cleaned["stopReason"]
             if not isinstance(sr_val, str) or sr_val not in VALID_STOP_REASONS:
-                sys.exit(f"{item_id}: stopReason は irreversible / external / policy / routine（または空文字）で書く（{sr_val!r}）")
-        eff_cb = cleaned["choiceBindings"] if "choiceBindings" in cleaned else (None if moved else (old or {}).get("choiceBindings"))
+                sys.exit(f"{item_id}: stopReason は {' / '.join(x for x in VALID_STOP_REASONS if x)}（または空文字）で書く（{sr_val!r}）")
+        if "domain" in cleaned:
+            dm_val = cleaned["domain"]
+            if not isinstance(dm_val, str) or dm_val not in VALID_DOMAINS:
+                sys.exit(f"{item_id}: domain は {' / '.join(x for x in VALID_DOMAINS if x)}（または空文字）で書く（{dm_val!r}）")
         eff_choices = cleaned.get("choices") if "choices" in cleaned else (None if moved else (old or {}).get("choices"))
-        if eff_cb is not None and ("choiceBindings" in cleaned or "choices" in cleaned or "detail" in cleaned or "url" in cleaned or "repo" in cleaned):
-            preview_item = dict(old or {})
-            if moved:
-                for ck, cv in CLEAR.items():
-                    preview_item[ck] = cv
-            preview_item.update(cleaned)
-            cb_err = validate_item_choice_bindings_scope(
-                item_id,
-                preview_item,
-                eff_cb,
-                choices=eff_choices,
-                require_choices=True,
-                scope_known=True,
-            )
-            if cb_err:
-                sys.exit(f"{item_id}: {cb_err}")
-        if ("choiceBindings" in cleaned or "choices" in cleaned) and isinstance(eff_cb, dict) and set(strip_tombstones_dict(eff_cb)) & set(CLOSE_WORDS):
-            # ページはどの項目にも「やらない」「済んだ」を足す。これに操作を束ねると、閉じるつもりの返事が承認になる。
-            sys.exit(f"{item_id}: 「やらない」「済んだ」には choiceBindings を付けない（ページが全項目に足す終わりの答えのため）。操作には別の選択肢名を使う")
-        if "choiceWork" in cleaned or (("choices" in cleaned or "choiceBindings" in cleaned) and (old or {}).get("choiceWork") and not moved):
+        if "choiceWork" in cleaned or ("choices" in cleaned and (old or {}).get("choiceWork") and not moved):
             eff_cw = cleaned["choiceWork"] if "choiceWork" in cleaned else (old or {}).get("choiceWork")
-            _validate_choice_work(item_id, eff_cw, eff_choices, eff_cb)
+            _validate_choice_work(item_id, eff_cw, eff_choices)
         if "recommendedChoice" in cleaned and cleaned["recommendedChoice"] is not None:
             if not isinstance(cleaned["recommendedChoice"], str):
                 sys.exit(f"{item_id}: recommendedChoice は文字列または null で書く")
@@ -915,7 +906,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         elif change.get("hold") is False and "holdAt" not in cleaned:
             data["holdAt"] = ""
         if item_id in board:
-            for nested_k in ("choiceBindings", "pair", "choiceWork"):
+            for nested_k in ("pair", "choiceWork"):
                 old_nested = old.get(nested_k)
                 new_nested = data.get(nested_k)
                 if isinstance(old_nested, dict) and isinstance(new_nested, dict):
@@ -1002,21 +993,16 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 item_id not in board
                 or moved
                 or not str(old.get("askVersion") or "").strip()
-                or any(k in cleaned for k in ("detail", "choices", "choiceBindings"))
+                or any(k in cleaned for k in ("detail", "choices"))
             ):
                 eff_detail = data["detail"] if "detail" in data else old.get("detail", "")
                 eff_choices = data["choices"] if "choices" in data else old.get("choices", [])
-                eff_cb_raw = data["choiceBindings"] if "choiceBindings" in data else old.get("choiceBindings")
-                eff_cb_clean = strip_tombstones_dict(eff_cb_raw) if isinstance(eff_cb_raw, dict) else eff_cb_raw
-                data["askVersion"] = compute_ask_version(eff_detail, eff_choices, eff_cb_clean)
+                data["askVersion"] = compute_ask_version(eff_detail, eff_choices)
         op = "update" if item_id in board else "set"
         if op == "update":
-            keep_choices_with_cb = "choiceBindings" in data and ("choiceBindings" not in old or old.get("choiceBindings") != data["choiceBindings"])
             keep_col_with_wait = "waitFor" in data and data.get("column") != "waiting" and ("waitFor" not in old or old.get("waitFor") != data["waitFor"])
             for k in list(data.keys()):
                 if k in ("updatedAt", "handledAt"):
-                    continue
-                if keep_choices_with_cb and k == "choices":
                     continue
                 if keep_col_with_wait and k == "column":
                     continue

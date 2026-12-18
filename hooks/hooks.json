@@ -1,5 +1,5 @@
 {
-  "description": "YOUR TURN!!! session profile pointer, deterministic stop-rule gate, and board write guard",
+  "description": "YOUR TURN!!! session profile pointer, board write guard, state path guard, and unpushed-commit check",
   "hooks": {
     "SessionStart": [
       {
@@ -26,28 +26,6 @@
         ]
       },
       {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook stop-gate",
-            "timeout": 15,
-            "onFailure": "block"
-          }
-        ]
-      },
-      {
-        "matcher": "^mcp__.*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook stop-gate",
-            "timeout": 15,
-            "onFailure": "block"
-          }
-        ]
-      },
-      {
         "matcher": "^(Edit|Write|MultiEdit)$",
         "hooks": [
           {
@@ -65,17 +43,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook stop-gate-post",
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "matcher": "^mcp__.*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook stop-gate-post",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook post-bash",
             "timeout": 10
           }
         ]
@@ -87,17 +55,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook stop-gate-failure",
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "matcher": "^mcp__.*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook stop-gate-failure",
+            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook post-bash-failure",
             "timeout": 10
           }
         ]

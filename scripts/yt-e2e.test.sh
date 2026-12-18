@@ -20,15 +20,13 @@ BOARD_URL="https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000099"
 export YOUR_TURN_CONFIG_DIR="$WORK/cfg"
 export YOUR_TURN_CONFIG="$WORK/cfg/config.json"
 export YOUR_TURN_STATE_DIR="$WORK/state"
-export YOUR_TURN_APPROVAL_DIR="$WORK/state/approvals"
 export BOARD_GUARD_STATE_DIR="$WORK/bg-state"
-mkdir -p "$WORK/cfg" "$WORK/state/approvals" "$WORK/bg-state" "$WORK/board/items" "$WORK/repo" "$WORK/bin"
+mkdir -p "$WORK/cfg" "$WORK/state" "$WORK/bg-state" "$WORK/board/items" "$WORK/repo" "$WORK/bin"
 
 cat >"$YOUR_TURN_CONFIG" <<EOF
 {
   "boardUrl": "$BOARD_URL",
-  "personalRepos": ["me/private-notes"],
-  "approvalEvidenceUrlPrefixes": ["https://chat.example.com/archives/C01/p"]
+  "evidenceUrlPrefixes": ["https://chat.example.com/archives/C01/p"]
 }
 EOF
 printf '# profile\n- 課題の置き場: GitHub Issues\n' >"$WORK/cfg/profile.md"
@@ -196,21 +194,6 @@ PY
   echo "applied"
 }
 
-run_stop_gate() {
-  local payload="$1"
-  local out rc=0
-  out="$(python3 -B "$YT" hook stop-gate <<<"$payload")" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    echo "exit:$rc"
-    return 0
-  fi
-  if [ -z "$out" ]; then
-    echo "passthrough"
-    return 0
-  fi
-  jq -r '.hookSpecificOutput.permissionDecision // "passthrough"' <<<"$out"
-}
-
 # Step 1: 初回出題（set）→ Artifact DB 保存
 w1="$(python3 -B "$YT" board writes --board "$WORK/board" --now "2026-12-14T10:00:00Z" --changes - <<EOF
 {
@@ -223,10 +206,8 @@ w1="$(python3 -B "$YT" board writes --board "$WORK/board" --now "2026-12-14T10:0
     "ask": "マージ方式を選んで進めてよいか",
     "choices": ["旧案でマージする", "保留する"],
     "recommendedChoice": "旧案でマージする",
+    "domain": "pr_merge",
     "stopReason": "irreversible",
-    "choiceBindings": {
-      "旧案でマージする": {"action": "merge", "target": "acme/service#10"}
-    },
     "links": [{"label": "PR #10", "url": "https://github.com/acme/service/pull/10"}],
     "detail": "おすすめ: 旧案でマージする\n根拠: CI 全緑・PR #10 diff 確認済み\n読んだもの: https://github.com/acme/service/pull/10",
     "rank": 1,
@@ -252,17 +233,16 @@ w2="$(python3 -B "$YT" board writes --board "$WORK/board" --now "2026-12-14T10:0
   "pr-acme-service-10": {
     "choices": ["告知後にマージする", "今は見送る"],
     "recommendedChoice": "告知後にマージする",
-    "choiceBindings": {
-      "告知後にマージする": {"action": "merge", "target": "acme/service#10"}
-    },
+    "domain": "pr_merge",
+    "stopReason": "irreversible",
     "detail": "おすすめ: 告知後にマージする\n根拠: CI 全緑・PR #10 diff 確認済み\n読んだもの: https://github.com/acme/service/pull/10"
   }
 }
 EOF
 )"
-check "E2E Step2: 選択肢書き換え（update）が通り、古い choiceBindings キーが消え userMovedAt が保全される" \
-  "$(apply_write_db_batch "$w2")|$(jq -r '[(.choiceBindings | keys | join(",")), .userMovedAt] | join("|")' "$WORK/board/items/pr-acme-service-10.json")" \
-  "applied|告知後にマージする|2026-12-14T10:01:00Z"
+check "E2E Step2: 選択肢書き換え（update）が通り、domain/stopReason と userMovedAt が保全される" \
+  "$(apply_write_db_batch "$w2")|$(jq -r '[.domain, .stopReason, .userMovedAt] | join("|")' "$WORK/board/items/pr-acme-service-10.json")" \
+  "applied|pr_merge|irreversible|2026-12-14T10:01:00Z"
 
 # Step 3: ユーザーが実 board.html の saveReply JS ロジックを通して回答（証跡 URL を replyNote に添付）
 if command -v node >/dev/null 2>&1; then
@@ -376,51 +356,24 @@ import json, sys
 cur = json.load(open(sys.argv[1], encoding="utf-8"))
 at, rid, reply = "2026-12-14T10:05:00Z", "r_e2e_1", "告知後にマージする"
 note = "https://chat.example.com/archives/C01/p1797247847662489"
-entry = {"replyId": rid, "askVersion": cur.get("askVersion", ""), "repliedAt": at, "reply": reply, "replyNote": note, "state": cur.get("state", ""), "detail": cur.get("detail", ""), "choices": cur.get("choices", []), "links": cur.get("links", []), "recommendedChoice": cur.get("recommendedChoice", ""), "stopReason": cur.get("stopReason", "")}
+entry = {"replyId": rid, "askVersion": cur.get("askVersion", ""), "repliedAt": at, "reply": reply, "replyNote": note, "state": cur.get("state", ""), "detail": cur.get("detail", ""), "choices": cur.get("choices", []), "links": cur.get("links", []), "recommendedChoice": cur.get("recommendedChoice", ""), "domain": cur.get("domain", ""), "stopReason": cur.get("stopReason", "")}
 cur.update({"reply": reply, "replyNote": note, "repliedAt": at, "replyId": rid, "replies": [entry]})
 json.dump(cur, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 PY
 fi
 
-# Step 4: 窓口が board pending --plan → セッション間 send_message & 個人メモ gh issue comment が無停止で通る
-plan_json="$(python3 -B "$YT" board pending --board "$WORK/board" --plan)"
-msg_dec="$(run_stop_gate '{"tool_name":"mcp__claude-code-remote__send_message","tool_input":{"session_id":"session_worker_10","message":"YOUR TURN!!! の pr-acme-service-10 に返事がある"},"cwd":"/tmp"}')"
-memo_dec="$(run_stop_gate "$(jq -nc --arg cwd "$WORK/repo" '{tool_name:"Bash",cwd:$cwd,tool_input:{command:"gh issue comment 23 -R me/private-notes --body \"progress memo\""}}')")"
-check "E2E Step4: pending --plan が forward_session を返し、send_message と personalRepos メモが 0 停止で通る" \
-  "$(jq -r '.items[0].route' <<<"$plan_json")|${msg_dec}|${memo_dec}" \
-  "forward_session|passthrough|passthrough"
+# Step 4: 会話「答えた」時の PROCESSING ロック（mark-sent）→ board pending --plan が forward_session を返す
+ms_now="$(python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+ms_batch="$(python3 -B "$YT" board mark-sent --board "$WORK/board" --now "$ms_now")"
+check "E2E Step4: mark-sent が PROCESSING ロックを生成して board-guard を通り、pending --plan が forward_session を返し replies に domain/stopReason が残る" \
+  "$(apply_write_db_batch "$ms_batch")|$(python3 -B "$YT" board pending --board "$WORK/board" --plan | jq -r '.items[0].route')|$(jq -r '[.replies[0].domain, .replies[0].stopReason] | join("|")' "$WORK/board/items/pr-acme-service-10.json")" \
+  "applied|forward_session|pr_merge|irreversible"
 
-# Step 5: 差分が変わった head（SHA_TAMPER）では古い state からの grant が止まり、Update branch で 3-dot 正規化 diff 不変の新 head（SHA_UPDATED）では通る
-jq --arg h "$SHA_TAMPER" '.head = $h' "$WORK/gh-state.json" >"$WORK/gh-state.tmp" && mv "$WORK/gh-state.tmp" "$WORK/gh-state.json"
-tamper_grant_rc=0
-python3 -B "$YT" approval grant --from-board "$WORK/board/items/pr-acme-service-10.json" >/dev/null 2>&1 || tamper_grant_rc=$?
-jq --arg h "$SHA_UPDATED" '.head = $h' "$WORK/gh-state.json" >"$WORK/gh-state.tmp" && mv "$WORK/gh-state.tmp" "$WORK/gh-state.json"
-grant_json="$(python3 -B "$YT" approval grant --from-board "$WORK/board/items/pr-acme-service-10.json")"
-rec_cmd="$(jq -r '.ops[0].command' <<<"$grant_json")"
-check "E2E Step5: 差分改変 head は grant が止まり、Update branch（3-dot 正規化 diff 不変）の新 head では squash コマンドを返す" \
-  "$([ "$tamper_grant_rc" -ne 0 ] && echo blocked || echo leaked)|$(jq -r '[.granted != "", (.ops[0].command | endswith("--squash --match-head-commit '"$SHA_UPDATED"'"))] | join("|")' <<<"$grant_json")" \
-  "blocked|true|true"
+# Step 5: ボード外の会話合意（agreed）と自律失敗（failed_autonomy）を yt retro record で記録
+python3 -B "$YT" retro record --state-dir "$YOUR_TURN_STATE_DIR" --kind agreed --title "マイグレーションは段階リリースにする" --domain design_policy --stop-reason policy --at "2026-12-14T10:06:00Z" >/dev/null
+python3 -B "$YT" retro record --state-dir "$YOUR_TURN_STATE_DIR" --kind failed_autonomy --title "ステージング反映前に環境変数差分を確認し忘れた" --domain release_deploy --stop-reason irreversible --at "2026-12-14T10:07:00Z" >/dev/null
 
-# Step 6: update-branch 後の head（3-dot diff 不変）で allow、別 PreToolUse フックの deny では未実行に戻って再実行でき、PostToolUse で実行済みになり再送は止まる
-TP="$WORK/worker-transcript.jsonl"
-: >"$TP"
-p_pre_deny="$(jq -nc --arg cwd "$WORK/repo" --arg tp "$TP" --arg cmd "$rec_cmd" \
-  '{tool_name:"Bash",tool_use_id:"toolu_e2e_predeny",transcript_path:$tp,cwd:$cwd,tool_input:{command:$cmd}}')"
-first_allow_dec="$(run_stop_gate "$p_pre_deny")"
-cat >>"$TP" <<'EOF'
-{"type":"user","toolUseResult":"Error: PreToolUse:Bash hook error: downstream precondition check","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_e2e_predeny","is_error":true,"content":"PreToolUse:Bash hook error: downstream precondition check"}]}}
-EOF
-p_exec="$(jq -nc --arg cwd "$WORK/repo" --arg tp "$TP" --arg cmd "$rec_cmd" \
-  '{tool_name:"Bash",tool_use_id:"toolu_e2e_ok",transcript_path:$tp,cwd:$cwd,tool_input:{command:$cmd}}')"
-retry_allow_dec="$(run_stop_gate "$p_exec")"
-python3 -B "$YT" hook stop-gate-post <<<"$p_exec" >/dev/null
-op_state="$(jq -r '.ops[0].state' "$YOUR_TURN_APPROVAL_DIR"/*.json)"
-replay_dec="$(run_stop_gate "$(jq -c '.tool_use_id = "toolu_e2e_replay"' <<<"$p_exec")")"
-check "E2E Step6: diff 不変の新 head で allow・別 PreToolUse deny 後の再実行 allow・hook stop-gate-post で実行済み・再送 deny が成立する" \
-  "${first_allow_dec}|${retry_allow_dec}|${op_state}|${replay_dec}" \
-  "allow|allow|done|deny"
-
-# Step 7: 完了後に handled: true & column: done を反映し、DB 状態と decisions-*.jsonl / retro insights --strict / retro reversals の計器精度を検証
+# Step 6: 完了後に handled: true & column: done を反映し、DB 状態と decisions-*.jsonl / retro summary / retro insights --strict / retro reversals の計器精度・分母隔離を検証
 w3="$(python3 -B "$YT" board writes --board "$WORK/board" --now "2026-12-14T10:10:00Z" --changes - <<'EOF'
 {
   "pr-acme-service-10": {
@@ -431,15 +384,16 @@ w3="$(python3 -B "$YT" board writes --board "$WORK/board" --now "2026-12-14T10:1
 }
 EOF
 )"
-check "E2E Step7a: 完了反映の board writes + board-guard が通り DB 上で column=done かつ handledAt=repliedAt になる" \
+check "E2E Step6a: 完了反映の board writes + board-guard が通り DB 上で column=done かつ handledAt=repliedAt になる" \
   "$(apply_write_db_batch "$w3")|$(jq -r '[.column, (.handledAt == .repliedAt and .handledAt != "")] | join("|")' "$WORK/board/items/pr-acme-service-10.json")" \
   "applied|done|true"
 
 python3 -B "$YT" retro sync-decisions --board "$WORK/board" --state-dir "$YOUR_TURN_STATE_DIR" >/dev/null
+sum_e2e="$(python3 -B "$YT" retro summary --state-dir "$YOUR_TURN_STATE_DIR" --json)"
 ins_e2e="$(python3 -B "$YT" retro insights --state-dir "$YOUR_TURN_STATE_DIR" --since 2026-12-14 --now 2026-12-14T12:00:00Z --strict --json -)"
 python3 -B "$YT" retro reversals --state-dir "$YOUR_TURN_STATE_DIR" --repo "$WORK/repo" --since 2026-12-14 --today 2026-12-14 --json "$WORK/rev.json" >/dev/null
-check "E2E Step7b: decisions が 1 件のみ clean 採用（adopted_modified=0・未解決=0）で記録され links と since が保全される" \
-  "$(jq -r '[.total, .health.ok, .overall.counts.adopted_clean, .overall.counts.adopted_modified, (.steeringExamples|length)] | join("|")' <<<"$ins_e2e")|$(jq -r '[.since, .overall.adopted, .health.adoptedClean, .health.adoptedModified] | join("|")' "$WORK/rev.json")|$(jq -r '.links[0]' "$YOUR_TURN_STATE_DIR/decisions-2026-12.jsonl")" \
-  "1|true|1|0|0|2026-12-14|1|1|0|https://github.com/acme/service/pull/10"
+check "E2E Step6b: ボード判断は 1 件 clean 採用で分母隔離され、retro record の agreed/failed_autonomy が nonBoard と automateCandidates に反映される" \
+  "$(jq -r '[.total, .adoptionRate, .nonBoard.total, .nonBoard.agreed, .nonBoard.failedAutonomy] | join("|")' <<<"$sum_e2e")|$(jq -r '[.total, .health.ok, .overall.counts.adopted_clean, .overall.counts.adopted_modified, (.delegationMap.automateCandidates | length), .delegationMap.automateCandidates[0].domain] | join("|")' <<<"$ins_e2e")|$(jq -r '[.since, .overall.adopted, .health.adoptedClean, .health.adoptedModified] | join("|")' "$WORK/rev.json")|$(jq -sr 'map(select((.kind // "board_reply") == "board_reply"))[0].links[0]' "$YOUR_TURN_STATE_DIR/decisions-2026-12.jsonl")" \
+  "1|100.0|2|1|1|1|true|1|0|1|release_deploy|2026-12-14|1|1|0|https://github.com/acme/service/pull/10"
 
 exit "$FAILED"

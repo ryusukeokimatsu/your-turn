@@ -29,20 +29,20 @@
 作られません。振り返り（`/your-turn:retro`、手動起動専用）で繰り返す訂正や差し戻しを見つけたときは、対象リポジトリの CI・lint・テスト・`CODEOWNERS` への PR 案や設定見直し案を提案し、利用者が承認したものだけを適用します。効果を数えると決めた変更は `yt.py retro watch add` で再発監視に登録できます。
 
 ### Q. 既存のスキルやフックも自動で見直されますか？
-されません。推奨の採用・撤回の集計と計測日に基づいて止める条件やスキルを見直す仕組みである「較正」の対象は、ボードの判断履歴と計測日を登録した変更だけです。未使用スキルや権限の棚卸し `yt.py retro audit` も結果を自動で適用しません。
+自動で書き換えられることはありません。推奨の採用・撤回・自律失敗の集計と計測日に基づいて止める条件やガードレールを見直す仕組みである「較正」（`retro summary` / `insights` / `reversals` / `retro watch`）や、未使用スキル・権限・発火ゼロのフックの棚卸し（`yt.py retro audit`）から追加・簡素化・廃止の候補を提案しますが、適用するのは利用者が承認したものだけです。
 
 ## 動作環境とデータ
 
 ### Q. Codex や Antigravity だけでも使えますか？
-スキルは使えます。停止ゲートは Claude Code のプラグインのフックで動くため、Codex・Antigravity の単体利用では働きません。
+スキルは使えます。ボード保護・状態保護・未 push 検知のフックは Claude Code のプラグイン機構で動くため、Codex・Antigravity の単体利用では働きません。
 
 ### Q. 保護レベルとは何ですか？
-今の環境で停止ゲートとフックが効いているかの表示で、`setup` と `help` が出します。Claude Code のプラグインとして有効なら効いています。境界の詳細は [threat-model.md](threat-model.md) にあります。
+今の環境でプラグイン同梱フック（ボード返事保護・判断履歴保護・未 push 検知）が効いているかの表示で、`setup` と `help` が出します。個別コマンドの実行境界（Claude Code の `permissions` / `autoMode` や対象リポジトリの Rulesets）との役割分担は [threat-model.md](threat-model.md) にあります。
 
 ### Q. データはどこに保存されますか？
 - ボードの全項目と返事の履歴: 本人の `claude.ai` の Artifact DB
-- 判断履歴: `~/.local/state/your-turn/decisions-*.jsonl`
-- 承認記録: `~/.local/state/your-turn/approvals/`
+- 判断履歴（ボード回答・会話合意・自律失敗）: `~/.local/state/your-turn/decisions-*.jsonl`
+- ボードの写しと振り返り状態: `~/.local/state/your-turn/board-snapshots/`・`retro-state.json`・`item-snapshots.json`
 - フックが止めた理由: `~/.local/state/stop-log/stop-log.jsonl`
 
 機密性の高い業務では、組織のポリシーに合うかを導入側で確かめてください。
@@ -61,7 +61,7 @@
 |---|---|
 | `[OK]` | 設定ファイルの構文、`hooks.json` の登録、`yt.py hook session-start` の単体実行、ボード URL の形式が通った。Claude Code のセッション内では `read_db` でボードに届くかも確かめる |
 | `[WARN] ボード URL が未設定` / `旧形式の URL` | 会話に出力するモードか、旧 `profile.md` にだけ URL がある。デスクトップアプリで `/your-turn:setup` を実行する |
-| `[WARN] Plugin フックなし` | スキル単体で入れたためフックが無い。停止ゲートを使うにはプラグインとして入れる |
+| `[WARN] Plugin フックなし` | スキル単体で入れたためフックが無い。ボード保護・状態保護フックを使うにはプラグインとして入れる |
 | `[NG] 必須コマンド ...` / `必須ツール ...` / `連携 ...` | 表示された不足を解消する。`[承認後実行可]` は `/your-turn:setup` なら承認後に AI が実行し、ターミナルなら自分で実行する。`[本人操作・完了待ち]` のログインや認可は本人が済ませてから再実行する |
 | `[NG] 設定ファイルがありません` / `プロフィールがありません` | 初期設定が終わっていない。`/your-turn:setup` を実行する |
 | `[NG] config.json の ...` | [configuration.md](configuration.md#設定キー) の「設定キー」に合わせて `config.json` の型・形式を直す |

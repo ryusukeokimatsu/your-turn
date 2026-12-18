@@ -17,10 +17,10 @@
 
 | 場所 | 内容 |
 |---|---|
-| Claude Code Plugin | スキル群と、`hooks/hooks.json` に登録したフック（`scripts/yt.py hook` の `session-start`・`board-guard`・`stop-gate`・`path-guard`・`stop-gate-post`・`stop-gate-failure`・`stop-check`） |
+| Claude Code Plugin | スキル群と、`hooks/hooks.json` に登録したフック（`scripts/yt.py hook` の `session-start`・`board-guard`・`path-guard`・`post-bash`・`post-bash-failure`・`stop-check`） |
 | `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json` と `profile.md` を作成。個人フック `~/.claude/hooks/` などの設定は含まれない |
 | `claude.ai` | 自分専用のボード用 Artifact。全項目・返事履歴・アーカイブは本人の Artifact DB に保存され、再導入や別端末でも同じ `boardUrl` から復元される |
-| `~/.local/state/` | 判断履歴・承認記録などの手元の状態（一覧は [uninstall.md](uninstall.md#完全アンインストールする)） |
+| `~/.local/state/` | 判断履歴・ボード写し・未 push 検知などの手元の状態（一覧は [uninstall.md](uninstall.md#完全アンインストールする)） |
 
 ## 設定キー
 
@@ -35,9 +35,7 @@
 | **任意機能パック** | `config.json` の `packs`（`github`・`pair`） | `github: true`、`pair: false` | `packs.github` を `false` にすると GitHub の収集・PR 操作・`gh` の検査を省く。`packs.pair` は外部モデル CLI の有効・無効で、真偽値を書けば `profile.md` の `外部モデル（pair）` より優先する |
 | **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | `packs.pair` が未指定のときに使う。Codex や `agy` を呼ぶなら `使う` と書き、`agy --settings` に渡す許可 JSON のパスがあれば併記する |
 | **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `"off"` | 既定 `"off"` は `decide` 項目の書き込みに `pair` 欄を強制しない。`"all"`（または `true`）で常時強制、`"auto"` で外部モデル（`pair`）有効時のみ強制できる |
-| **構造化実行の事前検査** | `config.json` の `execPreflight` | 未設定（キー省略） | `yt.py exec` の実行直前に呼ぶ非空のコマンド文字列（使わないときはキー自体を書かない）。標準入力に操作の構造化 JSON（`action`・`target`・`body`・`evidenceNote`・`argv` 等）を渡し、非 0 終了時は実行を止める |
-| **個人専用メモリポジトリ** | `config.json` の `personalRepos` | `[]` | `["owner/my-private-notes"]` のように自分専用の非公開リポジトリを書くと、そこへの `gh issue create\|comment\|edit` を停止ゲートで止めない |
-| **承認証跡 URL 接頭辞** | `config.json` の `approvalEvidenceUrlPrefixes` | `[]` | `https://...` の接頭辞の配列。振り返り（`retro`）の判断分類で、補足（`replyNote`）がこの URL だけの返事を修正なしの採用（`adopted_clean`）として扱う |
+| **証跡 URL 接頭辞** | `config.json` の `evidenceUrlPrefixes`（旧 `approvalEvidenceUrlPrefixes` も互換） | `[]` | `https://...` の接頭辞の配列。振り返り（`retro`）の判断分類で、補足（`replyNote`）がこの URL だけの返事を修正なしの採用（`adopted_clean`）として扱う |
 | **撤回判定ウィンドウ** | `profile.md` の `- 撤回判定ウィンドウ:` | `7日` | 採用した推奨への撤回チェック期間を `14日` のように日数で指定する |
 | **振り返りの促し** | `profile.md` の `- 振り返りの促し:` | `20件 / 14日`（未集計件数かつ経過日数の AND） | 朝のボード更新報告に `/your-turn:retro` の案内を 1 行添える目安を `30件 / 30日` のように指定する。無効にする場合は `なし` と書く（ボードの TODO は作らず自動起動もしない） |
 | **同時作業セッション上限** | `profile.md` の `- 同時作業セッション上限:` | `5`（窓口のほかに動いている `working` セッション数） | 同時に動かす作業セッション数の上限を整数で指定する。上限に達している分は開始を見送り、枠が空いたら順に始める |
@@ -81,18 +79,15 @@
 
 ### 確認を減らす `permissions.allow` の例
 
-停止ゲートは、停止対象の操作がボードの承認記録に一致すれば `allow`、版・文面・状態が合わなければ `deny`、ボードに無ければその場の確認（`ask`）を返し、停止対象でない操作には何も返しません（判定の詳細は [threat-model.md](threat-model.md#停止ゲートの判定)）。何も返さない操作には Claude Code 標準の権限確認が出るため、窓口で毎回使う読み取りとセッション操作を `~/.claude/settings.json` の `permissions.allow` に入れると確認が減ります。停止対象の操作（`gh pr merge`、`git push --force`、外部への投稿など）は入れません。
+個別ツールの実行可否は Claude Code 本体の `permissions` と `autoMode` が判定します（役割分担は [threat-model.md](threat-model.md)）。窓口で毎回使う読み取り専用の確認操作を `~/.claude/settings.json` の `permissions.allow` に入れると確認が減ります。`permissions.allow` に入れたツールは `autoMode` の審査も素通りするため、マージ・強制 push・外部投稿や新規セッション作成などの副作用を伴う操作は `permissions.allow` に入れず、`autoMode` のルールまたは通常の確認に委ねます。
 
 ```json
 {
   "permissions": {
     "allow": [
       "Read(~/.config/your-turn/**)",
-      "mcp__claude-code-remote__send_message",
-      "mcp__claude-code-remote__create_session",
       "mcp__claude-code-remote__list_sessions",
       "mcp__claude-code-remote__get_session",
-      "mcp__claude-code-remote__archive_session",
       "mcp__claude-code-remote__subscribe_pr_activity",
       "mcp__claude-code-remote__watch_url"
     ]

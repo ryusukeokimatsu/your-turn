@@ -120,4 +120,25 @@ check "Issue#144: ログ 0 件で confidence=no_data と保留警告が出る" \
   "$(jq -r '.confidence' <<<"$empty_json")|$(grep -c 'confidence: no_data' <<<"$empty_md")" \
   "no_data|1"
 
+# v5.0.0: stop-log フック発火集計と発火 0 件個人フックの検出
+cat >"$WORK/settings-hooks.json" <<'EOF'
+{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "~/.claude/hooks/active-guard.py"}, {"type": "command", "command": "~/.claude/hooks/dormant-guard.sh"}]}
+    ]
+  }
+}
+EOF
+cat >"$WORK/stop-log.jsonl" <<'EOF'
+{"ts":"2026-11-15T00:00:00Z","hook":"dormant-guard","decision":"deny"}
+{"ts":"2026-11-30T16:00:00Z","hook":"active-guard","decision":"deny"}
+{"ts":"2026-12-07T00:00:00Z","hook":"active-guard","decision":"deny"}
+EOF
+hk_json="$(STOP_LOG_FILE="$WORK/stop-log.jsonl" python3 -B "$YT" retro audit --since 2026-12-01 --tz +09:00 --projects "$WORK/projects" --skills "$WORK/skills" --claude-json "$WORK/claude.json" --mcp-json "$WORK/mcp.json" --settings "$WORK/settings-hooks.json" --json)"
+hk_no_log="$(STOP_LOG_FILE="$WORK/missing-stop-log.jsonl" python3 -B "$YT" retro audit --since 2026-12-01 --tz +09:00 --projects "$WORK/projects" --skills "$WORK/skills" --claude-json "$WORK/claude.json" --mcp-json "$WORK/mcp.json" --settings "$WORK/settings-hooks.json" --json)"
+check "v5.0.0: retro audit が --tz (+09:00 の 12/01 01:00 JST = 11/30 16:00Z) を揃えて stop-log を集計し、ログ未存在時は zeroFireHooks を空にする" \
+  "$(jq -r '[.hookFires["active-guard"], (.hookFires["dormant-guard"] // 0), (.zeroFireHooks | join(","))] | join("|")' <<<"$hk_json")|$(jq -r '[.stopLogAvailable, (.zeroFireHooks | length)] | join("|")' <<<"$hk_no_log")" \
+  "2|0|dormant-guard|false|0"
+
 exit "$FAILED"

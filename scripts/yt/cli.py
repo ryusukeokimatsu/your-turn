@@ -32,22 +32,21 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="group", required=True)
     sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/mark-sent/receipt)", add_help=False)
     sub.add_parser("check", help="ボードと発生源の突き合わせ (missing/woken/done)", add_help=False)
-    sub.add_parser("approval", help="ボードの返事からの 1 回きりの承認記録 (grant/status/resolve/revoke)", add_help=False)
-    sub.add_parser("exec", help="ボードで承認済みの操作を承認記録から直接実行", add_help=False)
     sub.add_parser("watch-pr", help="PR の動きと CI を監視", add_help=False)
     sub.add_parser("github", help="GitHub PR 状態・patch-id 一括照会 (inspect-pr)", add_help=False)
 
-    retro = sub.add_parser("retro", help="振り返り計測 (collect/reversals/metrics/sync-decisions/summary/insights/audit/nudge/watch)")
+    retro = sub.add_parser("retro", help="振り返り計測 (collect/reversals/metrics/sync-decisions/record/summary/insights/audit/nudge/watch)")
     retro_sub = retro.add_subparsers(dest="retro_cmd", required=True)
     retro_sub.add_parser("collect", help="振り返り材料の収集", add_help=False)
     retro_sub.add_parser("reversals", help="採用率・撤回率・散文棚卸し", add_help=False)
     retro_sub.add_parser("metrics", help="窓口メトリクス集計", add_help=False)
     retro_sub.add_parser("sync-decisions", help="判断履歴 JSONL の同期", add_help=False)
+    retro_sub.add_parser("record", help="会話での合意・自律実行失敗・開発判断の追記", add_help=False)
     retro_sub.add_parser("summary", help="判断履歴の集計サマリ", add_help=False)
     retro_sub.add_parser("insights", help="4 象限アウトカム・委譲マップ・仕組み化候補・計器健全性", add_help=False)
-    retro_sub.add_parser("audit", help="未使用 MCP・スキル・権限ルール棚卸し", add_help=False)
+    retro_sub.add_parser("audit", help="未使用 MCP・スキル・権限ルール・フック発火棚卸し", add_help=False)
     retro_sub.add_parser("nudge", help="未集計判断履歴に基づく振り返り案内判定", add_help=False)
-    retro_sub.add_parser("watch", help="文書ルール導入後の再発監視 (add/list/close)", add_help=False)
+    retro_sub.add_parser("watch", help="ガードレール・文書ルール台帳と再発・廃止監視 (add/list/close)", add_help=False)
 
     setup = sub.add_parser("setup", help="設定の自己点検 (check)")
     setup_sub = setup.add_subparsers(dest="setup_cmd", required=True)
@@ -58,9 +57,8 @@ def _build_parser() -> argparse.ArgumentParser:
     hook_sub.add_parser("session-start", add_help=False)
     hook_sub.add_parser("board-guard", add_help=False)
     hook_sub.add_parser("path-guard", add_help=False)
-    hook_sub.add_parser("stop-gate", add_help=False)
-    hook_sub.add_parser("stop-gate-post", add_help=False)
-    hook_sub.add_parser("stop-gate-failure", add_help=False)
+    hook_sub.add_parser("post-bash", add_help=False)
+    hook_sub.add_parser("post-bash-failure", add_help=False)
     hook_sub.add_parser("stop-check", add_help=False)
     return p
 
@@ -109,34 +107,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             provider = github_pack.GitHubBoardProvider()
         return board_check.main(rest, github_provider=provider)
-    if group == "approval" and rest[:1] == ["worker-mode"]:
-        from yt import worker_mode
-
-        return worker_mode.main(rest[1:])
-    if group == "approval":
-        from yt import approval
-        from yt.packs import github as github_pack
-
-        gh_on = pack_enabled("github", default=True)
-        return approval.main(
-            rest,
-            pr_meta_fetcher=github_pack.fetch_pr_meta if gh_on else None,
-            diff_checker=github_pack.verify_pr_diff_unchanged if gh_on else None,
-        )
-    if group == "exec":
-        from yt import exec_op
-
-        fetchers = None
-        if pack_enabled("github", default=True):
-            from yt.packs import github as github_pack
-
-            fetchers = {
-                "meta": github_pack.fetch_pr_meta,
-                "ci": github_pack.pr_checks_green,
-                "diff_ok": github_pack.verify_pr_diff_unchanged,
-                "release": github_pack.fetch_release_meta,
-            }
-        return exec_op.main(rest, fetchers=fetchers)
     if group == "watch-pr":
         return _watch_pr_main(rest)
     if group == "github":
@@ -147,7 +117,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         return github_pack.main_github(rest)
     if group == "retro":
-        if rest and rest[0] in ("collect", "reversals", "metrics", "sync-decisions", "summary", "insights", "audit", "nudge", "watch"):
+        if rest and rest[0] in ("collect", "reversals", "metrics", "sync-decisions", "record", "summary", "insights", "audit", "nudge", "watch"):
             rc, rem = rest[0], rest[1:]
         else:
             args, rem = p.parse_known_args(raw)
@@ -170,6 +140,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             from yt import decisions
 
             return decisions.main_sync(rem)
+        if rc == "record":
+            from yt import decisions
+
+            return decisions.main_record(rem)
         if rc == "summary":
             from yt import decisions
 
@@ -205,9 +179,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             "session-start",
             "board-guard",
             "path-guard",
-            "stop-gate",
-            "stop-gate-post",
-            "stop-gate-failure",
+            "post-bash",
+            "post-bash-failure",
             "stop-check",
         ):
             hc, rem = rest[0], rest[1:]
@@ -217,7 +190,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             args, rem = p.parse_known_args(raw)
             hc = args.hook_cmd
-        if hc in ("board-guard", "path-guard", "stop-gate", "stop-check"):
+        if hc in ("board-guard", "path-guard", "stop-check"):
             return _run_logged_hook(hc)
         return _run_hook(hc)
 
@@ -258,28 +231,14 @@ def _run_hook(hc: str) -> int:
         from yt import path_guard
 
         return path_guard.main()
-    if hc == "stop-gate":
-        from yt import stop_gate
-        from yt.packs import github as github_pack
+    if hc == "post-bash":
+        from yt import stop_check
 
-        gh_on = pack_enabled("github", default=True)
-        fetchers = {
-            "meta": github_pack.fetch_pr_meta,
-            "ci": github_pack.pr_checks_green,
-            "diff_ok": github_pack.verify_pr_diff_unchanged,
-            "me": github_pack.current_login,
-        } if gh_on else {}
-        from yt import worker_mode
+        return stop_check.main_post()
+    if hc == "post-bash-failure":
+        from yt import stop_check
 
-        return worker_mode.wrap(lambda: stop_gate.main(fetchers=fetchers, bot_check=github_pack.is_own_pr_bot_only_thread if gh_on else None))
-    if hc == "stop-gate-post":
-        from yt import stop_gate
-
-        return stop_gate.main_post()
-    if hc == "stop-gate-failure":
-        from yt import stop_gate
-
-        return stop_gate.main_failure()
+        return stop_check.main_post_failure()
     if hc == "stop-check":
         from yt import stop_check
 

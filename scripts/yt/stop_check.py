@@ -454,6 +454,26 @@ def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
     )
 
 
+def _run_post_bash(failure: bool = False) -> int:
+    try:
+        if os.path.isfile(config_paths()[0]):
+            raw = sys.stdin.read()
+            payload = json.loads(raw) if raw.strip() else {}
+            if isinstance(payload, dict) and payload:
+                record_commit_from_post(payload, require_recent_ref=failure)
+    except Exception as e:
+        sys.stderr.write(f"post-bash warning: {e}\n")
+    return 0
+
+
+def main_post() -> int:
+    return _run_post_bash(False)
+
+
+def main_post_failure() -> int:
+    return _run_post_bash(True)
+
+
 def main() -> int:
     try:
         raw = sys.stdin.read()

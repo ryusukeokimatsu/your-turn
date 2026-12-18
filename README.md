@@ -6,9 +6,9 @@
 
 <p align="center"><strong>朝、ボードを開くと「自分が決めること」が根拠と選択肢つきで並んでいる。</strong><br><a href="README.en.md">English</a></p>
 
-GitHub・Linear・Slack などの連携ツールと並列の作業セッションから、自分の判断待ちを個人用ボード 1 枚に集める Claude Code プラグインです。ボードで選択肢を保存して「Send to Claude」を押す（または「答えた」と送る）と、保存済みの返事を承認の根拠として操作や作業セッションを進めます。
+GitHub・Linear・Slack などの連携ツールと並列の作業セッションから、自分の判断待ちを個人用ボード 1 枚に集める Claude Code プラグインです。ボードで選択肢を保存して「Send to Claude」を押す（または「答えた」と送る）と、保存済みの返事を合意の根拠として操作や作業セッションを進めます。
 
-推奨の採用・見送り・撤回が集計され、収集条件・止める条件・スキルが見直されていくことで、「何を任せ、どこで止めるかの判断」が育ちます。実運用での計測結果を[記事](https://zenn.dev/ryskokmt/articles/db91969413acf9)にまとめています。
+ボードでの採用・見送り・複数往復の合意・採用後の撤回に加え、会話での合意や自律実行の失敗も判断履歴に蓄積されます。それを根拠に対象リポジトリや開発組織のガードレール（CI・lint・ルール）へ還元し、不要になったり摩擦を生んだりしたガードレールも再検討して外せることで、「何を任せ、どこで止めるかの境界」が育ちます。実運用での計測結果を[記事](https://zenn.dev/ryskokmt/articles/db91969413acf9)にまとめています。
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! のボード画面"></p>
 
@@ -21,7 +21,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-導入後は Claude Code デスクトップアプリで `/your-turn:setup` を実行し、設定（`~/.config/your-turn/config.json`・`profile.md`）とボード URL を作成します（`config.json` 作成前は停止ゲートが働きません。版固定は [docs/configuration.md](docs/configuration.md#版を固定して入れる)）。
+導入後は Claude Code デスクトップアプリで `/your-turn:setup` を実行し、使うツール・人間が判断する境界（`~/.config/your-turn/config.json`・`profile.md`）とボード URL を作成します（版固定は [docs/configuration.md](docs/configuration.md#版を固定して入れる)）。
 
 判断待ちのボードと並列の作業セッションは、デスクトップアプリのセッションで動きます。
 

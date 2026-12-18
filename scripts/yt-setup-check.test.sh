@@ -227,16 +227,16 @@ check "hooks.json の登録が空（{}）なら NG・rc=1 にする" \
 
 mkdir -p "$WORK/partial-hooks/.claude-plugin" "$WORK/partial-hooks/hooks" "$WORK/partial-hooks/scripts"
 printf '{"name":"your-turn"}\n' >"$WORK/partial-hooks/.claude-plugin/plugin.json"
-jq 'del(.hooks.PreToolUse[] | select(.matcher == "Bash"))' "$ROOT/hooks/hooks.json" >"$WORK/partial-hooks/hooks/hooks.json"
+jq 'del(.hooks.PostToolUse[] | select(.matcher == "Bash"))' "$ROOT/hooks/hooks.json" >"$WORK/partial-hooks/hooks/hooks.json"
 cp "$ROOT/scripts/yt.py" "$WORK/partial-hooks/scripts/yt.py"
 cp -R "$ROOT/scripts/yt" "$WORK/partial-hooks/scripts/yt"
 out_partial_hooks="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/partial-hooks")"
-check "hooks.json から Bash マッチャが欠落していれば NG・rc=1 にする" \
+check "hooks.json から PostToolUse Bash マッチャが欠落していれば NG・rc=1 にする" \
   "$(grep -c '^\[NG\].*hooks\.json の登録内容が不正' <<<"$out_partial_hooks")-$(tail -n 1 <<<"$out_partial_hooks")" "1-rc=1"
 
 mkdir -p "$WORK/badcmd-hooks/.claude-plugin" "$WORK/badcmd-hooks/hooks" "$WORK/badcmd-hooks/scripts"
 printf '{"name":"your-turn"}\n' >"$WORK/badcmd-hooks/.claude-plugin/plugin.json"
-sed 's/" hook stop-gate"/" stop-gate"/' "$ROOT/hooks/hooks.json" >"$WORK/badcmd-hooks/hooks/hooks.json"
+sed 's/" hook board-guard"/" board-guard"/' "$ROOT/hooks/hooks.json" >"$WORK/badcmd-hooks/hooks/hooks.json"
 cp "$ROOT/scripts/yt.py" "$WORK/badcmd-hooks/scripts/yt.py"
 cp -R "$ROOT/scripts/yt" "$WORK/badcmd-hooks/scripts/yt"
 out_badcmd_hooks="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/badcmd-hooks")"
@@ -479,28 +479,34 @@ out_no_onf="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/bad-onfailure
 check "Issue#144: hooks.json の PreToolUse で onFailure: block が欠落していれば NG・rc=1 にする" \
   "$(grep -c '^\[NG\].*hooks.json' <<<"$out_no_onf")-$(tail -n 1 <<<"$out_no_onf")" "1-rc=1"
 
-# v3.4.0: personalRepos / approvalEvidenceUrlPrefixes のスキーマ検証
-mkdir -p "$WORK/v340-good-cfg" "$WORK/v340-bad-cfg"
-cp "$WORK/good-cfg/profile.md" "$WORK/v340-good-cfg/profile.md"
-cp "$WORK/good-cfg/profile.md" "$WORK/v340-bad-cfg/profile.md"
-cat >"$WORK/v340-good-cfg/config.json" <<'EOF'
+# v5.0.0: evidenceUrlPrefixes（および旧 approvalEvidenceUrlPrefixes）のスキーマ検証と廃止キー警告
+mkdir -p "$WORK/v500-good-cfg" "$WORK/v500-bad-ev-str" "$WORK/v500-bad-ev-http"
+cp "$WORK/good-cfg/profile.md" "$WORK/v500-good-cfg/profile.md"
+cp "$WORK/good-cfg/profile.md" "$WORK/v500-bad-ev-str/profile.md"
+cp "$WORK/good-cfg/profile.md" "$WORK/v500-bad-ev-http/profile.md"
+cat >"$WORK/v500-good-cfg/config.json" <<'EOF'
 {
   "boardUrl": "https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001",
-  "personalRepos": ["me/private-notes"],
-  "approvalEvidenceUrlPrefixes": ["https://chat.example.com/archives/C01/p"]
+  "evidenceUrlPrefixes": ["https://chat.example.com/archives/C01/p"]
 }
 EOF
-cat >"$WORK/v340-bad-cfg/config.json" <<'EOF'
+cat >"$WORK/v500-bad-ev-str/config.json" <<'EOF'
 {
   "boardUrl": "https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001",
-  "personalRepos": ["not-a-slug"],
+  "evidenceUrlPrefixes": "https://chat.example.com/archives/C01/p"
+}
+EOF
+cat >"$WORK/v500-bad-ev-http/config.json" <<'EOF'
+{
+  "boardUrl": "https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001",
   "approvalEvidenceUrlPrefixes": ["http://insecure.example.com/"]
 }
 EOF
-out_v340_good="$(run_check "$WORK/v340-good-cfg" "$WORK/plain-repo" "$ROOT")"
-out_v340_bad="$(run_check "$WORK/v340-bad-cfg" "$WORK/plain-repo" "$ROOT")"
-check "v3.4.0: personalRepos と approvalEvidenceUrlPrefixes の正常設定は rc=0、形式不正は NG・rc=1 になる" \
-  "$(tail -n 1 <<<"$out_v340_good")|$(grep -c '^\[NG\].*personalRepos' <<<"$out_v340_bad")|$(grep -c '^\[NG\].*approvalEvidenceUrlPrefixes' <<<"$out_v340_bad")|$(tail -n 1 <<<"$out_v340_bad")" \
-  "rc=0|1|1|rc=1"
+out_v500_good="$(run_check "$WORK/v500-good-cfg" "$WORK/plain-repo" "$ROOT")"
+out_v500_bad_str="$(run_check "$WORK/v500-bad-ev-str" "$WORK/plain-repo" "$ROOT")"
+out_v500_bad_http="$(run_check "$WORK/v500-bad-ev-http" "$WORK/plain-repo" "$ROOT")"
+check "v5.0.0: evidenceUrlPrefixes の正常設定は rc=0、文字列単独指定や旧キーの http:// 指定は NG・rc=1 になる" \
+  "$(tail -n 1 <<<"$out_v500_good")|$(grep -c '^\[NG\].*evidenceUrlPrefixes' <<<"$out_v500_bad_str")|$(tail -n 1 <<<"$out_v500_bad_str")|$(grep -c '^\[NG\].*approvalEvidenceUrlPrefixes' <<<"$out_v500_bad_http")|$(tail -n 1 <<<"$out_v500_bad_http")" \
+  "rc=0|1|rc=1|1|rc=1"
 
 exit "$FAILED"

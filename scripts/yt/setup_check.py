@@ -453,13 +453,9 @@ def _check_hooks_json(hooks_data: Any) -> Optional[str]:
     if (
         ss_cmd
         and find_cmd("PreToolUse", "^Artifact$", "board-guard", require_on_failure="block")
-        and find_cmd("PreToolUse", "Bash", "stop-gate", require_on_failure="block")
-        and find_cmd("PreToolUse", "^mcp__.*", "stop-gate", require_on_failure="block")
         and find_cmd("PreToolUse", "^(Edit|Write|MultiEdit)$", "path-guard", require_on_failure="block")
-        and find_cmd("PostToolUse", "Bash", "stop-gate-post")
-        and find_cmd("PostToolUse", "^mcp__.*", "stop-gate-post")
-        and find_cmd("PostToolUseFailure", "Bash", "stop-gate-failure")
-        and find_cmd("PostToolUseFailure", "^mcp__.*", "stop-gate-failure")
+        and find_cmd("PostToolUse", "Bash", "post-bash")
+        and find_cmd("PostToolUseFailure", "Bash", "post-bash-failure")
         and find_cmd("Stop", None, "stop-check")
     ):
         return ss_cmd
@@ -631,31 +627,20 @@ def main(argv: Optional[List[str]] = None) -> int:
                     for k, v in pk.items():
                         if not isinstance(v, bool):
                             bad_packs_parts.append(f"{k}(boolean以外)")
-            bad_personal_repos = False
-            if "personalRepos" in cfg_data:
-                pr_cfg = cfg_data["personalRepos"]
-                if not isinstance(pr_cfg, list) or any(
-                    not isinstance(el, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", el.strip())
-                    for el in pr_cfg
-                ):
-                    bad_personal_repos = True
-            bad_evidence_prefixes = False
-            if "approvalEvidenceUrlPrefixes" in cfg_data:
-                from yt.config import is_valid_evidence_url_prefix
+            bad_evidence_prefixes_keys: List[str] = []
+            for ev_key in ("evidenceUrlPrefixes", "approvalEvidenceUrlPrefixes"):
+                if ev_key in cfg_data:
+                    from yt.config import is_valid_evidence_url_prefix
 
-                ev_cfg = cfg_data["approvalEvidenceUrlPrefixes"]
-                if not isinstance(ev_cfg, list) or any(not is_valid_evidence_url_prefix(el) for el in ev_cfg):
-                    bad_evidence_prefixes = True
+                    ev_cfg = cfg_data[ev_key]
+                    if not isinstance(ev_cfg, list) or any(not is_valid_evidence_url_prefix(el) for el in ev_cfg):
+                        bad_evidence_prefixes_keys.append(ev_key)
+            legacy_removed_keys = [k for k in ("personalRepos", "execPreflight") if k in cfg_data]
             bad_decide_pair = False
             if "decidePairReview" in cfg_data:
                 dpr = cfg_data["decidePairReview"]
                 if not isinstance(dpr, bool) and not (isinstance(dpr, str) and dpr.strip().lower() in ("auto", "all", "off")):
                     bad_decide_pair = True
-            bad_exec_preflight = False
-            if "execPreflight" in cfg_data:
-                epf = cfg_data["execPreflight"]
-                if not isinstance(epf, str) or not epf.strip():
-                    bad_exec_preflight = True
             cfg_has_err = False
             if bad_url_type:
                 ng(f"config.json の boardUrl は文字列で指定してください（現在: {bad_url_type}）")
@@ -666,18 +651,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             if bad_packs_parts:
                 ng(f"config.json の packs が不正です: {' '.join(bad_packs_parts)}（各パックの値は true/false のみ）")
                 cfg_has_err = True
-            if bad_personal_repos:
-                ng("config.json の personalRepos は 'owner/repo' 形式の文字列配列で指定してください")
-                cfg_has_err = True
-            if bad_evidence_prefixes:
-                ng("config.json の approvalEvidenceUrlPrefixes は 'https://' で始まる URL 接頭辞の文字列配列で指定してください")
+            for ev_key in bad_evidence_prefixes_keys:
+                ng(f"config.json の {ev_key} は 'https://' で始まる URL 接頭辞の文字列配列で指定してください")
                 cfg_has_err = True
             if bad_decide_pair:
                 ng("config.json の decidePairReview は \"off\"・\"all\"・\"auto\" または true/false で指定してください")
                 cfg_has_err = True
-            if bad_exec_preflight:
-                ng("config.json の execPreflight は非空のコマンド文字列で指定してください")
-                cfg_has_err = True
+            if legacy_removed_keys:
+                warn(f"config.json に v5.0.0 で廃止されたキーが残っています（無視されます）: {', '.join(legacy_removed_keys)}")
             if not cfg_has_err:
                 cfg_valid = True
                 board_url = cfg_data.get("boardUrl") or ""
@@ -700,7 +681,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if os.path.isfile(plugin_manifest):
             ng(f"Plugin フックが見つかりません: {hooks_json}（Plugin を再インストールしてください）")
         else:
-            warn("Plugin フックなし（Agent Skills 単体導入モード。停止ゲート等は未動作であり、Codex・Antigravity 単体でもフック不在／実行時 fail-open の検知は self-check の範囲外です。フックを使う場合は Claude Code Plugin として導入してください）")
+            warn("Plugin フックなし（Agent Skills 単体導入モード。board-guard 等は未動作であり、Codex・Antigravity 単体でもフック不在／実行時 fail-open の検知は self-check の範囲外です。フックを使う場合は Claude Code Plugin として導入してください）")
     else:
         try:
             hooks_data = json.load(open(hooks_json, encoding="utf-8"))
@@ -737,11 +718,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 except Exception:
                     hook_ok = False
                 if hook_ok:
-                    ok("フック登録と単体実行: hooks.json の全イベント配線（停止ゲートを含む）と session-start 単体出力を確認（実効は Claude Code Plugin 有効時のみ。Codex・Antigravity 単体ではフック不在／実行時 fail-open の検知は self-check の範囲外）")
+                    ok("フック登録と単体実行: hooks.json の全イベント配線（board-guard・path-guard・stop-check）と session-start 単体出力を確認（実効は Claude Code Plugin 有効時のみ。Codex・Antigravity 単体ではフック不在／実行時 fail-open の検知は self-check の範囲外）")
                 else:
                     ng("フック動作: session-start が期待された JSON を返しませんでした")
             else:
-                warn("フック単体実行: hooks.json の配線は確認済みですが設定ファイルの不備・未作成があるため session-start 単体出力を省略しました（path-guard は常時動作し、stop-gate は config.json 存在時に動作します。全フックの正常動作には設定解消が必要です。実効は Claude Code Plugin 有効時のみ／Codex・Antigravity 単体ではフック不在／フック未起動等による実行時 fail-open の検知は self-check の範囲外）")
+                warn("フック単体実行: hooks.json の配線は確認済みですが設定ファイルの不備・未作成があるため session-start 単体出力を省略しました（path-guard は常時動作し、board-guard・stop-check は config.json 存在時に動作します。全フックの正常動作には設定解消が必要です。実効は Claude Code Plugin 有効時のみ／Codex・Antigravity 単体ではフック不在／フック未起動等による実行時 fail-open の検知は self-check の範囲外）")
 
     # 4. ボード設定
     if cfg_valid:

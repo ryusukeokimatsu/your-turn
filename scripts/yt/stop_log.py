@@ -10,7 +10,7 @@ import json
 import os
 import signal
 import stat
-from typing import Any, List
+from typing import Any, Dict, List
 
 DEFAULT_PATH = "~/.local/state/stop-log/stop-log.jsonl"
 
@@ -108,3 +108,52 @@ def record(hook: str, out: str, inp: str) -> None:
                 signal.signal(signal.SIGALRM, old)
             except Exception:  # noqa: BLE001
                 pass
+
+
+def stop_log_available(log_path: str = "") -> bool:
+    """STOP_LOG_FILE が実在し読み取り可能かを返す（未作成・読取不能時は unknown 判定にするため）。"""
+    path = os.path.expanduser(log_path or os.environ.get("STOP_LOG_FILE") or DEFAULT_PATH)
+    if not os.path.isfile(path):
+        return False
+    try:
+        with open(path, encoding="utf-8", errors="replace"):
+            return True
+    except OSError:
+        return False
+
+
+def summarize_stop_log(since_iso: str = "", log_path: str = "", until_iso: str = "") -> Dict[str, int]:
+    """STOP_LOG_FILE（既定 ~/.local/state/stop-log/stop-log.jsonl）の期間内フック発火件数を {hook: count} で返す。"""
+    path = os.path.expanduser(log_path or os.environ.get("STOP_LOG_FILE") or DEFAULT_PATH)
+    counts: Dict[str, int] = {}
+    if not os.path.isfile(path):
+        return counts
+    s_cut = (since_iso or "").strip()
+    if len(s_cut) == 10 and s_cut[4:5] == "-" and s_cut[7:8] == "-":
+        s_cut = s_cut + "T00:00:00Z"
+    u_cut = (until_iso or "").strip()
+    if len(u_cut) == 10 and u_cut[4:5] == "-" and u_cut[7:8] == "-":
+        u_cut = u_cut + "T23:59:59Z"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                ts = str(row.get("ts") or "").strip()
+                hk = str(row.get("hook") or "").strip()
+                if not hk:
+                    continue
+                if s_cut and ts and ts < s_cut:
+                    continue
+                if u_cut and ts and ts > u_cut:
+                    continue
+                counts[hk] = counts.get(hk, 0) + 1
+    except OSError:
+        return counts
+    return counts

@@ -111,7 +111,7 @@ import json, sys
 h = json.load(open(sys.argv[1], encoding="utf-8")).get("hooks", {})
 errs = []
 pre = h.get("PreToolUse", [])
-if len(pre) != 4:
+if len(pre) != 2:
     errs.append(f"PreToolUse count={len(pre)}")
 for i, entry in enumerate(pre):
     hks = entry.get("hooks", [])
@@ -130,7 +130,7 @@ for ev, entries in h.items():
 print("ok" if not errs else "; ".join(errs))
 PY
 )"
-  check "hooks.json の PreToolUse 4 フックのみ onFailure: block が付いている" "$on_failure_check" "ok"
+  check "hooks.json の PreToolUse 2 フックのみ onFailure: block が付いている" "$on_failure_check" "ok"
   check "SessionStart が startup|resume|clear|compact を受ける" \
     "$(jq -r '.hooks.SessionStart[0].matcher // empty' "$HJ")" "startup|resume|clear|compact"
 fi
@@ -458,11 +458,11 @@ errs = []
 setup_txt = open(os.path.join(root_dir, "skills", "setup", "SKILL.md"), encoding="utf-8").read()
 help_txt = open(os.path.join(root_dir, "skills", "help", "SKILL.md"), encoding="utf-8").read()
 
-# A-1: setup / help の保護レベル可視化（停止ゲート・フック実効状態、Codex・Antigravity 単体フック不在、実行時 fail-open 範囲外）
+# A-1: setup / help の保護レベル可視化（フック実効状態、autoMode 等の実行境界分担、Codex・Antigravity 単体フック不在、実行時 fail-open 範囲外）
 for name, txt in (("setup", setup_txt), ("help", help_txt)):
-    if not ("停止ゲート" in txt and "Codex" in txt and "Antigravity" in txt and "fail-open" in txt and "setup check" in txt):
+    if not ("保護レベル" in txt and "autoMode" in txt and "Codex" in txt and "Antigravity" in txt and "fail-open" in txt and "setup check" in txt):
         errs.append(f"{name}:missing-protection-level-ja")
-if not ("stop gate" in help_txt.lower() and "codex" in help_txt.lower() and "antigravity" in help_txt.lower() and "fail-open" in help_txt.lower() and "setup check" in help_txt.lower()):
+if not ("protection level" in help_txt.lower() and "automode" in help_txt.lower() and "codex" in help_txt.lower() and "antigravity" in help_txt.lower() and "fail-open" in help_txt.lower() and "setup check" in help_txt.lower()):
     errs.append("help:missing-protection-level-en")
 
 # A-2: setup 手順 1 の既存フック一覧・干渉候補（deny・承認系）指摘
