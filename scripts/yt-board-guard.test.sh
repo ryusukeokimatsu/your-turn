@@ -14,7 +14,6 @@ trap 'rm -rf "$WORK"' EXIT
 export STOP_LOG_FILE="$WORK/stop-log.jsonl"  # フックが止めた記録を実際の置き場へ書かない
 export BOARD_GUARD_STATE_DIR="$WORK/state"
 export YOUR_TURN_STATE_DIR="$WORK/yt-state"
-export YOUR_TURN_APPROVAL_DIR="$WORK/yt-approvals"
 unset BOARD_GUARD_BOARD_ID
 unset BOARD_GUARD_CLAUDE_MD
 export YOUR_TURN_CONFIG="$WORK/config.json"

@@ -139,10 +139,9 @@ def measure(n_items, n_replied):
         json.dump({"boardUrl": "", "packs": {"github": False}}, f)
     with open(os.path.join(cfg, "profile.md"), "w", encoding="utf-8") as f:
         f.write("# profile\n- 会話の口調: 標準\n")
-    # 利用中の状態（承認の記録など）に触れないよう、your-turn と Claude Code のセッションの環境変数を外して一時の場所に向ける
+    # 利用中の状態（判断履歴やボード写しなど）に触れないよう、your-turn と Claude Code のセッションの環境変数を外して一時の場所に向ける
     env = {k: v for k, v in os.environ.items() if not k.startswith(("YOUR_TURN_", "BOARD_GUARD_", "CLAUDE_"))}
-    env.update(YOUR_TURN_CONFIG_DIR=cfg, YOUR_TURN_STATE_DIR=os.path.join(work, "state"),
-               YOUR_TURN_APPROVAL_DIR=os.path.join(work, "approvals"))
+    env.update(YOUR_TURN_CONFIG_DIR=cfg, YOUR_TURN_STATE_DIR=os.path.join(work, "state"))
     board_dir = os.path.join(work, "board", "items")
     items = make_board(board_dir, n_items, n_replied)
 

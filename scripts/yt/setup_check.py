@@ -554,10 +554,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         for gcmd in PREREQ_GITHUB_CMDS:
             if shutil.which(gcmd) is not None:
-                ok(f"必須コマンド ({gcmd}): 利用可能（packs.github 有効時の停止ゲートが使う）")
+                ok(f"必須コマンド ({gcmd}): 利用可能（packs.github 有効時の未 push 確認と PR・ブランチ操作が使う）")
                 continue
             ng(
-                f"必須コマンド ({gcmd}): 未導入 — packs.github が有効なとき、停止ゲートが force push の宛先（origin の GitHub リポジトリ）を git remote で確かめるのに必要です。"
+                f"必須コマンド ({gcmd}): 未導入 — packs.github が有効なとき、stop-check フックが未 push のコミットと remote を確かめるのに必要です。"
                 f"直し方: [承認後実行可] {_pkg_install_hint(gcmd)}"
             )
         for auth_cmd in PREREQ_REQUIRED_AUTH_CMDS:
