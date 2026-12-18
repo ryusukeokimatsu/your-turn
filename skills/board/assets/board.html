@@ -180,7 +180,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //            この欄の無い項目（以前に書いた項目）は、repliedAt があれば、いまの reply・replyNote・repliedAt を 1 件目とする履歴として扱う。
   //   返事を取り消すと、replies から取り消した返事を外す。進めていない返事が残れば、その最新を reply・replyNote・repliedAt・replyId に戻す。
   //   残らなければ、reply と replyNote と replyId を空にし、repliedAt を handledAt（無ければ空）にそろえる。
-  //   sentAt・sentRepliedAt: 「Send to Claude」で送るときにページが先に書く処理中の印（送った日時と、その時点の repliedAt）。
+  //   sentAt・sentRepliedAt: 「Send to Claude」で送るときにページが先に書くか、会話で「答えた」を受けた窓口が scripts/yt.py board mark-sent で書く処理中の印（送った日時と、その時点の repliedAt）。
   //                          handledAt か forwardedAt が追いつくまで PROCESSING に出して編集と再送を止め、15 分過ぎたら「Release」で解除できる。
   // TODO の並びは、rank の小さい順。同じ数と、rank の無い項目どうしは updatedAt の新しい順。rank の無い項目は、ある項目のあとに出す。
   // そのうえで、手で動かした項目を、すぐ上に置いた項目の直後に出す（同じ項目の直後に置いた項目が複数あれば、あとに動かしたほうを上に出す）。

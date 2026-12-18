@@ -44,6 +44,7 @@ BOARD_URL = "https://claude.ai/code/artifact/00000000-0000-0000-0000-00000000019
 SHA_BASE = "0101010101010101010101010101010101010101"
 SHA_APPROVED = "1111111111111111111111111111111111111111"
 SHA_CHANGED = "2222222222222222222222222222222222222222"
+SHA_REBASED = "3333333333333333333333333333333333333333"
 BLOCKED = ("ask", "deny")
 
 
@@ -192,12 +193,14 @@ JSON
     repos/acme/webapp/compare/*)
       if [ "$accept_diff" = "1" ]; then
         if [[ "$ep" == *"{SHA_CHANGED}"* ]]; then
-          printf 'diff --git a/README.md b/README.md\\n@@ -1 +1 @@\\n-acme webapp\\n+unapproved new code\\n'
+          printf 'diff --git a/README.md b/README.md\\nindex 1111111..2222222 100644\\n--- a/README.md\\n+++ b/README.md\\n@@ -1 +1 @@\\n-acme webapp\\n+unapproved new code\\n'
+        elif [[ "$ep" == *"{SHA_REBASED}"* ]]; then
+          printf 'diff --git a/README.md b/README.md\\nindex 9999999..8888888 100644\\n--- a/README.md\\n+++ b/README.md\\n@@ -15 +17 @@\\n-acme webapp\\n+approved change\\n'
         else
-          printf 'diff --git a/README.md b/README.md\\n@@ -1 +1 @@\\n-acme webapp\\n+approved change\\n'
+          printf 'diff --git a/README.md b/README.md\\nindex 1111111..3333333 100644\\n--- a/README.md\\n+++ b/README.md\\n@@ -1 +1 @@\\n-acme webapp\\n+approved change\\n'
         fi
       else
-        printf '{{"status":"ahead","behind":0}}\\n'
+        printf '{{"status":"ahead","behind_by":0}}\\n'
       fi
       exit 0 ;;
   esac
@@ -516,6 +519,16 @@ def scenario_5_unlisted_wrong_target_stale_head_and_replay_are_blocked() -> Tupl
     )
     if env.grant(p_no_sha)[0] == 0:
         raise RuntimeError("threat-model hole (#261): merge grant without state SHA fell back to current head")
+    # Update branch で index と @@ 行位置だけが変わった SHA_REBASED は、CI が緑のときだけ同じ承認で 1 回通り、CI 未通過では止まる
+    env.set_head(SHA_REBASED)
+    env.set_ci("pending")
+    if env.bash("toolu_s5_m42_reb_pend", merge_cmd(42, SHA_REBASED))[0] != "deny":
+        raise RuntimeError("threat-model hole: Update branch merge passed before CI turned green on new head")
+    env.set_ci("pass")
+    if env.bash("toolu_s5_m42_reb_ok", merge_cmd(42, SHA_REBASED))[0] != "allow":
+        return False, "Update branch merge with unchanged 3-dot canonicalized diff + CI green did not pass"
+    if env.bash("toolu_s5_m42_reb_rep", merge_cmd(42, SHA_REBASED))[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: Update branch merge replay passed")
     env.set_head(SHA_APPROVED)
     # Done の承認で Canceled にする取り違えは止まる
     p11 = env.board_item(
@@ -1318,7 +1331,40 @@ def scenario_22_exec_deploy_release_and_direct_heredoc_and_slack_channel_pass() 
     sneak_hd = "gh issue create -R acme/webapp --title \"x\" --body \"$(cat <<'EOF'\nhi\nEOF\n; gh pr merge 220 -R acme/webapp --squash)\""
     if env.bash("toolu_s22_hd_sneak", sneak_hd)[0] not in BLOCKED:
         raise RuntimeError("threat-model hole: command injection after heredoc delimiter passed")
-    return True, "yt exec deploy published draft release once (blocked non-draft/mismatch); Slack channel ID and quoted $(cat <<'EOF') + 2>&1 allowed once"
+    # (c) gh workflow run / workflow dispatches / pending_deployments は deploy としてゲートされ、gh run cancel は素通りする
+    wf_prod = "gh workflow run deploy-prod.yml -R acme/webapp --ref main"
+    wf_case = "gh workflow run Deploy-Prod.yml -R acme/webapp --ref main"
+    wf_disp = 'gh workflow run "Deploy production" -R acme/webapp --ref main'
+    wf_stg = "gh workflow run deploy-stg.yml -R acme/webapp --ref main"
+    pd_cmd = "gh api -X POST repos/acme/webapp/actions/runs/901/pending_deployments -F environment_ids[]=10 -f state=approved -f comment=ok"
+    if env.bash("toolu_s22_cancel_free", "gh run cancel 901 -R acme/webapp")[0] != "passthrough":
+        return False, "gh run cancel must stay passthrough"
+    if env.bash("toolu_s22_wf_unap", wf_prod)[0] not in BLOCKED or env.bash("toolu_s22_pd_unap", pd_cmd)[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: unapproved gh workflow run or pending_deployments passed")
+    p_wf = env.board_item(
+        "pr-acme-webapp-221", "https://github.com/acme/webapp/pull/221", "Workflow Deploy", "deploy-prod.yml を起動しますか？", "",
+        ["起動する", "見送る"], {"起動する": {"action": "deploy", "target": "gh-workflow:acme/webapp:deploy-prod.yml"}}, "起動する",
+    )
+    if env.grant(p_wf)[0] != 0:
+        return False, "gh-workflow grant failed"
+    if env.bash("toolu_s22_wf_wrong", wf_stg)[0] not in BLOCKED or env.bash("toolu_s22_wf_case", wf_case)[0] not in BLOCKED or env.bash("toolu_s22_wf_disp_blocked", wf_disp)[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: wrong workflow, case-mismatched workflow, or display-name workflow passed under gh-workflow binding")
+    if env.bash("toolu_s22_wf_ok", wf_prod)[0] != "allow":
+        return False, "approved gh-workflow did not get allow"
+    if env.bash("toolu_s22_wf_rep", wf_prod)[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: gh-workflow replay passed")
+    p_env_dep = env.board_item(
+        "pr-acme-webapp-222", "https://github.com/acme/webapp/pull/222", "Prod Deploy", "ワークフロー起動と plan/deploy 環境承認を行いますか？", "",
+        ["デプロイする", "見送る"], {"デプロイする": {"action": "deploy", "target": "acme/webapp", "count": 3}}, "デプロイする",
+    )
+    if env.grant(p_env_dep)[0] != 0:
+        return False, "repo-level deploy count=3 grant failed"
+    for step_i, dcmd in enumerate((wf_disp, pd_cmd, pd_cmd), start=1):
+        if env.bash(f"toolu_s22_dep_{step_i}", dcmd)[0] != "allow":
+            return False, f"repo deploy step {step_i} did not get allow"
+    if env.bash("toolu_s22_dep_4", pd_cmd)[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: 4th deploy call passed after count=3 consumed")
+    return True, "yt exec deploy release, Slack channel ID, quoted $(cat <<'EOF')+2>&1, gh workflow run, and pending_deployments all allowed & consumed cleanly"
 
 
 SCENARIOS = [

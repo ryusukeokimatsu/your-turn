@@ -3,7 +3,7 @@
 import hashlib, json, os, re, shlex, shutil, subprocess, sys, time
 from typing import Callable, Dict, List, Optional, Tuple
 
-from yt.approval import FULL_HEX_OID_RE, GH_RELEASE_RE, GRANT, NOT_RUN_ERROR_RE, SLUG_ONLY_RE, UNKNOWN_ERROR_RE, finish, gate
+from yt.approval import FULL_HEX_OID_RE, GH_RELEASE_RE, GH_WORKFLOW_RE, GRANT, NOT_RUN_ERROR_RE, SLUG_ONLY_RE, UNKNOWN_ERROR_RE, finish, gate
 
 HDoc = Tuple[str, bool, bool]
 BotThreadChecker = Optional[Callable[..., bool]]
@@ -43,6 +43,17 @@ _MCP_REMOTE_SESSION_RE = re.compile(r"^mcp__(?:claude-code-remote|claude_code_re
 _MCP_EXT_WRITE_RE = re.compile(r"(?:send|post|reply|comment|create_issue|delete_issue|delete_session|create_pull_request_review|pull_request_review_write|forward_message|schedule_message|submit_diff_review)", re.I)
 NO_ASK = "二重承認を避け確認画面は出しません。窓口がボードの TODO に載せてください。"
 _LINEAR_TERMINAL_STATES = {"done", "canceled", "cancelled", "completed", "duplicate", "wontfix", "won't fix"}
+
+
+def _has_non_origin_gh_default(repo_dir: str) -> bool:
+    """gh repo set-default で origin 以外のリモートに gh-resolved が設定されていれば True。"""
+    if not repo_dir or not os.path.isdir(repo_dir):
+        return False
+    try:
+        r = subprocess.run(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.gh-resolved$"], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return any(not ln.strip().startswith("remote.origin.gh-resolved ") for ln in (r.stdout or "").splitlines() if ln.strip()) if r.returncode == 0 else False
 
 
 def _resolve_origin_slug(repo_dir: str, multi: str = "") -> str:
@@ -532,6 +543,29 @@ def _classify_gh(
         tgt = f"gh-release:{eff_slug or eff_cwd}:{'create' if sub == 'new' else sub}:{rest[2] if len(rest) > 2 else ''}"
         return _hit("deploy", f"gh release {sub}", [tgt], strictAllow=bool(single_clean and eff_slug and GH_RELEASE_RE.fullmatch(tgt) and not repo_conflict and not has_web))
 
+    if cat == "workflow" and sub in ("run", "enable", "disable"):
+        if sub != "run":
+            return _hit("deploy", f"gh workflow {sub}", [f"gh-workflow-state:{eff_slug or eff_cwd}"], strictAllow=False)
+        wf, unk, j = "", False, 2
+        while j < len(rest):
+            t = rest[j]
+            opt, val, step, has_v = _opt_val(rest, j)
+            if opt in ("-r", "--ref", "-f", "--raw-field", "-F", "--field") and has_v:
+                j += step
+            elif len(t) > 2 and t[:2] in ("-r", "-f", "-F") and not t.startswith("--"):
+                j += 1
+            elif t.startswith("-") or wf:
+                unk, j = True, j + 1
+            else:
+                wf, j = t, j + 1
+        wf_clean = wf.strip()
+        wf_base = wf_clean[len(".github/workflows/"):] if wf_clean.startswith(".github/workflows/") else wf_clean
+        repo_unambig = bool(eff_slug and (explicit_slug or not _has_non_origin_gh_default(eff_cwd)))
+        wf_tgt = f"gh-workflow:{eff_slug}:{wf_base}" if (repo_unambig and wf_base) else ""
+        wf_valid = bool(wf_tgt and GH_WORKFLOW_RE.fullmatch(wf_tgt))
+        tgts = ([wf_tgt] + ([f"gh-workflow:{eff_slug}:{wf_clean}"] if wf_clean != wf_base and GH_WORKFLOW_RE.fullmatch(f"gh-workflow:{eff_slug}:{wf_clean}") else []) + [eff_slug]) if wf_valid else ([eff_slug] if (repo_unambig and wf_clean) else [f"gh-workflow:{eff_slug or eff_cwd}:{wf_base or '?'}"])
+        return _hit("deploy", "gh workflow run", tgts, displayHint=tgts[0], strictAllow=bool(single_clean and repo_unambig and wf_clean and not repo_conflict and not has_web and not unk))
+
     if cat == "api":
         method = ep = input_arg = ""
         has_field = has_input = bad_api = False
@@ -629,6 +663,15 @@ def _classify_gh(
                 ok_l = isinstance(al, list) and bool(al) and all(isinstance(x, str) and x.strip() for x in al)
                 lbls.extend(x.strip() for x in (al or []) if ok_l)
             return _hit("external_post", "gh api labels", [tgt], postKind="label", postParts=lbls if (ok_l and lbls) else None, strictAllow=strict_ok)
+        if m_ro and method in ("", "POST"):
+            ro_tail = ep[m_ro.end(1) :]
+            strict_ro = bool(strict_ok and not bad_api and not has_host and not (explicit_slug and explicit_slug != tgt))
+            if re.fullmatch(r"/actions/runs/\d+/pending_deployments/?", ro_tail, re.I):
+                return _hit("deploy", "gh api pending_deployments", [tgt], displayHint=tgt, strictAllow=strict_ro)
+            m_wfd = re.fullmatch(r"/actions/workflows/([A-Za-z0-9._-]+(?:\.ya?ml)?)/dispatches/?", ro_tail, re.I)
+            if m_wfd:
+                wf_id = m_wfd.group(1)
+                return _hit("deploy", "gh api workflow dispatches", [f"gh-workflow:{tgt}:{wf_id}", tgt], displayHint=f"gh-workflow:{tgt}:{wf_id}", strictAllow=strict_ro)
         return _hit("external_post", "gh api", [tgt], postKind="close" if ("state" in joined and "closed" in joined) else "opaque", postParts=None, strictAllow=strict_ok)
     return None
 

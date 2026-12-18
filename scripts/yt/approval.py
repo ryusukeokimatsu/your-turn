@@ -27,6 +27,7 @@ SLACK_CHANNEL_ID_RE = re.compile(r"(?<![A-Za-z0-9_/-])(?=[A-Z0-9]*\d)[CGD][A-Z0-
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 REF_RE = re.compile(r"^(?!-)(?!HEAD$)[A-Za-z0-9._/-]+$")
 GH_RELEASE_RE = re.compile(r"(gh-release:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+):(?:create|delete|edit|upload|delete-asset):(?!-)[A-Za-z0-9._/+@-]+", re.I)
+GH_WORKFLOW_RE = re.compile(r"gh-workflow:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+):(?!-)[A-Za-z0-9._/-]+", re.I)
 UNKNOWN_ERROR_RE = re.compile(r"timed?\s?out|timeout|ETIMEDOUT|ECONNRESET|connection (?:reset|closed|aborted)|broken pipe|\b50[24]\b|gateway", re.I)
 # 送信先が受け付けなかったと分かる失敗（これ以外の失敗は結果不明として扱う）
 NOT_RUN_ERROR_RE = re.compile(r"\b(?:HTTP|status|Error)\s*:?\s*(?:4(?:0[0-7]|09|1\d|2\d)|503)\b|service unavailable|rate limit|forbidden|not found|permission denied|validation failed|unprocessable|could not resolve host|connection refused", re.I)
@@ -41,6 +42,7 @@ GRANT = "python3 -B <プラグインのルート>/scripts/yt.py approval grant -
 Obj = Dict[str, object]
 PrMetaFetcher = Optional[Callable[..., Dict[str, str]]]
 CiChecker = Optional[Callable[..., Optional[bool]]]
+DiffChecker = Optional[Callable[..., bool]]
 
 
 def _one_line(val: object) -> str:
@@ -135,6 +137,9 @@ def norm_target(raw: str, action: str = "") -> str:
         return (f"{repo.lower()}@{ref}" if SLUG_ONLY_RE.fullmatch(repo) else f"{os.path.realpath(os.path.expanduser(repo))}@{ref}")
     if s[:11].lower() == "gh-release:":  # タグは大文字と小文字を区別する
         return (s[:s.rindex(":")].lower() + s[s.rindex(":"):]) if GH_RELEASE_RE.fullmatch(s) else ""
+    if s[:12].lower() == "gh-workflow:":  # ワークフローファイル名は大文字と小文字を区別する
+        m_wf = GH_WORKFLOW_RE.fullmatch(s)
+        return f"gh-workflow:{m_wf.group(1).lower()}:{s.split(':', 2)[2]}" if m_wf else ""
     if s.startswith(("/", "~", "./", "../")):
         return os.path.normcase(os.path.realpath(os.path.expanduser(s)))
     return s.lower()
@@ -206,7 +211,9 @@ def _check_item_target_scope(doc_id: str, item: Obj, act: str, raw_target: str, 
     if SLUG_NUM_RE.fullmatch(key) and primary and not local_doc and (key not in primary or len(primary) > 1):
         return f"{pfx}対象（{key}）が項目の主対象（{', '.join(sorted(primary))}）と違います。対象ごとに項目を分けてください"
     m_rel = GH_RELEASE_RE.fullmatch(key)
-    if scope_known and scopes and not local_doc and key not in scopes and (m_rel.group(1) if m_rel else key).split("#")[0] not in scopes and not os.path.isabs(key):
+    m_wf = GH_WORKFLOW_RE.fullmatch(key)
+    base_scope = m_rel.group(1) if m_rel else (m_wf.group(1) if m_wf else key.split("#")[0])
+    if scope_known and scopes and not local_doc and key not in scopes and base_scope not in scopes and not os.path.isabs(key):
         return f"{pfx}target（{_one_line(raw_target)}）が項目の url・links・本文のどれとも結びつきません。対象の url か ID を項目に書いてください"
     return None
 
@@ -582,7 +589,7 @@ def _resolve_item(src: str, board_item: str) -> Tuple[Obj, str, str]:
     raise AssertionError
 
 
-def _merge_op_fields(op: Obj, item: Obj, entry: Obj, pr_meta_fetcher: PrMetaFetcher) -> None:
+def _merge_op_fields(op: Obj, item: Obj, entry: Obj, pr_meta_fetcher: PrMetaFetcher, diff_checker: DiffChecker = None) -> None:
     state = str(entry["state"]) if "state" in entry else str(item.get("state") or "")
     sha_cands = [state.split(":", 1)[0].strip()] + ([] if entry else [str(item.get("headRefOid") or "").strip()])
     board_sha = next((x.lower() for x in sha_cands if FULL_HEX_OID_RE.fullmatch(x)), "")
@@ -593,20 +600,23 @@ def _merge_op_fields(op: Obj, item: Obj, entry: Obj, pr_meta_fetcher: PrMetaFetc
     if isinstance(meta, dict) and meta.get("baseRepo") and str(meta["baseRepo"]).lower() != f"{owner}/{repo}":
         _fail(f"PR の base リポジトリ（{meta['baseRepo']}）が対象（{owner}/{repo}）と違います。{meta['baseRepo']}#{num} を対象にした項目で選ぶと通ります。")
     meta = meta if isinstance(meta, dict) else {}
-    cur = str(meta.get("headSha") or "").lower()
-    if FULL_HEX_OID_RE.fullmatch(cur) and cur != board_sha:
-        _fail(f"{op['key']} の現在の head（{cur[:12]}）がボードで選んだ時点の state（{board_sha[:12]}）から変わっています。最新の state で項目を出し直して選び直してもらうと通ります。")
     state_parts = state.split(":")
     state_base = state_parts[1].strip() if len(state_parts) >= 2 else ""
     board_base = str(entry.get("baseRefName") or state_base or ("" if entry and state_base else item.get("baseRefName")) or "").strip()
     if board_base and meta.get("baseRef") and str(meta["baseRef"]) != board_base:
         _fail(f"{op['key']} のマージ先（{meta['baseRef']}）がボードで選んだ時点（{board_base}）と違います。項目を出し直して選び直してもらうと通ります。")
-    op["headSha"], op["baseRef"] = board_sha, board_base or str(meta.get("baseRef") or "")
+    eff_base = board_base or str(meta.get("baseRef") or "")
+    cur = str(meta.get("headSha") or "").lower()
+    if FULL_HEX_OID_RE.fullmatch(cur) and cur != board_sha:
+        bsha = str(meta.get("baseSha") or "")
+        if not (callable(diff_checker) and eff_base and diff_checker(owner, repo, num, eff_base, board_sha, cur, timeout=6.0, base_sha=bsha) is True):
+            _fail(f"{op['key']} の現在の head（{cur[:12]}）がボードで選んだ時点の state（{board_sha[:12]}）から変わっています（base 取り込み以外の差分変化または未検証）。最新の state で項目を出し直して選び直してもらうと通ります。")
+    op["headSha"], op["baseRef"] = board_sha, eff_base
     flags = [f for k, f in (("allowSquash", "--squash"), ("allowMerge", "--merge"), ("allowRebase", "--rebase")) if str(meta.get(k)) == "true"]
-    op["command"] = f"gh pr merge {num} -R {owner}/{repo}{' ' + flags[0] if flags else ''} --match-head-commit {board_sha}"
+    op["command"] = f"gh pr merge {num} -R {owner}/{repo}{' ' + flags[0] if flags else ''} --match-head-commit {cur if FULL_HEX_OID_RE.fullmatch(cur) else board_sha}"
 
 
-def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -> int:
+def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None, diff_checker: DiffChecker = None) -> int:
     item, doc, _path = _resolve_item(args.from_board, args.board_item)
     reply, note = str(item.get("reply") or "").strip(), str(item.get("replyNote") or "").strip()
     if not _unhandled(item):
@@ -679,7 +689,7 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
                                      rawDrafts=raw_drafts, rawPairs=raw_pairs,
                                      title="" if len(ops_raw) > 1 else _ws(item.get("title")))
         if o["action"] == "merge":
-            _merge_op_fields(op, item, entry, pr_meta_fetcher)
+            _merge_op_fields(op, item, entry, pr_meta_fetcher, diff_checker=diff_checker)
         ops.append(op)
     rid = hashlib.sha256("\0".join([doc] + rid_reply).encode("utf-8")).hexdigest()[:16]
     adir = approval_dir()
@@ -730,12 +740,12 @@ def _transcript_outcome(tp: str, tool_use_id: str) -> str:
 
 
 def _merge_check(op: Obj, cmd_sha: str, fetchers: Obj, deadline: float) -> Optional[str]:
-    """マージの現在の head・base・--match-head-commit が承認時点（headSha）と一致し、必要なら CI が緑かを確かめる。"""
+    """マージの現在の head・base・--match-head-commit を確かめる（base 取り込みで head が進んだ場合は 3-dot 正規化 diff 不変＋CI 緑を要求）。"""
     op_sha = str(op.get("headSha") or "").lower()
     if not FULL_HEX_OID_RE.fullmatch(op_sha):
         return f"{op['key']} の承認記録に有効な head SHA がありません。state に SHA を入れて項目を出し直し、選んでもらうと通ります。"
     owner, repo, num = SLUG_NUM_RE.fullmatch(str(op["key"])).groups()  # type: ignore[union-attr]
-    meta_f, ci_f = fetchers.get("meta"), fetchers.get("ci")
+    meta_f, ci_f, diff_f = fetchers.get("meta"), fetchers.get("ci"), fetchers.get("diff_ok")
     rem = lambda: max(0.2, deadline - time.monotonic())
     meta = meta_f(owner, repo, num, timeout=min(4.0, rem())) if callable(meta_f) else {}
     head = str((meta or {}).get("headSha") or "").lower()
@@ -743,10 +753,15 @@ def _merge_check(op: Obj, cmd_sha: str, fetchers: Obj, deadline: float) -> Optio
         return f"GitHub から {op['key']} の現在の head を読めませんでした。通信を確かめて同じコマンドを再実行すると通ります。"
     if op.get("baseRef") and meta.get("baseRef") and str(meta["baseRef"]) != str(op["baseRef"]):
         return f"{op['key']} のマージ先（{meta['baseRef']}）がボードで選んだ時点（{op['baseRef']}）と違います。項目を出し直して選び直してもらうと通ります。"
+    if cmd_sha != head:
+        return f"--match-head-commit（{cmd_sha[:12]}）が {op['key']} の現在の head（{head[:12]}）と違います。現在の head（{head}）を指定するか `yt.py exec` で実行すると通ります。"
     if head != op_sha:
-        return f"{op['key']} の現在の head（{head[:12]}）がボードで選んだ時点（{op_sha[:12]}）から変わっています。最新の state で項目を出し直して選び直してもらうと通ります。"
-    if cmd_sha != op_sha:
-        return f"--match-head-commit（{cmd_sha[:12]}）が承認された head（{op_sha[:12]}）と違います。承認された SHA（{op_sha}）を指定するか `yt.py exec` で実行すると通ります。"
+        bref = str(op.get("baseRef") or meta.get("baseRef") or "")
+        bsha = str(meta.get("baseSha") or "")
+        if not (callable(diff_f) and bref and diff_f(owner, repo, num, bref, op_sha, head, timeout=min(5.0, rem()), base_sha=bsha) is True):
+            return f"{op['key']} の現在の head（{head[:12]}）がボードで選んだ時点（{op_sha[:12]}）から変わっています（base 取り込み以外の差分変化）。最新の state で項目を出し直して選び直してもらうと通ります。"
+        if not (callable(ci_f) and ci_f(owner, repo, num, timeout=min(4.0, rem())) is True):
+            return f"{op['key']} は base 取り込み後の head（{head[:12]}）で CI がまだ緑ではありません。必須チェック・plan がすべて緑になってから同じコマンドを再実行すると通ります。"
     if op.get("when") == "ci-green" and not (callable(ci_f) and ci_f(owner, repo, num, timeout=min(4.0, rem())) is True):
         return f"{op['key']} の CI がまだ緑ではありません（夜間委任の条件）。CI が通ってから同じコマンドを再実行すると通ります。"
     return None
@@ -928,7 +943,7 @@ def cmd_resolve(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: Optional[List[str]] = None, pr_meta_fetcher: PrMetaFetcher = None) -> int:
+def main(argv: Optional[List[str]] = None, pr_meta_fetcher: PrMetaFetcher = None, diff_checker: DiffChecker = None) -> int:
     p = argparse.ArgumentParser(prog="yt.py approval", description="ボードの返事から 1 回きりの承認記録を作り、実行状態を見る・直す")
     sub = p.add_subparsers(dest="cmd", required=True)
     gr = sub.add_parser("grant", help="ボードの返事（選んだ選択肢に束縛された全操作）を記録にする")
@@ -946,7 +961,7 @@ def main(argv: Optional[List[str]] = None, pr_meta_fetcher: PrMetaFetcher = None
     rv.add_argument("--doc-id", action="append", default=[])
     args = p.parse_args(argv)
     if args.cmd == "grant":
-        return cmd_grant(args, pr_meta_fetcher=pr_meta_fetcher)
+        return cmd_grant(args, pr_meta_fetcher=pr_meta_fetcher, diff_checker=diff_checker)
     if args.cmd == "resolve":
         return cmd_resolve(args)
     if args.cmd == "revoke":

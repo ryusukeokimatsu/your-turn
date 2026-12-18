@@ -1029,6 +1029,47 @@ def _emit_slim_writes(out, out_dir):
     return True
 
 
+RELEASE_LOCK_SECONDS = 900
+
+
+def mark_sent(args):
+    """会話で「答えた」を受けたとき、未処理かつ未ロックの REPLIED 項目を PROCESSING にする writes を出す。"""
+    board = load_board(args.board)
+    now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_ep = _parse_iso_epoch(now)
+    if now_ep is None:
+        sys.exit(f"mark-sent: --now が有効な ISO 8601 日時ではありません（{now!r}）")
+    out = []
+    for item_id in sorted(board.keys()):
+        if item_id.startswith("_"):
+            continue
+        item = board[item_id]
+        if not isinstance(item, dict):
+            continue
+        rep = str(item.get("repliedAt") or "").strip()
+        hnd = str(item.get("handledAt") or "").strip()
+        fwd = str(item.get("forwardedAt") or "").strip()
+        col = str(item.get("column") or "you").strip() or "you"
+        if not rep or (hnd and iso_ge(hnd, rep)):
+            continue
+        if fwd and ((col != "done" and iso_ge(fwd, rep)) or not hnd or iso_gt(fwd, hnd)):
+            continue
+        s_at = str(item.get("sentAt") or "").strip()
+        s_rep = str(item.get("sentRepliedAt") or "").strip()
+        if s_at and s_rep and iso_ge(s_rep, rep):
+            continue
+        out.append({"op": "update", "collection": "items", "doc_id": item_id, "data": {"sentAt": now, "sentRepliedAt": rep}})
+    if out:
+        existing_items = {k: v for k, v in board.items() if isinstance(v, dict)}
+        reply_lines, hard_problems, soft_problems = validate_write_docs(out, now_epoch=now_ep, existing_items=existing_items)
+        if reply_lines or hard_problems or soft_problems:
+            sys.exit("board-guard 事前検査で mark-sent を止めました:\n" + "\n".join(reply_lines + hard_problems + soft_problems))
+    if _emit_slim_writes(out, getattr(args, "out", "")):
+        return
+    json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
+    print()
+
+
 def receipt(args):
     board = load_board(args.board)
     try:
@@ -1085,6 +1126,10 @@ def main(argv=None, github_provider=None):
     w.add_argument("--now", default="")
     w.add_argument("--max-age-minutes", type=float, default=30.0)
     w.add_argument("--out", default="", help="書き込む中身を <フォルダ>/<項目の ID>.json に置き、write_db の batch に渡す file_path だけの writes を出す")
+    ms = sub.add_parser("mark-sent")
+    ms.add_argument("--board", required=True)
+    ms.add_argument("--now", default="")
+    ms.add_argument("--out", default="", help="writes --out と同じく、sentAt・sentRepliedAt だけの更新を <フォルダ>/<ID>.json に書き file_path だけの writes を出す")
     rc = sub.add_parser("receipt")
     rc.add_argument("--board", required=True)
     rc.add_argument("--sources", required=True)
@@ -1094,7 +1139,7 @@ def main(argv=None, github_provider=None):
     if a.cmd == "pending":
         pending(a, github_provider=github_provider)
         return
-    {"waiting": waiting, "writes": writes, "receipt": receipt}[a.cmd](a)
+    {"waiting": waiting, "writes": writes, "mark-sent": mark_sent, "receipt": receipt}[a.cmd](a)
 
 
 if __name__ == "__main__":

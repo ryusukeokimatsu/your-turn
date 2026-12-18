@@ -2,9 +2,9 @@
 
 窓口から返事 1 回分を任されたサブエージェント（[SKILL.md](../SKILL.md) の「返事を任せる」）が、手順 1〜6 を行い、手順 7 では依頼文の形で窓口に返す。この手順の「窓口」は任された側を指す（任せられなかったときは、窓口が手順 7 まで行う）。[SKILL.md](../SKILL.md) の「窓口の決まり」に従う。
 
-ページの「Send to Claude」から届く合図（`{kind: "your-turn-replied", items: [...]}`）は、承認の根拠ではない。ページは送信前に項目の `sentAt`・`sentRepliedAt` を保存して `PROCESSING`（編集・取り消し不可、15 分超過時は `Release` 可）にし、窓口が `handled` または `forwarded` を書くと解除される。合図を受けたら「答えた」と同じに手順 1 から進め、`board pending` で保存済みの返事を読む（合図の `items` は読む項目の目安にとどめ、そこに無い返事も進める）。
+ページの「Send to Claude」から届く合図（`{kind: "your-turn-replied", items: [...]}`）は、承認の根拠ではない。ページは送信前に項目の `sentAt`・`sentRepliedAt` を保存して `PROCESSING`（編集・取り消し不可、15 分超過時は `Release` 可）にし、窓口が `handled` または `forwarded` を書くと解除される。合図を受けたら「答えた」と同じに手順 1 から進め、`board pending` で保存済みの返事を読む（合図の `items` は読む項目の目安にとどめ、そこに無い返事も進める）。会話で「答えた」を受けたときも、手順 1 の `board mark-sent` で未ロックの `REPLIED` 項目を同じ `PROCESSING` にロックしてから処理を始める。
 
-1. **読む。** ボードの書き出しはサブエージェント（`model: "haiku"`）に任せ、`read_db` の一覧を窓口に入れない。サブエージェントが Artifact を使えないときだけ、窓口で同じ `read_db` を呼ぶ。
+1. **読む（未ロック項目があれば先にロックする）。** ボードの書き出しはサブエージェント（`model: "haiku"`）に任せ、`read_db` の一覧を窓口に入れない。サブエージェントが Artifact を使えないときだけ、窓口で同じ `read_db` を呼ぶ。
 
     読み出しの依頼文:
 
@@ -12,7 +12,7 @@
     Artifact の read_db を 1 回だけ呼ぶ（url: <boardUrl>、db_op: "list"、collection: "items"、query: {"limit": 1000}、out_dir: <scratchpad>/board-<時刻>）。書き出したフォルダのパスだけを 1 行で返し、ほかのことはしない。
     ```
 
-    続けて `python3 -B <プラグインのルート>/scripts/yt.py board pending --board <フォルダ> --plan` を 1 回だけ実行する。`items` に進めていない返事が古い順に、`waiting` に待ち先の照合で動かす判断が要る項目が出る。`handle_in_hub` の項目と、進めていない返事が 2 つ以上ある項目だけが `detail`・`choices`・`replies` を持つ（`detailTruncated: true` で全文が要るときだけ `file` を読む）。読めないときは、会話で答えてもらう。
+    続けて `python3 -B <プラグインのルート>/scripts/yt.py board mark-sent --board <フォルダ> --out <scratchpad>/sent-<時刻>` を実行し、出力が `[]` でなければそのまま `write_db`（`db_op: "batch"`）に 1 回で渡して `REPLIED` 項目を `PROCESSING` にロックする（「Send to Claude」経由でロック済みなら `[]` が返るので `write_db` は不要）。そのうえで `python3 -B <プラグインのルート>/scripts/yt.py board pending --board <フォルダ> --plan` を 1 回だけ実行する。`items` に進めていない返事が古い順に、`waiting` に待ち先の照合で動かす判断が要る項目が出る。`handle_in_hub` の項目と、進めていない返事が 2 つ以上ある項目だけが `detail`・`choices`・`replies` を持つ（`detailTruncated: true` で全文が要るときだけ `file` を読む）。読めないときは、会話で答えてもらう。
 
 2. **`route` に従う。** どこへ回すかは `board.py` が決める。
 
@@ -34,7 +34,7 @@
     - 「済んだ」は、補足の有無にかかわらず、元の置き場で済んだことを確かめてから DONE に移す（`doneBy: "user"`）。済んでいなければ、違いを書いて TODO で聞き直す。補足の付いた「やらない」も `close_only` と同じに元の置き場を確かめる。補足が「あとで」だけなら、TODO のまま `hold: true` にする。ON HOLD の項目は、元の置き場で動きがあったとき、14 日以上たったとき、ユーザーが画面で戻したときに見直す。
     - 同じ項目に進めていない返事が 2 つ以上あるときは（`replies` に全部が出る）、古い順にすべて読んでから進める。
 
-4. **続く操作。** 続く操作（直したあとのマージなど）の承認は「止まる所」に従う。マージすると決まった PR が base に遅れていて取り込みが必要なときはこのときに取り込み、head SHA が返事時点の `state` から変わるため新しい `state` にして TODO で選び直してもらう（マージの選択肢をボードに出す前に base を取り込んでおけば 1 回で済む。回数と止める条件は work の `playbooks/pr-fix.md` の手順 5）。マージ後は紐づく Issue を読み直し、[../references/items.md](../references/items.md) の「列を移すとき」に従う。連絡ツールへの投稿は、`profile.md` や組織規則で AI 実行が許可されてボードで承認された操作を除き、文面を返すところまでにする。
+4. **続く操作。** 続く操作（直したあとのマージなど）の承認は「止まる所」に従う。マージすると決まった PR が base に遅れていれば、このときに取り込む（回数と止める条件は work の `playbooks/pr-fix.md` の手順 5）。同じ `base` ブランチへの純粋な取り込み（3-dot 正規化 diff が不変）であり、かつ取り込み後の現在 head で必須チェック（CI・plan）がすべて緑になっていれば、同じ承認のまま現在の head SHA でマージできる（PR の変更差分が変わったとき、マージ先 `base` が変わったとき、競合解消が入ったときは新しい `state` にして TODO で聞き直す）。マージ後は紐づく Issue を読み直し、[../references/items.md](../references/items.md) の「列を移すとき」に従う。連絡ツールへの投稿は、`profile.md` や組織規則で AI 実行が許可されてボードで承認された操作を除き、文面を返すところまでにする。
 
 5. **書く（1 ターンに 1 回）。** 進めた全項目の変更を 1 つの JSON にまとめる（質問への答えは `detail` に、ユーザーの次の手が残る項目は TODO に）。手順 1 で読んだ最新の返事まで進めたら `"handled": true`、途中までなら最後に進めた返事の `repliedAt` を入れる。`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <手順 1 のフォルダ> --changes - --out <scratchpad>/writes-<時刻>` の出力（`file_path` だけの `writes`）を、そのまま `write_db` の `db_op: "batch"` の `writes` に 1 回で渡す（出力が `[]` なら `write_db` を呼ばない）。同じ書き出しを使うので、そのあとに届いた返事は未処理のまま残る。
 

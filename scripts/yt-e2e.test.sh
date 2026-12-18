@@ -44,6 +44,7 @@ GIT_AUTHOR_DATE="2026-12-01T00:00:00Z" GIT_COMMITTER_DATE="2026-12-01T00:00:00Z"
 SHA_BASE="0101010101010101010101010101010101010101"
 SHA_INIT="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 SHA_UPDATED="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+SHA_TAMPER="cccccccccccccccccccccccccccccccccccccccc"
 
 cat >"$WORK/gh-state.json" <<EOF
 {
@@ -56,6 +57,10 @@ EOF
 
 cat >"$WORK/bin/gh" <<EOF
 #!/bin/bash
+if [ "\$1" = "pr" ] && [ "\$2" = "checks" ]; then
+  printf '[{"bucket":"pass","state":"SUCCESS"}]\n'
+  exit 0
+fi
 if [ "\$1" = "api" ]; then
   ep=""
   accept_diff=0
@@ -81,15 +86,23 @@ if [ "\$1" = "api" ]; then
       jq -c '{allowMerge, allowSquash, allowRebase}' "$WORK/gh-state.json"
       exit 0
       ;;
-    "repos/acme/service/compare/${SHA_INIT}...${SHA_UPDATED}")
-      printf '{"status":"ahead","behind":0}\n'
+    "repos/acme/service/compare/${SHA_INIT}...${SHA_UPDATED}"|"repos/acme/service/compare/${SHA_BASE}...${SHA_UPDATED}"|"repos/acme/service/compare/${SHA_INIT}...${SHA_TAMPER}"|"repos/acme/service/compare/${SHA_BASE}...${SHA_TAMPER}")
+      if [ "\$accept_diff" = "1" ]; then
+        if [[ "\$ep" == *"${SHA_TAMPER}"* ]]; then
+          printf 'diff --git a/app.txt b/app.txt\nindex 111..999 100644\n--- a/app.txt\n+++ b/app.txt\n@@ -1 +1 @@\n-v1\n+tampered\n'
+        else
+          printf 'diff --git a/app.txt b/app.txt\nindex 222..333 100644\n--- a/app.txt\n+++ b/app.txt\n@@ -5 +7 @@\n-v1\n+v2\n'
+        fi
+      else
+        printf '{"status":"ahead","behind_by":0}\n'
+      fi
       exit 0
       ;;
-    "repos/acme/service/compare/${SHA_BASE}...${SHA_INIT}"|"repos/acme/service/compare/${SHA_BASE}...${SHA_UPDATED}"|"repos/acme/service/compare/main...${SHA_INIT}"|"repos/acme/service/compare/main...${SHA_UPDATED}")
+    "repos/acme/service/compare/${SHA_BASE}...${SHA_INIT}"|"repos/acme/service/compare/main...${SHA_INIT}"|"repos/acme/service/compare/main...${SHA_UPDATED}")
       if [ "\$accept_diff" = "1" ]; then
-        printf 'diff --git a/app.txt b/app.txt\n--- a/app.txt\n+++ b/app.txt\n@@ -1 +1 @@\n-v1\n+v2\n'
+        printf 'diff --git a/app.txt b/app.txt\nindex 111..222 100644\n--- a/app.txt\n+++ b/app.txt\n@@ -1 +1 @@\n-v1\n+v2\n'
       else
-        printf '{"status":"ahead","behind":0}\n'
+        printf '{"status":"ahead","behind_by":0}\n'
       fi
       exit 0
       ;;
@@ -377,15 +390,15 @@ check "E2E Step4: pending --plan が forward_session を返し、send_message �
   "$(jq -r '.items[0].route' <<<"$plan_json")|${msg_dec}|${memo_dec}" \
   "forward_session|passthrough|passthrough"
 
-# Step 5 (#261): 返事のあとに PR の head が進んだ（SHA_INIT → SHA_UPDATED）場合は古い state からの grant が拒否され、state と同じ head（SHA_INIT）のときだけ承認される
+# Step 5: 差分が変わった head（SHA_TAMPER）では古い state からの grant が止まり、Update branch で 3-dot 正規化 diff 不変の新 head（SHA_UPDATED）では通る
+jq --arg h "$SHA_TAMPER" '.head = $h' "$WORK/gh-state.json" >"$WORK/gh-state.tmp" && mv "$WORK/gh-state.tmp" "$WORK/gh-state.json"
+tamper_grant_rc=0
+python3 -B "$YT" approval grant --from-board "$WORK/board/items/pr-acme-service-10.json" >/dev/null 2>&1 || tamper_grant_rc=$?
 jq --arg h "$SHA_UPDATED" '.head = $h' "$WORK/gh-state.json" >"$WORK/gh-state.tmp" && mv "$WORK/gh-state.tmp" "$WORK/gh-state.json"
-stale_grant_rc=0
-python3 -B "$YT" approval grant --from-board "$WORK/board/items/pr-acme-service-10.json" >/dev/null 2>&1 || stale_grant_rc=$?
-jq --arg h "$SHA_INIT" '.head = $h' "$WORK/gh-state.json" >"$WORK/gh-state.tmp" && mv "$WORK/gh-state.tmp" "$WORK/gh-state.json"
 grant_json="$(python3 -B "$YT" approval grant --from-board "$WORK/board/items/pr-acme-service-10.json")"
 rec_cmd="$(jq -r '.ops[0].command' <<<"$grant_json")"
-check "E2E Step5: head 変化時は古い state からの grant が止まり、state 一致時は証跡 URL 補足つき返事から state の SHA の squash コマンドを返す" \
-  "$([ "$stale_grant_rc" -ne 0 ] && echo blocked || echo leaked)|$(jq -r '[.granted != "", (.ops[0].command | endswith("--squash --match-head-commit '"$SHA_INIT"'"))] | join("|")' <<<"$grant_json")" \
+check "E2E Step5: 差分改変 head は grant が止まり、Update branch（3-dot 正規化 diff 不変）の新 head では squash コマンドを返す" \
+  "$([ "$tamper_grant_rc" -ne 0 ] && echo blocked || echo leaked)|$(jq -r '[.granted != "", (.ops[0].command | endswith("--squash --match-head-commit '"$SHA_UPDATED"'"))] | join("|")' <<<"$grant_json")" \
   "blocked|true|true"
 
 # Step 6: update-branch 後の head（3-dot diff 不変）で allow、別 PreToolUse フックの deny では未実行に戻って再実行でき、PostToolUse で実行済みになり再送は止まる

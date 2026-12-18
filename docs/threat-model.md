@@ -25,7 +25,7 @@
 
 - **マージ**: PR のマージと自動マージ設定（`gh pr merge`・`gh api`・GitHub MCP・Linear MCP `merge_diff`）
 - **強制 push**: `git push --force` など履歴を書き換える push
-- **反映・削除**: デプロイ CLI・タスクランナー、`gh release` の作成・編集・削除・アセット操作、Issue 削除、Remote セッション削除
+- **反映・削除**: デプロイ CLI・タスクランナー、`gh workflow run|enable|disable` と `gh api` の workflow dispatches / `pending_deployments`（環境承認）、`gh release` の作成・編集・削除・アセット操作、Issue 削除、Remote セッション削除
 - **外部への書き込み**: PR レビュー・コメント・ラベル付与、Issue 作成・クローズ・完了系状態変更、チャット送信・投稿、参加者つき予定の作成
 
 次の操作は承認なしで通ります（別ホスト指定・ラッパー越し・`bash -c` や任意のコマンド置換内・複数操作の抱き合わせを除く）。
@@ -40,7 +40,7 @@
 - 窓口は `yt.py approval grant --from-board <項目ファイル>` で、`read_db` で書き出したボードの保存済み返事と選んだ選択肢の `choiceBindings` から操作ごとの承認記録を `~/.local/state/your-turn/approvals/` に作る（ローカルの写し単体からの項目 ID 発行は行わず、古い書き出しファイルを渡された場合も最新の写しと照合して処理済み返事を拒否する）。補足（`replyNote`）があれば記録の `evidenceNote` と出力の `replyNote` に残し、AI が補足を読んでメモ・証跡ならそのまま実行し、条件変更や質問なら TODO で聞き直す。
 - 承認済みの GitHub 操作（マージ・レビュー・コメント・起票・クローズ・ラベル・レビュアー・`gh release` の下書き公開／作成／削除）は `yt.py exec <承認ID>` が操作種別の対応表から直接引数を組んで検証・実行する（`gh release edit` による公開は対象がまだ `draft` でタグが一致することを実行直前に確かめる。`config.json` の `execPreflight` で事前検査コマンドも挟める）。Slack MCP やデプロイ CLI など表に無い操作も、同じ承認記録で停止ゲートが単一操作を直接 `allow` する。
 - 記録は時間では切れず、返事の取り消し・項目の書き換え・処理完了（`handled`）で失効する（ローカルの `write_db` は `board-guard` が即座に写しと完了済み記録を更新し、ブラウザ上の取り消しは次回の読み直し時に反映される）。
-- PR のマージはマージ先 `base` ブランチと GitHub 上の現在の head SHA（40 桁）および `--match-head-commit` が、すべて返事時点（`state`）と一致するときだけ通す（`"when": "ci-green"` は加えて CI 全通過を要求。返事のあとに追加 push や `base` 取り込みで head SHA が変わったときは最新の `state` で選び直す）。
+- PR のマージはマージ先 `base` ブランチが返事時点（`state`）と一致し、`--match-head-commit` が GitHub 上の現在の head SHA（40 桁）と一致したうえで、現在の head が返事時点の `headSha` と一致する（または現在の `base` を取り込んだだけで 3-dot 正規化 diff が不変かつ現在 head の CI が緑である）ときだけ通す（`"when": "ci-green"` は加えて常に CI 全通過を要求。PR 自身の差分が 1 バイトでも変わったときは最新の `state` で選び直す）。
 - 実行後フック（`stop-gate-post`・`stop-gate-failure`）が状態を更新する。送信先が拒否した失敗は再試行でき、結果不明（タイムアウト等）の操作は送信先を確認して `yt.py approval resolve` するまで止まる。`approval resolve --done` で完了にした操作と確認根拠（`--evidence`）は、承認記録ファイルが失効・削除されたあとも `~/.local/state/your-turn/resolved-approvals.jsonl` に追記保持される。
 
 ## 防ぐもの・防がないもの

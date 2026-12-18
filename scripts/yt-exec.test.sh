@@ -246,19 +246,26 @@ rc_base_chg, res_base_chg = exec_op.exec_approval(
 assert rc_base_chg == 1 and "マージ先" in res_base_chg["error"], res_base_chg
 rc_head_chg, res_head_chg = exec_op.exec_approval(
     g_upd["granted"],
-    fetchers={"meta": lambda o, r, n, timeout=6.0: {"headSha": sha_new, "baseRef": "main"}},
+    fetchers={"meta": lambda o, r, n, timeout=6.0: {"headSha": sha_new, "baseRef": "main"}, "diff_ok": lambda *a, **kw: False, "ci": lambda *a, **kw: True},
     runner=lambda argv: (0, "", ""),
     preflight_cmd="",
 )
 assert rc_head_chg == 1 and "変わっています" in res_head_chg["error"], res_head_chg
+rc_ci_pend, res_ci_pend = exec_op.exec_approval(
+    g_upd["granted"],
+    fetchers={"meta": lambda o, r, n, timeout=6.0: {"headSha": sha_new, "baseRef": "main"}, "diff_ok": lambda *a, **kw: True, "ci": lambda *a, **kw: False},
+    runner=lambda argv: (0, "", ""),
+    preflight_cmd="",
+)
+assert rc_ci_pend == 1 and "CI" in res_ci_pend["error"], res_ci_pend
 ran_upd = []
 rc_upd_ok, res_upd_ok = exec_op.exec_approval(
     g_upd["granted"],
-    fetchers={"meta": lambda o, r, n, timeout=6.0: {"headSha": sha, "baseRef": "main"}},
+    fetchers={"meta": lambda o, r, n, timeout=6.0: {"headSha": sha_new, "baseRef": "main"}, "diff_ok": lambda *a, **kw: True, "ci": lambda *a, **kw: True},
     runner=lambda argv: (ran_upd.append(argv), (0, "merged", ""))[1],
     preflight_cmd="",
 )
-assert rc_upd_ok == 0 and ran_upd[0][-2:] == ["--match-head-commit", sha], (res_upd_ok, ran_upd)
+assert rc_upd_ok == 0 and ran_upd[0][-2:] == ["--match-head-commit", sha_new], (res_upd_ok, ran_upd)
 
 # 3e. #245: deploy（gh-release:owner/repo:edit:<tag>）は isDraft=True かつ tagName 一致のときだけ --draft=false で公開する
 rel_item = write_item("rel-245.json", {
@@ -445,6 +452,17 @@ _, d_ra1 = exec_op.exec_approval(g_ra["granted"], op_num=1, dry_run=True)
 _, d_ra2 = exec_op.exec_approval(g_ra["granted"], op_num=2, dry_run=True)
 assert d_ra1["argv"] == ["gh", "api", "-X", "POST", "repos/acme/app/pulls/79/comments/3001/replies", "-f", "body=修正確認しました。"], d_ra1
 assert d_ra2["argv"] == ["gh", "pr", "review", "79", "-R", "acme/app", "--approve"], d_ra2
+
+from yt.packs.github import _canonicalize_pr_diff
+d_base = b"diff --git a/f.py b/f.py\nindex 1111111..2222222 100644\n--- a/f.py\n+++ b/f.py\n@@ -1,2 +1,2 @@ def foo():\n-    return 0\n+    return 1\n"
+d_offset = b"diff --git a/f.py b/f.py\nindex 3333333..4444444 100644\n--- a/f.py\n+++ b/f.py\n@@ -18,2 +24,2 @@ def foo():\n-    return 0\n+    return 1\n"
+d_indent = b"diff --git a/f.py b/f.py\nindex 3333333..4444444 100644\n--- a/f.py\n+++ b/f.py\n@@ -18,2 +24,2 @@ def foo():\n-    return 0\n+        return 1\n"
+d_mode = b"diff --git a/f.py b/f.py\nindex 3333333..4444444 100755\n--- a/f.py\n+++ b/f.py\n@@ -18,2 +24,2 @@ def foo():\n-    return 0\n+    return 1\n"
+d_other_fn = b"diff --git a/f.py b/f.py\nindex 3333333..4444444 100644\n--- a/f.py\n+++ b/f.py\n@@ -18,2 +24,2 @@ def bar():\n-    return 0\n+    return 1\n"
+assert _canonicalize_pr_diff(d_base) == _canonicalize_pr_diff(d_offset)
+assert _canonicalize_pr_diff(d_base) != _canonicalize_pr_diff(d_indent)
+assert _canonicalize_pr_diff(d_base) != _canonicalize_pr_diff(d_mode)
+assert _canonicalize_pr_diff(d_base) != _canonicalize_pr_diff(d_other_fn)
 
 print("OK_PY")
 PY
