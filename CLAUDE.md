@@ -5,7 +5,7 @@
 ## 譲れない境界原則
 
 1. **外部 CLI / MCP 固有のパーサを `your-turn` に増やさない**
-   - `scripts/yt/stop_gate.py` と `scripts/yt/path_guard.py` は、ボードに人が保存した返事を `yt.py approval grant --from-board` で記録にしたもの（操作の種類・対象・構造値・マージ先 `base`・現在の `--match-head-commit` に結び付き、操作ごとに 1 回）かつ単一実行エンベロープ（先頭の単純 `cd <dir> &&`・`"$(cat <<'EOF'...)"`・末尾 `2>&1` を許容）に一致するときだけ `allow` を返す。記録はあるが種類・構造値・実行状態などが合わないときは `deny`、ボードに無い操作・複合抱き合わせは `ask`（`worker-mode` では `deny`）で止め、どちらも理由の 1 行に通し方を出す。会話の発言を承認の根拠にしない。
+   - `scripts/yt/stop_gate.py` と `scripts/yt/path_guard.py` は、ボードに人が保存した返事を `yt.py approval grant --from-board` で記録にしたもの（操作の種類・対象・構造値・マージ先 `base`・返事時点の head SHA（`--match-head-commit`）に結び付き、操作ごとに 1 回）かつ単一実行エンベロープ（先頭の単純 `cd <dir> &&`・`"$(cat <<'EOF'...)"`・末尾 `2>&1` を許容）に一致するときだけ `allow` を返す。記録はあるが種類・構造値・head SHA・実行状態などが合わないときは `deny`、ボードに無い操作・複合抱き合わせは `ask`（`worker-mode` では `deny`）で止め、どちらも理由の 1 行に通し方を出す。会話の発言を承認の根拠にしない。
    - Bash の停止判定はクォート・リダイレクト・ヒアドキュメント境界を分離した各セグメントの先頭 `argv[0]` と最小限のサブコマンドで行い、`kubectl`・`terraform`・`KUBECONFIG`・環境別デプロイ制御・外部ツールの独自オプション値解析を `your-turn` 側で深追いしない。
    - 対象プロジェクト固有の安全境界は、**対象リポジトリ側の CI・GitHub Rulesets・Environments・lint・`CODEOWNERS`** へ置き、`retro` から強化 PR を提案して使うリポジトリ自体を育てる。
 2. **下流の自然言語ヒューリスティクスではなく上流スキーマで解決する**

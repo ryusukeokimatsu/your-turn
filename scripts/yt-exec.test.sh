@@ -219,7 +219,7 @@ ran_iss = []
 rc_iss, _ = exec_op.exec_approval(g_iss["granted"], runner=lambda argv: (ran_iss.append(argv), (0, "", ""))[1], preflight_cmd="")
 assert rc_iss == 0 and ran_iss[0] == ["gh", "issue", "create", "-R", "acme/app", "--title", "見出し付きの起票タイトル", "--body", "## 結論\n\n1行目\n2行目"], ran_iss
 
-# 3d. #246: 同一 baseRef 上で Update branch 等により新しい head SHA に進んでも現在の head SHA でマージでき、baseRef が変われば止まる
+# 3d. #261: マージ先 baseRef または現在の headSha が承認時点（state）から変わっていれば拒否し、一致するときだけ承認された headSha でマージする
 sha_new = "b" * 40
 upd_merge = write_item("upd-merge.json", {
     "id": "pr-acme-app-246",
@@ -239,19 +239,26 @@ g_upd = grant(upd_merge)
 assert g_upd.get("replyNote") == "告知した https://chat.example.com/c/1/p123456", g_upd
 rc_base_chg, res_base_chg = exec_op.exec_approval(
     g_upd["granted"],
-    fetchers={"meta": lambda o, r, n, timeout=6.0: {"headSha": sha_new, "baseRef": "release"}},
+    fetchers={"meta": lambda o, r, n, timeout=6.0: {"headSha": sha, "baseRef": "release"}},
     runner=lambda argv: (0, "", ""),
     preflight_cmd="",
 )
 assert rc_base_chg == 1 and "マージ先" in res_base_chg["error"], res_base_chg
+rc_head_chg, res_head_chg = exec_op.exec_approval(
+    g_upd["granted"],
+    fetchers={"meta": lambda o, r, n, timeout=6.0: {"headSha": sha_new, "baseRef": "main"}},
+    runner=lambda argv: (0, "", ""),
+    preflight_cmd="",
+)
+assert rc_head_chg == 1 and "変わっています" in res_head_chg["error"], res_head_chg
 ran_upd = []
 rc_upd_ok, res_upd_ok = exec_op.exec_approval(
     g_upd["granted"],
-    fetchers={"meta": lambda o, r, n, timeout=6.0: {"headSha": sha_new, "baseRef": "main"}},
+    fetchers={"meta": lambda o, r, n, timeout=6.0: {"headSha": sha, "baseRef": "main"}},
     runner=lambda argv: (ran_upd.append(argv), (0, "merged", ""))[1],
     preflight_cmd="",
 )
-assert rc_upd_ok == 0 and ran_upd[0][-2:] == ["--match-head-commit", sha_new], (res_upd_ok, ran_upd)
+assert rc_upd_ok == 0 and ran_upd[0][-2:] == ["--match-head-commit", sha], (res_upd_ok, ran_upd)
 
 # 3e. #245: deploy（gh-release:owner/repo:edit:<tag>）は isDraft=True かつ tagName 一致のときだけ --draft=false で公開する
 rel_item = write_item("rel-245.json", {

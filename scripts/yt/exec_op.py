@@ -73,7 +73,7 @@ def _pick_title_body(op: Obj) -> Tuple[str, str]:
 
 
 def _build_merge(ctx: Obj) -> BuildResult:
-    sha = str(ctx["head_sha"] or ctx["op"].get("headSha") or "")
+    sha = str(ctx["op"].get("headSha") or ctx["head_sha"] or "")
     if not sha:
         return None, "", f"{ctx['key']} の head SHA が承認記録にありません"
     cmd_str = str(ctx["op"].get("command") or "")
@@ -333,13 +333,11 @@ def exec_approval(
 
     head_sha = ""
     if target_op.get("action") == "merge":
-        owner, repo, num = SLUG_NUM_RE.fullmatch(str(target_op["key"])).groups()  # type: ignore[union-attr]
-        meta_f = fetchers.get("meta")
-        meta = meta_f(owner, repo, num, timeout=6.0) if callable(meta_f) else {}
-        head_sha = str((meta or {}).get("headSha") or target_op.get("headSha") or "").lower()
-        why = _merge_check(target_op, head_sha, fetchers, time.monotonic() + 10.0)
+        op_sha = str(target_op.get("headSha") or "").lower()
+        why = _merge_check(target_op, op_sha, fetchers, time.monotonic() + 10.0)
         if why:
             return 1, {"ok": False, "error": why}
+        head_sha = op_sha
     elif target_op.get("action") == "deploy":
         why_rel = _release_edit_check(target_op, fetchers)
         if why_rel:

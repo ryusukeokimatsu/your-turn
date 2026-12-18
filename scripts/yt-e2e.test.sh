@@ -377,13 +377,16 @@ check "E2E Step4: pending --plan が forward_session を返し、send_message �
   "$(jq -r '.items[0].route' <<<"$plan_json")|${msg_dec}|${memo_dec}" \
   "forward_session|passthrough|passthrough"
 
-# Step 5: マージ直前に base が進んで update-branch（head が SHA_INIT → SHA_UPDATED、同一 base 上で 3-dot diff は不変）
+# Step 5 (#261): 返事のあとに PR の head が進んだ（SHA_INIT → SHA_UPDATED）場合は古い state からの grant が拒否され、state と同じ head（SHA_INIT）のときだけ承認される
 jq --arg h "$SHA_UPDATED" '.head = $h' "$WORK/gh-state.json" >"$WORK/gh-state.tmp" && mv "$WORK/gh-state.tmp" "$WORK/gh-state.json"
+stale_grant_rc=0
+python3 -B "$YT" approval grant --from-board "$WORK/board/items/pr-acme-service-10.json" >/dev/null 2>&1 || stale_grant_rc=$?
+jq --arg h "$SHA_INIT" '.head = $h' "$WORK/gh-state.json" >"$WORK/gh-state.tmp" && mv "$WORK/gh-state.tmp" "$WORK/gh-state.json"
 grant_json="$(python3 -B "$YT" approval grant --from-board "$WORK/board/items/pr-acme-service-10.json")"
 rec_cmd="$(jq -r '.ops[0].command' <<<"$grant_json")"
-check "E2E Step5: 証跡 URL だけの補足つき返事から approval grant が通り、差分不変で進んだ現在の head の squash コマンドを返す" \
-  "$(jq -r '[.granted != "", (.ops[0].command | endswith("--squash --match-head-commit '"$SHA_UPDATED"'"))] | join("|")' <<<"$grant_json")" \
-  "true|true"
+check "E2E Step5: head 変化時は古い state からの grant が止まり、state 一致時は証跡 URL 補足つき返事から state の SHA の squash コマンドを返す" \
+  "$([ "$stale_grant_rc" -ne 0 ] && echo blocked || echo leaked)|$(jq -r '[.granted != "", (.ops[0].command | endswith("--squash --match-head-commit '"$SHA_INIT"'"))] | join("|")' <<<"$grant_json")" \
+  "blocked|true|true"
 
 # Step 6: update-branch 後の head（3-dot diff 不変）で allow、別 PreToolUse フックの deny では未実行に戻って再実行でき、PostToolUse で実行済みになり再送は止まる
 TP="$WORK/worker-transcript.jsonl"

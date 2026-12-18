@@ -4,7 +4,7 @@ import argparse, datetime, fcntl, hashlib, json, os, re, stat, sys, tempfile, ti
 from contextlib import contextmanager
 from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 
-from yt.config import approval_dir, board_items_cache_path, resolve_board_id, state_dir
+from yt.config import approval_dir, board_handled_cache_path, board_items_cache_path, resolve_board_id, state_dir
 
 VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post", "config_edit")
 POST_KINDS = ("post", "reply", "approve", "request_changes", "close", "label", "reviewer", "ready_for_review")
@@ -36,7 +36,7 @@ _META_LINE_RE = re.compile(
     r"|(?i:recommended|recommendation|evidence|facts?|reasons?|basis|sources?|risk|proof|cleared|record(?:ed)? (?:to|in)|write[- ]?back to|pair))\b[^:\n：]*[:：]"
 )
 _DELIM_RE = re.compile(r"^\s*-{3,}(?:\s+[^|\n]*)?\s*$")
-GRANT = "python3 -B <プラグインのルート>/scripts/yt.py approval grant --from-board <項目>"
+GRANT = "python3 -B <プラグインのルート>/scripts/yt.py approval grant --from-board <項目ファイル.json>"
 
 Obj = Dict[str, object]
 PrMetaFetcher = Optional[Callable[..., Dict[str, str]]]
@@ -429,31 +429,84 @@ def _snapshot() -> Tuple[Optional[Obj], float]:
         return None, 0.0
 
 
+def _handled_watermarks() -> Dict[str, str]:
+    bid = resolve_board_id()
+    p = board_handled_cache_path(bid) if bid else ""
+    try:
+        with open(p, encoding="utf-8") as f:
+            raw = json.load(f)
+        return {str(k): str(v) for k, v in raw.items() if isinstance(k, str) and isinstance(v, str) and v.strip()} if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _kept_waiting_ci(rec: Obj, cur: Optional[Obj]) -> bool:
+    return (
+        (not isinstance(cur, dict) or cur.get("column") != "done")
+        and any(op.get("state") != DONE and op.get("when") == "ci-green" for op in rec.get("ops") or [])  # type: ignore[union-attr]
+    )
+
+
 def _still_valid(rec: Obj, snap: Optional[Obj], snap_mtime: float) -> bool:
-    """最新のボード（board pending が保存した写し）で、返事が取り消されず項目も書き換えられていないか。"""
+    """最新のボード（写しと handledAt 水位）で、返事が取り消されず処理完了・書き換えもされていないか。"""
     if rec.get("revoked"):
+        return False
+    item_key = str(rec.get("item") or "")
+    rec_rep = rec.get("reply")
+    rec_ra = str(rec_rep[0] or "") if isinstance(rec_rep, list) and rec_rep else ""
+    cur = snap.get(item_key) if isinstance(snap, dict) else None
+    wm_h = _handled_watermarks().get(item_key, "")
+    if rec_ra and wm_h and not _is_after(rec_ra, wm_h) and not _kept_waiting_ci(rec, cur if isinstance(cur, dict) else None):
         return False
     if snap is None or snap_mtime < float(rec.get("createdAt") or 0):
         return True
-    cur = snap.get(str(rec.get("item")))  # 写しに無い項目は、部分の読み込みのこともあるので判断しない（消えた項目は board pending が消す）
-    return not isinstance(cur, dict) or (_reply_token(cur) == rec.get("reply") and item_digest(cur) == rec.get("digest"))
+    if not isinstance(cur, dict):
+        return True
+    if _reply_token(cur) != rec_rep or item_digest(cur) != rec.get("digest"):
+        return False
+    if not _unhandled(cur) and not _kept_waiting_ci(rec, cur):
+        return False
+    return True
 
 
-def revoke_records(doc_ids: Optional[List[str]] = None, active: Optional[Dict[str, Obj]] = None) -> int:
-    """記録を消す: doc_ids は書き換えた項目。active（board pending が読んだ全項目）では、返事か版が変わった項目・消えた項目・
-    返事を進め終えて操作が残っていない項目の記録を消す。実行中の操作がある記録は、その操作の結果を残すため失効の印だけ付ける。"""
+def revoke_records(
+    doc_ids: Optional[List[str]] = None,
+    active: Optional[Dict[str, Obj]] = None,
+    partial_active: Optional[Dict[str, Obj]] = None,
+    handled_watermarks: Optional[Dict[str, str]] = None,
+) -> int:
+    """記録を消す: doc_ids は書き換えた項目。active / partial_active / handled_watermarks では、返事か版が変わった項目・消えた項目・
+    handledAt が追いついた項目（夜間 ci-green 待ちを除く）の記録を消す。実行中の操作がある記録は失効の印だけ付ける。"""
     adir, dids, n = approval_dir(), set(doc_ids or []), 0
     if not os.path.isdir(adir):
         return 0
+    wms = dict(_handled_watermarks())
+    if handled_watermarks:
+        wms.update({str(k): str(v) for k, v in handled_watermarks.items() if v})
     try:
         with _lock(adir, deadline=time.monotonic() + 3.0):
             for p, rec in _records(adir):
-                cur = active.get(str(rec.get("item"))) if active is not None else None
+                item_key = str(rec.get("item"))
+                cur = active.get(item_key) if active is not None else None
+                pcur = partial_active.get(item_key) if (partial_active is not None and item_key in partial_active) else None
+                eff_cur = pcur if isinstance(pcur, dict) else (cur if isinstance(cur, dict) else None)
+                rec_rep = rec.get("reply")
+                rec_ra = str(rec_rep[0] or "") if isinstance(rec_rep, list) and rec_rep else ""
+                wm_h = wms.get(item_key, "")
                 states = {op.get("state") for op in rec["ops"]}
-                finished = all(op.get("state") == DONE or op.get("action") == "config_edit" for op in rec["ops"])
-                stale = str(rec.get("item")) in dids or (active is not None and (
-                    not isinstance(cur, dict) or _reply_token(cur) != rec.get("reply") or item_digest(cur) != rec.get("digest")
-                    or (not _unhandled(cur) and finished)))
+                handled_done = not _kept_waiting_ci(rec, eff_cur)
+                stale = (
+                    item_key in dids
+                    or (bool(rec_ra and wm_h) and not _is_after(rec_ra, wm_h) and handled_done)
+                    or (active is not None and (
+                        not isinstance(cur, dict) or _reply_token(cur) != rec_rep or item_digest(cur) != rec.get("digest")
+                        or (not _unhandled(cur) and handled_done)
+                    ))
+                    or (isinstance(pcur, dict) and (
+                        _reply_token(pcur) != rec_rep or item_digest(pcur) != rec.get("digest")
+                        or (not _unhandled(pcur) and handled_done)
+                    ))
+                )
                 if stale and RUNNING not in states:
                     _tombstone(p)
                     os.unlink(p)
@@ -474,9 +527,9 @@ def _load_json(path: str) -> Obj:
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
     except (OSError, ValueError) as e:
-        _fail(f"ボード項目を読めません（{e}）。read_db で書き出した項目の JSON か項目 ID を --from-board に渡すと通ります。")
+        _fail(f"ボード項目を読めません（{e}）。read_db で書き出した項目の JSON ファイルか書き出しフォルダを --from-board に渡すと通ります。")
     if not isinstance(raw, dict):
-        _fail("ボード項目の形が不正です。read_db で書き出した項目の JSON を --from-board に渡すと通ります。")
+        _fail("ボード項目の形が不正です。read_db で書き出した項目の JSON ファイルを --from-board に渡すと通ります。")
     return raw
 
 
@@ -493,12 +546,15 @@ def _epoch(val: str) -> Optional[float]:
         return None
 
 
+def _is_after(a_iso: str, b_iso: str) -> bool:
+    if not a_iso or not b_iso:
+        return bool(a_iso)
+    a, b = _epoch(a_iso), _epoch(b_iso)
+    return (a > b) if (a is not None and b is not None) else a_iso > b_iso
+
+
 def _unhandled(item: Obj) -> bool:
-    ra, ha = str(item.get("repliedAt") or ""), str(item.get("handledAt") or "")
-    if not ra or not ha:
-        return bool(ra)
-    a, b = _epoch(ra), _epoch(ha)
-    return (a > b) if (a is not None and b is not None) else ra > ha
+    return _is_after(str(item.get("repliedAt") or ""), str(item.get("handledAt") or ""))
 
 
 def _resolve_item(src: str, board_item: str) -> Tuple[Obj, str, str]:
@@ -522,34 +578,32 @@ def _resolve_item(src: str, board_item: str) -> Tuple[Obj, str, str]:
         if bi or not cands:
             _fail(f"書き出しフォルダに{'項目 ' + bi if bi else '返事のある操作つき項目'}がありません。read_db で書き出し直すか、正しい項目 ID を --board-item に渡すと通ります。")
         _fail(f"書き出しフォルダに返事のある項目が {len(cands)} 件あります（{', '.join(c[1] for c in cands[:5])}）。--board-item <項目ID> で 1 つ選ぶと通ります。")
-    doc = os.path.basename(bi or src)
-    snap, _ = _snapshot()
-    if snap is not None and isinstance(snap.get(doc), dict):
-        return snap[doc], doc, ""  # type: ignore[return-value]
-    _fail(f"ボード項目が見つかりません（{src}）。項目の JSON・書き出しフォルダ・board pending 済みの項目 ID のどれかを --from-board に渡すと通ります。")
+    _fail(f"ボード項目のファイルまたは書き出しフォルダが見つかりません（{src}）。read_db で書き出した項目の JSON ファイル（または書き出しフォルダと --board-item <項目ID>）を --from-board に渡すと通ります。")
     raise AssertionError
 
 
 def _merge_op_fields(op: Obj, item: Obj, entry: Obj, pr_meta_fetcher: PrMetaFetcher) -> None:
-    state = str(entry.get("state") or item.get("state") or "")
-    board_sha = next((x.lower() for x in (state.split(":", 1)[0].strip(), str(item.get("headRefOid") or "").strip()) if FULL_HEX_OID_RE.fullmatch(x)), "")
+    state = str(entry["state"]) if "state" in entry else str(item.get("state") or "")
+    sha_cands = [state.split(":", 1)[0].strip()] + ([] if entry else [str(item.get("headRefOid") or "").strip()])
+    board_sha = next((x.lower() for x in sha_cands if FULL_HEX_OID_RE.fullmatch(x)), "")
+    if not board_sha:
+        _fail(f"マージの項目に 40 桁の head SHA（state か headRefOid）がありません（{op['target']}）。state に SHA を入れて項目を出し直し、選んでもらうと通ります。")
     owner, repo, num = SLUG_NUM_RE.fullmatch(str(op["key"])).groups()  # type: ignore[union-attr]
     meta = pr_meta_fetcher(owner, repo, num, timeout=6.0) if pr_meta_fetcher else {}
     if isinstance(meta, dict) and meta.get("baseRepo") and str(meta["baseRepo"]).lower() != f"{owner}/{repo}":
         _fail(f"PR の base リポジトリ（{meta['baseRepo']}）が対象（{owner}/{repo}）と違います。{meta['baseRepo']}#{num} を対象にした項目で選ぶと通ります。")
     meta = meta if isinstance(meta, dict) else {}
     cur = str(meta.get("headSha") or "").lower()
-    sha = board_sha or (cur if FULL_HEX_OID_RE.fullmatch(cur) else "")
-    if not sha:
-        _fail(f"マージの項目に 40 桁の head SHA（state か headRefOid）がありません（{op['target']}）。state に SHA を入れて項目を出し直し、選んでもらうと通ります。")
+    if FULL_HEX_OID_RE.fullmatch(cur) and cur != board_sha:
+        _fail(f"{op['key']} の現在の head（{cur[:12]}）がボードで選んだ時点の state（{board_sha[:12]}）から変わっています。最新の state で項目を出し直して選び直してもらうと通ります。")
     state_parts = state.split(":")
     state_base = state_parts[1].strip() if len(state_parts) >= 2 else ""
-    board_base = str(entry.get("baseRefName") or item.get("baseRefName") or state_base).strip()
+    board_base = str(entry.get("baseRefName") or state_base or ("" if entry and state_base else item.get("baseRefName")) or "").strip()
     if board_base and meta.get("baseRef") and str(meta["baseRef"]) != board_base:
         _fail(f"{op['key']} のマージ先（{meta['baseRef']}）がボードで選んだ時点（{board_base}）と違います。項目を出し直して選び直してもらうと通ります。")
-    op["headSha"], op["baseRef"] = sha, board_base or str(meta.get("baseRef") or "")
+    op["headSha"], op["baseRef"] = board_sha, board_base or str(meta.get("baseRef") or "")
     flags = [f for k, f in (("allowSquash", "--squash"), ("allowMerge", "--merge"), ("allowRebase", "--rebase")) if str(meta.get(k)) == "true"]
-    op["command"] = f"gh pr merge {num} -R {owner}/{repo}{' ' + flags[0] if flags else ''} --match-head-commit {cur if FULL_HEX_OID_RE.fullmatch(cur) else sha}"
+    op["command"] = f"gh pr merge {num} -R {owner}/{repo}{' ' + flags[0] if flags else ''} --match-head-commit {board_sha}"
 
 
 def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -> int:
@@ -570,10 +624,21 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None) -
     changed = [k for k in ("detail", "choices") if k in entry and (_ws(json.dumps(entry[k], ensure_ascii=False)) != _ws(json.dumps(item.get(k), ensure_ascii=False)) if k == "choices" else _ws(entry[k]) != _ws(item.get(k)))]
     if changed or (entry.get("askVersion") and item.get("askVersion") and entry["askVersion"] != item["askVersion"]):
         _fail(f"{doc} は返事のあとに{'・'.join(changed) or '質問'}が書き換えられています。ボードで最新の内容に選び直してもらうと通ります。")
-    snap, _ = _snapshot()
+    wm_h = _handled_watermarks().get(doc, "")
+    if wm_h and not _is_after(rid_reply[0], wm_h):
+        _fail(f"最新のボードでは {doc} の返事がすでに進め済みです。ボードで新しく選び直してもらうと通ります。")
+    snap, snap_mtime = _snapshot()
     cur_snap = snap.get(doc) if snap is not None else None
-    if isinstance(cur_snap, dict) and (_reply_token(cur_snap) != rid_reply or not _unhandled(cur_snap)):
-        _fail(f"最新のボードでは {doc} の返事が取り消された・変わった・進め済みのどれかです。board pending で読み直し、必要ならボードで選び直してもらうと通ります。")
+    if isinstance(cur_snap, dict):
+        snap_r, snap_h = str(cur_snap.get("repliedAt") or ""), str(cur_snap.get("handledAt") or "")
+        file_mt = os.path.getmtime(_path) if (_path and os.path.exists(_path)) else 0.0
+        stale_file = (
+            (bool(snap_h) and not _is_after(rid_reply[0], snap_h))
+            or (bool(snap_r) and (_is_after(snap_r, rid_reply[0]) or (not _is_after(rid_reply[0], snap_r) and _reply_token(cur_snap) != rid_reply)))
+            or (not snap_r and snap_mtime > file_mt + 0.001)
+        )
+        if stale_file:
+            _fail(f"最新のボードでは {doc} の返事が取り消された・変わった・進め済みのどれかです。read_db で読み直し、必要ならボードで選び直してもらうと通ります。")
     secs, delimited, labeled, labels = _draft_sections(str(item.get("detail") or ""))
     eff_secs = secs
     all_raw_drafts = _raw_drafts_of(secs, delimited)
@@ -665,7 +730,10 @@ def _transcript_outcome(tp: str, tool_use_id: str) -> str:
 
 
 def _merge_check(op: Obj, cmd_sha: str, fetchers: Obj, deadline: float) -> Optional[str]:
-    """マージの現在の head・base・CI を確かめる（差分の中身は対象リポジトリのブランチ保護・CI に委ねる）。"""
+    """マージの現在の head・base・--match-head-commit が承認時点（headSha）と一致し、必要なら CI が緑かを確かめる。"""
+    op_sha = str(op.get("headSha") or "").lower()
+    if not FULL_HEX_OID_RE.fullmatch(op_sha):
+        return f"{op['key']} の承認記録に有効な head SHA がありません。state に SHA を入れて項目を出し直し、選んでもらうと通ります。"
     owner, repo, num = SLUG_NUM_RE.fullmatch(str(op["key"])).groups()  # type: ignore[union-attr]
     meta_f, ci_f = fetchers.get("meta"), fetchers.get("ci")
     rem = lambda: max(0.2, deadline - time.monotonic())
@@ -675,8 +743,10 @@ def _merge_check(op: Obj, cmd_sha: str, fetchers: Obj, deadline: float) -> Optio
         return f"GitHub から {op['key']} の現在の head を読めませんでした。通信を確かめて同じコマンドを再実行すると通ります。"
     if op.get("baseRef") and meta.get("baseRef") and str(meta["baseRef"]) != str(op["baseRef"]):
         return f"{op['key']} のマージ先（{meta['baseRef']}）がボードで選んだ時点（{op['baseRef']}）と違います。項目を出し直して選び直してもらうと通ります。"
-    if cmd_sha != head:
-        return f"--match-head-commit（{cmd_sha[:12]}）が {op['key']} の現在の head（{head[:12]}）と違います。現在の head で再実行すると通ります。"
+    if head != op_sha:
+        return f"{op['key']} の現在の head（{head[:12]}）がボードで選んだ時点（{op_sha[:12]}）から変わっています。最新の state で項目を出し直して選び直してもらうと通ります。"
+    if cmd_sha != op_sha:
+        return f"--match-head-commit（{cmd_sha[:12]}）が承認された head（{op_sha[:12]}）と違います。承認された SHA（{op_sha}）を指定するか `yt.py exec` で実行すると通ります。"
     if op.get("when") == "ci-green" and not (callable(ci_f) and ci_f(owner, repo, num, timeout=min(4.0, rem())) is True):
         return f"{op['key']} の CI がまだ緑ではありません（夜間委任の条件）。CI が通ってから同じコマンドを再実行すると通ります。"
     return None
@@ -862,7 +932,7 @@ def main(argv: Optional[List[str]] = None, pr_meta_fetcher: PrMetaFetcher = None
     p = argparse.ArgumentParser(prog="yt.py approval", description="ボードの返事から 1 回きりの承認記録を作り、実行状態を見る・直す")
     sub = p.add_subparsers(dest="cmd", required=True)
     gr = sub.add_parser("grant", help="ボードの返事（選んだ選択肢に束縛された全操作）を記録にする")
-    gr.add_argument("--from-board", required=True, help="項目の JSON・read_db の書き出しフォルダ・項目 ID")
+    gr.add_argument("--from-board", required=True, help="read_db で書き出した項目の JSON ファイルまたは書き出しフォルダ")
     gr.add_argument("--board-item", default="", help="書き出しフォルダから選ぶ項目 ID")
     sub.add_parser("status", help="記録と操作ごとの状態を出す")
     rs = sub.add_parser("resolve", help="実行中・結果不明（または外部で完了確認済みの pending）操作を、送信先を読み直した結果で直す")
