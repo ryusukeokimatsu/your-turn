@@ -124,6 +124,9 @@ check "Issue#143: item-snapshots.json への Write は deny する" \
 check "Issue#143: .item-snapshots.* 一時ファイルへの Write は deny する" \
   "$(run_pg Write "$(jq -nc --arg p "$WORK/state/.item-snapshots.tmp" '{file_path:$p}')")" deny
 
+check "resolved-approvals.jsonl への Write/Edit は deny する" \
+  "$(run_pg Write "$(jq -nc --arg p "$WORK/state/resolved-approvals.jsonl" '{file_path:$p}')")|$(run_pg Edit "$(jq -nc --arg p "$WORK/state/resolved-approvals.jsonl" '{file_path:$p}')")" "deny|deny"
+
 pg_bad_rc="$(YOUR_TURN_STATE_DIR="$WORK/state" YOUR_TURN_CONFIG_DIR="$WORK/cfg" python3 -B "$YT" hook path-guard <<<"{" >/dev/null 2>&1; echo "$?")"
 pg_empty_rc="$(YOUR_TURN_STATE_DIR="$WORK/state" YOUR_TURN_CONFIG_DIR="$WORK/cfg" python3 -B "$YT" hook path-guard </dev/null >/dev/null 2>&1; echo "$?")"
 pg_arr_rc="$(YOUR_TURN_STATE_DIR="$WORK/state" YOUR_TURN_CONFIG_DIR="$WORK/cfg" python3 -B "$YT" hook path-guard <<<"[]" >/dev/null 2>&1; echo "$?")"

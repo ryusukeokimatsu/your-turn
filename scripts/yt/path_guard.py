@@ -90,7 +90,7 @@ def _is_internal_state_file(resolved: str, sdir_real: str) -> bool:
         return False
     bn = _norm_cmp(os.path.basename(resolved))
     return (
-        bn in ("retro-state.json", ".decisions.lock", "item-snapshots.json")
+        bn in ("retro-state.json", ".decisions.lock", "item-snapshots.json", "resolved-approvals.jsonl")
         or bn.startswith(".retro-state.")
         or bn.startswith(".item-snapshots.")
         or (bn.startswith("decisions-") and bn.endswith(".jsonl"))

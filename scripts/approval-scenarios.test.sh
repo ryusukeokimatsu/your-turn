@@ -874,7 +874,27 @@ def scenario_12_unknown_result_needs_recheck_before_retry() -> Tuple[bool, str]:
         raise RuntimeError("threat-model hole: pending op resolved --done still ran afterwards")
     if env.bash("toolu_s12_c_after", 'gh pr close 162 -R acme/webapp -c "v4.0.0 で公開完了"')[0] != "allow":
         return False, "close after op 1 resolved --done --evidence did not pass"
-    return True, "timeout/interrupt -> deny with resolve hint; --not-done allows 1 retry; pending --done --evidence consumes & unblocks close"
+    # handledAt 更新後の board pending（revoke_records）で承認記録 .json が .used に置き換わり削除されても、resolved-approvals.jsonl に記録と根拠が残る
+    with open(p3, encoding="utf-8") as f:
+        it3 = json.load(f)
+    it3["handledAt"] = it3["repliedAt"]
+    with open(p3, "w", encoding="utf-8") as f:
+        json.dump(it3, f, ensure_ascii=False)
+    env.yt(["board", "pending", "--board", os.path.join(env.base, "board"), "--plan"])
+    if os.path.isfile(os.path.join(env.appr_dir, f"{rid3}.json")) or not os.path.isfile(os.path.join(env.appr_dir, f"{rid3}.used")):
+        return False, "handled record was not revoked to .used tombstone"
+    rlog = os.path.join(env.state_dir, "resolved-approvals.jsonl")
+    if not os.path.isfile(rlog):
+        return False, "resolved-approvals.jsonl was not created"
+    with open(rlog, encoding="utf-8") as f:
+        entries = [json.loads(ln) for ln in f if ln.strip()]
+    hit3 = [e for e in entries if e.get("record") == rid3]
+    if len(hit3) != 1 or hit3[0].get("prevState") != "pending" or hit3[0].get("evidence") != "https://github.com/acme/webapp/releases/tag/v4.0.0":
+        return False, f"resolved-approvals.jsonl missing persisted evidence after revoke: {entries!r}"
+    hit2 = [e for e in entries if e.get("record") == rid2]
+    if len(hit2) != 1 or hit2[0].get("prevState") != "unknown":
+        return False, f"resolved-approvals.jsonl missing interrupt --done entry: {entries!r}"
+    return True, "timeout/interrupt -> deny with resolve hint; --not-done allows 1 retry; pending --done --evidence consumes, unblocks close, and persists in resolved-approvals.jsonl across revoke"
 
 
 def scenario_13_overnight_delegation_runs_on_ci_green_in_a_watch_turn() -> Tuple[bool, str]:
