@@ -6,26 +6,22 @@
 
 <p align="center"><strong>Open your board in the morning to find the decisions waiting on you — each with sources and options ready to pick.</strong><br><a href="README.md">日本語</a></p>
 
-YOUR TURN!!! is a Claude Code plugin that gathers pending decisions from parallel worker sessions and connected tools (GitHub, Linear, Slack, etc.) onto one personal board. Save your choice on the board and press "Send to Claude" (or send "Replied" in chat), and Claude executes approved actions or dispatches worker sessions using the saved reply.
+YOUR TURN!!! is a Claude Code plugin that gathers pending human decisions from connected tools (GitHub, Linear, Slack, calendar, etc.) and parallel worker sessions onto one personal board. Review the linked sources, recommendation, and full outgoing draft, save your choice, and press "Send to Claude" (or send "Replied" in chat) to run approved actions or dispatch worker sessions from your saved reply.
 
-Recommendation adoptions, deferrals, multi-round agreements, post-adoption reversals, chat decisions, and failed autonomous runs accumulate in your local decision log. You use that evidence to push guardrails into target repositories and team workflows — and to revisit or retire guardrails once they become obsolete or noisy — continuously growing the boundary of what to delegate and where to stop. Production measurements are summarized in [this write-up](https://zenn.dev/ryskokmt/articles/db91969413acf9).
+Board replies (adoptions, pushbacks, deferrals, multi-round agreements), chat decisions, and failed autonomous runs accumulate in your local decision log. `/your-turn:retro` measures adoption and reversal rates, failure hotspots, unused permissions, and zero-fire hooks so you can turn recurring pushbacks and failures into repository CI, lint, or Rulesets — and retire noisy sources or obsolete guardrails — updating what you delegate and where Claude stops.
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! board view"></p>
 
 ## Install
 
-Prerequisites: Claude Code on macOS / Linux, `python3`, and `gh` (after `gh auth login`) plus `git` if you use GitHub.
+See [docs/configuration.md](docs/configuration.md#前提環境) for prerequisites.
 
 ```bash
 claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-After installing, run `/your-turn:setup` in the Claude Code desktop app to configure your connectors, human decision boundary (`~/.config/your-turn/config.json`, `profile.md`), and board URL (for version pinning, see [docs/configuration.md](docs/configuration.md#版を固定して入れる)).
-
-The decision board and parallel worker sessions run in desktop app sessions.
-
-To also operate it from your phone, see [Operating from Your Phone](docs/daily-guide.en.md#tips-operating-from-your-phone).
+After installing, run `/your-turn:setup` in the Claude Code desktop app to configure your connectors, human decision boundary (`~/.config/your-turn/config.json`, `profile.md`), and board URL (version pinning: [docs/configuration.md](docs/configuration.md#版を固定して入れる); mobile use: [docs/daily-guide.en.md](docs/daily-guide.en.md#tips-operating-from-your-phone)).
 
 ## Docs
 
@@ -33,12 +29,12 @@ To also operate it from your phone, see [Operating from Your Phone](docs/daily-g
 - [docs/configuration.md](docs/configuration.md) — Configuration (Japanese)
 - [docs/faq.md](docs/faq.md) — FAQ & troubleshooting (Japanese)
 - [docs/uninstall.md](docs/uninstall.md) — Update, export & uninstall (Japanese)
-- [docs/output-usage.md](docs/output-usage.md) — Using your decision history (Japanese)
-- [docs/threat-model.md](docs/threat-model.md) — How it works & approval boundaries (Japanese)
+- [docs/output-usage.md](docs/output-usage.md) — Using your decision history & examples (Japanese)
+- [docs/threat-model.md](docs/threat-model.md) — Architecture & approval boundaries (Japanese)
 - [docs/lifecycle.md](docs/lifecycle.md) — Item lifecycle (Japanese)
 - [docs/skills.md](docs/skills.md) — Bundled skills (Japanese)
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Contributing (Japanese)
 
 ## License
 
-Licensed under the [MIT License](LICENSE). Copyright and license notices for adapted [pstack](https://github.com/cursor/plugins) material are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT License](LICENSE). Copyright and license notices for adapted [pstack](https://github.com/cursor/plugins) material are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,44 +1,44 @@
 # YOUR TURN!!! 設定
 
-前提環境、作られるもの、設定キー、別の形での導入をまとめます。設定キーの既定値と意味は、この文書の「設定キー」の表が正本です。
+前提環境、作られるファイル、設定キーの仕様と別の導入形態をまとめます。設定キーの既定値と意味はこの文書の「設定キー」が正本です。
 
 ## 前提と作られるもの
 
 ### 前提環境
 
 - **Claude Code**: 別セッション起動と Artifact ツールを使うためデスクトップアプリを推奨。Artifact 非対応環境では会話への Markdown 出力で動作する
-- **必須ツール**: `python3`, および `gh auth login` で認証済みの `gh` と `git`（config.json で packs.github を false にした場合は `gh`・`git` とも不要）
+- **必須ツール**: Python 3.9 以上の `python3`, および `gh auth login` で認証済みの `gh` と `git`（config.json で packs.github を false にした場合は `gh`・`git` とも不要）
 - **使う連携ごとの前提**: `profile.md` で有効にした連携についてのみ必要となり、使わない連携は不要
   - **MCP 連携**: `Linear`, `Jira`, `Notion`, `Slack`, `Chatwork`, `Discord`, `Teams`, `Google Calendar`, `Outlook` のうち使うものの MCP サーバー接続と本人ログイン
-  - **外部モデル CLI**: 外部モデル連携を有効にしたとき（下の「任意機能パック」）だけ、`codex` または `agy` と本人ログインが必要。`~/.claude/settings.json` の `permissions.deny` でも遮断できる
+  - **外部モデル CLI**: 外部モデル連携を有効にしたときだけ、`codex` または `agy` と本人ログインが必要。`~/.claude/settings.json` の `permissions.deny` でも遮断できる
   - **ローカルの置き場**: `profile.md` で `なし` 以外を指定した場合のみ、`メモの置き場` と `振り返りの置き場` のフォルダが必要
 
 ### 作られるもの
 
 | 場所 | 内容 |
 |---|---|
-| Claude Code Plugin | スキル群と、`hooks/hooks.json` に登録したフック（`scripts/yt.py hook` の `session-start`・`board-guard`・`path-guard`・`post-bash`・`post-bash-failure`・`stop-check`） |
+| Claude Code Plugin | スキル群（[skills.md](skills.md)）と `hooks/hooks.json` の同梱フック（[threat-model.md](threat-model.md)） |
 | `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json` と `profile.md` を作成。個人フック `~/.claude/hooks/` などの設定は含まれない |
-| `claude.ai` | 自分専用のボード用 Artifact。全項目・返事履歴・アーカイブは本人の Artifact DB に保存され、再導入や別端末でも同じ `boardUrl` から復元される |
-| `~/.local/state/` | 判断履歴・ボード写し・未 push 検知などの手元の状態（一覧は [uninstall.md](uninstall.md#完全アンインストールする)） |
+| `claude.ai` | 個人専用のボード用 Artifact。項目・返事履歴・アーカイブは本人の Artifact DB に保存され、再導入や別端末でも同じ `boardUrl` から復元される |
+| `~/.local/state/` | 判断履歴・ボード写し・排他ロック・未 push 検知などのローカル状態（パス一覧は [uninstall.md](uninstall.md#完全アンインストールする)） |
 
 ## 設定キー
 
-プラグイン本体は更新で上書きされるため編集せず、`~/.config/your-turn/config.json` と `profile.md` に書きます。`/your-turn:setup` で更新するか、ファイルを直接編集します。
+設定は `~/.config/your-turn/config.json` と `profile.md` に書きます（`/your-turn:setup` で差分更新するか直接編集します）。
 
 | 対象 | 書く場所 | 既定値 | 設定の書き方 |
 |---|---|---|---|
 | **連携ツールと読む範囲** | `profile.md` | 接続済みツールから自動選択（連絡ツールの新規収集は直近 3 日、3 日超空き時は前回収集以降） | `課題の置き場`・`連絡ツール`（対象範囲や収集日数の上書きも可）・`予定ツール`・`メモの置き場`・`振り返りの置き場` を箇条書きで指定し、使わない項目は `なし` と書く |
-| **会話の口調** | `profile.md` の `- 会話の口調:` | 標準文体で注入なし | `ギャル口調` や好みの口調を記載する。未記入・`標準`・`なし` では口調を注入しない。コード・PR・Issue・文書は常に標準文体になる |
-| **止まる条件と委任の強さ** | `profile.md` の `- 委任の強さ:` と `- 優先する規則:` | [stop-rules.md](../skills/board/references/stop-rules.md) を下限とし、`委任の強さ` は `標準` | `標準` は 4 条件で止まり、draft PR の作成や bot のレビュー対応は聞かずに進める。`慎重` は加えて PR の draft 解除と Issue の状態変更でも確認する。`最小委任` は加えてブランチへの push・draft PR の作成・bot スレッドへの返信など外部に残る書き込みをすべて確認する。どれを選んでも下限は緩まない。`優先する規則` には自分のルールファイルと節名を追加の制約として書く |
-| **スキルの基準** | `config.json` の `requiredSkills` と `profile.md` | 同梱の `principles`・`pair` を読ませる | 併用は `["your-turn:principles", "my-plugin:principles"]` のように実在スキル名を並べて追加フォルダを `profile.md` に書く。差し替えは自前スキル名のみを指定し、外部 CLI を禁止する環境では `pair` を空配列にしない |
-| **任意機能パック** | `config.json` の `packs`（`github`・`pair`） | `github: true`、`pair: false` | `packs.github` を `false` にすると GitHub の収集・PR 操作・`gh` の検査を省く。`packs.pair` は外部モデル CLI の有効・無効で、真偽値を書けば `profile.md` の `外部モデル（pair）` より優先する |
-| **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | `packs.pair` が未指定のときに使う。Codex や `agy` を呼ぶなら `使う` と書き、`agy --settings` に渡す許可 JSON のパスがあれば併記する |
-| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `"off"` | 既定 `"off"` は `decide` 項目の書き込みに `pair` 欄を強制しない。`"all"`（または `true`）で常時強制、`"auto"` で外部モデル（`pair`）有効時のみ強制できる |
-| **証跡 URL 接頭辞** | `config.json` の `evidenceUrlPrefixes`（旧 `approvalEvidenceUrlPrefixes` も互換） | `[]` | `https://...` の接頭辞の配列。振り返り（`retro`）の判断分類で、補足（`replyNote`）がこの URL だけの返事を修正なしの採用（`adopted_clean`）として扱う |
-| **撤回判定ウィンドウ** | `profile.md` の `- 撤回判定ウィンドウ:` | `7日` | 採用した推奨への撤回チェック期間を `14日` のように日数で指定する |
-| **振り返りの促し** | `profile.md` の `- 振り返りの促し:` | `20件 / 14日`（未集計件数かつ経過日数の AND） | 朝のボード更新報告に `/your-turn:retro` の案内を 1 行添える目安を `30件 / 30日` のように指定する。無効にする場合は `なし` と書く（ボードの TODO は作らず自動起動もしない） |
-| **同時作業セッション上限** | `profile.md` の `- 同時作業セッション上限:` | `5`（窓口のほかに動いている `working` セッション数） | 同時に動かす作業セッション数の上限を整数で指定する。上限に達している分は開始を見送り、枠が空いたら順に始める |
+| **会話の口調** | `profile.md` の `- 会話の口調:` | 標準文体（注入なし） | `ギャル口調` や任意の口調を書く。未記入・`標準`・`なし` では注入しない。コード・PR・Issue・文書は常に標準文体になる |
+| **止まる条件と委任の強さ** | `profile.md` の `- 委任の強さ:` と `- 優先する規則:` | [stop-rules.md](../skills/board/references/stop-rules.md) の 4 条件を下限とし、`委任の強さ` は `標準` | `標準` は 4 条件で止まり、draft PR 作成や bot レビュー対応は聞かずに進める。`慎重` は加えて PR の draft 解除と Issue の状態変更で確認する。`最小委任` は加えてブランチ push・draft PR 作成・bot スレッド返信など外部に残る書き込みをすべて確認する。`優先する規則` には追加の個人ルールファイルと節名を書く |
+| **スキルの基準** | `config.json` の `requiredSkills` と `profile.md` | 同梱の `principles`・`pair` | 併用は `["your-turn:principles", "my-plugin:principles"]` のように並べ、追加パスを `profile.md` に書く。差し替えは自前スキル名のみを指定する（外部 CLI を禁止する環境でも `pair` は空配列にしない） |
+| **任意機能パック** | `config.json` の `packs`（`github`・`pair`） | `github: true`、`pair: false` | `packs.github: false` で GitHub の収集・PR 操作・`gh` 点検を無効化する。`packs.pair` は外部モデル CLI 利用の有効・無効で、真偽値を指定した場合は `profile.md` の `外部モデル（pair）` より優先する |
+| **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | `packs.pair` 未指定時に参照する。`codex` や `agy` を呼ぶ場合は `使う` と書き、`agy --settings` に渡す許可 JSON パスがあれば併記する |
+| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `"off"` | `"off"` は TODO に出す `decide` のおすすめ項目（「残す先:」を含む項目）に `pair` 欄を強制しない。`"all"`（または `true`）で常時要求、`"auto"` で外部モデル（`pair`）有効時のみ要求する |
+| **証跡 URL 接頭辞** | `config.json` の `evidenceUrlPrefixes` | `[]` | `https://...` の接頭辞配列。`retro` の判断分類で、補足（`replyNote`）がこの URL のみの返事を無修正採用（`adopted_clean`）として扱う |
+| **撤回判定ウィンドウ** | `profile.md` の `- 撤回判定ウィンドウ:` | `7日` | `retro reversals` が検証可能な採用を撤回率の分母に入れるまでの経過日数を `14日` のように指定する（期間未満の確定 revert は分母外の早期確定として表示） |
+| **振り返りの促し** | `profile.md` の `- 振り返りの促し:` | `20件 / 14日`（未集計件数かつ経過日数の AND） | ボード更新報告に `/your-turn:retro` の案内を 1 行添えるしきい値を `30件 / 30日` のように指定する。無効化は `なし` |
+| **同時作業セッション上限** | `profile.md` の `- 同時作業セッション上限:` | `5`（窓口以外の稼働中セッション数） | 同時に起動する作業セッション数の上限を整数で指定する。上限到達分は枠が空いてから起動する |
 
 ### 設定ファイルの最小例
 
@@ -79,7 +79,7 @@
 
 ### 確認を減らす `permissions.allow` の例
 
-個別ツールの実行可否は Claude Code 本体の `permissions` と `autoMode` が判定します（役割分担は [threat-model.md](threat-model.md)）。窓口で毎回使う読み取り専用の確認操作を `~/.claude/settings.json` の `permissions.allow` に入れると確認が減ります。`permissions.allow` に入れたツールは `autoMode` の審査も素通りするため、マージ・強制 push・外部投稿や新規セッション作成などの副作用を伴う操作は `permissions.allow` に入れず、`autoMode` のルールまたは通常の確認に委ねます。
+個別コマンド・ツールの実行可否は Claude Code 本体の `permissions` と `autoMode` が判定します（境界は [threat-model.md](threat-model.md)）。窓口が使う読み取り系の操作を `~/.claude/settings.json` の `permissions.allow` に登録すると都度の確認を省けます。`permissions.allow` は `autoMode` の審査も省略するため、マージ・外部投稿・セッション作成など副作用のある操作は入れません。
 
 ```json
 {
@@ -97,7 +97,7 @@
 
 ### 版を固定して入れる
 
-`claude plugin marketplace add ryusukeokimatsu/your-turn` は既定ブランチを追います。リリースの版に固定するときは、`~/.claude/settings.json` の `extraKnownMarketplaces` に `ref`（タグ）を書き、版を上げるときはこの `ref` を書き換えてから `claude plugin update your-turn@your-turn` を実行します。
+`claude plugin marketplace add ryusukeokimatsu/your-turn` は既定ブランチを追跡します。特定のリリース版に固定する場合は、`~/.claude/settings.json` の `extraKnownMarketplaces` に `ref`（タグ）を指定し、更新時は `ref` を書き換えてから `claude plugin update your-turn@your-turn` を実行します。
 
 ```json
 {
@@ -111,25 +111,19 @@
 
 ## 別の形での導入
 
-### ローカル開発クローンからの読み込み
+### ローカルクローンからの読み込み
 
-ローカルのクローンを直接読ませ、`git pull` をそのまま反映させるときは `claude plugin marketplace add <ローカルパス>` を実行します。
+手元のクローンを直接読み込ませる場合は `claude plugin marketplace add <ローカルパス>` を実行します。
 
 ### Codex CLI・Antigravity・Agent Skills 単体利用
 
-1. リポジトリをクローンして `skills/*` をスキル単位でリンクするか、`gh skill install` で入れます。
-   - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、`~/.codex/AGENTS.md` から止まる条件の [stop-rules.md](../skills/board/references/stop-rules.md) と、置き場の決まりの [records.md](../skills/principles/references/records.md) を参照させる
-   - **Antigravity**: `~/.gemini/config/skills/` に `your-turn/skills/*` をリンクし、`~/.gemini/config/AGENTS.md` から同じ 2 つ（止まる条件と置き場の決まり）を参照させる
-   - **`gh skill` で入れる**: 同名のスキルが無いことを確かめて次を実行する。`scripts/yt.py` とフックは入らないため、使うならプラグインかクローンを併用する
+1. リポジトリをクローンして `skills/*` をリンクするか、`gh skill install` で導入します。
+   - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、`~/.codex/AGENTS.md` から [stop-rules.md](../skills/board/references/stop-rules.md) と [records.md](../skills/principles/references/records.md) を参照させる
+   - **Antigravity**: `~/.gemini/config/skills/` に `your-turn/skills/*` をリンクし、`~/.gemini/config/AGENTS.md` から同じ 2 ファイルを参照させる
+   - **`gh skill` で導入する**: `--agent` には対象エージェント（`claude-code` や `codex` など）を指定する。`gh skill` はスキルファイルのみを配置し `scripts/yt.py` と同梱フックを含まないため、`setup` や `board` / `retro` のスクリプトを使う場合は手元のクローンも残して併用する
      ```bash
      for s in setup help board work retro principles review pair; do
-       gh skill install ryusukeokimatsu/your-turn "$s" --agent claude-code --scope user
+       gh skill install ryusukeokimatsu/your-turn "$s" --agent <対象エージェント> --scope user
      done
      ```
-2. 新しいセッションで `setup` スキルを実行して `config.json` と `profile.md` を作ります。この形ではフックは動きません。
-
-### 手動で登録していた旧版から移る
-
-1. `~/.claude/settings.json` の `hooks` から `board-guard.sh` と `skill-nudge.sh` を消す。
-2. `~/.claude/skills/` から `ryusukeokimatsu/your-turn` 由来のスキルフォルダを消す。
-3. `~/.claude/CLAUDE.md` に見本から写した節があれば消す。`boardUrl` とクラウド上のデータはそのまま使えます。
+2. 新しいセッションで `setup` スキルを実行して `config.json` と `profile.md` を作成します。単体利用ではプラグイン同梱フックは動作しません。
