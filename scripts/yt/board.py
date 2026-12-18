@@ -55,7 +55,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from yt.approval import choice_bindings_has_action, strip_tombstones_dict, validate_item_choice_bindings_scope
-from yt.board_guard import _parse_iso_epoch, iso_ge, iso_gt, save_board_snapshot_for_guard, validate_write_docs
+from yt.board_guard import _parse_iso_epoch, iso_ge, iso_gt, save_board_snapshot_for_guard, specific_target_url, validate_write_docs
 from yt.config import config_paths, resolve_board_id
 from yt.decisions import sync_board_decisions
 from yt.retro_collect import compute_ask_version
@@ -172,8 +172,14 @@ def _iso_sort_key(val):
 def _load_board_with_paths(folder):
     items = {}
     paths = {}
+    max_mtime = 0.0
+    try:
+        max_mtime = os.path.getmtime(folder)
+    except OSError:
+        pass
     for path in _walk_json_files(folder):
         try:
+            max_mtime = max(max_mtime, os.path.getmtime(path))
             with open(path, encoding="utf-8") as f:
                 item = json.load(f)
         except (OSError, ValueError) as e:
@@ -189,7 +195,7 @@ def _load_board_with_paths(folder):
     if os.path.isfile(config_paths()[0]) or os.environ.get("BOARD_GUARD_BOARD_ID") or os.environ.get("BOARD_GUARD_STATE_DIR"):
         bid = resolve_board_id()
         if bid:
-            save_board_snapshot_for_guard(items, bid)
+            save_board_snapshot_for_guard(items, bid, export_mtime=max_mtime)
     return items, paths
 
 
@@ -703,6 +709,51 @@ def _stabilize_todo_ranks(board: dict, changes: dict) -> dict:
     return patched
 
 
+def _coalesce_duplicate_new_items(board: dict, changes: dict) -> dict:
+    """新規 ID（board に未存在）が既存項目と同じ個別対象 url または稼働中 session を指すとき、重複作成せず既存項目の更新へ合流させる（#265）。"""
+    seen_new_urls = {}
+    seen_new_sess = {}
+    out = {}
+    for raw_id, ch in changes.items():
+        if raw_id in board or not isinstance(ch, dict):
+            out[raw_id] = ch
+            continue
+        tu = specific_target_url(ch.get("url"))
+        ts = str(ch.get("session") or "").strip() if (ch.get("column") or "you") != "done" else ""
+        if tu:
+            if tu in seen_new_urls:
+                sys.exit(f"{raw_id}: 同じ対象 url（{ch.get('url')}）を持つ新規項目 {seen_new_urls[tu]} が同一バッチにあります。1 つの項目にまとめてください")
+            seen_new_urls[tu] = raw_id
+        if ts:
+            if ts in seen_new_sess:
+                sys.exit(f"{raw_id}: 同じ session（{ts}）を持つ新規項目 {seen_new_sess[ts]} が同一バッチにあります。1 つの項目にまとめてください")
+            seen_new_sess[ts] = raw_id
+        match_id = ""
+        if tu or ts:
+            act_matches = []
+            done_matches = []
+            for ek in sorted(k for k in board if not str(k).startswith("_") and isinstance(board.get(k), dict)):
+                ev = board[ek]
+                is_act = (ev.get("column") or "you") != "done"
+                url_hit = bool(tu and specific_target_url(ev.get("url")) == tu)
+                sess_hit = bool(ts and is_act and str(ev.get("session") or "").strip() == ts)
+                if url_hit or sess_hit:
+                    (act_matches if is_act else done_matches).append(ek)
+            cands = act_matches if act_matches else done_matches
+            if len(cands) == 1:
+                match_id = cands[0]
+            elif len(cands) > 1:
+                sys.exit(f"{raw_id}: 同じ対象（{ch.get('url') or ts}）を持つ既存項目が複数あります（{', '.join(cands)}）。更新したい既存 ID を明示してください")
+        if match_id:
+            if match_id in changes or match_id in out:
+                sys.exit(f"{raw_id}: 同じ対象（{ch.get('url') or ts}）を指す既存項目 {match_id} も同じ変更に含まれています。別 ID で重複作成せず {match_id} にまとめてください")
+            print(f"警告: {raw_id} は同じ対象（{ch.get('url') or ts}）を持つ既存項目 {match_id} への更新に統合しました", file=sys.stderr)
+            out[match_id] = ch
+        else:
+            out[raw_id] = ch
+    return out
+
+
 def writes(args, pr_body_fetcher: PrBodyFetcher = None):
     _best_effort_sync_decisions(args.board)
     board = load_board(args.board)
@@ -720,6 +771,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         if str(item_id).startswith("_"):
             # _seq（項番の最後の番号）と _receipt は board writes と board receipt だけが書く（巻き戻すと消えた番号を使い直すため）
             sys.exit(f"{item_id}: _ で始まる文書は変更に書かない（_seq は board writes が、_receipt は board receipt が書く）")
+    changes = _coalesce_duplicate_new_items(board, changes)
     _check_board_freshness(args.board, changes, getattr(args, "max_age_minutes", 30.0))
     changes = _stabilize_todo_ranks(board, changes)
     now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

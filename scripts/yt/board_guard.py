@@ -1,5 +1,7 @@
 """PreToolUse(Artifact) フック: ボードの返事欄保護・根拠・下書き・waitFor を検証する。"""
+from contextlib import contextmanager
 import datetime
+import fcntl
 import hashlib
 import json
 import math
@@ -8,7 +10,7 @@ import re
 import sys
 import tempfile
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from yt.approval import (
     choice_bindings_has_action,
@@ -17,7 +19,7 @@ from yt.approval import (
     strip_tombstones_dict,
     validate_item_choice_bindings_scope,
 )
-from yt.config import board_handled_cache_path, board_items_cache_path, decide_pair_mode, resolve_board_id
+from yt.config import board_claims_cache_path, board_handled_cache_path, board_items_cache_path, decide_pair_mode, resolve_board_id
 
 SKEW_SECONDS = 120
 FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "replyId", "userAfter", "userMovedAt", "sentAt", "sentRepliedAt")
@@ -163,6 +165,9 @@ def _load_docs(tool: Dict[str, Any]) -> List[Dict[str, Any]]:
         if not isinstance(w, dict) or w.get("collection") != "items":
             continue
         op = w.get("op")
+        if op == "delete":
+            docs.append({"doc_id": str(w.get("doc_id") or ""), "op": "delete", "data": {}})
+            continue
         if op not in ("set", "update"):
             continue
         data = w.get("data")
@@ -316,19 +321,122 @@ def _save_handled_watermarks(wm: Dict[str, str], board_id: str = "") -> None:
         pass
 
 
-def save_board_snapshot_for_guard(items_map: Dict[str, Any], board_id: str = "") -> None:
-    """read_db 書き出しを読んだ時点のボード項目スナップショットを保存し、直 write_db(update) の不整合検知に使う。"""
-    bid = (board_id or resolve_board_id()).strip()
-    if not bid or not isinstance(items_map, dict):
+_SPECIFIC_GH_REL_URL_RE = re.compile(r"^https://github\.com/([^/\s?#]+)/([^/\s?#]+)/releases/tag/([^\s?#]+)", re.I)
+_SPECIFIC_GH_URL_RE = re.compile(
+    r"^https://github\.com/([^/\s?#]+)/([^/\s?#]+)/(pull|issues|discussions|commit|actions/runs)/([^/\s?#]+)",
+    re.I,
+)
+_SPECIFIC_SLACK_MSG_RE = re.compile(r"^(https://[A-Za-z0-9.-]+\.slack\.com/archives/[A-Za-z0-9]+/p\d+)", re.I)
+_SPECIFIC_TRACKER_RE = re.compile(r"^(https://[^\s?#]+/(?:pull|pulls|issue|issues|document|project|merge_requests|browse)/[^/\s?#]+)", re.I)
+
+
+def specific_target_url(raw_url: Any) -> str:
+    """個別対象（PR・Issue・課題管理票・Slack メッセージ等）を指す URL を正規化して返す。リポや Team 等のコンテナ URL は空文字。"""
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        return ""
+    u = raw_url.strip().rstrip("/")
+    m_rel = _SPECIFIC_GH_REL_URL_RE.match(u)
+    if m_rel:
+        return f"https://github.com/{m_rel.group(1).lower()}/{m_rel.group(2).lower()}/releases/tag/{m_rel.group(3)}"
+    m_gh = _SPECIFIC_GH_URL_RE.match(u)
+    if m_gh:
+        return f"https://github.com/{m_gh.group(1).lower()}/{m_gh.group(2).lower()}/{m_gh.group(3).lower()}/{m_gh.group(4)}"
+    m_sl = _SPECIFIC_SLACK_MSG_RE.match(u)
+    if m_sl:
+        q = ""
+        m_th = re.search(r"[?&](thread_ts=[0-9.]+)", u)
+        if m_th:
+            q = "?" + m_th.group(1)
+        return m_sl.group(1).lower() + q
+    m_tr = _SPECIFIC_TRACKER_RE.match(u)
+    if m_tr:
+        return m_tr.group(1).lower()
+    return ""
+
+
+def _valid_pos_no(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
+@contextmanager
+def board_guard_lock(board_id: str = "") -> Iterator[None]:
+    bid = (board_id or resolve_board_id() or "default").strip()
+    lock_path = board_items_cache_path(bid)[:-5] + ".lock"
+    parent = os.path.dirname(lock_path)
+    try:
+        os.makedirs(parent, exist_ok=True)
+        lf = open(lock_path, "a+", encoding="utf-8")
+    except OSError:
+        yield
         return
+    with lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+
+def _load_claims(board_id: str = "") -> Dict[str, Any]:
+    bid = (board_id or resolve_board_id()).strip()
+    empty: Dict[str, Any] = {"lastNo": 0, "claimedAt": 0.0, "nos": {}, "urls": {}, "sessions": {}}
+    if not bid:
+        return empty
+    p = board_claims_cache_path(bid)
+    if not os.path.isfile(p):
+        return empty
+    try:
+        with open(p, encoding="utf-8") as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            return empty
+        ln = raw.get("lastNo") if _valid_pos_no(raw.get("lastNo")) else 0
+        cat = float(raw.get("claimedAt") or 0.0) if isinstance(raw.get("claimedAt"), (int, float)) else 0.0
+        nos = {str(k): str(v) for k, v in (raw.get("nos") or {}).items() if str(k).isdigit() and isinstance(v, str) and v}
+        urls = {str(k): str(v) for k, v in (raw.get("urls") or {}).items() if isinstance(k, str) and k and isinstance(v, str) and v}
+        sess = {str(k): str(v) for k, v in (raw.get("sessions") or {}).items() if isinstance(k, str) and k and isinstance(v, str) and v}
+        return {"lastNo": ln, "claimedAt": cat, "nos": nos, "urls": urls, "sessions": sess}
+    except (OSError, ValueError):
+        return empty
+
+
+def _save_claims(claims: Dict[str, Any], board_id: str = "") -> None:
+    bid = (board_id or resolve_board_id()).strip()
+    if not bid:
+        return
+    p = board_claims_cache_path(bid)
+    parent = os.path.dirname(p)
+    try:
+        os.makedirs(parent, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".board-clm.", suffix=".tmp", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(claims, f, ensure_ascii=False)
+            os.replace(tmp, p)
+        except Exception:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+    except OSError:
+        pass
+
+
+def _save_board_snapshot_unlocked(
+    items_map: Dict[str, Any], bid: str, _from_guard: bool = False, export_mtime: float = 0.0
+) -> None:
     snap_path = board_items_cache_path(bid)
     wm = _load_handled_watermarks(bid)
     wm_changed = False
     clean: Dict[str, Dict[str, Any]] = {}
+    export_last = 0
+    seq_doc = items_map.get("_seq")
+    if isinstance(seq_doc, dict) and _valid_pos_no(seq_doc.get("lastNo")):
+        export_last = seq_doc["lastNo"]
     for k, v in items_map.items():
         if not (isinstance(k, str) and k and not k.startswith("_") and isinstance(v, dict)):
             continue
         sk = str(k)
+        if _valid_pos_no(v.get("no")):
+            export_last = max(export_last, int(v["no"]))
         nh = str(v.get("handledAt") or "").strip()
         wh = wm.get(sk, "")
         if nh and (not wh or iso_gt(nh, wh)):
@@ -339,6 +447,31 @@ def save_board_snapshot_for_guard(items_map: Dict[str, Any], board_id: str = "")
         clean[sk] = v
     if wm_changed:
         _save_handled_watermarks(wm, bid)
+    if not _from_guard:
+        cur_claims = _load_claims(bid)
+        claimed_at = float(cur_claims.get("claimedAt") or 0.0)
+        is_post_claim_export = export_mtime > 0.0 and claimed_at > 0.0 and export_mtime > (claimed_at + 0.05)
+        # 並行する別サブエージェントの write_db で項番が先に進んでいる場合は、予約前に書いた古い書き出しでスナップショットや予約台帳を巻き戻さない（write_db 失敗後に新しく read_db した書き出しは再同期する）
+        if int(cur_claims.get("lastNo") or 0) > export_last and not is_post_claim_export and os.path.isfile(snap_path):
+            return
+        nos_map: Dict[str, str] = {}
+        urls_map: Dict[str, str] = {}
+        sess_map: Dict[str, str] = {}
+        for sk in sorted(clean.keys()):
+            it = clean[sk]
+            if _valid_pos_no(it.get("no")):
+                nos_map.setdefault(str(it["no"]), sk)
+            if (it.get("column") or "you") != "done":
+                tu = specific_target_url(it.get("url"))
+                if tu:
+                    urls_map.setdefault(tu, sk)
+                ts = str(it.get("session") or "").strip()
+                if ts:
+                    sess_map.setdefault(ts, sk)
+        _save_claims(
+            {"lastNo": export_last, "claimedAt": export_mtime if export_mtime > 0.0 else time.time(), "nos": nos_map, "urls": urls_map, "sessions": sess_map},
+            bid,
+        )
     parent = os.path.dirname(snap_path)
     try:
         os.makedirs(parent, exist_ok=True)
@@ -352,6 +485,20 @@ def save_board_snapshot_for_guard(items_map: Dict[str, Any], board_id: str = "")
                 os.unlink(tmp)
     except OSError:
         pass
+
+
+def save_board_snapshot_for_guard(
+    items_map: Dict[str, Any], board_id: str = "", _from_guard: bool = False, export_mtime: float = 0.0
+) -> None:
+    """read_db 書き出しを読んだ時点のボード項目スナップショットを保存し、直 write_db(update) の不整合検知に使う。"""
+    bid = (board_id or resolve_board_id()).strip()
+    if not bid or not isinstance(items_map, dict):
+        return
+    if _from_guard:
+        _save_board_snapshot_unlocked(items_map, bid, _from_guard=True, export_mtime=export_mtime)
+        return
+    with board_guard_lock(bid):
+        _save_board_snapshot_unlocked(items_map, bid, _from_guard=False, export_mtime=export_mtime)
 
 
 def load_board_snapshot_for_guard(board_id: str = "") -> Optional[Dict[str, Dict[str, Any]]]:
@@ -377,13 +524,26 @@ def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = 
         return None, {}
     cur = load_board_snapshot_for_guard(bid)
     wm = _load_handled_watermarks(bid)
+    claims = _load_claims(bid)
+    has_seq = any(str(e.get("doc_id") or "") == "_seq" for e in docs)
+    track_claims = bool(cur is not None or has_seq or claims["lastNo"] > 0 or claims["nos"] or claims["urls"] or claims["sessions"])
+    claims_changed = False
     wm_changed = False
     touched: Dict[str, Dict[str, Any]] = {}
     touched_hnd: Dict[str, str] = {}
     cur_changed = False
     for entry in docs:
         doc_id = str(entry.get("doc_id") or "").strip()
-        if not doc_id or doc_id.startswith("_"):
+        if not doc_id:
+            continue
+        if doc_id == "_seq":
+            d_seq = entry.get("data")
+            if track_claims and isinstance(d_seq, dict) and _valid_pos_no(d_seq.get("lastNo")):
+                if int(d_seq["lastNo"]) > int(claims["lastNo"]):
+                    claims["lastNo"] = int(d_seq["lastNo"])
+                    claims_changed = True
+            continue
+        if doc_id.startswith("_"):
             continue
         if entry.get("op") == "delete":
             if cur is not None and doc_id in cur:
@@ -392,10 +552,43 @@ def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = 
             if doc_id in wm:
                 wm.pop(doc_id, None)
                 wm_changed = True
+            if track_claims:
+                for mp in (claims["urls"], claims["sessions"]):
+                    for mk in [k for k, v in mp.items() if v == doc_id]:
+                        mp.pop(mk, None)
+                        claims_changed = True
             continue
         d = entry.get("data")
         if not isinstance(d, dict):
             continue
+        if track_claims:
+            if _valid_pos_no(d.get("no")):
+                for nk in [k for k, v in claims["nos"].items() if v == doc_id]:
+                    claims["nos"].pop(nk, None)
+                claims["nos"][str(int(d["no"]))] = doc_id
+                claims["lastNo"] = max(int(claims["lastNo"]), int(d["no"]))
+                claims_changed = True
+            eff_c = apply_update_patch((cur or {}).get(doc_id), d) if entry.get("op") == "update" else d
+            if (eff_c.get("column") or "you") == "done" or d.get("column") == "done":
+                for mp in (claims["urls"], claims["sessions"]):
+                    for mk in [k for k, v in mp.items() if v == doc_id]:
+                        mp.pop(mk, None)
+                        claims_changed = True
+            else:
+                if entry.get("op") == "set" or "url" in d:
+                    for uk in [k for k, v in claims["urls"].items() if v == doc_id]:
+                        claims["urls"].pop(uk, None)
+                    tu = specific_target_url(eff_c.get("url"))
+                    if tu:
+                        claims["urls"][tu] = doc_id
+                    claims_changed = True
+                if entry.get("op") == "set" or "session" in d:
+                    for sk in [k for k, v in claims["sessions"].items() if v == doc_id]:
+                        claims["sessions"].pop(sk, None)
+                    ts = str(eff_c.get("session") or "").strip()
+                    if ts:
+                        claims["sessions"][ts] = doc_id
+                    claims_changed = True
         if entry.get("op") == "set":
             if doc_id in wm:
                 wm.pop(doc_id, None)
@@ -415,8 +608,11 @@ def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = 
             cur_changed = True
     if wm_changed:
         _save_handled_watermarks(wm, bid)
+    if track_claims and claims_changed:
+        claims["claimedAt"] = time.time()
+        _save_claims(claims, bid)
     if cur is not None and cur_changed:
-        save_board_snapshot_for_guard(cur, bid)
+        save_board_snapshot_for_guard(cur, bid, _from_guard=True)
     return (touched or None), touched_hnd
 
 
@@ -500,11 +696,14 @@ def validate_write_docs(
     docs: List[Dict[str, Any]],
     now_epoch: Optional[float] = None,
     existing_items: Optional[Dict[str, Dict[str, Any]]] = None,
+    claims: Optional[Dict[str, Any]] = None,
 ) -> tuple:
     """書き込みドキュメント一覧を検証し (reply_lines, hard_problems, soft_problems) を返す。"""
     ref_now = float(time.time() if now_epoch is None else now_epoch)
     reply_lines: List[str] = []
     for entry in docs:
+        if entry["op"] == "delete":
+            continue
         doc_id = entry["doc_id"]
         d = entry["data"]
         if any(k in d for k in FORBIDDEN_USER_FIELDS) and not _is_valid_mark_sent(entry, ref_now, existing_items):
@@ -520,19 +719,107 @@ def validate_write_docs(
     working_existing: Optional[Dict[str, Dict[str, Any]]] = (
         dict(existing_items) if existing_items is not None else None
     )
+    reassigned_ids = {
+        str(e["doc_id"]) for e in docs
+        if e["op"] in ("set", "update") and not str(e["doc_id"]).startswith("_") and isinstance(e.get("data"), dict) and _valid_pos_no(e["data"].get("no"))
+    }
+    no_owners: Dict[int, str] = {}
+    if isinstance(working_existing, dict):
+        for ek, ev in sorted(working_existing.items()):
+            if not ek.startswith("_") and isinstance(ev, dict) and _valid_pos_no(ev.get("no")) and ek not in reassigned_ids:
+                no_owners.setdefault(int(ev["no"]), ek)
+    if isinstance(claims, dict):
+        for nk, nv in (claims.get("nos") or {}).items():
+            if str(nk).isdigit() and str(nv) not in reassigned_ids:
+                no_owners.setdefault(int(nk), str(nv))
+    done_or_del_ids = {
+        str(e["doc_id"]) for e in docs
+        if e["op"] == "delete" or (isinstance(e.get("data"), dict) and e["data"].get("column") == "done")
+    }
+    url_owners: Dict[str, str] = {}
+    sess_owners: Dict[str, str] = {}
+    if isinstance(working_existing, dict):
+        for ek, ev in sorted(working_existing.items()):
+            if not ek.startswith("_") and isinstance(ev, dict) and ek not in done_or_del_ids and (ev.get("column") or "you") != "done":
+                tu_e = specific_target_url(ev.get("url"))
+                if tu_e:
+                    url_owners.setdefault(tu_e, ek)
+                ts_e = str(ev.get("session") or "").strip()
+                if ts_e:
+                    sess_owners.setdefault(ts_e, ek)
+    if isinstance(claims, dict):
+        for uk, uv in (claims.get("urls") or {}).items():
+            if str(uv) not in done_or_del_ids:
+                url_owners.setdefault(str(uk), str(uv))
+        for sk, sv in (claims.get("sessions") or {}).items():
+            if str(sv) not in done_or_del_ids:
+                sess_owners.setdefault(str(sk), str(sv))
+    prev_seq_last = 0
+    if isinstance(working_existing, dict) and isinstance(working_existing.get("_seq"), dict) and _valid_pos_no(working_existing["_seq"].get("lastNo")):
+        prev_seq_last = max(prev_seq_last, int(working_existing["_seq"]["lastNo"]))
+    if isinstance(claims, dict) and _valid_pos_no(claims.get("lastNo")):
+        prev_seq_last = max(prev_seq_last, int(claims["lastNo"]))
+
     for entry in docs:
+        if entry["op"] == "delete":
+            continue
         doc_id = entry["doc_id"]
         d = entry["data"]
         if entry["op"] == "set" and _has_delete_tombstone_recursive(d):
             hard_problems.append(
                 f"- {doc_id}: op=set の書き込みには削除指定 {{\"__delete__\": true}} を使えません（Artifact write_db が拒否するため、不要なキーは最初から省いて書いてください）"
             )
-        if doc_id in ("_receipt", "_seq"):
+        if doc_id == "_seq":
+            ln_val = d.get("lastNo")
+            if ln_val is not None:
+                if not _valid_pos_no(ln_val):
+                    hard_problems.append("- _seq: lastNo は正の整数で指定してください")
+                elif int(ln_val) < prev_seq_last:
+                    hard_problems.append(
+                        f"- _seq: lastNo（{ln_val}）が現在の値（{prev_seq_last}）より古くなっています。並行する別の書き込みで項番が進んだため、read_db で最新のボードを書き出し直してから board writes をやり直してください"
+                    )
             continue
+        if doc_id == "_receipt":
+            continue
+        if "no" in d and d["no"] is not None:
+            if not _valid_pos_no(d["no"]):
+                hard_problems.append(f"- {doc_id}: no は正の整数で指定してください")
+            else:
+                n_int = int(d["no"])
+                n_owner = no_owners.get(n_int)
+                if n_owner and n_owner != doc_id:
+                    hard_problems.append(
+                        f"- {doc_id}: 項番 #{n_int} が別項目（{n_owner}）と重複しています。並行する書き込みで同じ番号が振られたため、read_db で最新のボードを書き出し直してから board writes をやり直してください"
+                    )
+                else:
+                    no_owners[n_int] = doc_id
         if entry["op"] == "set" and isinstance(working_existing, dict) and doc_id in working_existing:
             hard_problems.append(
                 f"- {doc_id}: 既存のボード項目に対して op=set（全置換）を使うと保存済みの返事履歴や手並べ位置が消えます。op=update（scripts/yt.py board writes）で書き換えてください"
             )
+        old_for_dup = working_existing.get(doc_id) if (working_existing is not None and entry["op"] == "update") else None
+        eff_col_dup = d.get("column") if d.get("column") is not None else (old_for_dup.get("column") if isinstance(old_for_dup, dict) and old_for_dup.get("column") is not None else "you")
+        if eff_col_dup != "done" and (entry["op"] == "set" or "url" in d or "session" in d):
+            if entry["op"] == "set" or "url" in d:
+                tu_new = specific_target_url(d.get("url"))
+                if tu_new:
+                    u_owner = url_owners.get(tu_new)
+                    if u_owner and u_owner != doc_id:
+                        hard_problems.append(
+                            f"- {doc_id}: 同じ対象 url（{d.get('url')}）を持つ項目 {u_owner} がすでにボードにあります。別 ID で重複させず、{u_owner} を update してください"
+                        )
+                    else:
+                        url_owners[tu_new] = doc_id
+            if entry["op"] == "set" or "session" in d:
+                ts_new = str(d.get("session") or "").strip() if not is_delete_tombstone(d.get("session")) else ""
+                if ts_new:
+                    s_owner = sess_owners.get(ts_new)
+                    if s_owner and s_owner != doc_id:
+                        hard_problems.append(
+                            f"- {doc_id}: 同じ session（{ts_new}）を持つ項目 {s_owner} がすでにボードにあります。別 ID で重複させず、{s_owner} を update してください"
+                        )
+                    else:
+                        sess_owners[ts_new] = doc_id
         if "detail" in d and d["detail"] is not None and not isinstance(d["detail"], str):
             hard_problems.append(f"- {doc_id}: detail は文字列で書いてください")
         for k in ("updatedAt", "handledAt", "forwardedAt", "holdAt"):
@@ -833,27 +1120,30 @@ def run() -> int:
     if not docs:
         return 0
 
-    existing_items = load_board_snapshot_for_guard(board_id)
-    reply_lines, hard_problems, problems = validate_write_docs(docs, existing_items=existing_items)
-    if reply_lines:
-        _deny(
-            "YOUR TURN!!! への書き込みを止めました（board の「項目の書き方」）。\n"
-            + "\n".join(reply_lines)
-        )
-        return 0
+    with board_guard_lock(board_id):
+        existing_items = load_board_snapshot_for_guard(board_id)
+        raw_claims = _load_claims(board_id)
+        eff_claims = raw_claims if (existing_items is not None or raw_claims["lastNo"] > 0 or raw_claims["nos"] or raw_claims["urls"] or raw_claims["sessions"]) else None
+        reply_lines, hard_problems, problems = validate_write_docs(docs, existing_items=existing_items, claims=eff_claims)
+        if reply_lines:
+            _deny(
+                "YOUR TURN!!! への書き込みを止めました（board の「項目の書き方」）。\n"
+                + "\n".join(reply_lines)
+            )
+            return 0
 
-    if hard_problems:
-        _deny(
-            "YOUR TURN!!! への書き込みを止めました（停止ルール・返事保全に関わる違反のため、再試行してもそのままでは通りません）。\n"
-            + "\n".join(hard_problems)
-            + "\n内容を直してから書き込み直してください。"
-        )
-        return 0
+        if hard_problems:
+            _deny(
+                "YOUR TURN!!! への書き込みを止めました（停止ルール・返事保全に関わる違反のため、再試行してもそのままでは通りません）。\n"
+                + "\n".join(hard_problems)
+                + "\n内容を直してから書き込み直してください。"
+            )
+            return 0
 
-    if not problems:
-        touched_snap, touched_hnd = update_board_snapshot_for_guard(docs, board_id)
-        _revoke_stale_approvals(docs, touched_snap, touched_hnd)
-        return 0
+        if not problems:
+            touched_snap, touched_hnd = update_board_snapshot_for_guard(docs, board_id)
+            _revoke_stale_approvals(docs, touched_snap, touched_hnd)
+            return 0
 
     _deny(
         "YOUR TURN!!! への書き込みを止めました。このままだと、ユーザーの返事が消えて見えるか、根拠の無いおすすめ、古い返事、済んだ待ちが残ります（board の「項目の書き方」）。\n"

@@ -2,6 +2,17 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [4.4.8] - 2026-12-18
+
+### 修正・改善
+- **戻せない AWS CLI 操作（削除・停止・CloudFormation 反映・IAM ポリシー変更等）を停止ゲート対象に追加し、承認されたアカウント・種類・リソース範囲内の操作を聞き直しなしで通せるようにしました**（`scripts/yt/stop_gate.py`・`scripts/yt/approval.py`・`skills/board/references/items.md`・`docs/threat-model.md`）:
+  - `describe-*`・`list-*`・`get-*`・`wait`・`lookup-*`・`sts`・`--dry-run` 等の読み取り・待機系は従来どおり止めず、削除・停止系（`delete-*`・`remove-*`・`terminate-*`・`deregister-*`・`disable-*`・`detach-*`・`stop-*`・`s3 rm/rb`）を `kind: "aws-delete"`、反映・権限変更系（`cloudformation deploy/execute-change-set/create-stack/update-stack`・`ecs update-service`・`iam put-*-policy/attach-*`・`s3 sync --delete` 等）を `kind: "aws-deploy"` として判定します。
+  - `choiceBindings` の `{"action": "deploy", "target": "aws:<プロファイル名または12桁アカウントID>", "kind": "aws-delete" | "aws-deploy", "value": "<対象リソース名やARNのカンマ区切り>"}` で範囲承認すれば、その返事が処理完了（`handled`）になるまで承認範囲内の複数操作（分割・順番変更・途中の読み取り確認を含む）を追加の確認なしで通し、別リソース・別アカウント・別種類の操作は遮断します。
+- **`board writes` を複数のサブエージェントから並行して流したときに項番（`no`）や同じ対象の項目が重複する不具合を修正しました**（[#265](https://github.com/ryusukeokimatsu/your-turn/issues/265)・`scripts/yt/board.py`・`scripts/yt/board_guard.py`）:
+  - `board-guard` のスナップショット検査・更新をファイルロックで直列化したうえで、並行する書き込みで既に振られた項番との重複や古い `_seq.lastNo` への巻き戻しを `deny` で遮断し、`read_db` からのやり直しを案内するようにしました（通信エラー時の同一項目による再試行は妨げません）。
+  - 新しい ID で項目を追加しようとしたとき、同じ個別対象 `url`（PR・Issue・Linear Issue・Slack メッセージ等）や稼働中 `session` を持つ既存項目が書き出し内にあれば `board writes` が自動でその既存項目の `update` に統合して警告を出し、作成前の古い書き出しから並行して別 ID の `op=set` が届いた場合も `board-guard` が遮断します。
+- **承認記録と `yt.py exec` の `execPreflight` 入力に、同一ボード項目の過去の返事補足（`priorEvidenceNotes`）と同承認記録内の先行操作状態（`ops`）を含めるようにしました**（`scripts/yt/approval.py`・`scripts/yt/exec_op.py`）: 1 つの選択肢に事前投稿と後続マージ等を束ねた実行や、再質問後の実行でも事前検査スクリプトが先行操作の完了証跡や過去補足を構造化データとして参照できます。
+
 ## [4.4.7] - 2026-12-18
 
 ### 改善

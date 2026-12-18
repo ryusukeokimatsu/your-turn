@@ -36,6 +36,26 @@ _DEPLOY_SUBCMDS = {
     "aws": {"deploy", "update-service", "update-function-code", "create-deployment", "start-deployment", "start-job"},
 }
 _DEPLOY_VAL_FLAGS = {"-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server", "-C", "-chdir", "--profile", "--region", "--endpoint-url"}
+_AWS_SAFE_ENV_KEYS = {"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PAGER"}
+_AWS_GLOBAL_VAL_FLAGS = {
+    "--profile", "--region", "--endpoint-url", "--output", "--query", "--cli-connect-timeout",
+    "--cli-read-timeout", "--ca-bundle", "--color", "--cli-binary-format", "--max-items", "--page-size", "--starting-token",
+}
+_AWS_GLOBAL_BOOL_FLAGS = {
+    "--debug", "--no-verify-ssl", "--no-paginate", "--no-cli-pager", "--no-cli-auto-prompt",
+    "--cli-auto-prompt", "--no-sign-request", "--version", "-h", "--help",
+}
+_AWS_READ_PREFIXES = (
+    "describe-", "list-", "get-", "wait", "help", "head-", "lookup-", "check-", "validate-",
+    "test-", "simulate-", "estimate-", "preview-", "filter-", "search-", "query", "scan",
+    "select-", "batch-get-", "verify-",
+)
+_AWS_DELETE_PREFIXES = (
+    "delete-", "remove-", "terminate-", "deregister-", "disable-", "detach-", "purge-",
+    "revoke-", "stop-", "batch-delete-", "disassociate-", "destroy-", "schedule-key-deletion",
+)
+_AWS_ARN_RE = re.compile(r"arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:(\d{12}):[^\s\"',]+")
+_AWS_ACCT_IN_PROF_RE = re.compile(r"(?<!\d)(\d{12})(?!\d)")
 _TASK_RUNNERS = {"make", "mise", "just", "task", "npm", "pnpm", "yarn", "bun"}
 _MCP_READONLY_RE = re.compile(r"(?:^|__)(?:get|list|search|read|fetch|view|find|check|query|describe|show|inspect)_|(?:^|__)read_db$|(?:^|__)write_db$", re.I)
 _MCP_DRAFT_SAFE_RE = re.compile(r"(?:(?:^|__)(?:create|save|update|make|new)_draft$|_send_message_draft$)", re.I)
@@ -718,7 +738,7 @@ def _is_deploy_argv(argv0: str, prog: str, args: List[str]) -> bool:
         (pos.append(args[i]) if not args[i].startswith("-") else None); i += 1
     if prog in _DEPLOY_SUBCMDS:
         if prog == "aws":
-            return (len(pos) >= 2 and pos[1] in _DEPLOY_SUBCMDS["aws"]) or (bool(pos) and pos[0] in _DEPLOY_SUBCMDS["aws"])
+            return _classify_aws([argv0] + args, [argv0] + args, "", False) is not None
         return (prog == "kubectl" and pos[:2] == ["rollout", "restart"]) or (bool(pos) and pos[0] in _DEPLOY_SUBCMDS[prog])
     if prog == "vercel":
         return (not pos) or pos[0] == "deploy" or any(a in ("--prod", "--production") for a in args)
@@ -730,6 +750,202 @@ def _is_deploy_argv(argv0: str, prog: str, args: List[str]) -> bool:
         cand = pos[1] if (len(pos) >= 2 and pos[0] == "run") else (pos[0] if pos else "")
         return bool(cand and re.search(r"(?:^|[:._-])deploy(?:$|[:._-])", cand, re.I))
     return False
+
+
+def _extract_aws_resources(svc: str, sub: str, opt_map: Dict[str, List[str]], pos_args: List[str]) -> List[str]:
+    if svc == "s3":
+        if sub in ("rm", "rb"):
+            return pos_args if (pos_args and all(p.startswith("s3://") and len(p) > 5 for p in pos_args)) else []
+        if sub == "mv":
+            s3_args = [p for p in pos_args if p.startswith("s3://") and len(p) > 5]
+            return s3_args if (len(pos_args) == 2 and pos_args[0].startswith("s3://") and s3_args) else []
+        if sub == "sync":
+            return [pos_args[1]] if (len(pos_args) == 2 and pos_args[1].startswith("s3://") and len(pos_args[1]) > 5) else []
+        return []
+    if pos_args:
+        return []
+    if svc in ("events", "scheduler"):
+        ks = ("--name",) if sub == "delete-event-bus" else ("--rule", "--name", "--schedule-name", "--archive-name", "--connection-name", "--api-destination-name")
+        for k in ks:
+            if opt_map.get(k):
+                return opt_map[k]
+        return []
+    if svc == "iam":
+        res: List[str] = []
+        for k in ("--role-name", "--user-name", "--group-name", "--instance-profile-name", "--open-id-connect-provider-arn", "--saml-provider-arn"):
+            res.extend(opt_map.get(k) or [])
+        if sub.startswith(("attach-", "put-")):
+            res.extend(opt_map.get("--policy-arn") or opt_map.get("--policy-name") or [])
+        if res:
+            return res
+        return opt_map.get("--policy-arn") or opt_map.get("--policy-name") or []
+    if svc == "cloudformation":
+        return opt_map.get("--stack-name") or opt_map.get("--stack-set-name") or opt_map.get("--change-set-name") or []
+    if svc == "ecs":
+        if "task-definition" in sub:
+            return opt_map.get("--task-definition") or []
+        clusters = opt_map.get("--cluster") or []
+        if "task" in sub and "service" not in sub:
+            tasks = opt_map.get("--task") or opt_map.get("--tasks") or []
+            return [f"{c}/{t}" for c in clusters for t in tasks] if (clusters and tasks) else tasks
+        svcs = opt_map.get("--service") or opt_map.get("--services") or []
+        if clusters and svcs:
+            return [f"{c}/{s}" for c in clusters for s in svcs]
+        return svcs or clusters
+    if svc == "lambda":
+        return opt_map.get("--function-name") or []
+    for k in (
+        "--bucket", "--repository-name", "--secret-id", "--log-group-name", "--table-name",
+        "--queue-url", "--topic-arn", "--db-instance-identifier", "--db-cluster-identifier",
+        "--cluster-identifier", "--domain-name", "--distribution-id", "--hosted-zone-id",
+        "--key-id", "--alias-name",
+    ):
+        if opt_map.get(k):
+            return opt_map[k]
+    out: List[str] = []
+    for k, vals in opt_map.items():
+        if k in ("--version-id", "--revision", "--client-request-token"):
+            continue
+        if k in ("--name", "--names", "--arn", "--arns", "--id", "--ids") or k.endswith(("-name", "-names", "-id", "-ids", "-arn", "-arns", "-identifier", "-identifiers")):
+            out.extend(vals)
+    return out
+
+
+def _classify_aws(argv: List[str], raw_argv: List[str], cur_cwd: str, idx_is_main: bool) -> Optional[Hit]:
+    env_map: Dict[str, str] = {}
+    env_clean = True
+    k_idx = 0
+    while k_idx < len(raw_argv) and _ENV_ASSIGN_RE.match(raw_argv[k_idx]):
+        ek, _, ev = raw_argv[k_idx].partition("=")
+        if ek not in _AWS_SAFE_ENV_KEYS:
+            env_clean = False
+        env_map[ek] = ev
+        k_idx += 1
+    if raw_argv[k_idx:] != argv:
+        env_clean = False
+
+    profiles: List[str] = []
+    inline_prof = (env_map.get("AWS_PROFILE") or env_map.get("AWS_DEFAULT_PROFILE") or "").strip()
+    if inline_prof:
+        profiles.append(inline_prof)
+    svc = sub = ""
+    has_endpoint = has_opaque = has_dry_run = has_no_dry_run = has_skeleton = has_help = has_delete_flag = bad_parse = False
+    opt_map: Dict[str, List[str]] = {}
+    pos_args: List[str] = []
+    all_vals: List[str] = []
+    i, n = 1, len(argv)
+    while i < n:
+        t = argv[i]
+        opt, val, step, has_v = _opt_val(argv, i)
+        if opt in _AWS_GLOBAL_VAL_FLAGS:
+            if not has_v or (step == 2 and val.startswith("-") and opt != "--query"):
+                bad_parse = True; i += 1; continue
+            if opt == "--profile":
+                profiles.append(val.strip())
+            elif opt == "--endpoint-url":
+                has_endpoint = True
+            all_vals.append(val)
+            i += step; continue
+        if opt in _AWS_GLOBAL_BOOL_FLAGS:
+            if opt in ("--version", "-h", "--help"):
+                has_help = True
+            i += 1; continue
+        if not svc:
+            if t.startswith("-"):
+                bad_parse = True
+            else:
+                svc = t.lower()
+            i += 1; continue
+        if not sub:
+            if t.startswith("-"):
+                bad_parse = True
+            else:
+                sub = t.lower()
+            i += 1; continue
+        if opt in ("--dry-run", "--dryrun", "--no-dry-run", "--no-dryrun", "--generate-cli-skeleton", "--delete", "-h", "--help"):
+            has_dry_run = has_dry_run or (opt in ("--dry-run", "--dryrun"))
+            has_no_dry_run = has_no_dry_run or (opt in ("--no-dry-run", "--no-dryrun"))
+            has_skeleton = has_skeleton or (opt == "--generate-cli-skeleton")
+            has_delete_flag = has_delete_flag or (opt == "--delete")
+            has_help = has_help or (opt in ("-h", "--help"))
+            i += 1; continue
+        if opt in ("--cli-input-json", "--cli-input-yaml"):
+            has_opaque = True
+            i += step if has_v else 1; continue
+        if t.startswith("--"):
+            if "=" in t:
+                fk, fv = t.split("=", 1)
+                opt_map.setdefault(fk, []).append(fv)
+                all_vals.append(fv)
+                i += 1; continue
+            vals: List[str] = []
+            j = i + 1
+            while j < n and not argv[j].startswith("-"):
+                vals.append(argv[j])
+                all_vals.append(argv[j])
+                j += 1
+            opt_map.setdefault(t, []).extend(vals)
+            i = j; continue
+        if t.startswith("-"):
+            bad_parse = True; i += 1; continue
+        pos_args.append(t)
+        all_vals.append(t)
+        i += 1
+
+    if has_help or has_skeleton or (has_dry_run and not has_no_dry_run) or not svc or not sub:
+        return None
+    if (
+        svc in ("sts", "configure", "help", "history", "pricing")
+        or (svc == "sso" and sub in ("login", "logout", "list-accounts", "list-account-roles", "get-role-credentials"))
+        or (svc == "ecr" and sub in ("get-login-password", "get-authorization-token"))
+        or (svc == "s3" and sub == "ls")
+        or sub == "tail"
+        or sub.startswith(_AWS_READ_PREFIXES)
+    ):
+        return None
+
+    kind = ""
+    if sub.startswith(_AWS_DELETE_PREFIXES) or (svc in ("s3", "s3api") and sub in ("rm", "rb")) or (svc == "s3" and sub == "mv" and pos_args[:1] and pos_args[0].startswith("s3://")):
+        kind = "aws-delete"
+    elif (
+        svc == "deploy"
+        or sub in _DEPLOY_SUBCMDS["aws"]
+        or sub in ("update-function-configuration", "publish-version", "create-invalidation")
+        or (svc == "cloudformation" and sub in ("deploy", "execute-change-set", "create-stack", "update-stack", "update-stack-set", "import-stacks-to-stack-set"))
+        or (svc == "s3" and sub == "sync" and has_delete_flag)
+        or (svc in ("iam", "organizations", "kms", "sso-admin") and (sub.startswith(("put-", "attach-", "create-policy", "set-default-policy-version", "add-role-to-", "add-user-to-")) or sub == "update-assume-role-policy"))
+        or (sub.startswith("put-") and sub.endswith("-policy"))
+        or sub == "put-permission"
+    ):
+        kind = "aws-deploy"
+    else:
+        return None
+
+    uniq_profs = {p for p in profiles if p}
+    prof_conflict = len(uniq_profs) > 1 or any(not p for p in profiles)
+    inherited_prof = (os.environ.get("AWS_PROFILE") or os.environ.get("AWS_DEFAULT_PROFILE") or "").strip()
+    eff_prof = next(iter(uniq_profs)) if len(uniq_profs) == 1 else (inherited_prof or "default")
+    m_pa = _AWS_ACCT_IN_PROF_RE.search(eff_prof)
+    prof_acct = m_pa.group(1) if m_pa else ""
+    arn_accts = sorted({m.group(1) for v in all_vals for m in _AWS_ARN_RE.finditer(v)})
+    resources = [r.strip() for r in _extract_aws_resources(svc, sub, opt_map, pos_args) if r.strip() and not r.strip().startswith("-")]
+    aws_tgt = f"aws:{eff_prof}"
+    tgts = [aws_tgt] + ([f"aws:{prof_acct}"] if prof_acct and f"aws:{prof_acct}" != aws_tgt else [])
+    strict_ok = bool(
+        idx_is_main and env_clean and not bad_parse and not prof_conflict and not has_endpoint and not has_opaque and bool(resources)
+    )
+    return _hit(
+        "deploy",
+        f"aws {svc} {sub}",
+        tgts,
+        displayHint=aws_tgt,
+        postKind=kind,
+        awsProfile=eff_prof,
+        awsProfileAccount=prof_acct,
+        awsArnAccounts=arn_accts,
+        awsResources=resources,
+        strictAllow=strict_ok,
+    )
 
 
 def _deploy_hit(label: str, cur_cwd: str, strict_ok: bool) -> Hit:
@@ -781,10 +997,14 @@ def _detect_bash_hits(
                         hits.append(_deploy_hit(f"{prog} {s_pos[0]}", cur_cwd, bool(single_clean and not hds)))
             hits.extend(dict(sh_hit, strictAllow=False) for nc in nested for sh_hit in _detect_bash_hits(nc, cur_cwd, depth + 1))
             continue
-        h = _classify_gh(argv, cur_cwd, single_clean, hds, (bot_check if depth == 0 else None), deadline, had_prefix or depth > 0) if prog == "gh" else (_classify_git(argv, cur_cwd, single_clean) if prog == "git" else None)
+        h = (
+            _classify_gh(argv, cur_cwd, single_clean, hds, (bot_check if depth == 0 else None), deadline, had_prefix or depth > 0)
+            if prog == "gh"
+            else (_classify_git(argv, cur_cwd, single_clean) if prog == "git" else (_classify_aws(argv, raw_argv, cur_cwd, bool(idx == main_idx and depth == 0)) if prog == "aws" else None))
+        )
         if h is not None:
             hits.append(h)
-        elif _is_deploy_argv(argv0, prog, args):
+        elif prog != "aws" and _is_deploy_argv(argv0, prog, args):
             hits.append(_deploy_hit(f"{prog} deploy", cur_cwd, single_clean))
 
     hits.extend(dict(sh_hit, strictAllow=False) for sub_cmd in cmd_subs for sh_hit in _detect_bash_hits(sub_cmd, cur_cwd, depth + 1, hdocs))

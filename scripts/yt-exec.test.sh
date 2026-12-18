@@ -121,6 +121,10 @@ pf_item = write_item("pf.json.in", {
     "reply": "マージする",
     "replyNote": "https://chat.example.com/c/1/p999999",
     "repliedAt": "2026-12-16T10:02:00Z",
+    "replies": [
+        {"repliedAt": "2026-12-16T09:50:00Z", "reply": "マージする", "replyNote": "https://chat.example.com/c/1/p888888", "state": sha},
+        {"repliedAt": "2026-12-16T10:02:00Z", "reply": "マージする", "replyNote": "https://chat.example.com/c/1/p999999", "state": sha},
+    ],
 })
 g3 = grant(pf_item)
 called_after_pf = []
@@ -133,6 +137,7 @@ rc_pf, res_pf = exec_op.exec_approval(
 assert rc_pf == 1 and res_pf.get("preflightBlocked") is True and not called_after_pf, res_pf
 pf_received = json.loads(open(pf_log).read())
 assert pf_received["evidenceNote"] == "https://chat.example.com/c/1/p999999" and pf_received["target"] == "acme/app#50", pf_received
+assert pf_received["priorEvidenceNotes"] == ["https://chat.example.com/c/1/p888888"] and len(pf_received["ops"]) == 1, pf_received
 # preflight で止まったあとは pending のままなので、preflight なしで通る
 rc_pf_ok, res_pf_ok = exec_op.exec_approval(g3["granted"], fetchers=fetchers, runner=lambda argv: (0, "ok", ""), preflight_cmd="")
 assert rc_pf_ok == 0 and res_pf_ok["state"] == "done", res_pf_ok
