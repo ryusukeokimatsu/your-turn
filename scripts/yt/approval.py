@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """ボードに人が保存した返事から 1 回きりの承認記録を作り、停止ゲートの照合と操作ごとの実行状態（未実行・実行中・実行済み・結果不明）を管理する。"""
-import argparse, datetime, fcntl, hashlib, json, os, re, sys, tempfile, time
+import argparse, datetime, fcntl, hashlib, json, os, re, stat, sys, tempfile, time
 from contextlib import contextmanager
 from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 
-from yt.config import approval_dir, board_items_cache_path, resolve_board_id
+from yt.config import approval_dir, board_items_cache_path, resolve_board_id, state_dir
 
 VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post", "config_edit")
 POST_KINDS = ("post", "reply", "approve", "request_changes", "close", "label", "reviewer", "ready_for_review")
@@ -792,6 +792,40 @@ def config_edit_approved(paths: List[str]) -> bool:
     return bool(want) and all(any(w == r or w.startswith(r.rstrip(os.sep) + os.sep) for r in roots) for w in want)
 
 
+def resolved_log_path() -> str:
+    base = os.environ.get("YOUR_TURN_STATE_DIR") or (
+        os.path.dirname(os.path.abspath(os.environ["YOUR_TURN_APPROVAL_DIR"]))
+        if os.environ.get("YOUR_TURN_APPROVAL_DIR")
+        else state_dir()
+    )
+    return os.path.join(base, "resolved-approvals.jsonl")
+
+
+def _append_resolved_log(record_id: str, rec: Obj, op_num: int, op: Obj, prev_state: str, evidence: str) -> None:
+    """approval resolve --done の記録と根拠を、承認記録ファイルの失効・削除後も振り返りで確認できるよう JSONL に追記する。"""
+    log_p = resolved_log_path()
+    os.makedirs(os.path.dirname(log_p) or ".", mode=0o700, exist_ok=True)
+    entry: Obj = {
+        "resolvedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "record": record_id,
+        "item": str(rec.get("item") or ""),
+        "op": op_num,
+        "prevState": prev_state,
+        "action": str(op.get("action") or ""),
+        "kind": str(op.get("kind") or ""),
+        "target": str(op.get("target") or ""),
+        "evidence": evidence,
+    }
+    line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+    fd = os.open(log_p, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK, 0o600)
+    try:
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            os.fchmod(fd, 0o600)
+            os.write(fd, line)
+    finally:
+        os.close(fd)
+
+
 def cmd_resolve(args: argparse.Namespace) -> int:
     p = os.path.join(approval_dir(), f"{args.record}.json")
     ev = str(getattr(args, "evidence", "") or "").strip()
@@ -815,6 +849,8 @@ def cmd_resolve(args: argparse.Namespace) -> int:
         if args.done and ev:
             op["resolvedEvidence"] = ev
         _write(p, rec)
+        if args.done:
+            _append_resolved_log(args.record, rec, args.op, op, str(st_cur or ""), ev)
     res: Obj = {"record": args.record, "op": args.op, "state": op["state"]}
     if args.done and ev:
         res["evidence"] = ev

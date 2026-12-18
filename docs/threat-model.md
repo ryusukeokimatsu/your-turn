@@ -41,7 +41,7 @@
 - 承認済みの GitHub 操作（マージ・レビュー・コメント・起票・クローズ・ラベル・レビュアー・`gh release` の下書き公開／作成／削除）は `yt.py exec <承認ID>` が操作種別の対応表から直接引数を組んで検証・実行する（`gh release edit` による公開は対象がまだ `draft` でタグが一致することを実行直前に確かめる。`config.json` の `execPreflight` で事前検査コマンドも挟める）。Slack MCP やデプロイ CLI など表に無い操作も、同じ承認記録で停止ゲートが単一操作を直接 `allow` する。
 - 記録は時間では切れず、返事の取り消し・項目の書き換え・処理完了（`handled`）で失効する（ボード上の取り消しは次回の読み直し時に反映される）。
 - PR のマージはマージ先 `base` ブランチが承認時と一致し、`--match-head-commit` が GitHub 上の現在の head SHA（40 桁）と一致するときだけ通す（`"when": "ci-green"` は加えて CI 全通過を要求）。
-- 実行後フック（`stop-gate-post`・`stop-gate-failure`）が状態を更新する。送信先が拒否した失敗は再試行でき、結果不明（タイムアウト等）の操作は送信先を確認して `yt.py approval resolve` するまで止まる。
+- 実行後フック（`stop-gate-post`・`stop-gate-failure`）が状態を更新する。送信先が拒否した失敗は再試行でき、結果不明（タイムアウト等）の操作は送信先を確認して `yt.py approval resolve` するまで止まる。`approval resolve --done` で完了にした操作と確認根拠（`--evidence`）は、承認記録ファイルが失効・削除されたあとも `~/.local/state/your-turn/resolved-approvals.jsonl` に追記保持される。
 
 ## 防ぐもの・防がないもの
 
