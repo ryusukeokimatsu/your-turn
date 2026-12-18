@@ -13,10 +13,9 @@ trap 'rm -rf "$WORK"' EXIT
 export STOP_LOG_FILE="$WORK/stop-log.jsonl"  # フックが止めた記録を実際の置き場へ書かない
 
 export YOUR_TURN_STATE_DIR="$WORK/state"
-export YOUR_TURN_APPROVAL_DIR="$WORK/state/approvals"
 export BOARD_GUARD_STATE_DIR="$WORK/bg-state"
 export YOUR_TURN_CONFIG_DIR="$WORK/cfg"
-mkdir -p "$WORK/state/approvals" "$WORK/bg-state" "$WORK/cfg" "$WORK/proj"
+mkdir -p "$WORK/state/board-snapshots" "$WORK/bg-state" "$WORK/cfg" "$WORK/proj"
 
 FAILED=0
 check() {
@@ -54,8 +53,8 @@ run_pg() {
 check "state_dir 配下の Write は deny する" \
   "$(run_pg Write "$(jq -nc --arg p "$WORK/state/decisions-2026-12.jsonl" '{file_path:$p}')")" deny
 
-check "approval_dir 配下の Edit は deny する" \
-  "$(run_pg Edit "$(jq -nc --arg p "$WORK/state/approvals/tok.json" '{file_path:$p}')")" deny
+check "board-snapshots 配下の Edit は deny する" \
+  "$(run_pg Edit "$(jq -nc --arg p "$WORK/state/board-snapshots/board-1/pr-1.json" '{file_path:$p}')")" deny
 
 check "board_guard_state_dir 配下の Edit は deny する" \
   "$(run_pg Edit "$(jq -nc --arg p "$WORK/bg-state/last.json" '{file_path:$p}')")" deny
@@ -69,46 +68,34 @@ check "retro-state.json への Write は deny する" \
 check "state_dir 配下でも retro サブディレクトリの振り返り文書は allow する" \
   "$(run_pg Write "$(jq -nc --arg p "$WORK/state/retro/2026-12-09.md" '{file_path:$p}')")" allow
 
-ln -s "$WORK/state/approvals" "$WORK/proj/escape-link"
-check "symlink 経由で approval_dir を指す書込も deny する" \
-  "$(run_pg Write "$(jq -nc --arg p "$WORK/proj/escape-link/tok.json" '{file_path:$p}')")" deny
+ln -s "$WORK/state/board-snapshots" "$WORK/proj/escape-link"
+check "symlink 経由で board-snapshots を指す書込も deny する" \
+  "$(run_pg Write "$(jq -nc --arg p "$WORK/proj/escape-link/pr-1.json" '{file_path:$p}')")" deny
 
 check "相対 .. トラバーサルで state_dir を指す書込も deny する" \
   "$(run_pg Edit '{"file_path":"../state/retro-state.json"}')" deny
 
-check "未承認の config_dir 配下の Edit は確認ダイアログ（ask）で止め、理由に初回 setup とボードでの通し方が出る" \
-  "$(run_pg Edit "$(jq -nc --arg p "$WORK/cfg/config.json" '{file_path:$p}')")|$(python3 -B "$YT" hook path-guard <<<"$(jq -nc --arg p "$WORK/cfg/config.json" --arg cw "$WORK/proj" '{tool_name:"Write",cwd:$cw,tool_input:{file_path:$p}}')" | jq -r '.hookSpecificOutput.permissionDecisionReason | (contains("setup") and contains("approval grant --from-board") and (test("\n") | not))')" "ask|true"
+check "config_dir 配下の Edit は確認ダイアログ（ask）で止め、理由に setup と単一行の案内が出る" \
+  "$(run_pg Edit "$(jq -nc --arg p "$WORK/cfg/config.json" '{file_path:$p}')")|$(python3 -B "$YT" hook path-guard <<<"$(jq -nc --arg p "$WORK/cfg/config.json" --arg cw "$WORK/proj" '{tool_name:"Write",cwd:$cw,tool_input:{file_path:$p}}')" | jq -r '.hookSpecificOutput.permissionDecisionReason | (contains("setup") and (test("\n") | not))')" "ask|true"
 
 check "MultiEdit で config と state の両方に触れたら deny を返す" \
-  "$(run_pg MultiEdit "$(jq -nc --arg c "$WORK/cfg/config.json" --arg s "$WORK/state/approvals/a.json" '{file_path:$c, edits:[{file_path:$s}]}')")" deny
+  "$(run_pg MultiEdit "$(jq -nc --arg c "$WORK/cfg/config.json" --arg s "$WORK/state/decisions-2026-12.jsonl" '{file_path:$c, edits:[{file_path:$s}]}')")" deny
 
 check "通常プロジェクトファイルへの Edit/Write は allow する" \
   "$(run_pg Edit "$(jq -nc --arg p "$WORK/proj/app.py" '{file_path:$p}')")" allow
 
-# ボードの config_edit 記録があるあいだは profile.md の Edit が明示 allow になり、他設定ファイル・通常ファイル混在 MultiEdit・state_dir は止めたまま
-jq -nc --arg p "$WORK/cfg/profile.md" '{id:"cfg-profile", ask:"profile.md を直しますか", detail:"本文", choices:["直す","やめる"], choiceBindings:{"直す":{action:"config_edit", target:$p}}, reply:"直す", replyId:"r_cfg", repliedAt:"2026-12-12T00:00:00Z"}' >"$WORK/cfg-profile.json"
-python3 -B "$YT" approval grant --from-board "$WORK/cfg-profile.json" >/dev/null
-raw_lease_allow="$(python3 -B "$YT" hook path-guard <<<"$(jq -nc --arg p "$WORK/cfg/profile.md" --arg cw "$WORK/proj" '{tool_name:"Edit",cwd:$cw,tool_input:{file_path:$p}}')" | jq -r '.hookSpecificOutput.permissionDecision // "passthrough"')"
-check "config_edit 記録の発行後は profile.md への複数回 Edit が明示 allow JSON になり、他設定ファイルや通常ファイル混在 MultiEdit・state_dir は止めたまま" \
-  "${raw_lease_allow}|$(run_pg Edit "$(jq -nc --arg p "$WORK/cfg/profile.md" '{file_path:$p}')")|$(run_pg MultiEdit "$(jq -nc --arg p1 "$WORK/cfg/profile.md" --arg p2 "$WORK/proj/other.txt" '{edits:[{file_path:$p1},{file_path:$p2}]}')")|$(run_pg Edit "$(jq -nc --arg p "$WORK/cfg/config.json" '{file_path:$p}')")|$(run_pg Write "$(jq -nc --arg p "$WORK/state/decisions-2026-12.jsonl" '{file_path:$p}')")" \
-  "allow|allow|ask|ask|deny"
-
-# config_edit の記録は、返事を進めて handledAt が付いた項目を board pending が読むと切れる
-mkdir -p "$WORK/cfg-board"
-jq '.handledAt = .repliedAt' "$WORK/cfg-profile.json" >"$WORK/cfg-board/cfg-profile.json"
-python3 -B "$YT" board pending --board "$WORK/cfg-board" >/dev/null 2>&1
-check "config_edit の記録は、返事を進めた（handledAt が付いた）項目を board pending が読むと切れて ask に戻る" \
-  "$(run_pg Edit "$(jq -nc --arg p "$WORK/cfg/profile.md" '{file_path:$p}')")" "ask"
+check "profile.md や通常ファイル混在 MultiEdit は ask で止め、state_dir は deny する" \
+  "$(run_pg Edit "$(jq -nc --arg p "$WORK/cfg/profile.md" '{file_path:$p}')")|$(run_pg MultiEdit "$(jq -nc --arg p1 "$WORK/cfg/profile.md" --arg p2 "$WORK/proj/other.txt" '{edits:[{file_path:$p1},{file_path:$p2}]}')")|$(run_pg Write "$(jq -nc --arg p "$WORK/state/decisions-2026-12.jsonl" '{file_path:$p}')")" \
+  "ask|ask|deny"
 
 mkdir -p "$WORK/CaseDir"
-ln -s "$WORK/state/approvals/tok.json" "$WORK/CaseDir/tok.json" 2>/dev/null || true
+ln -s "$WORK/state/board-snapshots/pr-1.json" "$WORK/CaseDir/pr-1.json" 2>/dev/null || true
 if [ "$(stat -f '%i' "$WORK/CaseDir" 2>/dev/null || echo x)" = "$(stat -f '%i' "$WORK/casedir" 2>/dev/null || echo y)" ]; then
-  case_upper="$(printf '%s' "$WORK/STATE/approvals/tok.json" | sed 's/state/STATE/')"
   check "大文字小文字混在パス（同一実体 inode）も deny する" \
-    "$(run_pg Write "$(jq -nc --arg p "$WORK/state/../state/approvals/tok2.json" '{file_path:$p}')")" deny
+    "$(run_pg Write "$(jq -nc --arg p "$WORK/state/../state/board-snapshots/pr-2.json" '{file_path:$p}')")" deny
 fi
 if [ -d "$WORK/state" ]; then
-  upper_var="$(python3 -B -c "import os; p='$WORK/state/approvals/tok.json'; d=os.path.dirname(p); print(d.replace('/state/', '/STATE/') if os.path.exists(d.replace('/state/', '/STATE/')) else p)")"
+  upper_var="$(python3 -B -c "import os; p='$WORK/state/board-snapshots/pr-1.json'; d=os.path.dirname(p); print(d.replace('/state/', '/STATE/') if os.path.exists(d.replace('/state/', '/STATE/')) else p)")"
   check "大文字小文字バリエーション（macOS等）でも保護対象を見逃さない" \
     "$(run_pg Edit "$(jq -nc --arg p "$upper_var" '{file_path:$p}')")" deny
 fi

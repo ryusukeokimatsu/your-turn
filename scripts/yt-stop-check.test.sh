@@ -89,10 +89,10 @@ git -C "$WORK/local-only" add x.txt && git -C "$WORK/local-only" commit -q -m "l
 printf 'pre\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "pre unpushed"
 
-run_stop_hook stop-gate-post "s-echo" "$WORK/repo" 'echo "git commit -m fake"'
+run_stop_hook post-bash "s-echo" "$WORK/repo" 'echo "git commit -m fake"'
 check "未 push コミット存在下でも echo 内の文字列 git commit は記録しない" "$(run_stop_check "s-echo" false "$WORK/repo")" "allow"
 
-run_stop_hook stop-gate-post "s-dry" "$WORK/repo" 'git commit --dry-run -m test'
+run_stop_hook post-bash "s-dry" "$WORK/repo" 'git commit --dry-run -m test'
 check "未 push コミット存在下でも git commit --dry-run は記録しない" "$(run_stop_check "s-dry" false "$WORK/repo")" "allow"
 
 # 空行を含む複数行（git status\n\ngit commit）と --status / -m "--dry-run" 検出 + 別ブランチ切替後もコミット元ブランチを追跡（main 側は push 済み 0 件）
@@ -101,7 +101,7 @@ git -C "$WORK/repo" checkout -q -b feat/x
 git -C "$WORK/repo" push -q -u origin feat/x
 printf 'feat-change\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -a --status -m "--dry-run"
-run_stop_hook stop-gate-post "s-multi" "$WORK/repo" $'git status\n\ngit commit --status -m "--dry-run" && git checkout main'
+run_stop_hook post-bash "s-multi" "$WORK/repo" $'git status\n\ngit commit --status -m "--dry-run" && git checkout main'
 git -C "$WORK/repo" checkout -q main
 check "空行含む複数行・--status・-m \"--dry-run\" と別ブランチ切替後の未 push 検出" "$(run_stop_check "s-multi" false "$WORK/repo")" "block"
 git -C "$WORK/repo" push -q origin feat/x
@@ -110,8 +110,8 @@ check "コミット元ブランチ feat/x の push 後は main 在席のまま a
 # 本番ルート s1: 未 push コミットを作る + PostToolUse 記録
 printf 'change1\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "unpushed 1"
-run_stop_hook stop-gate-post "s1" "$WORK/repo" 'git commit -am "unpushed 1"'
-run_stop_hook stop-gate-post "s1" "$WORK/local-only" 'git commit -am "loc"'
+run_stop_hook post-bash "s1" "$WORK/repo" 'git commit -am "unpushed 1"'
+run_stop_hook post-bash "s1" "$WORK/local-only" 'git commit -am "loc"'
 
 check "上流追跡付きリポの未 push コミットがあれば block する" "$(run_stop_check "s1" false "$WORK/repo")" "block"
 
@@ -132,10 +132,10 @@ check "push 後は上流なしローカル専用リポがあっても allow す�
 git -C "$WORK/repo" push -q origin main
 printf 'm4a\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "unpushed-o-check"
-run_stop_hook stop-gate-post "s-o" "$WORK/repo" 'git commit -o a.txt --dry-run; git commit --long --dry-run'
+run_stop_hook post-bash "s-o" "$WORK/repo" 'git commit -o a.txt --dry-run; git commit --long --dry-run'
 check "M4: git commit -o --dry-run / --long --dry-run は非コミット扱い" "$(run_stop_check "s-o" false "$WORK/repo")" "allow"
 
-run_stop_hook stop-gate-post "s-am" "$WORK/repo" 'git commit -am "--dry-run"'
+run_stop_hook post-bash "s-am" "$WORK/repo" 'git commit -am "--dry-run"'
 check "M4: 連結短オプション -am \"--dry-run\" の引数を --dry-run と誤認せず記録・block する" "$(run_stop_check "s-am" false "$WORK/repo")" "block"
 git -C "$WORK/repo" push -q origin main
 
@@ -150,12 +150,12 @@ git -C "$WORK/wt-other" commit -q -am "wt unpushed 2"
 
 printf 'm4b\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "main commit"
-run_stop_hook stop-gate-post "s-wt" "$WORK/repo" 'git commit -am "main commit"'
+run_stop_hook post-bash "s-wt" "$WORK/repo" 'git commit -am "main commit"'
 git -C "$WORK/repo" push -q origin main
 check "M4: 別 worktree の未 push コミットは現 worktree の HEAD 追跡に含めない" "$(run_stop_check "s-wt" false "$WORK/repo")" "allow"
 
 # R5: -u --dry-run / --long 単独は非記録 + checkout 後でも %gd(unix reflog 時刻)で古い main に惑わされず block する
-run_stop_hook stop-gate-post "s-u-dry" "$WORK/repo" 'git commit -u --dry-run; git commit --long'
+run_stop_hook post-bash "s-u-dry" "$WORK/repo" 'git commit -u --dry-run; git commit --long'
 check "R5: git commit -u --dry-run と --long 単独は非記録で allow する" "$(run_stop_check "s-u-dry" false "$WORK/repo")" "allow"
 
 git -C "$WORK/repo" checkout -q --orphan old-main
@@ -169,16 +169,16 @@ git -C "$WORK/repo" push -q -u origin feat/old-main-check
 printf 'feat-old-check\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "feat commit before checkout old-main"
 git -C "$WORK/repo" checkout -q old-main
-run_stop_hook stop-gate-post "s-reflog-gd" "$WORK/repo" 'git commit -am "feat" && git checkout old-main'
+run_stop_hook post-bash "s-reflog-gd" "$WORK/repo" 'git commit -am "feat" && git checkout old-main'
 check "R5: feat コミット直後に2020年の古い別ブランチへ checkout してから Post フックが走っても未 push を block する" "$(run_stop_check "s-reflog-gd" false "$WORK/repo")" "block"
 
 git -C "$WORK/repo" checkout -q main
 printf 'fail-chain\n' >>"$WORK/repo/a.txt"
 git -C "$WORK/repo" commit -q -am "commit before failed cmd"
-run_stop_hook stop-gate-failure "s-fail-post" "$WORK/repo" 'git commit -am "commit before failed cmd" && false'
+run_stop_hook post-bash-failure "s-fail-post" "$WORK/repo" 'git commit -am "commit before failed cmd" && false'
 check "PostToolUseFailure 経由の git commit && false でも未 push コミットを検出し block する" "$(run_stop_check "s-fail-post" false "$WORK/repo")" "block"
 git -C "$WORK/repo" reflog expire --expire=now --all
-run_stop_hook stop-gate-failure "s-fail-never" "$WORK/repo" 'false && git commit -am "never committed"'
+run_stop_hook post-bash-failure "s-fail-never" "$WORK/repo" 'false && git commit -am "never committed"'
 check "PostToolUseFailure で git commit 未実行（直近 reflog 無し）なら既存未 push があっても誤記録しない" "$(run_stop_check "s-fail-never" false "$WORK/repo")" "allow"
 git -C "$WORK/repo" push -q origin main
 

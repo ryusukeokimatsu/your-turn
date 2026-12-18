@@ -267,8 +267,16 @@ def doc_replies(doc_id, data):
         )
         ask_ver = _clean_str(h.get("askVersion")).strip() if keep_snapshot else ""
         if not ask_ver and (in_history or unmoved_single) and (detail or choices):
-            ask_ver = compute_ask_version(detail, choices, h.get("choiceBindings") if in_history else data.get("choiceBindings"))
+            ask_ver = compute_ask_version(detail, choices)
+        same_current_ask = unmoved_single or bool(
+            ask_ver and ask_ver == compute_ask_version(str(data.get("detail") or ""), data.get("choices") or [])
+        )
         stop_reason = _clean_str(h.get("stopReason")).strip() if keep_snapshot else ""
+        if not stop_reason and same_current_ask:
+            stop_reason = _clean_str(data.get("stopReason")).strip()
+        domain_val = _clean_str(h.get("domain")).strip() if keep_snapshot else ""
+        if not domain_val and same_current_ask:
+            domain_val = _clean_str(data.get("domain")).strip()
         rc_hint = _clean_str(h.get("recommendedChoice")) if in_history else _clean_str(data.get("recommendedChoice"))
         if in_history or unmoved_single:
             rec, rec_status = extract_recommendation(detail, choices, recommended_choice=rc_hint)
@@ -289,11 +297,13 @@ def doc_replies(doc_id, data):
             rec_out["askVersion"] = ask_ver
         if stop_reason:
             rec_out["stopReason"] = stop_reason
-        cb_raw = h.get("choiceBindings") if in_history else None
-        if not isinstance(cb_raw, dict) and (unmoved_single or (ask_ver and ask_ver == compute_ask_version(str(data.get("detail") or ""), data.get("choices") or [], data.get("choiceBindings")))):
-            cb_raw = data.get("choiceBindings")
-        if isinstance(cb_raw, dict) and cb_raw:
-            rec_out["choiceBindings"] = cb_raw
+        if domain_val:
+            rec_out["domain"] = domain_val
+        cb_legacy = h.get("choiceBindings") if keep_snapshot else None
+        if not isinstance(cb_legacy, dict) and same_current_ask:
+            cb_legacy = data.get("choiceBindings")
+        if isinstance(cb_legacy, dict) and cb_legacy:
+            rec_out["choiceBindings"] = cb_legacy
         links_u = _extract_link_urls(h.get("links") if in_history else None) or _extract_link_urls(data.get("links"))
         if links_u:
             rec_out["links"] = links_u
@@ -645,6 +655,8 @@ def decisions_replies(sdir):
                     except ValueError:
                         continue
                     if not isinstance(d, dict):
+                        continue
+                    if str(d.get("kind") or "board_reply").strip() != "board_reply":
                         continue
                     did = _clean_str(d.get("id")).strip()
                     ra = _clean_str(d.get("repliedAt")).strip()

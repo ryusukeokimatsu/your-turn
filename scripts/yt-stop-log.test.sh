@@ -86,8 +86,8 @@ check "Stop フックの block と ask も同じ形式の 1 行になる" "$(PYT
 import json
 from yt import stop_log
 b = json.loads(stop_log._line("your-turn:stop-check", json.dumps({"decision": "block", "reason": "未 push\n詳細"}), json.dumps({"session_id": "s"})))
-a = json.loads(stop_log._line("your-turn:stop-gate", json.dumps({"hookSpecificOutput": {"permissionDecision": "ask", "permissionDecisionReason": "確認"}}), "not json"))
-n = stop_log._line("your-turn:stop-gate", json.dumps({"hookSpecificOutput": {"permissionDecision": "allow"}}), "{}")
+a = json.loads(stop_log._line("your-turn:board-guard", json.dumps({"hookSpecificOutput": {"permissionDecision": "ask", "permissionDecisionReason": "確認"}}), "not json"))
+n = stop_log._line("your-turn:board-guard", json.dumps({"hookSpecificOutput": {"permissionDecision": "allow"}}), "{}")
 print(b["decision"], b["reason"], b["tool"] == "", a["decision"], a["reason"], a["session_id"] == "", n == "")
 PY
 )" "block 未 push True ask 確認 True True"

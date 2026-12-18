@@ -1,8 +1,8 @@
 # Code Review Rules
 
 ## Critical (Must Block)
-- **Approval & Stop-Gate Bypass**: Unapproved external operations passing `stop-gate` or `exec`, replay of a consumed approval record, or weakening a hook/CI check without explicit disclosure in the PR description.
-- **Board Reply Loss or State Tampering**: Overwriting or dropping unhandled user replies (`repliedAt > handledAt`), or allowing direct `Edit` / `Write` / `MultiEdit` to `approvals/` or internal `state_dir()` files (`path-guard`).
+- **Board Reply Loss or State Tampering**: Overwriting or dropping unhandled user replies (`repliedAt > handledAt` in `board-guard`), or allowing direct `Edit` / `Write` / `MultiEdit` to internal `state_dir()` files (`path-guard`), or weakening a hook/CI check without explicit disclosure in the PR description.
+- **Decision Metric Contamination**: Letting non-board records (`agreed`, `failed_autonomy`, `other_decision`) pollute board recommendation adoption/reversal denominators, or reporting unmeasured/unverified signals as `0%` instead of `unknown` / `unverified` / `n/a`.
 - **Public OSS Leak**: Organization-specific repository names, issue keys, internal URLs, channel names, person names, or credentials in code, tests, docs, or commits.
 
 ## Skip (Enforced by CI)

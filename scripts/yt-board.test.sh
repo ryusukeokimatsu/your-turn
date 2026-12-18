@@ -547,54 +547,21 @@ check "P1 R2: --receipt 無しではボード上の古い unverified _receipt �
 rcpt_fresh="$(python3 -B "$YT" check missing --board "$WAIT_BOARD" --receipt "$WORK/fresh-receipt.json" --expected-sources "GitHub" 2>&1)"
 check "P1 R2: --receipt 指定時は今回の ok レシートが優先され未確認誤検知しない" "$rcpt_fresh" "未確認の発生源: GitHub" no
 
-# --- 承認記録の失効: 時間では切れず、返事の取り消し・項目の書き換えで切れる（実行中の操作は結果を残す） ---
-REV_DIR="$WORK/revoke-board"
-REV_APPR="$WORK/revoke-approvals"
-mkdir -p "$REV_DIR" "$REV_APPR"
-cat >"$REV_DIR/slack-C0REV-1.json" <<'EOF'
-{"title":"Slack 投稿","column":"you","ask":"投稿していい？","detail":"投稿文","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"C0REV"}},"reply":"投稿する","replyId":"r_rev1","repliedAt":"2026-12-12T01:00:00Z","handledAt":"","url":"https://example.com/archives/C0REV/p1"}
+# --- v5.0.0: domain と stopReason (scope / release_deploy 含む) の保存、choiceBindings 廃止エラーの検証 ---
+V5_DOM_DIR="$WORK/v5-dom-board"
+mkdir -p "$V5_DOM_DIR"
+v5_dom_out="$(python3 -B "$YT" board writes --board "$V5_DOM_DIR" --changes - <<'EOF'
+{"rel-acme-1": {"column": "you", "title": "本番デプロイ", "ask": "反映する？", "detail": "おすすめ: 反映する\n根拠: `a.py:1`\n読んだもの: a.py", "choices": ["反映する", "待つ"], "domain": "release_deploy", "stopReason": "scope", "rank": 1, "rankReason": "r"}}
 EOF
-cat >"$REV_DIR/slack-C0REV-2.json" <<'EOF'
-{"title":"Slack 投稿2","column":"you","ask":"投稿していい？","detail":"投稿文","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"C0REV2"}},"reply":"投稿する","replyId":"r_rev2","repliedAt":"2026-12-12T01:00:00Z","handledAt":"","url":"https://example.com/archives/C0REV2/p2"}
-EOF
-rev_count() { grep -l "\"$1\"" "$REV_APPR"/*.json 2>/dev/null | wc -l | tr -d ' '; }
+)"
+check "v5.0.0: board writes が domain (release_deploy) と stopReason (scope) を書き込みに含める" \
+  "$(jq -r '.[0].data | "\(.domain)|\(.stopReason)"' <<<"$v5_dom_out")" "release_deploy|scope" yes
 
-# 1. 記録に有効期限（TTL）は無い
-YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval grant --from-board "$REV_DIR/slack-C0REV-1.json" >/dev/null
-rev_rec="$(ls "$REV_APPR"/*.json | head -1)"
-check "承認記録には有効期限（expiresAt）が無い" "$(jq -r 'has("expiresAt")' "$rev_rec")" "false" yes
+v5_bad_dom="$(echo '{"rel-acme-2": {"column": "you", "title": "不正dom", "ask": "?", "domain": "unknown_dom", "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$V5_DOM_DIR" --changes - 2>&1; echo "exit=$?")"
+check "v5.0.0: 不正な domain は board writes で exit 1 になる" "$v5_bad_dom" "exit=1" yes
 
-# 2. board writes 単体（純粋生成）と board-guard deny（soft_problems）では記録を消さない
-echo '{"slack-C0REV-1": {"column": "waiting", "ask": "確認待ち", "waitFor": "確認中", "detail": "確認中の内容", "handled": true}}' >"$WORK/rev-soft.json"
-rev_soft_ops="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" board writes --board "$REV_DIR" --changes "$WORK/rev-soft.json" 2>/dev/null)"
-check "board writes 単体では承認記録を消さない（純粋生成）" "$(rev_count slack-C0REV-1)" "1" yes
-rev_soft_payload="$(jq -nc --argjson ops "$rev_soft_ops" '{session_id:"rev-s1",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://example.com/artifacts/board-rev",db_op:"batch",writes:$ops}}')"
-rev_soft_guard="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" BOARD_GUARD_BOARD_ID="board-rev" BOARD_GUARD_STATE_DIR="$WORK/rev-guard" python3 -B "$YT" hook board-guard <<<"$rev_soft_payload")"
-check "board-guard が soft_problems を初回 deny したときは承認記録を消さない" "$(grep -c '"deny"' <<<"$rev_soft_guard")|$(rev_count slack-C0REV-1)" "1|1" yes
-
-# 3. board-guard が通した forwardedAt のみの書き込みでは記録を保持する
-echo '{"slack-C0REV-1": {"forwarded": true}}' >"$WORK/rev-fwd.json"
-rev_fwd_ops="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" board writes --board "$REV_DIR" --changes "$WORK/rev-fwd.json")"
-rev_fwd_payload="$(jq -nc --argjson ops "$rev_fwd_ops" '{session_id:"rev-s1",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://example.com/artifacts/board-rev",db_op:"batch",writes:$ops}}')"
-YOUR_TURN_APPROVAL_DIR="$REV_APPR" BOARD_GUARD_BOARD_ID="board-rev" BOARD_GUARD_STATE_DIR="$WORK/rev-guard" python3 -B "$YT" hook board-guard <<<"$rev_fwd_payload" >/dev/null
-check "board-guard 通過でも forwardedAt のみの更新では承認記録を保持する" "$(rev_count slack-C0REV-1)" "1" yes
-
-# 4. board-guard が通した ask の書き換えで記録が失効する
-echo '{"slack-C0REV-1": {"column": "done", "ask": "取り下げ", "detail": "取り下げた", "doneBy": "user", "handled": true}}' >"$WORK/rev-handle.json"
-rev_hnd_ops="$(YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" board writes --board "$REV_DIR" --changes "$WORK/rev-handle.json")"
-rev_hnd_payload="$(jq -nc --argjson ops "$rev_hnd_ops" '{session_id:"rev-s1",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://example.com/artifacts/board-rev",db_op:"batch",writes:$ops}}')"
-YOUR_TURN_APPROVAL_DIR="$REV_APPR" BOARD_GUARD_BOARD_ID="board-rev" BOARD_GUARD_STATE_DIR="$WORK/rev-guard" python3 -B "$YT" hook board-guard <<<"$rev_hnd_payload" >/dev/null
-check "board-guard 通過の ask 書き換えで承認記録が失効する" "$(rev_count slack-C0REV-1)" "0" yes
-
-# 5. approval revoke --doc-id は未実行の記録を消し、実行中の操作がある記録は結果を残すため失効の印だけ付ける
-YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval grant --from-board "$REV_DIR/slack-C0REV-2.json" >/dev/null
-rev_rec2="$(ls "$REV_APPR"/*.json | head -1)"
-jq '.ops[0].state = "running" | .ops[0].inv = "inv-rev-test"' "$rev_rec2" >"$rev_rec2.tmp" && mv "$rev_rec2.tmp" "$rev_rec2"
-YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval revoke --doc-id "slack-C0REV-2" >/dev/null
-check "approval revoke は実行中の操作がある記録を消さずに失効の印を付ける" "$(jq -r '.revoked' "$rev_rec2")|$(jq -r '.ops[0].state' "$rev_rec2")" "true|running" yes
-jq '.ops[0].state = "done"' "$rev_rec2" >"$rev_rec2.tmp" && mv "$rev_rec2.tmp" "$rev_rec2"
-YOUR_TURN_APPROVAL_DIR="$REV_APPR" python3 -B "$YT" approval revoke --doc-id "slack-C0REV-2" >/dev/null
-check "approval revoke --doc-id は実行中の操作が無い記録を消す" "$(rev_count slack-C0REV-2)" "0" yes
+v5_cb_dep="$(echo '{"rel-acme-3": {"column": "you", "title": "廃止CB", "ask": "?", "choices": ["マージ"], "choiceBindings": {"マージ": {"action": "merge", "target": "acme/app#1"}}, "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$V5_DOM_DIR" --changes - 2>&1; echo "exit=$?")"
+check "v5.0.0: 廃止された choiceBindings を渡すと domain/stopReason への移行案内を出して exit 1 になる" "$v5_cb_dep" "choiceBindings は v5.0.0 で廃止されました" yes
 
 # --- Issue #103 ②: board writes の pair CLEAR と board.html の formatPair ---
 PAIR_DIR="$WORK/pair-board"
@@ -707,19 +674,11 @@ echo '{"issue-P3-2": {"column": "you", "title": "不正SR", "ask": "?", "stopRea
 p3_bad_sr="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p3-bad-sr.json" 2>&1; echo "exit=$?")"
 check "Issue#145: 不正な stopReason は board writes で exit 1 になる" "$p3_bad_sr" "exit=1" yes
 
-# --- Issue #145 PR 2: choiceBindings バリデーション（空 {}・choices 外キー・choices 単独変更不整合） ---
-echo '{"issue-P3-CB1": {"column": "you", "title": "空CB", "ask": "?", "choices": ["投稿する", "やらない"], "choiceBindings": {}}}' >"$WORK/p3-cb-empty.json"
-check "Issue#145: 空の choiceBindings {} は board writes で exit 1 になる" \
-  "$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p3-cb-empty.json" 2>&1; echo "exit=$?")" "exit=1" yes
-
-echo '{"issue-P3-CB2": {"column": "you", "title": "choices外", "ask": "?", "choices": ["投稿する", "やらない"], "choiceBindings": {"存在しない選択肢": {"action": "external_post", "target": "acme/app#1"}}}}' >"$WORK/p3-cb-key.json"
-check "Issue#145: choices に含まれない choiceBindings キーは board writes で exit 1 になる" \
-  "$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p3-cb-key.json" 2>&1; echo "exit=$?")" "exit=1" yes
-
-echo '{"title":"既存CB","column":"you","ask":"?","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"acme/app#1"}}}' >"$DEC_BOARD/issue-P3-CB5.json"
+# --- v5.0.0: 旧版の choiceBindings が残る既存項目の choices 更新はブロックされず通る ---
+echo '{"title":"既存旧CB","column":"you","ask":"?","choices":["投稿する","やらない"],"choiceBindings":{"投稿する":{"action":"external_post","target":"acme/app#1"}},"rank":1,"rankReason":"r"}' >"$DEC_BOARD/issue-P3-CB5.json"
 echo '{"issue-P3-CB5": {"choices": ["別選択肢", "やらない"]}}' >"$WORK/p3-cb-choices-only.json"
-check "Issue#145: 既存 choiceBindings を残したまま choices のみ変更してキー不整合になると exit 1 になる" \
-  "$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p3-cb-choices-only.json" 2>&1; echo "exit=$?")" "exit=1" yes
+check "v5.0.0: 旧版の choiceBindings が残る既存項目でも choices 更新がブロックされず通る" \
+  "$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p3-cb-choices-only.json" >/dev/null 2>&1; echo "exit=$?")" "exit=0" yes
 
 # 優先度4: recommendedChoice 上流バリデーション
 echo '{"issue-P4-RC1": {"column": "you", "title": "RC正常", "ask": "?", "choices": ["案A", "案B"], "recommendedChoice": "案A", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/p4-rc-ok.json"
@@ -742,19 +701,27 @@ echo '{"issue-RC-UPD": {"detail": "おすすめ: 曖昧表現\n根拠: `a.py:2`\
 check "Step1: detail 更新でおすすめが曖昧になると旧 recommendedChoice を引き継がず exit 1 で止める" \
   "$(python3 -B "$YT" board writes --board "$WORK/rc-upd-board" --changes "$WORK/rc-upd-ambig.json" 2>&1; echo "exit=$?")" "exit=1" yes
 
-# Step 2: board pending --plan の 1発集約欄・sessionHealth 交代推奨、board writes/receipt の stdin ("-") 対応
+# Step 2: board pending --plan の 1発集約欄（external_post は長い detail でも切り詰めない）、board writes/receipt の stdin ("-") 対応
 mkdir -p "$WORK/s2-board/items"
 python3 -c '
 import json, sys
 d = {
     "column": "you", "title": "PR確認", "ask": "マージする？", "state": "sha1234",
     "choices": ["マージする", "やめる"], "recommendedChoice": "マージする",
-    "choiceBindings": {"マージする": {"action": "merge", "target": "acme/app#1"}},
+    "domain": "pr_merge", "stopReason": "irreversible",
     "detail": "おすすめ: マージする\n" + ("あ" * 700),
     "reply": "マージする", "repliedAt": "2026-12-12T01:00:00Z", "handledAt": ""
 }
 open(sys.argv[1], "w", encoding="utf-8").write(json.dumps(d, ensure_ascii=False))
-' "$WORK/s2-board/items/pr-acme-app-1.json"
+d_ext = {
+    "column": "you", "title": "投稿確認", "ask": "投稿する？", "state": "v1",
+    "choices": ["投稿する", "やめる"], "recommendedChoice": "投稿する",
+    "domain": "external_post", "stopReason": "external",
+    "detail": "おすすめ: 投稿する\n--- 投稿する文面 ---\n" + ("い" * 700) + "\n---",
+    "reply": "投稿する", "repliedAt": "2026-12-12T01:01:00Z", "handledAt": ""
+}
+open(sys.argv[2], "w", encoding="utf-8").write(json.dumps(d_ext, ensure_ascii=False))
+' "$WORK/s2-board/items/pr-acme-app-1.json" "$WORK/s2-board/items/pr-acme-app-2.json"
 cat >"$WORK/s2-session.jsonl" <<'EOF'
 {"type":"assistant","message":{"id":"msg_1","content":[]}}
 {"type":"assistant","message":{"id":"msg_1","content":[]}}
@@ -762,9 +729,9 @@ cat >"$WORK/s2-session.jsonl" <<'EOF'
 {"type":"system","subtype":"compact_boundary"}
 EOF
 s2_plan="$(python3 -B "$YT" board pending --board "$WORK/s2-board" --plan)"
-check "Step2: board pending --plan が state/choices/choiceBindings/detailTruncated を1発で返し sessionHealth を出さない（#244）" \
-  "$(jq -r '[.items[0].state, .items[0].recommendedChoice, .items[0].choiceBindings["マージする"].action, .items[0].detailTruncated, has("sessionHealth")] | join("|")' <<<"$s2_plan")" \
-  "sha1234|マージする|merge|true|false" yes
+check "Step2: board pending --plan が state/choices/domain/stopReason/detailTruncated を返し external_post 下書きは全文保持する（#244・v5.0.0）" \
+  "$(jq -r '[.items[0].state, .items[0].recommendedChoice, .items[0].domain, .items[0].stopReason, .items[0].detailTruncated, (.items[1].detailTruncated // false), (.items[1].detail | length > 700), has("sessionHealth")] | join("|")' <<<"$s2_plan")" \
+  "sha1234|マージする|pr_merge|irreversible|true|false|true|false" yes
 s2_writes_err="$(CLAUDE_TRANSCRIPT_PATH="$WORK/s2-session.jsonl" python3 -B "$YT" board writes --board "$WORK/s2-board" --changes - <<<'{"issue-STDIN-1": {"column": "you", "title": "stdin", "ask": "?", "rank": 1, "rankReason": "期限が 12/10"}}' 2>&1 >/dev/null)"
 check "Step2: board writes はコンパクション済みセッションでも switch.md の自動交代警告を出さない（#244）" \
   "$(grep -c 'switch.md' <<<"$s2_writes_err")" "0" yes
@@ -777,24 +744,24 @@ s2_stdin_r="$(printf '%s\n' '[{"name":"github","status":"ok","found":1,"placed":
 check "Step2: board writes --changes - と board receipt --sources - が標準入力から JSON を受け取る" \
   "${s2_stdin_w}|${s2_stdin_r}" "issue-STDIN-1|_receipt" yes
 
-# --- v3.4.0: choiceBindings/pair 削除 tombstone、PR番号相乗り阻止、外部投稿全文必須、ON HOLD セッション集約、80回応答で誤交代しない、board.html links 保存 ---
+# --- v3.4.0 & v5.0.0: pair 削除 tombstone、PR番号相乗り阻止、external_post 全文必須、ON HOLD セッション集約、board.html links/domain 保存 ---
 mkdir -p "$WORK/v340-board/items"
 cat >"$WORK/v340-board/items/pr-acme-app-10.json" <<'EOF'
-{"column":"you","title":"PR 10","url":"https://github.com/acme/app/pull/10","ask":"進める？","choices":["旧選択肢","やらない"],"choiceBindings":{"旧選択肢":{"action":"merge","target":"acme/app#10"}},"pair":{"peer":"Codex","verdict":"指摘なし","unreached":"Gemini"},"detail":"おすすめ: 旧選択肢\n根拠: `a.py:1`\n読んだもの: a.py\n残す先: Issue","handledAt":""}
+{"column":"you","title":"PR 10","url":"https://github.com/acme/app/pull/10","ask":"進める？","choices":["旧選択肢","やらない"],"domain":"pr_merge","stopReason":"irreversible","pair":{"peer":"Codex","verdict":"指摘なし","unreached":"Gemini"},"detail":"おすすめ: 旧選択肢\n根拠: `a.py:1`\n読んだもの: a.py\n残す先: Issue","handledAt":""}
 EOF
 cat >"$WORK/v340-board/items/issue-hold-1.json" <<'EOF'
 {"column":"you","hold":true,"holdAt":"2026-12-01T00:00:00Z","session":"session_hold_abc","title":"保留中案件","updatedAt":"2026-12-01T00:00:00Z"}
 EOF
 v340_upd="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF'
-{"pr-acme-app-10": {"choices": ["新選択肢", "やらない"], "choiceBindings": {"新選択肢": {"action": "merge", "target": "acme/app#10"}}, "pair": {"exempt": "事実を確かめる Issue"}, "detail": "おすすめ: 新選択肢\n根拠: `a.py:2`\n読んだもの: a.py\n残す先: Issue"}}
+{"pr-acme-app-10": {"choices": ["新選択肢", "やらない"], "pair": {"exempt": "事実を確かめる Issue"}, "detail": "おすすめ: 新選択肢\n根拠: `a.py:2`\n読んだもの: a.py\n残す先: Issue"}}
 EOF
 )"
-check "v3.4.0: board writes(update) が消えた choiceBindings キーと pair キーに {\"__delete__\": true} を補完する" \
-  "$(jq -r '.[0].data | [.choiceBindings["旧選択肢"].__delete__, .choiceBindings["新選択肢"].action, .pair.peer.__delete__, .pair.unreached.__delete__, .pair.exempt] | join("|")' <<<"$v340_upd")" \
-  "true|merge|true|true|事実を確かめる Issue" yes
+check "v3.4.0: board writes(update) が消えた pair キーに {\"__delete__\": true} を補完する" \
+  "$(jq -r '.[0].data | [.pair.peer.__delete__, .pair.unreached.__delete__, .pair.exempt] | join("|")' <<<"$v340_upd")" \
+  "true|true|事実を確かめる Issue" yes
 
 v340_set="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF'
-{"pr-acme-app-11": {"column": "you", "url": "https://github.com/acme/app/pull/11", "title": "PR 11", "ask": "マージ？", "choices": ["マージする", "やらない"], "choiceBindings": {"マージする": {"action": "merge", "target": "acme/app#11"}}, "detail": "おすすめ: マージする\n根拠: `a.py:1`\n読んだもの: a.py", "rank": 1, "rankReason": "期限が 12/10"}}
+{"pr-acme-app-11": {"column": "you", "url": "https://github.com/acme/app/pull/11", "title": "PR 11", "ask": "マージ？", "choices": ["マージする", "やらない"], "domain": "pr_merge", "stopReason": "irreversible", "detail": "おすすめ: マージする\n根拠: `a.py:1`\n読んだもの: a.py", "rank": 1, "rankReason": "期限が 12/10"}}
 EOF
 )"
 check "v3.4.0: board writes(set) の新規作成には __delete__ を混入させない" \
@@ -802,16 +769,16 @@ check "v3.4.0: board writes(set) の新規作成には __delete__ を混入さ�
   "set|false" yes
 
 v340_piggy="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF' 2>&1; echo "exit=$?"
-{"pr-acme-app-10": {"choices": ["#99をマージ", "やらない"], "choiceBindings": {"#99をマージ": {"action": "merge", "target": "acme/app#99"}}, "detail": "おすすめ: #99をマージ\n根拠: `a.py:1`\n読んだもの: a.py\n残す先: Issue"}}
+{"pr-acme-app-10": {"url": "https://github.com/acme/app/pull/99", "choices": ["#99をマージ", "やらない"], "detail": "おすすめ: #99をマージ\n根拠: `a.py:1`\n読んだもの: a.py\n残す先: Issue"}}
 EOF
 )"
-check "v3.4.0: 別 PR 番号への merge choiceBindings 相乗りを board writes が上流で拒否する" "$v340_piggy" "exit=1" yes
+check "v5.0.0: 別 PR 番号への url 相乗りを board writes が上流で拒否する" "$v340_piggy" "exit=1" yes
 
 v340_ext_nodraft="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF' 2>&1; echo "exit=$?"
-{"pr-acme-app-12": {"column": "you", "url": "https://github.com/acme/app/pull/12", "title": "PR 12", "ask": "どう進める？", "choices": ["コメントする", "やらない"], "choiceBindings": {"コメントする": {"action": "external_post", "target": "acme/app#12"}}, "detail": "/tmp/draft.md", "rank": 1, "rankReason": "期限が 12/10"}}
+{"pr-acme-app-12": {"column": "you", "url": "https://github.com/acme/app/pull/12", "title": "PR 12", "ask": "どう進める？", "choices": ["コメントする", "やらない"], "domain": "external_post", "stopReason": "external", "detail": "/tmp/draft.md", "rank": 1, "rankReason": "期限が 12/10"}}
 EOF
 )"
-check "v3.4.0: ask に投稿語が無くても external_post choiceBindings で detail がパスのみなら board writes が拒否する" "$v340_ext_nodraft" "exit=1" yes
+check "v5.0.0: ask に投稿語が無くても domain=external_post で detail がパスのみなら board writes が拒否する" "$v340_ext_nodraft" "exit=1" yes
 
 python3 -c '
 import json, sys
@@ -1254,36 +1221,24 @@ check "pending --plan は項目の項番を no で返す（窓口の報告で項
 PLAYBOOKS="$(cd "$(dirname "$0")/../skills/board/playbooks" && pwd)"
 check "report_refers_items_by_number_link: 返事の報告（answer.md）が項目を項番のリンクで指す" "$(cat "$PLAYBOOKS/answer.md")" '`#<no>` に `<boardUrl>#<no>` へのリンクを付けた項番のリンク' yes
 check "report_refers_items_by_number_link: 集める回の報告の形（collect.md）が項目を項番のリンクで指す" "$(cat "$PLAYBOOKS/collect.md")" '`#<no>` に `<boardUrl>#<no>` へのリンクを付けた項番のリンク' yes
-# --- 外への操作の選択肢に choiceBindings が無い書き込みを拒む（選んでも approval grant が結びつかず確認が出るため） ---
+# --- v5.0.0: 外への操作の選択肢も choiceBindings 不要で domain/stopReason で書ける ---
 XB="$WORK/ext-choice-board"
 mkdir -p "$XB"
 xb_writes() { printf '%s' "$1" | python3 -B "$YT" board writes --board "$XB" --changes - 2>&1; echo "exit=$?"; }
-xb_rej="$(xb_writes '{"chat-x-1": {"column": "you", "rank": 1, "rankReason": "r", "title": "起票", "ask": "Issue を立てる？", "detail": "linear-team:ENG に立てる", "choices": ["Linear に Issue を立てて進める", "やらない"]}}')"
-check "writes_rejects_external_choice_without_binding" "$xb_rej" "exit=1" yes
-check "writes_rejects_external_choice_without_binding: 付ける束縛の形（action・target）を例で出す" "$xb_rej" '"Linear に Issue を立てて進める": {"action": "external_post", "target":' yes
-check "writes_accepts_external_choice_with_binding" \
-  "$(xb_writes '{"chat-x-2": {"column": "you", "rank": 1, "rankReason": "r", "title": "起票", "ask": "Issue を立てる？", "detail": "linear-team:ENG に立てる", "choices": ["Linear に Issue を立てて進める", "やらない"], "choiceBindings": {"Linear に Issue を立てて進める": {"action": "external_post", "target": "linear-team:ENG"}}}}')" \
+check "v5.0.0: 外への操作の選択肢も choiceBindings なしで domain/stopReason 付きで通る" \
+  "$(xb_writes '{"chat-x-1": {"column": "you", "rank": 1, "rankReason": "r", "title": "起票", "ask": "Issue を立てる？", "domain": "issue_triage", "stopReason": "external", "detail": "linear-team:ENG に立てる", "choices": ["Linear に Issue を立てて進める", "やらない"]}}')" \
   "exit=0" yes
 check "writes_accepts_user_report_choice_without_binding" \
   "$(xb_writes '{"chat-x-3": {"column": "you", "rank": 1, "rankReason": "r", "title": "報告", "ask": "送った？", "choices": ["送った", "マージした", "やらない", "まだ残す", "見送る", "マージを待つ", "自分で投稿する", "投稿済み（Slack）"]}}')" \
   "exit=0" yes
-check "writes_accepts_non_operation_choice_without_binding: 操作の前後の作業・決め・不要・待ちの選択肢は止めない" \
-  "$(xb_writes '{"chat-x-4": {"column": "you", "rank": 1, "rankReason": "r", "title": "決め", "ask": "どうする？", "choices": ["マージ後に確認する", "返信文を見せて", "返信不要", "Post-mortem を読む", "マージ待ち", "閉じるか決める", "送る前に見せて", "クローズ候補を見る"]}}')" \
-  "exit=0" yes
-check "writes_accepts_work_session_choice_without_binding: choiceWork の選択肢は作業のセッションが聞き直すため束縛を求めない" \
+check "writes_accepts_work_session_choice_without_binding: choiceWork の選択肢が通る" \
   "$(xb_writes '{"issue-acme-app-9": {"column": "you", "rank": 1, "rankReason": "r", "title": "着手", "ask": "始める？", "url": "https://github.com/acme/app/issues/9", "choices": ["直して PR を出してマージまで進める", "やらない"], "choiceWork": {"直して PR を出してマージまで進める": "build"}}}')" \
   "exit=0" yes
-check "writes_rejects_close_choice_without_binding: 閉じる選択肢には kind close の例を出す" \
-  "$(xb_writes '{"issue-acme-app-8": {"column": "you", "rank": 1, "rankReason": "r", "title": "閉じる", "ask": "閉じる？", "url": "https://github.com/acme/app/issues/8", "choices": ["Issue を閉じる", "やらない"]}}')" \
-  '"kind": "close"' yes
 echo '{"title":"PR 7","column":"waiting","waitFor":"acme/app#7 の CI","ask":"CI 待ち","url":"https://github.com/acme/app/pull/7","choices":["マージする","やらない"],"reply":"やらない","repliedAt":"2026-12-01T01:00:00Z","handledAt":""}' >"$XB/pr-acme-app-7.json"
-check "writes_rejects_external_choice_without_binding: WAITING から TODO に戻すときも束縛の無いマージの選択肢を止める" \
-  "$(xb_writes '{"pr-acme-app-7": {"column": "you", "rank": 1, "rankReason": "r", "ask": "マージする？", "choices": ["マージする", "やらない"], "handled": true}}')" \
-  '"マージする": {"action": "merge", "target": "owner/repo#番号"}' yes
-check "writes_accepts_handled_only_without_binding: 返事を処理するだけの書き込みは前からある束縛の無い選択肢で止めない" \
+check "writes_accepts_handled_only_without_binding: 返事を処理するだけの書き込みは通る" \
   "$(xb_writes '{"pr-acme-app-7": {"handled": true}}')" \
   "exit=0" yes
-check "writes_accepts_done_without_binding: DONE に移す書き込みは束縛の無い選択肢で止めない" \
+check "writes_accepts_done_without_binding: DONE に移す書き込みは通る" \
   "$(xb_writes '{"pr-acme-app-7": {"column": "done", "ask": "マージ済み", "doneBy": "user", "handled": true}}')" \
   "exit=0" yes
 
@@ -1315,11 +1270,11 @@ check "writes_does_not_set_existing_item_missing_from_capped_export: 1,000 件�
 check "上限に達した書き出しでも、収録済みの既存項目への update は通る" \
   "$(echo '{"done-0": {"ask": "完了済み"}}' | python3 -B "$YT" board writes --board "$CAPB" --changes - 2>/dev/null | jq -r '.[] | select(.doc_id=="done-0") | .op')" "update" yes
 
-# --- #240 & #243: column 省略時の空 waitFor 除去と、ask/column 変更時の choices・choiceBindings 消失防止 ---
+# --- #240 & #243: column 省略時の空 waitFor 除去と、ask/column 変更時の choices 消失防止 ---
 CB240="$WORK/cb-240-243"
 mkdir -p "$CB240"
 cat >"$CB240/pr-1.json" <<'J'
-{"title":"PR 1","column":"you","url":"https://github.com/acme/app/pull/1","ask":"マージするか","detail":"おすすめ: マージする\n根拠: `a.py:1`\n読んだもの: a.py","choices":["マージする","まだ待つ"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#1"}},"rank":1,"rankReason":"r","repliedAt":"2026-12-10T01:00:00Z","handledAt":"","reply":"マージする","replyNote":""}
+{"title":"PR 1","column":"you","url":"https://github.com/acme/app/pull/1","ask":"マージするか","detail":"おすすめ: マージする\n根拠: `a.py:1`\n読んだもの: a.py","choices":["マージする","まだ待つ"],"domain":"pr_merge","stopReason":"irreversible","rank":1,"rankReason":"r","repliedAt":"2026-12-10T01:00:00Z","handledAt":"","reply":"マージする","replyNote":""}
 J
 cat >"$CB240/pr-w.json" <<'J'
 {"title":"PR W","column":"waiting","url":"https://github.com/acme/app/pull/2","ask":"CI 待ち","waitFor":"https://github.com/acme/app/pull/2 CI","detail":"CI 待ち","handledAt":""}
@@ -1331,10 +1286,8 @@ check "#240: column 省略の既存項目更新で空の waitFor を渡しちゃ
   "$(jq -r '.[] | select(.doc_id=="pr-1") | .data | has("waitFor") | tostring' <<<"$w240_out")|${w240_bg}" "false|none" yes
 check "#243-1: TODO の項目で ask と detail だけ変えて choices を省略すると止まる" \
   "$(echo '{"pr-1": {"ask": "選び直してほしい", "detail": "おすすめ: マージする\n根拠: `a.py:2`\n読んだもの: a.py", "handled": true, "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
-check "#243-2: TODO の項目で ask・detail・choices・choiceBindings を揃えて書けば通る" \
-  "$(echo '{"pr-1": {"ask": "選び直してほしい", "detail": "おすすめ: マージする\n根拠: `a.py:2`\n読んだもの: a.py", "choices": ["マージする", "まだ待つ"], "choiceBindings": {"マージする": {"action": "merge", "target": "acme/app#1"}}, "handled": true, "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>/dev/null | jq -r '.[] | select(.doc_id=="pr-1") | .op')" "update" yes
-check "#243-3: 既存 choiceBindings がある項目で ask を変えて choices だけ書き choiceBindings を省略すると止まる（null 明示なら通る）" \
-  "$(echo '{"pr-1": {"ask": "方針のみ聞く", "detail": "おすすめ: A案\n根拠: `a.py:2`\n読んだもの: a.py", "choices": ["A案", "B案"], "handled": true, "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>&1 >/dev/null; echo $?)|$(echo '{"pr-1": {"ask": "方針のみ聞く", "detail": "おすすめ: A案\n根拠: `a.py:2`\n読んだもの: a.py", "choices": ["A案", "B案"], "choiceBindings": null, "handled": true, "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>/dev/null | jq -r '.[] | select(.doc_id=="pr-1") | .op')" "1|update" yes
+check "#243-2: TODO の項目で ask・detail・choices を揃えて書けば通る" \
+  "$(echo '{"pr-1": {"ask": "選び直してほしい", "detail": "おすすめ: マージする\n根拠: `a.py:2`\n読んだもの: a.py", "choices": ["マージする", "まだ待つ"], "domain": "pr_merge", "stopReason": "irreversible", "handled": true, "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>/dev/null | jq -r '.[] | select(.doc_id=="pr-1") | .op')" "update" yes
 check "#243-4: WAITING から TODO に移す書き込みで choices を省略すると止まり、\"choices\": [] 明示なら通る" \
   "$(echo '{"pr-w": {"column": "you", "ask": "自由回答してほしい", "detail": "状況を書いてほしい", "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>&1 >/dev/null; echo $?)|$(echo '{"pr-w": {"column": "you", "ask": "自由回答してほしい", "detail": "状況を書いてほしい", "choices": [], "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$CB240" --changes - 2>/dev/null | jq -r '.[] | select(.doc_id=="pr-w") | .op')" "1|update" yes
 
@@ -1433,7 +1386,7 @@ c265_slash_out="$(python3 -B "$YT" board writes --board "$C265_DIR" --changes - 
 EOF
 )"
 rm -f "$C265_DIR/rel-comp-v1.json"
-python3 -c 'import os, time; p = os.environ["P"]; t = time.time() + 1.0; os.utime(p, (t, t))' P="$C265_DIR/_seq.json"
+P="$C265_DIR/_seq.json" python3 -c 'import os, time; p = os.environ["P"]; t = time.time() + 1.0; os.utime(p, (t, t))'
 c265_resync_w="$(BOARD_GUARD_BOARD_ID=b265 BOARD_GUARD_STATE_DIR="$WORK/guard265" python3 -B "$YT" board writes --board "$C265_DIR" --changes - 2>/dev/null <<'EOF'
 {"pr-acme-app-12": {"column": "you", "url": "https://github.com/acme/app/pull/12", "title": "PR 12", "ask": "マージする？", "detail": "おすすめ: 待つ\n根拠: `a.py:3`\n読んだもの: a.py", "choices": ["待つ"], "rank": 2, "rankReason": "r"}}
 EOF

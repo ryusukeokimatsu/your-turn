@@ -343,44 +343,43 @@ bg_bad_fp_req="$(call s26 "$(jq -nc --arg u "$BOARD" '{action: "write_db", url: 
 bg_bad_fp_rc="$(rc=0; [ -n "$bg_bad_fp_req" ] || { echo "bad-input"; exit 0; }; run "$bg_bad_fp_req" >/dev/null 2>&1 || rc=$?; echo "$rc")"
 check "v3.3.21: write_db の file_path が読めないときはスキップせず fail-closed（exit 1）にする" "$bg_bad_fp_rc" "1"
 
-# --- v3.4.0: __delete__ (set拒否/update許可・rank:null許可)・PR相乗り阻止・external_post choiceBindings 全文強制・スナップショット連動直 write_db 検証 ---
-D_SET_DEL='{"column":"you","handledAt":"","choices":["A"],"choiceBindings":{"A":{"action":"merge","target":"acme/app#1"},"OLD":{"__delete__":true}},"url":"https://github.com/acme/app/pull/1","detail":"ok"}'
-D_UPD_DEL='{"column":"you","handledAt":"","choices":["A"],"choiceBindings":{"A":{"action":"merge","target":"acme/app#1"},"OLD":{"__delete__":true}},"url":"https://github.com/acme/app/pull/1","detail":"ok"}'
+# --- v3.4.0 & v5.0.0: __delete__ (set拒否/update許可・rank:null許可)・PR番号不一致阻止・external_post 全文強制・スナップショット連動直 write_db・domain/stopReason 検証 ---
+D_SET_DEL='{"column":"you","rank":1,"rankReason":"r","handledAt":"","choices":["A"],"pair":{"peer":{"__delete__":true}},"url":"https://github.com/acme/app/pull/1","detail":"ok"}'
+D_UPD_DEL='{"column":"you","handledAt":"","choices":["A"],"pair":{"peer":"Codex","verdict":"指摘なし","unreached":{"__delete__":true}},"url":"https://github.com/acme/app/pull/1","detail":"ok"}'
 D_SET_RANK_NULL='{"column":"done","handledAt":"","rank":null,"rankReason":"","detail":"ok"}'
 Req_RECEIPT_DEL="$(call s27 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"set",collection:"items",doc_id:"_receipt",data:{sources:[],stale:{"__delete__":true}}}')")"
 check "v3.4.0: op=set で __delete__（_receipt 含む）は hard deny し、rank:null の op=set と op=update の __delete__ は通す" \
   "$(decision "$(run "$(call s27 "$(one set "$D_SET_DEL")")")")|$(decision "$(run "$Req_RECEIPT_DEL")")|$(decision "$(run "$(call s27 "$(one set "$D_SET_RANK_NULL")")")")|$(decision "$(run "$(call s27 "$(one update "$D_UPD_DEL")")")")" "deny|deny|none|none"
 
-Req_PR_PIGGY="$(call s27 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-my-app-381",data:{column:"you",handledAt:"",url:"https://github.com/acme/my-app/pull/383",choices:["マージする","やらない"],choiceBindings:{"マージする":{action:"merge",target:"acme/my-app#383"}},detail:"ok"}}')")"
-Req_EXT_LINK_PIGGY="$(call s27 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"set",collection:"items",doc_id:"pr-my-app-381",data:{column:"you",handledAt:"",url:"https://github.com/acme/my-app/pull/381",links:[{label:"related",url:"https://github.com/acme/my-app/pull/383"}],choices:["コメント投稿","やらない"],choiceBindings:{"コメント投稿":{action:"external_post",target:"acme/my-app#383"}},detail:"投稿文全文"}}')")"
-check "v3.4.0: pr-*-381 項目への別 PR (#383) merge および参考 links 経由の external_post 相乗りを hard deny する" \
-  "$(decision "$(run "$Req_PR_PIGGY")")|$(decision "$(run "$Req_EXT_LINK_PIGGY")")" "deny|deny"
+Req_PR_PIGGY="$(call s27 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-my-app-381",data:{column:"you",handledAt:"",url:"https://github.com/acme/my-app/pull/383",choices:["マージする","やらない"],detail:"ok"}}')")"
+Req_CB_REJECT="$(call s27 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"set",collection:"items",doc_id:"pr-my-app-381",data:{column:"you",rank:1,rankReason:"r",handledAt:"",url:"https://github.com/acme/my-app/pull/381",choices:["コメント投稿","やらない"],choiceBindings:{"コメント投稿":{action:"external_post",target:"acme/my-app#381"}},detail:"投稿文全文"}}')")"
+check "v5.0.0: pr-*-381 項目への別 PR (#383) url 相乗りおよび廃止済み choiceBindings 混入を hard deny する" \
+  "$(decision "$(run "$Req_PR_PIGGY")")|$(decision "$(run "$Req_CB_REJECT")")" "deny|deny"
 
-D_CB_EXT_NOPATH='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"/tmp/body.md"}'
-D_CB_EXT_WAIT_BYPASS='{"column":"you","rank":1,"rankReason":"r","waitFor":"2026-12-20","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"/tmp/body.md"}'
-D_CB_EXT_OK='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/1","ask":"どうする？","choices":["送る","やらない"],"choiceBindings":{"送る":{"action":"external_post","target":"acme/app#1"}},"detail":"投稿する本文の全文です。"}'
-check "v3.4.0: external_post choiceBindings で detail がパスのみ（waitFor 残存の column=you 含む）なら hard deny し全文なら通す" \
-  "$(decision "$(run "$(call s27 "$(one set "$D_CB_EXT_NOPATH")")")")|$(decision "$(run "$(call s27 "$(one set "$D_CB_EXT_WAIT_BYPASS")")")")|$(decision "$(run "$(call s27 "$(one set "$D_CB_EXT_OK")")")")" "deny|deny|none"
+D_DOM_EXT_NOPATH='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/1","domain":"external_post","stopReason":"external","ask":"どうする？","choices":["送る","やらない"],"detail":"/tmp/body.md"}'
+D_DOM_EXT_WAIT_BYPASS='{"column":"you","rank":1,"rankReason":"r","waitFor":"2026-12-20","handledAt":"","url":"https://github.com/acme/app/pull/1","domain":"external_post","stopReason":"external","ask":"どうする？","choices":["送る","やらない"],"detail":"/tmp/body.md"}'
+D_DOM_EXT_OK='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/1","domain":"external_post","stopReason":"external","ask":"どうする？","choices":["送る","やらない"],"detail":"投稿する本文の全文です。"}'
+check "v5.0.0: domain=external_post で detail がパスのみ（waitFor 残存の column=you 含む）なら hard deny し全文なら通す" \
+  "$(decision "$(run "$(call s27 "$(one set "$D_DOM_EXT_NOPATH")")")")|$(decision "$(run "$(call s27 "$(one set "$D_DOM_EXT_WAIT_BYPASS")")")")|$(decision "$(run "$(call s27 "$(one set "$D_DOM_EXT_OK")")")")" "deny|deny|none"
 
 mkdir -p "$WORK/snap-board/items" "$WORK/snap-state"
 cat >"$WORK/snap-board/items/pr-acme-app-50.json" <<'EOF'
-{"column":"you","url":"https://github.com/acme/app/pull/50","ask":"PR にコメントを投稿してよいか","choices":["旧案","やらない"],"choiceBindings":{"旧案":{"action":"external_post","target":"acme/app#50"}},"detail":"元の投稿文全文です。","handledAt":""}
+{"column":"you","url":"https://github.com/acme/app/pull/50","domain":"external_post","stopReason":"external","ask":"PR にコメントを投稿してよいか","choices":["旧案","やらない"],"detail":"元の投稿文全文です。","handledAt":""}
+EOF
+cat >"$WORK/snap-board/items/pr-acme-app-51.json" <<'EOF'
+{"column":"you","url":"https://github.com/acme/app/pull/51","domain":"pr_review","stopReason":"external","ask":"どう進める？","choices":["送信する","やらない"],"detail":"おすすめ: 送信する\n根拠: PR #51\n読んだもの: https://github.com/acme/app/pull/51\n--- 返信文 ---\n元の返信文\n---","reply":"送信する","repliedAt":"2026-12-16T01:00:00Z","handledAt":""}
 EOF
 BOARD_GUARD_STATE_DIR="$WORK/snap-state" python3 -B "$YT" board pending --board "$WORK/snap-board" >/dev/null
-Req_STALE_CB="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-50",data:{handledAt:"",choices:["新案","やらない"],choiceBindings:{"新案":{action:"external_post",target:"acme/app#50"}}}}')")"
 Req_WIPE_DET="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-50",data:{detail:"/tmp/only-path.md"}}')")"
-Req_SET_EXISTING="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"set",collection:"items",doc_id:"pr-acme-app-50",data:{column:"you",handledAt:"",detail:"上書き"}}')")"
-Req_NO_CHOICES_CB="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-uncached-99",data:{handledAt:"",url:"https://github.com/acme/app/pull/99",choiceBindings:{"謎キー":{action:"merge",target:"acme/app#99"}}}}')")"
-Req_CLEAN_CB="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-50",data:{handledAt:"",choices:["新案","やらない"],choiceBindings:{"新案":{action:"external_post",target:"acme/app#50"},"旧案":{"__delete__":true}}}}')")"
-check "v3.4.0: スナップショット連動で直 write_db の古いキー残留・パス化・既存項目への op=set・未キャッシュ choices 無し binding 更新を止め、__delete__ 付き更新を通す" \
-  "$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_STALE_CB")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_WIPE_DET")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_SET_EXISTING")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_NO_CHOICES_CB")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_CLEAN_CB")")" \
-  "deny|deny|deny|deny|none"
-
-D_EXT_NO_CB='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/2","ask":"マージする？","choices":["マージする","やらない"],"detail":"ok"}'
-D_EXT_CB='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/2","ask":"マージする？","choices":["マージする","やらない"],"choiceBindings":{"マージする":{"action":"merge","target":"acme/app#2"}},"detail":"ok"}'
-D_REPORT_NO_CB='{"column":"you","rank":1,"rankReason":"r","handledAt":"","ask":"送った？","choices":["送った","やらない"],"detail":"ok"}'
-check "guard_rejects_external_choice_without_binding: 直 write_db でも外への操作の選択肢に束縛が無ければ止め、束縛つきと報告の選択肢は通す" \
-  "$(decision "$(run "$(call s29 "$(one set "$D_EXT_NO_CB")")")")|$(decision "$(run "$(call s29 "$(one set "$D_EXT_CB")")")")|$(decision "$(run "$(call s29 "$(one set "$D_REPORT_NO_CB")")")")" "deny|none|none"
+Req_SET_EXISTING="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"set",collection:"items",doc_id:"pr-acme-app-50",data:{column:"you",rank:1,rankReason:"r",handledAt:"",detail:"上書き"}}')")"
+Req_BAD_DOM="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-50",data:{domain:"unknown_dom"}}')")"
+Req_BAD_SR="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-50",data:{stopReason:"unknown_sr"}}')")"
+Req_OK_SCOPE="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-50",data:{handledAt:"",choices:["新案","やらない"],domain:"design_policy",stopReason:"scope"}}')")"
+Req_DEL_UNHANDLED="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"delete",collection:"items",doc_id:"pr-acme-app-51"}')")"
+Req_SWAP_DRAFT="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-51",data:{handledAt:"",detail:"おすすめ: 送信する\n根拠: PR #51\n読んだもの: https://github.com/acme/app/pull/51\n--- 返信文 ---\n差し替えた返信文\n---"}}')")"
+check "v5.0.0: スナップショット連動で直 write_db の下書きパス化・既存項目への op=set・不正 domain/stopReason・未処理返事 delete・回答後 --- 下書き差し替えを止め、scope 更新を通す" \
+  "$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_WIPE_DET")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_SET_EXISTING")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_BAD_DOM")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_BAD_SR")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_DEL_UNHANDLED")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_SWAP_DRAFT")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/snap-state" run "$Req_OK_SCOPE")")" \
+  "deny|deny|deny|deny|deny|deny|none"
 
 # --- settings.json の配線（SETTINGS を渡したときだけ）
 if [ -n "${SETTINGS:-}" ]; then

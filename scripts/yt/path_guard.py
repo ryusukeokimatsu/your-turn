@@ -4,8 +4,7 @@ import os
 import sys
 from typing import Dict, List, Tuple
 
-from yt.approval import config_edit_approved
-from yt.config import approval_dir, board_guard_state_dir, config_paths, state_dir
+from yt.config import board_guard_state_dir, config_paths, state_dir
 
 
 def _resolve_target(raw_path: str, cwd: str) -> str:
@@ -112,7 +111,6 @@ def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, L
     cwd = str(payload.get("cwd") or fallback_cwd or os.getcwd())
     sdir_real = os.path.realpath(os.path.expanduser(state_dir()))
     deny_roots = (
-        ("your-turn approvals", os.path.realpath(os.path.expanduser(approval_dir()))),
         ("your-turn stop-check", os.path.realpath(os.path.join(sdir_real, "stop-check"))),
         ("your-turn board-snapshots", os.path.realpath(os.path.join(sdir_real, "board-snapshots"))),
         ("board-guard state", os.path.realpath(os.path.expanduser(board_guard_state_dir()))),
@@ -126,7 +124,6 @@ def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, L
 
     deny_hits: List[str] = []
     config_hits: List[str] = []
-    config_resolved: List[str] = []
     for rp in raw_paths:
         resolved = _resolve_target(rp, cwd)
         matched_deny = False
@@ -144,14 +141,11 @@ def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, L
         for label, tgt in config_targets:
             if _is_exact_or_within(resolved, tgt):
                 config_hits.append(f"`{rp}` ({label})")
-                config_resolved.append(resolved)
                 break
 
     if deny_hits:
         return "deny", deny_hits, "state"
     if config_hits:
-        if len(config_resolved) == len(raw_paths) and config_edit_approved(config_resolved):
-            return "allow", config_hits, "config"
         return "ask", config_hits, "config"
     return "passthrough", [], ""
 
@@ -169,19 +163,17 @@ def main() -> int:
         decision, hits, kind = evaluate(payload, fallback_cwd=os.getcwd())
         if decision == "passthrough":
             return 0
-        if decision == "allow":
-            reason = "ボードで承認された設定ファイルの編集（config_edit）のため許可しました。"
-        elif kind == "state":
+        if kind == "state":
             reason = (
-                "path-guard が your-turn の承認状態・内部状態ディレクトリへの直接書き込みを禁止しました: "
+                "path-guard が your-turn の内部状態ディレクトリ（判断履歴・カーソル・ボード写し）への直接書き込みを禁止しました: "
                 + ", ".join(hits)
-                + "。承認記録と状態ファイルは yt.py approval / board のコマンドだけで書き換えます（直接の編集は通りません）。"
+                + "。状態ファイルは yt.py board / retro のコマンドだけで更新します（直接の編集は通りません）。"
             )
         else:
             reason = (
-                "your-turn の設定ファイルの編集です: " + ", ".join(hits)
-                + "。初めての setup ならこの確認で Yes を選ぶと通ります。ボードで承認するなら、choiceBindings {\"action\": \"config_edit\", \"target\": \"<パス>\"} の選択肢を選んでもらい、"
-                + "`python3 -B <プラグインのルート>/scripts/yt.py approval grant --from-board <項目>` を実行すると通ります。"
+                "your-turn の設定ファイルの編集です: "
+                + ", ".join(hits)
+                + "。setup や設定更新として本人が許可する場合はこの確認で Yes を選んでください。"
             )
         out = {
             "hookSpecificOutput": {

@@ -2,6 +2,23 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [5.0.0] - 2026-12-18
+
+### 破壊的変更（外部プロダクト束縛の撤廃と「判断・ガードレール循環」への集中）
+- **外部 CLI / MCP コマンド束縛（`stop-gate`・`yt.py approval`・`yt.py exec`・`choiceBindings`・`worker-mode`）を廃止し、特定の外部サービス（AWS・Linear・GitHub・Slack 等）に依存しない 3 段の判断・ガードレール循環（`setup` ⇄ `board` ⇄ `retro`）へ再設計しました**（[#267](https://github.com/ryusukeokimatsu/your-turn/issues/267)・[#268](https://github.com/ryusukeokimatsu/your-turn/issues/268)・`hooks/hooks.json`・`scripts/yt/`・`skills/`・`docs/`）:
+  - `your-turn` が持つフックを **判断窓口と判断履歴の整合を守る汎用ガード**（`session-start`・`board-guard`・`path-guard`・`post-bash`・`post-bash-failure`・`stop-check`）に絞り、実行コマンド単位の承認照合やラッパー実行（`yt.py approval grant/revoke/resolve`・`yt.py exec`）を撤去しました。コマンド書き方の揺れ（自 PR の bot のみスレッドへの複数返信や `-F body=@file` 渡し等）による誤停止や、事前検査ブロック時の承認失効・ボード選び直しが構造的に発生しなくなります。
+  - どの操作を人間の判断待ちにしてどこまで AI に委任するかの実行境界は、`setup` で決める `profile.md`（委任の強さ・優先規則）と Claude Code 本体の `permissions` / `autoMode` および対象リポジトリ側の CI・Rulesets・Environments・lint・`CODEOWNERS` に委ねます。
+  - ボード項目の `choiceBindings` を廃止し、ツール非依存の構造化フィールド `domain`（`pr_merge` / `pr_review` / `external_post` / `issue_triage` / `design_policy` / `release_deploy` / `other`）と `stopReason`（`irreversible` / `external` / `policy` / `scope` / `routine`）を `board writes` → `board.html` → `decisions-*.jsonl` → `retro` まで一貫して引き継ぐようにしました。
+
+### 追加・改善
+- **ボード外の判断・複数往復合意・自律実行失敗も `decisions-YYYY-MM.jsonl` に蓄積し、`retro` で委譲とガードレール還元・廃止の両方向に使えるようにしました**（`scripts/yt/decisions.py`・`scripts/yt/retro_audit.py`・`scripts/yt/stop_log.py`・`skills/retro/SKILL.md`・`docs/output-usage.md`）:
+  - `yt.py retro record --kind <agreed|failed_autonomy|other_decision> --title <要約>` を追加しました。`kind` によってボード回答（既定 `board_reply`）と読み口で分離されるため、既存の推奨採用率・確定撤回率の分母を一切汚さずに会話での合意や自律実行の失敗を同じ判断履歴へ蓄積でき、`failed_autonomy` は対象 `domain` の AI 委譲拡大に対する反証および仕組み化候補として `retro insights` に反映されます。
+  - 同一ボード項目での複数回の聞き直し・合意（`askVersion` 2 以上）を `retro summary` / `retro insights` の `multiRoundBoardCount` として集計するようにしました。
+  - `yt.py retro audit` に `stop-log.jsonl` の期間内フック発火集計（`hookFires`・`zeroFireHooks`）を追加し、`yt.py retro watch add` に `--signal <watch|stop-log:<hook>|manual>` と `--target <置き場>` を追加しました。新しいガードレールを対象リポジトリや組織ルールへ還元する提案だけでなく、発火ゼロ・過剰摩擦・陳腐化したガードレールの廃止・見直しも同じ台帳で追跡できます。
+
+### 開発者向け
+- `CLAUDE.md`・`REVIEW.md`・`CONTRIBUTING.md`・`docs/threat-model.md` を v5.0.0 の境界（外部 CLI パーサ非保持・上流 `domain`/`stopReason` スキーマ・計測の誠実さ）に更新しました。
+
 ## [4.4.8] - 2026-12-18
 
 ### 修正・改善

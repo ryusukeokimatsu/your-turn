@@ -1,18 +1,18 @@
 # your-turn 開発原則
 
-このリポジトリ（`your-turn`）は、人間が GO（舵とトークン予算）を握ったまま 1 人で複数並列の AI を安全に回し、繰り返す判断・ノイズ・目視コストを **対象リポジトリ側の検査へ押し下げて減らす** ための Claude Code プラグインです。
+このリポジトリ（`your-turn`）は、人間がすべき判断を 1 枚のボードに集約して意思決定の記録を蓄積し、繰り返す判断・失敗・ノイズを **対象リポジトリや開発組織のガードレールへ還元し、不要になったガードレールも再検討できる循環（`setup` ⇄ `board` ⇄ `retro`）** を回すための Claude Code プラグインです。
 
 ## 譲れない境界原則
 
-1. **外部 CLI / MCP 固有のパーサを `your-turn` に増やさない**
-   - `scripts/yt/stop_gate.py` と `scripts/yt/path_guard.py` は、ボードに人が保存した返事を `yt.py approval grant --from-board` で記録にしたもの（操作の種類・対象・構造値・マージ先 `base`・返事時点の head SHA［純粋な `base` 取り込み時は 3-dot 正規化 diff 不変＋CI 緑］に結び付き、操作ごとに 1 回）かつ単一実行エンベロープ（先頭の単純 `cd <dir> &&`・`"$(cat <<'EOF'...)"`・末尾 `2>&1` を許容）に一致するときだけ `allow` を返す。記録はあるが種類・構造値・head SHA / diff・実行状態などが合わないときは `deny`、ボードに無い操作・複合抱き合わせは `ask`（`worker-mode` では `deny`）で止め、どちらも理由の 1 行に通し方を出す。会話の発言を承認の根拠にしない。
-   - Bash の停止判定はクォート・リダイレクト・ヒアドキュメント境界を分離した各セグメントの先頭 `argv[0]` と最小限のサブコマンドで行い、`kubectl`・`terraform`・`KUBECONFIG`・環境別デプロイ制御・外部ツールの独自オプション値解析を `your-turn` 側で深追いしない。
-   - 対象プロジェクト固有の安全境界は、**対象リポジトリ側の CI・GitHub Rulesets・Environments・lint・`CODEOWNERS`** へ置き、`retro` から強化 PR を提案して使うリポジトリ自体を育てる。
+1. **外部プロダクトの CLI / MCP 束縛やパーサを `your-turn` に持たない**
+   - `your-turn` のフックは、**判断窓口と判断履歴の整合**（`board-guard`: 未処理の返事の上書き防止・採番と重複項目防止・下書き全文保持、`path-guard`: 内部状態 JSONL の直接編集禁止と `~/.config/your-turn/` 編集時の確認、`post-bash` / `post-bash-failure` / `stop-check`: セッション終了時の未 push コミット置き去り防止、`session-start`: 設定ポインタ注入）だけを担う。
+   - AWS・Linear・GitHub・Slack・kubectl・terraform 等の個別 CLI / MCP コマンド構文解析や実行ゲートは `your-turn` に置かず、`setup` で決める `profile.md`、Claude Code 本体の `permissions` / `autoMode`、および **対象リポジトリ側の CI・Rulesets・Environments・lint・`CODEOWNERS`** に委ねる。
 2. **下流の自然言語ヒューリスティクスではなく上流スキーマで解決する**
-   - `recommendedChoice`・`stopReason`・`choiceBindings`・`askVersion` などの構造化欄を書き込み時に記録・検証し、後段で散文を推測しない。
+   - ツール非依存の `domain`・`stopReason`・`recommendedChoice`・`askVersion`・`kind` を書き込み時に構造化欄として記録・検証し、後段で散文を推測しない。
+   - ボード外の合意・自律失敗（`yt.py retro record`）は `kind` でボード回答（`board_reply`）と読み口から分離し、ボード推奨採用率・撤回率の分母を汚染しない。
 3. **計測と較正の誠実さ**
-   - 検証できないものを `0%` に見せない（未検証は `unknown` / `unverified`、非コードは `n/a`、判定ウィンドウ未満は分母外）。
-   - 新規の散文ルールは最終手段とし、追加時は `yt.py retro watch add` で再発監視を紐づける。
+   - 検証できないものを `0%` や「安全」に見せない（未検証・手動点検は `unknown` / `unverified`、非コードは `n/a`、判定ウィンドウ未満は分母外）。
+   - 新規の散文ルールは最終手段とし、追加したガードレールや文書ルールは `yt.py retro watch add`（`watch` / `stop-log:<hook>` / `manual`）で再発と廃止候補の両面を追跡する。
 
 ## 実装・検査の制約
 

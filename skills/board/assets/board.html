@@ -150,8 +150,8 @@ body.dragging .drop.over{border-color:var(--you)}
   //   pair: decide でのペアレビュー結果（{peer, verdict[, unreached]} または {exempt}）。
   //           行の頭の「おすすめ:」「判断:」「根拠:」「読んだもの:」「リスク:」「影響:」「つながり:」（英語の Recommended: / Decision: / Evidence: / Risk: 等も可）などは、色を付けて出す。
   //   choices: 選べる答え（文字列の配列）。recommendedChoice: おすすめの答え（choices の 1 つ）。無ければ detail の「おすすめ:」の行から読む。
-  //   stopReason: 止めた理由の区分（"irreversible" | "external" | "policy" | "routine"）。
-  //   choiceBindings: 選ぶと停止ゲート・設定保護の操作を行う選択肢と、その操作（{"<選択肢>": {action, target, ...} か、その配列}）。ページは使わない。
+  //   stopReason: 止めた理由の区分（"irreversible" | "external" | "policy" | "scope" | "routine"）。
+  //   domain: 判断領域の区分（"pr_merge" | "pr_review" | "external_post" | "issue_triage" | "design_policy" | "release_deploy" | "other"）。
   //   choiceWork: 選ぶと作業のセッションで進める選択肢と、work スキルの手順書（{"<選択肢>": "build" | "decide" | "pr-fix"}）。ページは使わない。
   //   state: 項目を書いたときの対象の版。PR は「40 桁の head コミット SHA:base のブランチ名:draft か ready」（あわせて headRefOid・baseRefName・diffSha256 も可）、
   //          Issue は updatedAt、Slack は問いかけの発言の ts。
@@ -166,7 +166,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   no: 項番（1 からの整数）。窓口の board writes だけが、新しい項目と、項番の無い項目にだけ振り、項目が消えるまで変えない（作業のセッションは書かない）。振った最後の番号は文書 _seq の lastNo に残し、消えた項目の番号は使い直さない。
   //       行の頭に「#<項番>」で出す。ページを URL の #<項番>（または #<項目の ID>）で開くと、その項目の区分と行を開いて、そこまで送る。
   //   forwardedAt: 返事を作業のセッションへ送った時刻（変更に forwarded: true を入れると、そのときの repliedAt を写す）。forwardedAt が repliedAt 以降のあいだは「Dispatched」と出す。
-  //   askVersion: 聞き方（detail・choices・choiceBindings）の版。ページは、返事を保存する直前に版が変わっていないかを確かめ、replies にも写す。
+  //   askVersion: 聞き方（detail・choices）の版。ページは、返事を保存する直前に版が変わっていないかを確かめ、replies にも写す。
   //   holdAt: ON HOLD にした時刻。ページで出し入れしたときはページが書く。
   // ユーザーが画面で書く欄（Claude は書かない。書くと scripts/yt.py hook board-guard が止める）:
   //   reply: 選んだ答え。replyNote: 補足。repliedAt: 返事を保存した日時。replyId: 返事ごとの一意 ID。これらは最新の返事である。Claude が進めた返事（handledAt が repliedAt 以降）は、返事の欄に出さない。返事の保存では updatedAt を変えない（並び順を動かさないため）。
@@ -175,7 +175,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //             すぐ上に置いた項目が TODO に出ていないときは使わず、Claude の順番に戻す。並べ替えでは、動かした項目に書く。動かした項目を
   //             すぐ上に置いていた項目には、動かす前のすぐ上の項目を書き直す（いっしょに動かないため）。並べ替えでは updatedAt を変えない。
   //             「Use Claude's order」で、全部の項目の 2 つを空（null）に戻す。Claude は書かない。
-  //   replies: 返事の履歴 [{replyId, askVersion, repliedAt, reply, replyNote, state, diffSha256, detail, choices, choiceBindings, links, recommendedChoice, stopReason}]。保存のたびに末尾に足し、上書きしない。state・detail・choices 等は、返事をしたときの項目の値である
+  //   replies: 返事の履歴 [{replyId, askVersion, repliedAt, reply, replyNote, state, diffSha256, detail, choices, links, recommendedChoice, stopReason, domain}]。保存のたびに末尾に足し、上書きしない。state・detail・choices 等は、返事をしたときの項目の値である
   //            （項目の detail と choices は列を移すと書き換わるので、そのとき出ていたおすすめと選べる答えは、ここにだけ残る。retro が数える）。
   //            この欄の無い項目（以前に書いた項目）は、repliedAt があれば、いまの reply・replyNote・repliedAt を 1 件目とする履歴として扱う。
   //   返事を取り消すと、replies から取り消した返事を外す。進めていない返事が残れば、その最新を reply・replyNote・repliedAt・replyId に戻す。
@@ -807,10 +807,10 @@ body.dragging .drop.over{border-color:var(--you)}
     var entry = {replyId: rid, askVersion: cur.askVersion || "", repliedAt: at, reply: reply, replyNote: note,
       state: cur.state || "", diffSha256: cur.diffSha256 || "", detail: cur.detail || "",
       choices: Array.isArray(cur.choices) ? cur.choices : [],
-      choiceBindings: (cur.choiceBindings && typeof cur.choiceBindings === "object") ? cur.choiceBindings : null,
       links: Array.isArray(cur.links) ? cur.links : [],
       recommendedChoice: cur.recommendedChoice || "",
-      stopReason: cur.stopReason || ""};
+      stopReason: cur.stopReason || "",
+      domain: cur.domain || ""};
     var patch = {reply: reply, replyNote: note, repliedAt: at, replyId: rid, sentAt: "", sentRepliedAt: "",
       replies: history(cur).concat([entry])};
     delete drafts[id];

@@ -33,10 +33,6 @@ def state_dir() -> str:
     )
 
 
-def approval_dir() -> str:
-    return os.environ.get("YOUR_TURN_APPROVAL_DIR") or os.path.join(state_dir(), "approvals")
-
-
 def board_guard_state_dir() -> str:
     return os.environ.get("BOARD_GUARD_STATE_DIR") or os.path.join(
         os.path.expanduser("~"), ".local", "state", "board-guard"
@@ -142,26 +138,6 @@ def decide_pair_mode(config_file: Optional[str] = None) -> str:
     return "off"
 
 
-_PERSONAL_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-
-
-def personal_repos(config_file: Optional[str] = None) -> Set[str]:
-    """config.json の personalRepos（自分専用の非公開メモ用 owner/repo 配列）を小文字集合で返す。"""
-    cfg = load_config(config_file)
-    if not cfg:
-        return set()
-    raw = cfg.get("personalRepos")
-    if not isinstance(raw, list):
-        return set()
-    out: Set[str] = set()
-    for el in raw:
-        if isinstance(el, str):
-            s = el.strip().rstrip("/")
-            if _PERSONAL_REPO_SLUG_RE.fullmatch(s):
-                out.add(s.lower())
-    return out
-
-
 _STRICT_HTTPS_URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(?::\d+)?/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+$")
 _STRICT_HTTPS_PREFIX_RE = re.compile(r"^https://[A-Za-z0-9.-]+(?::\d+)?(?:/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?$")
 
@@ -177,11 +153,11 @@ def is_valid_evidence_url_prefix(val: object) -> bool:
 
 
 def approval_evidence_url_prefixes(config_file: Optional[str] = None) -> Tuple[str, ...]:
-    """config.json の approvalEvidenceUrlPrefixes（承認前提の完了証跡として認める https:// URL 接頭辞配列）を返す。"""
+    """config.json の evidenceUrlPrefixes（互換キー approvalEvidenceUrlPrefixes も認識）を返す。"""
     cfg = load_config(config_file)
     if not cfg:
         return ()
-    raw = cfg.get("approvalEvidenceUrlPrefixes")
+    raw = cfg.get("evidenceUrlPrefixes") if isinstance(cfg.get("evidenceUrlPrefixes"), list) else cfg.get("approvalEvidenceUrlPrefixes")
     if not isinstance(raw, list):
         return ()
     out: List[str] = []

@@ -84,7 +84,7 @@ def make_board(folder, n_items, n_replied):
             it.update({"choices": ["作業セッションで直す", "やらない"], "choiceWork": {"作業セッションで直す": "pr-fix"}})
             reply = "作業セッションで直す"
         if kind == "merge":
-            it["choiceBindings"] = {"マージする": {"action": "merge", "target": f"acme/app#{iid.rsplit('-', 1)[1]}"}}
+            it.update({"domain": "pr_merge", "stopReason": "irreversible"})
         at = f"2026-12-01T01:0{j}:00Z"
         it.update({"reply": reply, "replyNote": "", "repliedAt": at,
                    "replies": [{"repliedAt": at, "reply": reply, "replyNote": "", "state": it["state"]}]})

@@ -100,13 +100,17 @@ def classify_category(r: Dict[str, object]) -> str:
     dom = str(r.get("domain") or "").strip().lower()
     reply_or_rec = f"{r.get('reply', '')} {r.get('recommended', '')}"
     text = f"{r.get('title', '')} {r.get('detail', '')} {reply_or_rec}"
-    if rid.startswith("slack-") or rid.startswith("chatwork-"):
+    if dom == "external_post" or rid.startswith("slack-") or rid.startswith("chatwork-"):
         return "post"
     # Issue 起点の PR マージ判断もコード検証対象（merge）として漏らさない
     if dom == "pr_merge" or re.search(r"マージ|\bmerge\b", reply_or_rec, re.I):
         return "merge"
     if dom == "pr_review":
         return "review"
+    if dom in ("issue_triage", "design_policy"):
+        return "issue"
+    if dom == "release_deploy":
+        return "other"
     if rid.startswith("issue-"):
         return "issue"
     if rid.startswith("note-"):

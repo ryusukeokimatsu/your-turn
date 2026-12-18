@@ -357,6 +357,65 @@ def run_audit(
     else:
         confidence = "normal"
 
+    from yt.stop_log import stop_log_available, summarize_stop_log
+
+    since_utc_iso = ""
+    if since:
+        try:
+            sd = datetime.date.fromisoformat(since)
+            since_utc_iso = (
+                datetime.datetime(sd.year, sd.month, sd.day, 0, 0, 0, tzinfo=tz)
+                .astimezone(datetime.timezone.utc)
+                .strftime("%Y-%m-%dT%H:%M:%SZ")
+            )
+        except ValueError:
+            since_utc_iso = f"{since}T00:00:00Z"
+
+    log_available = stop_log_available()
+    all_hook_fires = summarize_stop_log() if log_available else {}
+    hook_fires = summarize_stop_log(since_iso=since_utc_iso) if log_available else {}
+    configured_hooks: List[str] = []
+    unverified_log_hooks: List[str] = []
+    try:
+        if os.path.isfile(sp):
+            with open(sp, encoding="utf-8") as sf:
+                s_obj = json.load(sf)
+            raw_hooks = s_obj.get("hooks") if isinstance(s_obj, dict) else None
+            if isinstance(raw_hooks, dict):
+                seen_hk = set()
+                for ev_entries in raw_hooks.values():
+                    if not isinstance(ev_entries, list):
+                        continue
+                    for ent in ev_entries:
+                        for h_item in (ent.get("hooks") or []) if isinstance(ent, dict) else []:
+                            cmd_s = str(h_item.get("command") or "") if isinstance(h_item, dict) else ""
+                            m_sh = re.search(r"([^\s\"']*/)?([A-Za-z0-9_.-]+)\.(sh|py)\b", cmd_s)
+                            if m_sh:
+                                hname = m_sh.group(2)
+                                if hname not in ("rex",) and hname not in seen_hk:
+                                    seen_hk.add(hname)
+                                    configured_hooks.append(hname)
+                                    raw_prefix = (m_sh.group(1) or "").replace("$HOME", os.path.expanduser("~"))
+                                    full_cand = os.path.expanduser(f"{raw_prefix}{hname}.{m_sh.group(3)}") if raw_prefix else ""
+                                    if full_cand and os.path.isfile(full_cand) and hname not in all_hook_fires:
+                                        try:
+                                            src_txt = open(full_cand, encoding="utf-8", errors="ignore").read()
+                                            py_sib = full_cand[:-3] + ".py" if full_cand.endswith(".sh") else ""
+                                            if py_sib and os.path.isfile(py_sib):
+                                                src_txt += "\n" + open(py_sib, encoding="utf-8", errors="ignore").read()
+                                            if not re.search(r"stop-log|STOP_LOG_FILE|record_stop_log", src_txt):
+                                                unverified_log_hooks.append(hname)
+                                        except OSError:
+                                            pass
+    except (OSError, ValueError):
+        pass
+    unverified_set = set(unverified_log_hooks)
+    zero_fire_hooks = (
+        [hk for hk in configured_hooks if hk not in unverified_set and hook_fires.get(hk, 0) == 0]
+        if log_available
+        else []
+    )
+
     return {
         "since": since or "all",
         "tz": tz_str,
@@ -375,6 +434,11 @@ def run_audit(
         "unusedOnDemandSkills": unused_on_demand_skills,
         "staleAllowCandidates": stale_allow,
         "unclassifiedAllowRules": unclassified_allow,
+        "stopLogAvailable": log_available,
+        "hookFires": dict(sorted(hook_fires.items())),
+        "configuredUserHooks": configured_hooks,
+        "unverifiedLogHooks": unverified_log_hooks,
+        "zeroFireHooks": zero_fire_hooks,
     }
 
 
@@ -459,5 +523,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         lines.append("- 未使用候補はありません")
     if res["unclassifiedAllowRules"]:
         lines.append(f"- 対象外の allow ルール（判定保留）: {len(res['unclassifiedAllowRules'])} 件")
+
+    lines.extend(["", "## フック発火実績（stop-log / 発火数と廃止・見直し確認）"])
+    if res.get("hookFires"):
+        for hk, cnt in res["hookFires"].items():
+            lines.append(f"- `{hk}`: {cnt} 件の停止")
+    else:
+        lines.append("- 期間内の停止ログ記録はありません")
+    if res.get("zeroFireHooks"):
+        lines.append(
+            f"- 期間内発火 0 件の個人フック（抑止中か不要化の点検候補）: {', '.join(f'`{h}`' for h in res['zeroFireHooks'])}"
+        )
     print("\n".join(lines))
     return 0

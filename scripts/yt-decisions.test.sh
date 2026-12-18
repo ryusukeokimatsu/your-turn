@@ -940,8 +940,67 @@ cat >"$CB_DEC_BOARD/pr-acme-app-91.json" <<'EOF'
 {"title":"マージ前の確認PR","url":"https://github.com/acme/app/pull/91","column":"done","replies":[{"replyId":"r91","askVersion":"av91","repliedAt":"2026-12-15T02:00:00Z","reply":"OK","replyNote":"","state":"s91","detail":"おすすめ: OK","choices":["OK","Hold"],"choiceBindings":{"OK":{"action":"external_post","target":"acme/app#91","kind":"approve"}}}]}
 EOF
 python3 -B "$YT" retro sync-decisions --board "$CB_DEC_BOARD" --state-dir "$CB_DEC_STATE" >/dev/null
-check "v4.3.4: decisions sync が散文語彙に惑わされず choiceBindings から pr_merge/irreversible と pr_review/external を分類する" \
+check "v4.3.4: decisions sync が散文語彙に惑わされず過去 replies の choiceBindings から pr_merge/irreversible と pr_review/external を分類する" \
   "$(jq -sr 'map("\(.id):\(.domain):\(.stopReason)") | join("|")' "$CB_DEC_STATE/decisions-2026-12.jsonl")" \
   "pr-acme-app-90:pr_merge:irreversible|pr-acme-app-91:pr_review:external"
+
+# v5.0.0: 上流 domain/stopReason(scope・release_deploy)、複数往復合意(multiRoundBoardCount)、yt retro record の分母隔離と failed_autonomy 委譲反証、watch --signal stop-log/manual
+V5_BOARD="$WORK/v5-board"
+V5_STATE="$WORK/v5-state"
+V5_STOPLOG="$WORK/v5-stop-log.jsonl"
+mkdir -p "$V5_BOARD" "$V5_STATE"
+cat >"$V5_BOARD/rel-acme-1.json" <<'EOF'
+{"title":"段階範囲の切り分け","url":"https://github.com/acme/app/issues/99","column":"done","replies":[
+  {"replyId":"r1","askVersion":"av1","repliedAt":"2026-12-16T01:00:00Z","reply":"やり直す","replyNote":"先に既存範囲だけ切る","state":"s1","detail":"おすすめ: 一括で進める","choices":["一括で進める","やり直す"],"domain":"design_policy","stopReason":"scope"},
+  {"replyId":"r2","askVersion":"av2","repliedAt":"2026-12-16T02:00:00Z","reply":"一括で進める","replyNote":"","state":"s2","detail":"おすすめ: 一括で進める","choices":["一括で進める","やり直す"],"domain":"design_policy","stopReason":"scope"}
+]}
+EOF
+for i in $(seq 1 10); do
+  idx="$(printf '%02d' "$i")"
+  cat >"$V5_BOARD/issue-rt-${idx}.json" <<EOF
+{"title":"定型トリアージ ${idx}","url":"https://github.com/acme/app/issues/${i}","column":"done","replies":[
+  {"replyId":"rt${idx}","askVersion":"avrt${idx}","repliedAt":"2026-12-16T03:${idx}:00Z","reply":"着手する","replyNote":"","state":"","detail":"おすすめ: 着手する","choices":["着手する","見送る"],"domain":"issue_triage","stopReason":"routine"}
+]}
+EOF
+done
+python3 -B "$YT" retro sync-decisions --board "$V5_BOARD" --state-dir "$V5_STATE" >/dev/null
+# 自律失敗が 0 件の時点では issue_triage x routine (10/10 clean, explicit routine) は delegateCandidates に入る
+ins_before_fail="$(python3 -B "$YT" retro insights --state-dir "$V5_STATE" --now 2026-12-17T00:00:00Z --json -)"
+check "v5.0.0: 上流 domain/stopReason(scope) と複数往復合意(multiRoundBoardCount=1)が集計され、失敗 0 件の explicit routine 10/10 は委譲候補になる" \
+  "$(jq -r '[.multiRoundBoardCount, (.delegationMap.delegateCandidates | map(.domain) | join(",")), (.delegationMap.humanOwned | map("\(.domain):\(.stopReason)") | join(","))] | join("|")' <<<"$ins_before_fail")" \
+  "1|issue_triage|design_policy:scope"
+
+# yt retro record で agreed / failed_autonomy (--domain 省略でも Issue URL から issue_triage へ分類、過去日でも --since で委譲ブロック維持) / other_decision を追記
+python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind agreed --title "API は v2 パスに切る" --domain design_policy --stop-reason policy --at "2026-12-16T04:00:00Z" >/dev/null
+python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind failed_autonomy --title "担当 Issue を誤って自動クローズしかけた" --url "https://github.com/acme/app/issues/77" --stop-reason routine --source retro --at "2026-12-10T04:05:00Z" >/dev/null
+python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind other_decision --title "監視しきい値を 5% に維持" --domain other --at "2026-12-16T04:10:00Z" >/dev/null
+
+sum_after_rec="$(python3 -B "$YT" retro summary --state-dir "$V5_STATE" --json)"
+ins_after_rec="$(STOP_LOG_FILE="$V5_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V5_STATE" --now 2026-12-17T00:00:00Z --json -)"
+ins_since_rec="$(STOP_LOG_FILE="$V5_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V5_STATE" --since 2026-12-15 --now 2026-12-17T00:00:00Z --json -)"
+python3 -B "$YT" retro reversals --state-dir "$V5_STATE" --today 2026-12-25 --json "$WORK/v5-rev.json" >/dev/null
+check "v5.0.0: retro record の 3 種が summary/reversals のボード分母を汚さず、--domain 省略+Issue URL の過去日 failed_autonomy も --since 指定下で委譲候補をブロックする" \
+  "$(jq -r '[.total, .withRecommendation, .adopted, .rejected, .multiRoundBoardCount, .nonBoard.total, .nonBoard.agreed, .nonBoard.failedAutonomy, .nonBoard.otherDecision] | join("|")' <<<"$sum_after_rec")|$(jq -r '[.overall.withRecommendation, .overall.adopted] | join("|")' "$WORK/v5-rev.json")|$(jq -r '[(.delegationMap.delegateCandidates | length), (.delegationMap.monitoring | map(select(.domain=="issue_triage"))[0].blockedByFailedAutonomy), (.delegationMap.automateCandidates | map(select(.domain=="issue_triage"))[0].failedAutonomyCount)] | join("|")' <<<"$ins_after_rec")|$(jq -r '[(.delegationMap.delegateCandidates | length), (.delegationMap.monitoring | map(select(.domain=="issue_triage"))[0].blockedByFailedAutonomy)] | join("|")' <<<"$ins_since_rec")" \
+  "12|12|11|1|1|3|1|1|1|12|11|0|true|1|0|true"
+
+# stop-log 未作成時は stop-log:<hook> が廃止候補 (zeroFire=true) にならず unknown になる
+python3 -B "$YT" retro watch add --state-dir "$V5_STATE" --id w-hook-active --label "公開漏れ検査" --signal "stop-log:public-post-guard" --target "hooks/public-post-guard.py" --since 2026-12-16 >/dev/null
+python3 -B "$YT" retro watch add --state-dir "$V5_STATE" --id w-hook-zero --label "旧ガード" --signal "stop-log:legacy-unused-guard" --target "hooks/legacy.py" --since 2026-12-16 >/dev/null
+python3 -B "$YT" retro watch add --state-dir "$V5_STATE" --id w-manual --label "手動設計原則" --signal manual --target "CLAUDE.md" --since 2026-12-16 >/dev/null
+v5_no_log_json="$(STOP_LOG_FILE="$WORK/nonexistent-stop-log.jsonl" python3 -B "$YT" retro insights --state-dir "$V5_STATE" --now 2026-12-17T00:00:00Z --json -)"
+check "v5.0.0: stop-log 未生成時は stop-log:<hook> も zeroFire=true にせず evaluation=unknown を返す" \
+  "$(jq -r '.watches | map("\(.id):\(.evaluation // "-"):\(has("zeroFire"))") | join("|")' <<<"$v5_no_log_json")" \
+  "w-hook-active:unknown:false|w-hook-zero:unknown:false|w-manual:unknown:false"
+
+# watch --signal stop-log:<hook> と manual の登録・評価（stop-log 実在時）
+cat >"$V5_STOPLOG" <<'EOF'
+{"ts":"2026-12-16T05:00:00Z","hook":"public-post-guard","decision":"deny","reason":"blocked"}
+{"ts":"2026-12-16T06:00:00Z","hook":"public-post-guard","decision":"deny","reason":"blocked"}
+EOF
+v5_watch_json="$(STOP_LOG_FILE="$V5_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V5_STATE" --now 2026-12-17T00:00:00Z --json -)"
+v5_watch_md="$(STOP_LOG_FILE="$V5_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V5_STATE" --now 2026-12-17T00:00:00Z)"
+check "v5.0.0: watch --signal stop-log:<hook> の発火件数/発火ゼロ廃止候補と manual の unknown 表示が動作する" \
+  "$(jq -r '.watches | map("\(.id):\(.signal):\(.fireCount // .evaluation):\(if has("zeroFire") then (.zeroFire | tostring) else "-" end):\(.target)") | join("|")' <<<"$v5_watch_json")|$(grep -c '🛡️ `w-hook-active`' <<<"$v5_watch_md")|$(grep -c '⚪ `w-hook-zero`' <<<"$v5_watch_md")|$(grep -c '⏳ `w-manual`' <<<"$v5_watch_md")" \
+  "w-hook-active:stop-log:public-post-guard:2:false:hooks/public-post-guard.py|w-hook-zero:stop-log:legacy-unused-guard:0:true:hooks/legacy.py|w-manual:manual:unknown:-:CLAUDE.md|1|1|1"
 
 exit "$FAILED"

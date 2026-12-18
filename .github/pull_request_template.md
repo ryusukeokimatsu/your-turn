@@ -17,4 +17,4 @@
 ## ローカル検証・安全性 / Local Checks & Safety
 
 - [ ] `CONTRIBUTING.md` の「3. 手元での検証」の全コマンドが終了コード `0` で通過した / All local check commands in `CONTRIBUTING.md` passed
-- [ ] フック・停止ゲート・CI 検査を弱める／外す変更を含む場合、その対象と理由を「目的」に明記した（含まない場合はそのままチェック） / If any hook, stop-gate, or CI check is weakened or removed, its scope and rationale are explicitly documented above
+- [ ] フック・ガードレール・CI 検査を弱める／外す変更を含む場合、その対象と理由を「目的」に明記した（含まない場合はそのままチェック） / If any hook, guardrail, or CI check is weakened or removed, its scope and rationale are explicitly documented above

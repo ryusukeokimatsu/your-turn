@@ -3,6 +3,7 @@ import argparse
 import datetime
 import fcntl
 import glob
+import hashlib
 import json
 import os
 import re
@@ -20,6 +21,7 @@ from yt.retro_collect import (
     extract_recommendation,
     recommended as _extract_recommended,
 )
+from yt.stop_log import summarize_stop_log
 
 CURRENT_SCHEMA_VERSION = 2
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
@@ -33,10 +35,22 @@ IRREVERSIBLE_RE = re.compile(r"マージ|merge|force.?push|強制.?push|デプ�
 EXTERNAL_RE = re.compile(r"投稿|送信|返信|コメント|共有|通知|slack|gmail|email|post|send|reply|comment", re.I)
 POLICY_RE = re.compile(r"方針|設計|案|比較|優先|残す|外す|ルール|仕組み|整理|policy|design|architecture|option", re.I)
 SNAPSHOT_LIMIT = 500
+NON_BOARD_KINDS = ("agreed", "failed_autonomy", "other_decision")
+NON_BOARD_SOURCES = ("chat", "retro")
+KNOWN_DOMAINS = ("pr_merge", "pr_review", "external_post", "issue_triage", "design_policy", "release_deploy", "other")
+VALID_STOP_REASON_VALUES = ("irreversible", "external", "policy", "scope", "routine")
+STOP_LOG_SIGNAL_RE = re.compile(r"^stop-log:([A-Za-z0-9._:-]+)$")
+
+
+def row_kind(row: Dict[str, Any]) -> str:
+    k = str(row.get("kind") or "").strip()
+    if k in NON_BOARD_KINDS:
+        return k
+    return "board_reply"
 
 
 def _extract_bound_ops(row: Dict[str, Any]) -> List[Tuple[str, str]]:
-    """choiceBindings から構造化された (action, kind) の一覧を取り出す。"""
+    """過去レコードに残る choiceBindings から構造化された (action, kind) の一覧を取り出す。"""
     cb = row.get("choiceBindings")
     if not isinstance(cb, dict) or not cb:
         return []
@@ -57,7 +71,7 @@ def _extract_bound_ops(row: Dict[str, Any]) -> List[Tuple[str, str]]:
 
 def classify_domain(row: Dict[str, Any]) -> str:
     existing = str(row.get("domain") or "").strip()
-    if existing:
+    if existing in KNOWN_DOMAINS:
         return existing
     did = str(row.get("id") or "").lower()
     bound_ops = _extract_bound_ops(row)
@@ -74,18 +88,27 @@ def classify_domain(row: Dict[str, Any]) -> str:
             return "design_policy"
     reply_or_rec = f"{row.get('reply') or ''} {row.get('recommended') or ''}"
     text = f"{row.get('title') or ''} {reply_or_rec}"
+    url_s = str(row.get("url") or "").strip().lower()
+    if did.startswith(("release-", "deploy-")) or "/releases/" in url_s or (not did.startswith("pr-") and re.search(r"デプロイ|deploy", text, re.I)):
+        return "release_deploy"
     if re.search(r"マージ|merge", reply_or_rec, re.I):
         return "pr_merge"
-    if did.startswith("pr-"):
+    if did.startswith("pr-") or any(seg in url_s for seg in ("/pull/", "/pulls/", "/merge_requests/")):
         return "pr_merge" if re.search(r"マージ|merge", text, re.I) else "pr_review"
-    if did.startswith("slack-"):
+    if did.startswith("slack-") or ".slack.com/" in url_s:
         return "external_post"
-    if did.startswith("issue-"):
+    if did.startswith("issue-") or any(seg in url_s for seg in ("/issues/", "/issue/", "/browse/")):
         return "issue_triage"
     if did.startswith(("chat-", "proposal-", "note-", "measure-")):
         return "design_policy"
     if re.search(r"投稿|送信|slack|gmail|メール", text, re.I):
         return "external_post"
+    if re.search(r"(?<![A-Za-z0-9_])issue(?![A-Za-z0-9_])|起票|トリアージ", text, re.I):
+        return "issue_triage"
+    if re.search(r"(?<![A-Za-z0-9_])pr(?![A-Za-z0-9_])|pull\s*request|レビュー", text, re.I):
+        return "pr_review"
+    if re.search(r"方針|設計|アーキテクチャ|スキーマ|規約", text, re.I):
+        return "design_policy"
     return "other"
 
 
@@ -103,7 +126,7 @@ _MUTATE_ACTION_RE = re.compile(
 def classify_stop_reason(row: Dict[str, Any]) -> str:
     existing = str(row.get("stopReason") or "").strip()
     # "routine" は後続の安全下限ガードで上位分類へ昇格できるよう短絡しない
-    if existing in ("irreversible", "external", "policy"):
+    if existing in ("irreversible", "external", "policy", "scope"):
         return existing
     bound_ops = _extract_bound_ops(row)
     if bound_ops:
@@ -224,34 +247,33 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
                 continue
             rc_val = str(data.get("recommendedChoice") or "").strip()
             rec_guess = extract_recommendation(detail, choices, recommended_choice=rc_val)[0] if (detail or rc_val) and choices else ""
-            ask_ver = str(data.get("askVersion") or "").strip() or compute_ask_version(detail, choices, data.get("choiceBindings"))
+            ask_ver = str(data.get("askVersion") or "").strip() or compute_ask_version(detail, choices)
             stop_reason = str(data.get("stopReason") or "").strip()
+            domain_snap = str(data.get("domain") or "").strip()
             raw_links = data.get("links") if isinstance(data.get("links"), list) else []
             snap_links = [
                 (e.get("url") if isinstance(e, dict) else e).strip()
                 for e in raw_links
                 if isinstance((e.get("url") if isinstance(e, dict) else e), str) and (e.get("url") if isinstance(e, dict) else e).strip()
             ][:20]
-            cb_snap = data.get("choiceBindings") if isinstance(data.get("choiceBindings"), dict) and data.get("choiceBindings") else None
             prev = snaps.get(doc_id)
             entry: Dict[str, Any] = {
                 "state": str(data.get("state") or ""),
                 "askVersion": ask_ver,
                 "stopReason": stop_reason,
+                "domain": domain_snap,
                 "choices": choices,
                 "links": snap_links,
                 "recommended": rec_guess,
                 "capturedAt": now_iso,
             }
-            if cb_snap:
-                entry["choiceBindings"] = cb_snap
             if (
                 prev is None
                 or prev.get("state") != entry["state"]
                 or prev.get("askVersion") != entry["askVersion"]
                 or prev.get("stopReason") != entry["stopReason"]
+                or prev.get("domain") != entry.get("domain")
                 or prev.get("choices") != entry["choices"]
-                or prev.get("choiceBindings") != entry.get("choiceBindings")
                 or prev.get("links") != entry["links"]
                 or prev.get("recommended") != entry["recommended"]
             ):
@@ -440,6 +462,7 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                 adopted_val = bool(rec_val) and reply_val == rec_val
                 snap = snaps.get(key[0])
                 explicit_sr = str(r.get("stopReason") or "").strip()
+                explicit_dom = str(r.get("domain") or "").strip()
                 cb_val = r.get("choiceBindings") if isinstance(r.get("choiceBindings"), dict) else None
                 r_av = str(r.get("askVersion") or "").strip()
                 links_val = [str(u) for u in r["links"] if isinstance(u, str) and u][:20] if isinstance(r.get("links"), list) else []
@@ -463,6 +486,8 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                             adopted_val = bool(rec_val) and reply_val == rec_val
                         if not explicit_sr and snap.get("stopReason"):
                             explicit_sr = str(snap["stopReason"]).strip()
+                        if not explicit_dom and snap.get("domain"):
+                            explicit_dom = str(snap["domain"]).strip()
                         if not cb_val and isinstance(snap.get("choiceBindings"), dict):
                             cb_val = snap["choiceBindings"]
                         if not links_val and isinstance(snap.get("links"), list):
@@ -495,16 +520,20 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                     rec["replyId"] = str(r.get("replyId") or "").strip()
                 if r_av:
                     rec["askVersion"] = r_av
+                if explicit_dom in KNOWN_DOMAINS:
+                    rec["domain"] = explicit_dom
                 rec["outcome"] = classify_outcome(rec)
                 cls_probe = dict(rec, choiceBindings=cb_val) if cb_val else rec
                 rec["domain"] = classify_domain(cls_probe)
                 # stopReason は上流明示値と下流下限ガードの強い方を採用し、上流明示時のみ stopReasonExplicit=True を記録する
-                sr_rank = {"": 0, "routine": 1, "policy": 2, "external": 3, "irreversible": 4}
+                sr_rank = {"": 0, "routine": 1, "scope": 2, "policy": 2, "external": 3, "irreversible": 4}
                 inferred_sr = classify_stop_reason(cls_probe)
-                if explicit_sr in ("irreversible", "external", "policy", "routine"):
+                if explicit_sr in VALID_STOP_REASON_VALUES:
                     final_sr = inferred_sr if sr_rank[inferred_sr] > sr_rank[explicit_sr] else explicit_sr
                     rec["stopReason"] = final_sr
                     rec["stopReasonExplicit"] = True
+                    if final_sr != explicit_sr:
+                        rec["requestedStopReason"] = explicit_sr
                 else:
                     rec["stopReason"] = "" if inferred_sr == "routine" else inferred_sr
                 rec["recommendedStatus"] = classify_recommended_status(rec)
@@ -532,16 +561,42 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
     return appended
 
 
-def load_decisions(out_dir: Optional[str] = None, coalesce: bool = True) -> List[Dict[str, Any]]:
+def load_decisions(out_dir: Optional[str] = None, coalesce: bool = True, include_non_board: bool = False) -> List[Dict[str, Any]]:
     sdir = _resolve_state_dir(out_dir)
     if not os.path.isdir(sdir):
         return []
     by_key = _load_existing_map(sdir)
-    rows = list(by_key.values())
+    rows = [r for r in by_key.values() if include_non_board or row_kind(r) == "board_reply"]
     rows.sort(key=lambda x: (str(x.get("repliedAt") or ""), str(x.get("id") or "")))
     if coalesce:
-        rows = coalesce_replies(rows)
+        board_part = coalesce_replies([r for r in rows if row_kind(r) == "board_reply"])
+        if not include_non_board:
+            return board_part
+        other_part = [r for r in rows if row_kind(r) != "board_reply"]
+        merged = board_part + other_part
+        merged.sort(key=lambda x: (str(x.get("repliedAt") or ""), str(x.get("id") or "")))
+        return merged
     return rows
+
+
+def load_non_board_decisions(out_dir: Optional[str] = None) -> List[Dict[str, Any]]:
+    sdir = _resolve_state_dir(out_dir)
+    if not os.path.isdir(sdir):
+        return []
+    by_key = _load_existing_map(sdir)
+    rows = [r for r in by_key.values() if row_kind(r) != "board_reply"]
+    rows.sort(key=lambda x: (str(x.get("repliedAt") or ""), str(x.get("id") or "")))
+    return rows
+
+
+def count_multi_round_board_items(rows: List[Dict[str, Any]]) -> int:
+    by_id: Dict[str, Set[str]] = {}
+    for r in rows:
+        did = str(r.get("id") or "").strip()
+        av = str(r.get("askVersion") or "").strip()
+        if did and av:
+            by_id.setdefault(did, set()).add(av)
+    return sum(1 for avs in by_id.values() if len(avs) >= 2)
 
 
 def load_retro_state(out_dir: Optional[str] = None) -> Dict[str, Any]:
@@ -839,6 +894,134 @@ def evaluate_retro_nudge(
             fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
 
+def record_non_board_decision(
+    *,
+    kind: str,
+    title: str,
+    item_id: str = "",
+    domain: str = "",
+    stop_reason: str = "",
+    url: str = "",
+    note: str = "",
+    source: str = "chat",
+    at_iso: str = "",
+    out_dir: Optional[str] = None,
+) -> Dict[str, Any]:
+    """ボード外の判断・合意・自律実行失敗（agreed / failed_autonomy / other_decision）を decisions-YYYY-MM.jsonl に追記する。"""
+    k = str(kind or "").strip()
+    if k not in NON_BOARD_KINDS:
+        raise ValueError(f"--kind は {', '.join(NON_BOARD_KINDS)} のいずれかで指定してください: {k}")
+    title_s = str(title or "").strip()
+    if not title_s:
+        raise ValueError("--title は空にできません")
+    src = str(source or "chat").strip()
+    if src not in NON_BOARD_SOURCES:
+        raise ValueError(f"--source は {', '.join(NON_BOARD_SOURCES)} のいずれかで指定してください: {src}")
+    dom = str(domain or "").strip()
+    if dom and dom not in KNOWN_DOMAINS:
+        raise ValueError(f"--domain は {', '.join(KNOWN_DOMAINS)} のいずれかで指定してください: {dom}")
+    sr = str(stop_reason or "").strip()
+    if sr and sr not in VALID_STOP_REASON_VALUES:
+        raise ValueError(f"--stop-reason は {', '.join(VALID_STOP_REASON_VALUES)} のいずれかで指定してください: {sr}")
+    now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if at_iso:
+        dt = _parse_iso_utc(str(at_iso).strip())
+        if dt is None:
+            raise ValueError(f"--at の日時形式が不正です: {at_iso}")
+        replied_at = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    else:
+        replied_at = now_iso
+    note_s = str(note or "").strip()
+    url_s = str(url or "").strip()
+    did = str(item_id or "").strip()
+    if not did:
+        stamp = replied_at.replace("-", "").replace(":", "").replace("T", "-").rstrip("Z")
+        digest = hashlib.sha256(f"{k}\0{title_s}\0{url_s}\0{note_s}\0{replied_at}".encode("utf-8")).hexdigest()[:8]
+        did = f"{k}-{stamp}-{digest}"
+
+    probe: Dict[str, Any] = {
+        "id": did,
+        "title": title_s,
+        "url": url_s,
+        "replyNote": note_s,
+        "domain": dom,
+        "stopReason": sr,
+    }
+    final_dom = dom if dom else classify_domain(probe)
+    final_sr = sr if sr else classify_stop_reason(probe)
+    rec: Dict[str, Any] = {
+        "schemaVersion": CURRENT_SCHEMA_VERSION,
+        "kind": k,
+        "id": did,
+        "repliedAt": replied_at,
+        "title": title_s,
+        "reply": "",
+        "replyNote": note_s,
+        "url": url_s,
+        "domain": final_dom,
+        "stopReason": final_sr,
+        "source": src,
+        "recordedAt": now_iso,
+    }
+    if sr:
+        rec["stopReasonExplicit"] = True
+
+    sdir = _resolve_state_dir(out_dir)
+    os.makedirs(sdir, mode=0o700, exist_ok=True)
+    lock_path = os.path.join(sdir, ".decisions.lock")
+    with open(lock_path, "a+", encoding="utf-8") as lock_f:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        try:
+            seen = _existing_keys(sdir)
+            if (did, replied_at) in seen:
+                rec["appended"] = False
+                return rec
+            path = os.path.join(sdir, f"decisions-{_month_key(replied_at)}.jsonl")
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(path, 0o600)
+        finally:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+    out = dict(rec)
+    out["appended"] = True
+    return out
+
+
+def main_record(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="yt retro record")
+    p.add_argument("--kind", required=True, choices=NON_BOARD_KINDS, help="記録種別 (agreed / failed_autonomy / other_decision)")
+    p.add_argument("--title", required=True, help="合意・失敗・判断の短い要約")
+    p.add_argument("--id", default="", help="任意の識別子（省略時は時刻と内容から自動生成）")
+    p.add_argument("--domain", default="", help=f"対象領域 ({', '.join(KNOWN_DOMAINS)})")
+    p.add_argument("--stop-reason", default="", help=f"停止理由 ({', '.join(VALID_STOP_REASON_VALUES)})")
+    p.add_argument("--url", default="", help="関連する PR / Issue / チャットの URL")
+    p.add_argument("--note", default="", help="背景・原因・還元先候補の補足")
+    p.add_argument("--source", default="chat", choices=NON_BOARD_SOURCES, help="記録経路 (chat / retro)")
+    p.add_argument("--at", default="", help="発生日時（YYYY-MM-DD または ISO8601。省略時は現在 UTC）")
+    p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
+    args = p.parse_args(argv)
+    try:
+        res = record_non_board_decision(
+            kind=args.kind,
+            title=args.title,
+            item_id=args.id,
+            domain=args.domain,
+            stop_reason=args.stop_reason,
+            url=args.url,
+            note=args.note,
+            source=args.source,
+            at_iso=args.at,
+            out_dir=args.state_dir or None,
+        )
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    print(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
 def main_sync(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="yt retro sync-decisions")
     p.add_argument("--board", action="append", required=True, help="読み取るボード書き出しディレクトリ")
@@ -848,6 +1031,35 @@ def main_sync(argv: Optional[List[str]] = None) -> int:
     n = sync_board_decisions(list(args.board or []), out_dir=args.state_dir or None, reconcile=bool(args.reconcile))
     print(json.dumps({"synced": n, "reconcile": bool(args.reconcile)}, ensure_ascii=False))
     return 0
+
+
+def _summarize_non_board(nb_rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    counts = {k: 0 for k in NON_BOARD_KINDS}
+    items: List[Dict[str, Any]] = []
+    for r in nb_rows:
+        k = row_kind(r)
+        if k in counts:
+            counts[k] += 1
+        items.append(
+            {
+                "id": str(r.get("id") or ""),
+                "kind": k,
+                "repliedAt": str(r.get("repliedAt") or ""),
+                "domain": classify_domain(r),
+                "stopReason": classify_stop_reason(r),
+                "title": str(r.get("title") or ""),
+                "note": str(r.get("replyNote") or ""),
+                "url": str(r.get("url") or ""),
+                "source": str(r.get("source") or ""),
+            }
+        )
+    return {
+        "total": len(nb_rows),
+        "agreed": counts["agreed"],
+        "failedAutonomy": counts["failed_autonomy"],
+        "otherDecision": counts["other_decision"],
+        "items": items,
+    }
 
 
 def main_summary(argv: Optional[List[str]] = None) -> int:
@@ -862,6 +1074,8 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
     sdir = _resolve_state_dir(args.state_dir or None)
     state = load_retro_state(out_dir=sdir)
     all_rows = load_decisions(out_dir=sdir)
+    raw_board_rows = load_decisions(out_dir=sdir, coalesce=False)
+    all_nb_rows = load_non_board_decisions(out_dir=sdir)
     since = (args.since or "").strip()
     existing_keys = set(str(k) for k in (state.get("summarized_keys") or []) if isinstance(k, str))
     has_summarized_keys = "summarized_keys" in state and isinstance(state.get("summarized_keys"), list)
@@ -874,9 +1088,22 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
             r for r in all_rows
             if _ts_ge(str(r.get("repliedAt") or ""), since)
         ]
+        raw_window_rows = [
+            r for r in raw_board_rows
+            if _ts_ge(str(r.get("repliedAt") or ""), since)
+        ]
+        nb_rows = [
+            r for r in all_nb_rows
+            if _ts_ge(str(r.get("repliedAt") or ""), since)
+        ]
         window_label = f"{since} 以降"
     else:
         rows, window_label = _select_unsummarized(all_rows, state)
+        raw_window_rows, _ = _select_unsummarized(raw_board_rows, state)
+        nb_rows, _ = _select_unsummarized(all_nb_rows, state)
+
+    multi_round_n = count_multi_round_board_items(raw_window_rows)
+    nb_summary = _summarize_non_board(nb_rows)
 
     deferred_rows = [r for r in rows if classify_outcome(r) == "deferred"]
     unresolved_rows = [r for r in rows if classify_outcome(r) == "unresolved_choice"]
@@ -898,12 +1125,13 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
         if args.update_cursor:
             merged_keys = set(existing_keys)
             if cursor and not has_summarized_keys:
-                for r in all_rows:
+                for r in list(all_rows) + list(all_nb_rows):
                     if not _ts_gt(str(r.get("repliedAt") or ""), cursor):
                         merged_keys.add(_decision_key(r))
             merged_keys.update(_decision_key(r) for r in rows)
+            merged_keys.update(_decision_key(r) for r in nb_rows)
             new_cursor = cursor
-            for r in rows:
+            for r in list(rows) + list(nb_rows):
                 new_cursor = _ts_max(new_cursor, str(r.get("repliedAt") or ""))
             save_retro_state(new_cursor, summarized_keys=sorted(merged_keys), out_dir=sdir, last_run_at=run_now, measured_items=mi_map)
         else:
@@ -922,6 +1150,8 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
                     "unresolvedChoice": len(unresolved_rows),
                     "noRecommendation": len(no_rec_rows),
                     "freeform": len(freeform_rows),
+                    "multiRoundBoardCount": multi_round_n,
+                    "nonBoard": nb_summary,
                     "healthOk": health_ok,
                     "adoptionRate": round(rate, 1) if with_rec else None,
                     "nonAdopted": [
@@ -958,6 +1188,13 @@ def main_summary(argv: Optional[List[str]] = None) -> int:
         lines.append(f"- おすすめ採用: {len(adopted)}/{len(with_rec)} 件（{rate:.1f}%）")
     else:
         lines.append("- おすすめ採用: 0 件（母数なし）")
+    if multi_round_n:
+        lines.append(f"- ボード複数往復合意（askVersion 2 以上）: {multi_round_n} 件")
+    if nb_summary["total"]:
+        lines.append(
+            f"- ボード外の判断・失敗記録: {nb_summary['total']} 件"
+            f"（合意 `agreed`: {nb_summary['agreed']} 件 / 自律失敗 `failed_autonomy`: {nb_summary['failedAutonomy']} 件 / その他判断 `other_decision`: {nb_summary['otherDecision']} 件）"
+        )
     if rejected:
         lines.append("- 非採用の内訳:")
         for r in rejected:
@@ -1052,10 +1289,27 @@ def build_insights(
     now_dt: Optional[datetime.datetime] = None,
     trend_rows: Optional[List[Dict[str, Any]]] = None,
     min_trend_sample: int = 3,
+    non_board_rows: Optional[List[Dict[str, Any]]] = None,
+    raw_board_rows: Optional[List[Dict[str, Any]]] = None,
+    all_non_board_rows: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """判断履歴から 4 象限アウトカム・委譲マップ・仕組み化候補・ノイズ発生源・期間トレンド・計器健全性を集計する。"""
     if now_dt is None:
         now_dt = datetime.datetime.now(datetime.timezone.utc)
+    nb_list = list(non_board_rows or [])
+    nb_all_list = list(all_non_board_rows) if all_non_board_rows is not None else nb_list
+    nb_summary = _summarize_non_board(nb_list)
+    multi_round_n = count_multi_round_board_items(raw_board_rows if raw_board_rows is not None else rows)
+    failed_by_domain: Dict[str, List[Dict[str, Any]]] = {}
+    for nbr in nb_list:
+        if row_kind(nbr) == "failed_autonomy":
+            f_dom = classify_domain(nbr)
+            failed_by_domain.setdefault(f_dom, []).append(nbr)
+    all_failed_by_domain: Dict[str, List[Dict[str, Any]]] = {}
+    for nbr in nb_all_list:
+        if row_kind(nbr) == "failed_autonomy":
+            f_dom = classify_domain(nbr)
+            all_failed_by_domain.setdefault(f_dom, []).append(nbr)
     counts = {
         "adopted_clean": 0,
         "adopted_modified": 0,
@@ -1173,13 +1427,18 @@ def build_insights(
     automate_candidates = []
     human_owned = []
     monitoring = []
+    seen_domains_in_matrix: Set[str] = set()
     for key in sorted(matrix):
         c = matrix[key]
+        seen_domains_in_matrix.add(c["domain"])
+        failed_n = len(failed_by_domain.get(c["domain"], []))
+        failed_all_n = len(all_failed_by_domain.get(c["domain"], []))
         eval_n = c["adopted_clean"] + c["adopted_modified"] + c["rejected"] + c["deferred"]
         clean_rate: Optional[float] = (c["adopted_clean"] / eval_n) if eval_n > 0 else None
         friction = c["adopted_modified"] + c["rejected"]
         friction_rate = (friction / eval_n) if eval_n > 0 else 0.0
         is_human_owned = c["stopReason"] != "routine" or (eval_n >= 3 and friction_rate >= 0.3)
+        blocked_by_failed = (not is_human_owned) and (failed_n > 0 or failed_all_n > 0)
         entry = {
             "domain": c["domain"],
             "stopReason": c["stopReason"],
@@ -1191,6 +1450,9 @@ def build_insights(
             "cleanRate": round(clean_rate, 4) if clean_rate is not None else None,
             "frictionCount": friction,
             "deferredCount": c["deferred"],
+            "failedAutonomyCount": failed_n,
+            "historicalFailedAutonomyCount": failed_all_n,
+            "blockedByFailedAutonomy": blocked_by_failed,
             "humanOwnedOverlap": is_human_owned,
             "repos": sorted(c["repos"]),
             "frictionRepos": [
@@ -1200,12 +1462,49 @@ def build_insights(
         }
         if is_human_owned:
             human_owned.append(entry)
-        elif eval_n >= 10 and clean_rate is not None and clean_rate > 0.90 and c["explicit_routine"] == eval_n:
+        elif eval_n >= 10 and clean_rate is not None and clean_rate > 0.90 and c["explicit_routine"] == eval_n and failed_all_n == 0:
             delegate_candidates.append(entry)
         else:
             monitoring.append(entry)
-        if friction >= 2 or c["deferred"] >= 3:
+        if friction >= 2 or c["deferred"] >= 3 or failed_n >= 1:
             automate_candidates.append(entry)
+
+    for f_dom, f_rows in sorted(failed_by_domain.items()):
+        if f_dom in seen_domains_in_matrix:
+            continue
+        f_examples = [
+            {
+                "id": str(fr.get("id") or ""),
+                "repliedAt": str(fr.get("repliedAt") or ""),
+                "domain": f_dom,
+                "stopReason": classify_stop_reason(fr),
+                "outcome": "failed_autonomy",
+                "recommended": "",
+                "reply": str(fr.get("title") or ""),
+                "replyNote": str(fr.get("replyNote") or ""),
+            }
+            for fr in f_rows[:3]
+        ]
+        automate_candidates.append(
+            {
+                "domain": f_dom,
+                "stopReason": classify_stop_reason(f_rows[0]),
+                "total": 0,
+                "evaluated": 0,
+                "unresolvedCount": 0,
+                "noRecommendationCount": 0,
+                "freeformCount": 0,
+                "cleanRate": None,
+                "frictionCount": 0,
+                "deferredCount": 0,
+                "failedAutonomyCount": len(f_rows),
+                "blockedByFailedAutonomy": True,
+                "humanOwnedOverlap": False,
+                "repos": [],
+                "frictionRepos": [],
+                "examples": f_examples,
+            }
+        )
 
     noise_sources = []
     for skey, ss in source_stats.items():
@@ -1243,6 +1542,8 @@ def build_insights(
     return {
         "total": total,
         "structured": structured_denom,
+        "multiRoundBoardCount": multi_round_n,
+        "nonBoard": nb_summary,
         "health": {
             "ok": health_ok,
             "unresolvedChoice": unresolved,
@@ -1295,19 +1596,43 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         return 2
 
     all_rows = load_decisions(args.state_dir or None)
+    raw_all_rows = load_decisions(args.state_dir or None, coalesce=False)
+    all_nb_rows = load_non_board_decisions(args.state_dir or None)
     as_of_rows = all_rows
+    raw_as_of = raw_all_rows
+    nb_as_of = all_nb_rows
     if args.now:
         now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         as_of_rows = [
             r for r in all_rows
             if not str(r.get("repliedAt") or "") or not _ts_gt(str(r.get("repliedAt") or ""), now_iso)
         ]
+        raw_as_of = [
+            r for r in raw_all_rows
+            if not str(r.get("repliedAt") or "") or not _ts_gt(str(r.get("repliedAt") or ""), now_iso)
+        ]
+        nb_as_of = [
+            r for r in all_nb_rows
+            if not str(r.get("repliedAt") or "") or not _ts_gt(str(r.get("repliedAt") or ""), now_iso)
+        ]
     rows = as_of_rows
+    raw_rows = raw_as_of
+    nb_rows = nb_as_of
     if args.since:
         since_iso = f"{args.since}T00:00:00Z"
         rows = [r for r in as_of_rows if _ts_ge(str(r.get("repliedAt") or ""), since_iso)]
+        raw_rows = [r for r in raw_as_of if _ts_ge(str(r.get("repliedAt") or ""), since_iso)]
+        nb_rows = [r for r in nb_as_of if _ts_ge(str(r.get("repliedAt") or ""), since_iso)]
 
-    res = build_insights(rows, days=args.days, now_dt=now_dt, trend_rows=as_of_rows)
+    res = build_insights(
+        rows,
+        days=args.days,
+        now_dt=now_dt,
+        trend_rows=as_of_rows,
+        non_board_rows=nb_rows,
+        raw_board_rows=raw_rows,
+        all_non_board_rows=nb_as_of,
+    )
     sdir = _resolve_state_dir(args.state_dir or None)
     state = load_retro_state(out_dir=sdir)
     raw_watches = state.get("watches") if isinstance(state.get("watches"), list) else []
@@ -1343,6 +1668,14 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         lines.append(
             f"- 軌道修正・非採用・補足メモ付き: {h['steeringWithNoteOrReject']} 件（条件付き採用 {c['adopted_modified']} + 別案 {c['rejected']} + その他補足メモ付き {h['steeringOtherNote']}）"
         )
+        if res.get("multiRoundBoardCount"):
+            lines.append(f"- ボード複数往復合意（askVersion 2 以上）: {res['multiRoundBoardCount']} 件")
+        nb = res["nonBoard"]
+        if nb["total"]:
+            lines.append(
+                f"- ボード外の判断・失敗記録（分母外）: {nb['total']} 件"
+                f"（合意 `agreed`: {nb['agreed']} 件 / 自律失敗 `failed_autonomy`: {nb['failedAutonomy']} 件 / その他判断 `other_decision`: {nb['otherDecision']} 件）"
+            )
         lines.append("")
         lines.append(f"## 1. 4 象限アウトカム（判断の質 / 分母: 評価対象＋見送り {ov['evaluated']} 件）")
         lines.append(f"- 無修正採用 (`adopted_clean`): {c['adopted_clean']} 件" + (f"（{ov['cleanPct']}%）" if ov["cleanPct"] is not None else ""))
@@ -1394,28 +1727,32 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
                 )
         else:
             lines.append("- （該当なし）")
-        lines.append("### ⚪ データ蓄積・様子見（routine で委譲基準未達）")
+        lines.append("### ⚪ データ蓄積・様子見（routine で委譲基準未達、または自律失敗の反証あり）")
         if dm["monitoring"]:
             for e in dm["monitoring"]:
+                fail_tag = f" / ⚠️自律失敗 {e['failedAutonomyCount']} 件" if e.get("failedAutonomyCount") else ""
                 lines.append(
-                    f"- `{e['domain']} × {e['stopReason']}`: {_format_cell_counts(e)}（無修正 {_fmt_clean_rate(e)} / 修正・非採用 {e['frictionCount']} 件 / 見送り {e['deferredCount']} 件）"
+                    f"- `{e['domain']} × {e['stopReason']}`: {_format_cell_counts(e)}（無修正 {_fmt_clean_rate(e)} / 修正・非採用 {e['frictionCount']} 件 / 見送り {e['deferredCount']} 件{fail_tag}）"
                 )
         else:
             lines.append("- （該当なし）")
-        lines.append("### 🟡 要仕組み化・較正（別軸のアクション候補：修正・非採用 2 件以上、または見送り 3 件以上）")
+        lines.append("### 🟡 要仕組み化・較正（別軸のアクション候補：修正・非採用 2 件以上、見送り 3 件以上、または自律失敗 1 件以上）")
         if dm["automateCandidates"]:
-            lines.append("※修正・非採用が集中する対象リポは CI・Rulesets・Environments・lint・CODEOWNERS への PR 提案（使うリポジトリを育てる）を第 1 優先、見送り由来は収集フィルタ・通知条件の較正を検討してください。")
+            lines.append("※修正・非採用・自律失敗が集中する対象リポは CI・Rulesets・Environments・lint・CODEOWNERS への PR 提案（使うリポジトリを育てる）を第 1 優先、見送り由来は収集フィルタ・通知条件の較正を検討してください。")
             for e in dm["automateCandidates"]:
                 overlap = " [🔴判断は人間維持・前段のフィルタ/材料集めを仕組み化]" if e.get("humanOwnedOverlap") else ""
+                fail_s = f"・自律失敗 {e['failedAutonomyCount']} 件" if e.get("failedAutonomyCount") else ""
                 friction_repos = e.get("frictionRepos") or []
                 if friction_repos:
                     repo_hint = f" → 対象リポ `{', '.join(friction_repos[:3])}` の CI/Rulesets/lint 強化 PR を検討"
+                elif e.get("failedAutonomyCount"):
+                    repo_hint = " → 自律失敗の再発防止ガードレール（lint/テスト/境界見直し）を検討"
                 elif e["frictionCount"] < 2 and e["deferredCount"] >= 3:
                     repo_hint = " → 収集フィルタ・通知条件の較正を検討（見送り由来）"
                 else:
                     repo_hint = ""
                 lines.append(
-                    f"- `{e['domain']} × {e['stopReason']}`: 修正/非採用 {e['frictionCount']} 件・見送り {e['deferredCount']} 件（{_format_cell_counts(e)}）{overlap}{repo_hint}"
+                    f"- `{e['domain']} × {e['stopReason']}`: 修正/非採用 {e['frictionCount']} 件・見送り {e['deferredCount']} 件{fail_s}（{_format_cell_counts(e)}）{overlap}{repo_hint}"
                 )
                 for ex in e["examples"][:2]:
                     detail = ex["replyNote"] or ex["reply"]
@@ -1439,9 +1776,33 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         ws = res.get("watches") or []
         if ws:
             lines.append("")
-            lines.append(f"## 4. 文書ルール再発監視（active: {len(ws)} 件 / ボード判断対象）")
+            lines.append(f"## 4. ガードレール・文書ルール台帳と再発・廃止監視（active: {len(ws)} 件）")
             for w in ws:
                 since_disp = str(w.get("since") or "")[:10]
+                sig = str(w.get("signal") or "watch")
+                tgt = f" / 置き場 `{w['target']}`" if w.get("target") else ""
+                if sig == "manual":
+                    lines.append(
+                        f"- ⏳ `{w['id']}`（{w['label']} / {since_disp} 以降{tgt}）: 手動点検対象（機械計測 `unknown` — 振り返り時に要否を確認）"
+                    )
+                    continue
+                if sig.startswith("stop-log:"):
+                    hk_name = str(w.get("hook") or sig.split(":", 1)[1])
+                    if w.get("evaluation") == "unknown":
+                        lines.append(
+                            f"- ⏳ `{w['id']}`（{w['label']} / {since_disp} 以降 / `{hk_name}`{tgt}）: 停止ログ未生成・読取不可（機械計測 `unknown` — 廃止候補には入れません）"
+                        )
+                    else:
+                        fire_n = int(w.get("fireCount") or 0)
+                        if fire_n == 0:
+                            lines.append(
+                                f"- ⚪ `{w['id']}`（{w['label']} / {since_disp} 以降 / `{hk_name}`{tgt}）: 発火 0 件 → 不要化・廃止候補の点検対象"
+                            )
+                        else:
+                            lines.append(
+                                f"- 🛡️ `{w['id']}`（{w['label']} / {since_disp} 以降 / `{hk_name}`{tgt}）: 発火 {fire_n} 件（稼働中・高頻度なら上流設計への押し下げも検討）"
+                            )
+                    continue
                 rec_n = int(w.get("recurrenceCount") or 0)
                 base_n = int(w.get("baselineCount") or 0)
                 exp_n = int(w.get("exposureCount") or 0)
@@ -1458,11 +1819,11 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
                 if rec_n > 0:
                     if base_n > 0 or rec_n >= 2:
                         lines.append(
-                            f"- 🔴 `{w['id']}`（{w['label']} / {since_disp} 以降）: **再発 {rec_n} 件**（導入前ベースライン: {base_n} 件 / {exp_label}{ref_note}）→ **2 回目到達：散文追記ではなくフィルタ・CI・検査へ押し下げ対象**"
+                            f"- 🔴 `{w['id']}`（{w['label']} / {since_disp} 以降{tgt}）: **再発 {rec_n} 件**（導入前ベースライン: {base_n} 件 / {exp_label}{ref_note}）→ **2 回目到達：散文追記ではなくフィルタ・CI・検査へ押し下げ対象**"
                         )
                     else:
                         lines.append(
-                            f"- 🟡 `{w['id']}`（{w['label']} / {since_disp} 以降）: **発生 {rec_n} 件**（導入前ベースライン: 0 件 / {exp_label}{ref_note}）→ **初回発生（累計 1 件）：次回再発でフィルタ・CI・検査へ押し下げ対象**"
+                            f"- 🟡 `{w['id']}`（{w['label']} / {since_disp} 以降{tgt}）: **発生 {rec_n} 件**（導入前ベースライン: 0 件 / {exp_label}{ref_note}）→ **初回発生（累計 1 件）：次回再発でフィルタ・CI・検査へ押し下げ対象**"
                         )
                     for hit in (w.get("hits") or [])[:3]:
                         note_s = f" / `{hit['replyNote'][:60]}`" if hit.get("replyNote") else ""
@@ -1471,15 +1832,15 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
                         )
                 elif mod_hits or ff_hits:
                     lines.append(
-                        f"- 🟡 `{w['id']}`（{w['label']} / {since_disp} 以降）: 再発 0 件だが補足一致あり（導入前ベースライン: {base_n} 件 / {exp_label}{ref_note}）"
+                        f"- 🟡 `{w['id']}`（{w['label']} / {since_disp} 以降{tgt}）: 再発 0 件だが補足一致あり（導入前ベースライン: {base_n} 件 / {exp_label}{ref_note}）"
                     )
                 elif exp_n == 0 or m_exp_n == 0:
                     lines.append(
-                        f"- ⏳ `{w['id']}`（{w['label']} / {since_disp} 以降）: 未観測（対象一致 0 件 / ドメイン通過 {exp_n} 件 / 導入前ベースライン: {base_n} 件）"
+                        f"- ⏳ `{w['id']}`（{w['label']} / {since_disp} 以降{tgt}）: 未観測（対象一致 0 件 / ドメイン通過 {exp_n} 件 / 導入前ベースライン: {base_n} 件）"
                     )
                 else:
                     lines.append(
-                        f"- ✅ `{w['id']}`（{w['label']} / {since_disp} 以降）: 再発 0 件（導入前ベースライン: {base_n} 件 / {exp_label}）"
+                        f"- ✅ `{w['id']}`（{w['label']} / {since_disp} 以降{tgt}）: 再発 0 件（導入前ベースライン: {base_n} 件 / {exp_label}）"
                     )
         print("\n".join(lines))
 
@@ -1489,7 +1850,6 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
 
 
 WATCH_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-KNOWN_DOMAINS = ("pr_merge", "pr_review", "external_post", "issue_triage", "design_policy", "other")
 WATCH_PUSHBACK_OUTCOMES = ("rejected", "deferred")
 WATCH_EXPOSURE_OUTCOMES = ("adopted_clean", "adopted_modified", "rejected", "deferred")
 
@@ -1539,17 +1899,70 @@ def evaluate_watches(
     all_rows: List[Dict[str, Any]],
     watches: List[Dict[str, Any]],
     now_dt: Optional[datetime.datetime] = None,
+    stop_log_path: str = "",
 ) -> List[Dict[str, Any]]:
-    """active な再発監視ルールを全履歴に対して評価し、導入前ベースライン・再発件数・通過母数を返す。"""
+    """active な再発・廃止監視ルールを評価し、watch / stop-log:<hook> / manual それぞれの観測結果を返す。"""
     now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if now_dt is not None else ""
     results: List[Dict[str, Any]] = []
     for w in watches:
         if not isinstance(w, dict) or str(w.get("status") or "active") != "active":
             continue
         wid = str(w.get("id") or "").strip()
+        sig = str(w.get("signal") or "watch").strip() or "watch"
+        target_s = str(w.get("target") or "").strip()
         pattern_s = str(w.get("match") or "")
         since_s = str(w.get("since") or "").strip()
-        if not wid or not pattern_s or not since_s:
+        if not wid or not since_s:
+            continue
+        if sig == "manual":
+            results.append(
+                {
+                    "id": wid,
+                    "label": str(w.get("label") or wid),
+                    "signal": "manual",
+                    "target": target_s,
+                    "since": since_s,
+                    "domain": str(w.get("domain") or ""),
+                    "evaluation": "unknown",
+                }
+            )
+            continue
+        m_sl = STOP_LOG_SIGNAL_RE.fullmatch(sig)
+        if m_sl:
+            from yt.stop_log import stop_log_available
+
+            hk_name = m_sl.group(1)
+            if not stop_log_available(stop_log_path):
+                results.append(
+                    {
+                        "id": wid,
+                        "label": str(w.get("label") or wid),
+                        "signal": sig,
+                        "hook": hk_name,
+                        "target": target_s,
+                        "since": since_s,
+                        "domain": str(w.get("domain") or ""),
+                        "evaluation": "unknown",
+                    }
+                )
+                continue
+            sl_counts = summarize_stop_log(since_iso=since_s, log_path=stop_log_path, until_iso=now_iso)
+            fire_n = int(sl_counts.get(hk_name, 0))
+            results.append(
+                {
+                    "id": wid,
+                    "label": str(w.get("label") or wid),
+                    "signal": sig,
+                    "hook": hk_name,
+                    "target": target_s,
+                    "since": since_s,
+                    "domain": str(w.get("domain") or ""),
+                    "fireCount": fire_n,
+                    "zeroFire": fire_n == 0,
+                }
+            )
+            continue
+        if not pattern_s:
             continue
         try:
             rx = re.compile(pattern_s, re.I)
@@ -1593,6 +2006,8 @@ def evaluate_watches(
             {
                 "id": wid,
                 "label": str(w.get("label") or wid),
+                "signal": "watch",
+                "target": target_s,
                 "since": since_s,
                 "match": pattern_s,
                 "domain": str(w.get("domain") or ""),
@@ -1613,13 +2028,15 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="yt retro watch")
     sub = p.add_subparsers(dest="watch_cmd", required=True)
 
-    p_add = sub.add_parser("add", help="文書ルール導入後の再発監視（watch）を登録する")
+    p_add = sub.add_parser("add", help="ガードレール・文書ルール導入後の再発・廃止監視（watch）を登録する")
     p_add.add_argument("--id", required=True, help="監視 ID（英数字と ._- のみ）")
     p_add.add_argument("--label", required=True, help="監視対象ルールの短い説明")
-    p_add.add_argument("--match", required=True, help="5 欄に当てる正規表現（言い換えすり抜け防止のため AI 提案側 title/recommended/url の汎用語を含める）")
+    p_add.add_argument("--signal", default="watch", help="観測信号: watch（既定: ボード判断正規表現）/ stop-log:<hook>（フック発火）/ manual（機械計測なし）")
+    p_add.add_argument("--target", default="", help="ガードレールの置き場パスや URL（見直し・廃止提案の参照先）")
+    p_add.add_argument("--match", default="", help="signal=watch 時に 5 欄に当てる正規表現（AI 提案側 title/recommended/url の汎用語を含める）")
     p_add.add_argument("--since", default="", help="ルール導入日時（YYYY-MM-DD または ISO8601。省略時は現在 UTC）")
     p_add.add_argument("--domain", default="", help="対象 domain の絞り込み（カンマ区切り可）")
-    p_add.add_argument("--seed-id", default="", help="1 回目の押し戻し項目 ID（登録時セルフテストで一致を強制検証）")
+    p_add.add_argument("--seed-id", default="", help="1 回目の押し戻し項目 ID（signal=watch 登録時セルフテストで一致を強制検証）")
     p_add.add_argument("--allow-zero-baseline", action="store_true", help="導入前ベースライン 0 件での登録を明示許可する")
     p_add.add_argument("--reply-only", action="store_true", help="AI 提案側 3 欄に一致せず reply/replyNote のみ一致する正規表現を明示許可する")
     p_add.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
@@ -1649,9 +2066,13 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
             return 0
         for w in shown:
             st = str(w.get("status") or "active")
+            sig_s = str(w.get("signal") or "watch")
+            sig_part = f" signal={sig_s}" if sig_s != "watch" else ""
+            tgt_part = f" target={w['target']}" if w.get("target") else ""
             dom = f" domain={w['domain']}" if w.get("domain") else ""
+            match_part = f" match=/{w.get('match')}/" if w.get("match") else ""
             rsn = f" reason={w['closedReason']}" if w.get("closedReason") else ""
-            print(f"- [{st}] {w.get('id')}: {w.get('label')} (since={w.get('since')}{dom} match=/{w.get('match')}/{rsn})")
+            print(f"- [{st}] {w.get('id')}: {w.get('label')} (since={w.get('since')}{sig_part}{tgt_part}{dom}{match_part}{rsn})")
         return 0
 
     if args.watch_cmd == "add":
@@ -1662,17 +2083,10 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
         if not str(args.label or "").strip():
             print("--label は空にできません", file=sys.stderr)
             return 2
-        if not str(args.match or "").strip():
-            print("--match は空または空白のみにできません", file=sys.stderr)
-            return 2
-        try:
-            rx = re.compile(args.match, re.I)
-        except re.error as e:
-            print(f"--match の正規表現が不正です: {e}", file=sys.stderr)
-            return 2
-        if rx.search("") or rx.search(_watch_match_text({})):
+        sig = str(args.signal or "watch").strip()
+        if sig != "watch" and sig != "manual" and not STOP_LOG_SIGNAL_RE.fullmatch(sig):
             print(
-                "--match が空文字または空白・改行のみに一致するため全レコードに誤爆します（末尾の '|' や '.*'・'\\s+' 単体を確認してください）",
+                f"--signal は watch / manual / stop-log:<hook> のいずれかで指定してください: {sig}",
                 file=sys.stderr,
             )
             return 2
@@ -1688,72 +2102,97 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        all_rows = load_decisions(out_dir=sdir)
 
-        baseline_rows = [
-            r
-            for r in all_rows
-            if str(r.get("repliedAt") or "")
-            and not _ts_ge(str(r.get("repliedAt") or ""), since_iso)
-            and (not domains or classify_domain(r) in domains)
-            and classify_outcome(r) in WATCH_PUSHBACK_OUTCOMES
-            and bool(rx.search(_watch_match_text(r)))
-        ]
-        proposal_match_count = sum(1 for r in baseline_rows if rx.search(_watch_proposal_text(r)))
-
-        if args.seed_id:
-            seed_rows = [r for r in all_rows if str(r.get("id") or "") == args.seed_id]
-            if not seed_rows:
-                print(f"--seed-id の項目が判断履歴に見つかりません: {args.seed_id}", file=sys.stderr)
+        baseline_rows: List[Dict[str, Any]] = []
+        proposal_match_count = 0
+        if sig == "watch":
+            if not str(args.match or "").strip():
+                print("--match は空または空白のみにできません", file=sys.stderr)
                 return 2
-            pushback_seeds = [
+            try:
+                rx = re.compile(args.match, re.I)
+            except re.error as e:
+                print(f"--match の正規表現が不正です: {e}", file=sys.stderr)
+                return 2
+            if rx.search("") or rx.search(_watch_match_text({})):
+                print(
+                    "--match が空文字または空白・改行のみに一致するため全レコードに誤爆します（末尾の '|' や '.*'・'\\s+' 単体を確認してください）",
+                    file=sys.stderr,
+                )
+                return 2
+            all_rows = load_decisions(out_dir=sdir)
+            baseline_rows = [
                 r
-                for r in seed_rows
-                if (not domains or classify_domain(r) in domains)
+                for r in all_rows
+                if str(r.get("repliedAt") or "")
+                and not _ts_ge(str(r.get("repliedAt") or ""), since_iso)
+                and (not domains or classify_domain(r) in domains)
                 and classify_outcome(r) in WATCH_PUSHBACK_OUTCOMES
                 and bool(rx.search(_watch_match_text(r)))
             ]
-            if not pushback_seeds:
-                print(
-                    f"登録時セルフテスト失敗: --seed-id {args.seed_id} に押し戻し（rejected/deferred）かつ 5 欄（title/recommended/reply/replyNote/url）一致のレコードがありません",
-                    file=sys.stderr,
-                )
-                return 2
-            before_since = [
-                r for r in pushback_seeds if str(r.get("repliedAt") or "") and not _ts_ge(str(r.get("repliedAt") or ""), since_iso)
-            ]
-            if not before_since:
-                latest_seed_ts = max(str(r.get("repliedAt") or "") for r in pushback_seeds)
-                print(
-                    f"登録時セルフテスト失敗: --seed-id {args.seed_id} の時刻（{latest_seed_ts}）が --since（{since_iso}）以降のため、1 回目自身が再発として誤計上されます。--since を省略するか {latest_seed_ts} より後の ISO8601 時刻を指定してください",
-                    file=sys.stderr,
-                )
-                return 2
-            if not args.reply_only and not any(rx.search(_watch_proposal_text(r)) for r in before_since):
-                print(
-                    f"登録時セルフテスト失敗: --seed-id {args.seed_id} の AI 提案側 3 欄（title/recommended/url）に --match が一致せず、reply/replyNote のみに当たっています（次回「やらない」等と言い換えられるとすり抜けます）。AI 提案側の汎用語を含めるか --reply-only を明示してください",
-                    file=sys.stderr,
-                )
-                return 2
-        elif not args.allow_zero_baseline:
-            if not baseline_rows:
-                print(
-                    f"登録時セルフテスト失敗: {since_iso} より前の押し戻し履歴に --match が 0 件一致しました（嘘の『再発 0 件』を防ぐため拒否します）。正規表現を見直すか、新規予防ルールなら --allow-zero-baseline を明示してください",
-                    file=sys.stderr,
-                )
-                return 2
-            if not args.reply_only and proposal_match_count == 0:
-                print(
-                    f"登録時セルフテスト失敗: 導入前一致 {len(baseline_rows)} 件のうち AI 提案側 3 欄（title/recommended/url）への一致が 0 件です（reply/replyNote のみに当たっており言い換えですり抜けます）。AI 提案側の汎用語を含めるか --reply-only を明示してください",
-                    file=sys.stderr,
-                )
+            proposal_match_count = sum(1 for r in baseline_rows if rx.search(_watch_proposal_text(r)))
+
+            if args.seed_id:
+                seed_rows = [r for r in all_rows if str(r.get("id") or "") == args.seed_id]
+                if not seed_rows:
+                    print(f"--seed-id の項目が判断履歴に見つかりません: {args.seed_id}", file=sys.stderr)
+                    return 2
+                pushback_seeds = [
+                    r
+                    for r in seed_rows
+                    if (not domains or classify_domain(r) in domains)
+                    and classify_outcome(r) in WATCH_PUSHBACK_OUTCOMES
+                    and bool(rx.search(_watch_match_text(r)))
+                ]
+                if not pushback_seeds:
+                    print(
+                        f"登録時セルフテスト失敗: --seed-id {args.seed_id} に押し戻し（rejected/deferred）かつ 5 欄（title/recommended/reply/replyNote/url）一致のレコードがありません",
+                        file=sys.stderr,
+                    )
+                    return 2
+                before_since = [
+                    r for r in pushback_seeds if str(r.get("repliedAt") or "") and not _ts_ge(str(r.get("repliedAt") or ""), since_iso)
+                ]
+                if not before_since:
+                    latest_seed_ts = max(str(r.get("repliedAt") or "") for r in pushback_seeds)
+                    print(
+                        f"登録時セルフテスト失敗: --seed-id {args.seed_id} の時刻（{latest_seed_ts}）が --since（{since_iso}）以降のため、1 回目自身が再発として誤計上されます。--since を省略するか {latest_seed_ts} より後の ISO8601 時刻を指定してください",
+                        file=sys.stderr,
+                    )
+                    return 2
+                if not args.reply_only and not any(rx.search(_watch_proposal_text(r)) for r in before_since):
+                    print(
+                        f"登録時セルフテスト失敗: --seed-id {args.seed_id} の AI 提案側 3 欄（title/recommended/url）に --match が一致せず、reply/replyNote のみに当たっています（次回「やらない」等と言い換えられるとすり抜けます）。AI 提案側の汎用語を含めるか --reply-only を明示してください",
+                        file=sys.stderr,
+                    )
+                    return 2
+            elif not args.allow_zero_baseline:
+                if not baseline_rows:
+                    print(
+                        f"登録時セルフテスト失敗: {since_iso} より前の押し戻し履歴に --match が 0 件一致しました（嘘の『再発 0 件』を防ぐため拒否します）。正規表現を見直すか、新規予防ルールなら --allow-zero-baseline を明示してください",
+                        file=sys.stderr,
+                    )
+                    return 2
+                if not args.reply_only and proposal_match_count == 0:
+                    print(
+                        f"登録時セルフテスト失敗: 導入前一致 {len(baseline_rows)} 件のうち AI 提案側 3 欄（title/recommended/url）への一致が 0 件です（reply/replyNote のみに当たっており言い換えですり抜けます）。AI 提案側の汎用語を含めるか --reply-only を明示してください",
+                        file=sys.stderr,
+                    )
+                    return 2
+        elif str(args.match or "").strip():
+            try:
+                re.compile(args.match, re.I)
+            except re.error as e:
+                print(f"--match の正規表現が不正です: {e}", file=sys.stderr)
                 return 2
 
         entry = {
             "id": wid,
             "label": str(args.label).strip(),
+            "signal": sig,
+            "target": str(args.target or "").strip(),
             "since": since_iso,
-            "match": args.match,
+            "match": str(args.match or ""),
             "domain": ",".join(sorted(domains)),
             "seedId": str(args.seed_id or "").strip(),
             "status": "active",
@@ -1780,8 +2219,9 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
             finally:
                 fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
         out_summary = dict(entry)
-        out_summary["baselineCount"] = len(baseline_rows)
-        out_summary["proposalMatchCount"] = proposal_match_count
+        if sig == "watch":
+            out_summary["baselineCount"] = len(baseline_rows)
+            out_summary["proposalMatchCount"] = proposal_match_count
         print(json.dumps(out_summary, ensure_ascii=False))
         return 0
 
