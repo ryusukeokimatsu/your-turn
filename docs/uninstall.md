@@ -18,12 +18,12 @@ python3 -B <your-turnのパス>/scripts/yt.py retro collect --replies-only --boa
 
 ## 一時停止する
 
-設定とボードを残したままスキルとフックを止めるには、Claude Code で `/plugin disable your-turn` を実行します（再開は `/plugin enable your-turn`）。
+設定とボードを残したままスキルとフックを止めるには、Claude Code で `/plugin disable your-turn` を実行します（再開は `/plugin enable your-turn`）。`setup` で `~/.claude/settings.json` の `autoMode.environment` に `**YOUR TURN!!! board**` の行を追加していた場合は、停止中は `board-guard` も止まるため必要に応じてその行も外します。
 
 ## 完全アンインストールする
 
 1. クラウド上のボードも消す場合は、`config.json` の `boardUrl` を `claude.ai` で開いて削除します（残しておけば再導入時に復元できます）。
-2. `claude plugin uninstall your-turn@your-turn` を実行します（不要なら `claude plugin marketplace remove your-turn` も実行します）。
+2. `claude plugin uninstall your-turn@your-turn` を実行します（不要なら `claude plugin marketplace remove your-turn` も実行します）。`setup` で `~/.claude/settings.json` に `autoMode.environment` の `**YOUR TURN!!! board**` 行（および `permissions.defaultMode: "auto"`）を追加していた場合は、`~/.claude/settings.json` から該当箇所を削除・復元します。
 3. 手元の設定と状態を削除します。GitHub・Linear・Slack などの連携先にプラグイン固有のデータは残りません。
    - `~/.config/your-turn/`: `config.json` と `profile.md`
    - `~/.local/state/your-turn/`: ボード写しと `board-guard` 排他ロック（`board-snapshots/`）、判断履歴（`decisions-*.jsonl`）、`retro-state.json`、`item-snapshots.json`、`.decisions.lock`、未 push 検知状態（`stop-check/`）

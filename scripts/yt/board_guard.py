@@ -71,11 +71,11 @@ PAIR_VERDICT_RE = re.compile(
     r"|(?i:\b(?:accepted|adopted|applied|rejected|declined|dismissed|no findings)\b)"
 )
 BOARD_TODO_ID_RE = re.compile(
-    r"(?<![A-Za-z0-9_-])(?:pr|issue|slack|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
+    r"(?<![A-Za-z0-9_-])(?:pr|issue|slack|chatwork|discord|teams|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
 )
 WAIT_TARGET_RE = re.compile(
     r"https?://|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+|(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#[0-9]+(?:[^A-Za-z0-9]|$)|session_[A-Za-z0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}"
-    r"|(?<![A-Za-z0-9_-])(?:pr|issue|slack|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
+    r"|(?<![A-Za-z0-9_-])(?:pr|issue|slack|chatwork|discord|teams|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
 )
 USER_WAIT_RE = re.compile(
     r"(?:あなた|ユーザー|本人)(?:が|の(?:判断|回答|返事|承認|確認|操作|入力|レビュー)|からの(?:判断|回答|返事|承認|確認|連絡)|を待|[にへ](?:聞|確認)|自身を待)"
@@ -649,7 +649,7 @@ def _is_valid_mark_sent(
     old_fwd = str(old.get("forwardedAt") or "").strip()
     if not old_rep or (old_hnd and iso_ge(old_hnd, old_rep)):
         return False
-    if old_fwd and ((old.get("column") != "done" and iso_ge(old_fwd, old_rep)) or not old_hnd or iso_gt(old_fwd, old_hnd)):
+    if old_fwd and old.get("column") != "done" and iso_ge(old_fwd, old_rep):
         return False
     old_s_at = str(old.get("sentAt") or "").strip()
     old_s_rep = str(old.get("sentRepliedAt") or "").strip()
@@ -674,7 +674,7 @@ def validate_write_docs(
         d = entry["data"]
         if any(k in d for k in FORBIDDEN_USER_FIELDS) and not _is_valid_mark_sent(entry, ref_now, existing_items):
             reply_lines.append(
-                f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies・replyId、送った印の sentAt・sentRepliedAt、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する（会話の『答えた』による PROCESSING ロックは scripts/yt.py board mark-sent を使う）。書き込みから外す（今ある項目は update で書く。board の scripts/yt.py board writes）"
+                f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies・replyId・undoneReplies、送った印の sentAt・sentRepliedAt、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する（会話の『答えた』による PROCESSING ロックは scripts/yt.py board mark-sent を使う）。書き込みから外す（今ある項目は update で書く。board の scripts/yt.py board writes）"
             )
     if reply_lines:
         return reply_lines, [], []
@@ -833,6 +833,11 @@ def validate_write_docs(
             if old_hnd_prev and (not new_hnd_cur or iso_gt(old_hnd_prev, new_hnd_cur)):
                 hard_problems.append(
                     f"- {doc_id}: すでに進んだ handledAt（{old_hnd_prev}）をより古い値（{new_hnd_cur or '空'}）に巻き戻すことはできません。read_db で最新のボードを書き出し直してください"
+                )
+            old_fwd_prev = str(old_item.get("forwardedAt") or "").strip()
+            if old_fwd_prev and new_hnd_cur and iso_ge(new_hnd_cur, old_fwd_prev) and ("forwardedAt" not in d or str(d.get("forwardedAt") or "").strip()):
+                hard_problems.append(
+                    f"- {doc_id}: 配送済み返事（forwardedAt: {old_fwd_prev}）を handledAt（{new_hnd_cur}）で完了にする更新では forwardedAt: \"\" も一緒に指定して配送印を消してください"
                 )
         col = d.get("column") if d.get("column") is not None else (old_item.get("column") if isinstance(old_item, dict) and old_item.get("column") is not None else "you")
         detail = d.get("detail")

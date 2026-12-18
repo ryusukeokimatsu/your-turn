@@ -11,8 +11,8 @@
 
 | ファイル | 読む人 | 読む条件 |
 |---|---|---|
-| [collect/github.md](collect/github.md) | GitHub を集めるサブエージェント | `packs.github` が `false` でない回（「収集」の表の GitHub の担当） |
-| [collect/trackers.md](collect/trackers.md) | Issue の置き場を集めるサブエージェント | 収集の 1 で、課題の置き場が GitHub Issues 以外（Linear・Jira・Notion 等）の回 |
+| [collect/github.md](collect/github.md) | リポジトリ・PR を集めるサブエージェント | `packs.github` が `false` でない回（「収集」の表の `packs.github` 担当） |
+| [collect/trackers.md](collect/trackers.md) | 課題の置き場を集めるサブエージェント | 収集の 1 で、外部の課題トラッカーを使う回 |
 | [collect/chat.md](collect/chat.md) | 連絡ツールを集めるサブエージェント | 収集の 4 で、連絡ツールが `なし`・`none` でない回 |
 | [collect/waiting.md](collect/waiting.md) | 窓口 | `board pending --plan` の `waiting` が空でないとき |
 | [collect/rank.md](collect/rank.md) | 窓口 | この回で TODO に項目を新しく置くとき（WAITING から戻すときを含む）と、TODO の項目の前後関係が変わりうるとき（TODO の項目を書き換える［`updatedAt` が変わる］、止めている相手・期限・戻しにくさの事実が変わる） |
@@ -27,18 +27,18 @@
 | 担当 | 集めるもの |
 |---|---|
 | 窓口 | 6（書き出しはサブエージェントに依頼する）、`yt.py board pending --plan`、`yt.py board waiting` の一覧 |
-| GitHub のサブエージェント | 1 の GitHub Issues と 2・3、WAITING の項目のうち PR・GitHub Issue を待つものの読み直し（窓口が `board waiting` の一覧を渡す）、作業のセッションが作った PR の `yt.py github inspect-pr` |
-| Issue の置き場・連絡ツール・予定のサブエージェント | 1 の GitHub Issues 以外、4、5 |
-| メモのサブエージェント（GitHub のサブエージェントに兼ねさせてよい） | 8 |
+| リポジトリ・PR（`packs.github`）のサブエージェント | 1 のリポジトリ付属の Issues と 2・3、WAITING の項目のうち PR・リポジトリ付属の Issue を待つものの読み直し（窓口が `board waiting` の一覧を渡す）、作業のセッションが作った PR の `yt.py github inspect-pr` |
+| 課題の置き場・連絡ツール・予定のサブエージェント | 1 の外部の課題トラッカー、4、5 |
+| メモのサブエージェント（リポジトリ・PR のサブエージェントに兼ねさせてよい） | 8 |
 | セッションのサブエージェント（軽量モデル可） | 7 |
 
-1. **Issue**（`profile.md` の「課題の置き場」に従う。`自動`・`auto` または未指定のときは、Linear MCP が使えれば Linear、無ければ GitHub Issues を使う。Jira・Notion 等の指定があればその MCP / CLI で同様に担当分を読む。`なし`・`none` なら飛ばす）:
-    - **Linear・Jira・Notion 等**（サブエージェント）: [collect/trackers.md](collect/trackers.md) に従う
-    - **GitHub Issues**（ファイルとサブエージェント）: [collect/github.md](collect/github.md) の 1 に従う
+1. **Issue**（`profile.md` の「課題の置き場」に従う。`自動`・`auto` または未指定のときは、[collect/trackers.md](collect/trackers.md) の外部課題トラッカー MCP が使えればそれを、無ければ `packs.github` のリポジトリ付属 Issues を使う。`なし`・`none` なら飛ばす）:
+    - **外部の課題トラッカー**（サブエージェント）: [collect/trackers.md](collect/trackers.md) に従う
+    - **リポジトリ付属の Issues**（ファイルとサブエージェント）: [collect/github.md](collect/github.md) の 1 に従う
 2. **レビュー依頼**（ファイル）: [collect/github.md](collect/github.md) の 2 に従う（人が書いた PR と、bot が書いた PR に分ける）
 3. **自分の open PR**（ファイル）: [collect/github.md](collect/github.md) の 3 に従う
-4. **連絡ツール**（`profile.md` の「連絡ツール」に従う。Slack・Chatwork・Discord・Teams 等のうち使うものをサブエージェントで読む。`なし`・`none` なら飛ばす）: [collect/chat.md](collect/chat.md) に従う。WAITING の項目の連絡ツールリンクを開くときも chat.md の対象範囲（日数制限を除く）を当てる
-5. **予定**（`profile.md` の「予定ツール」に従う。Google Calendar・Outlook 等が使えればサブエージェントで読む。`なし`・`none` なら飛ばす）: 今日の予定（`profile.md` に先の日数の指定があればそれも含める）
+4. **連絡ツール**（`profile.md` の「連絡ツール」に従い、有効なツールをサブエージェントで読む。`なし`・`none` なら飛ばす）: [collect/chat.md](collect/chat.md) に従う。WAITING の項目の連絡ツールリンクを開くときも chat.md の対象範囲（日数制限を除く）を当てる
+5. **予定**（`profile.md` の「予定ツール」に従い、有効なカレンダー連携をサブエージェントで読む。`なし`・`none` なら飛ばす）: 今日の予定（`profile.md` に先の日数の指定があればそれも含める）
 6. **ボード**: 収集の冒頭で、[answer.md](answer.md) の手順 1 の「読み出しの依頼文」でサブエージェントに `read_db` の `out_dir` 書き出しをさせ、フォルダのパスだけを受け取る（`read_db` の一覧は 1 回 1 万字ほどになるため窓口に入れない。通常の収集では `collection: "archive"` の一覧 `read_db` は行わない）
 7. **セッション**（Claude Code のデスクトップアプリで `list_sessions` を使えれば）: サブエージェントで `ToolSearch` から `mcp__claude-code-remote__list_sessions` を読み込み、`list_sessions(mine: true, limit: 100)` を `has_more == false` まで全件ページング走査させ、①`archived != true` の全セッション（確認待ち・作業中は最後の報告要約付き）＋ ②手順 6 の書き出しボード項目が参照する `session_*` 全件の稼働・アーカイブ状態 ＋ ③`{totalScanned, exhausted: true}` だけを 1 行ずつ窓口へ返させる（生の `list_sessions` 応答を窓口に入れない）。報告がユーザーに判断や答えを求めていて、ボードに項目が無ければ、TODO に載せる。答えはそのセッションでするように書く
 8. **メモ**: `profile.md` の「メモの置き場」にフォルダの指定（複数可）があれば、各フォルダ配下（サブフォルダを含む。`archive/` の中は除く）の `.md` 文書の「次にすること」（または `Next actions`）のうち、チェックの付いていないもの。指定が無いか `なし`・`none` なら読まない
@@ -64,8 +64,8 @@
     - 紐づく Issue が完了または取り消しのもの、紐づく Issue がないものは、ユーザーの番とする（閉じるか、続けるかを決める）
     - 紐づく Issue が複数あって担当が分かれるものと、Issue を読めなかったものは、そう書いてユーザーの番とする
 - メモの「次にすること」で付いていないものは、TODO に載せる（ID は `note-<文書の名前>-<項目の短い名前>`）。同じものが Issue やボードの項目にあれば載せない
-- Slack で拾ったものが自分宛てかどうかがはっきりしないときは、そう書いて載せる
-- Issue の項目の `detail` には、収集の 1 で取った `blockedBy` と `relatedTo` があれば「つながり: 」で書く。ボードにほかの項目がある Issue は、その項目の ID も書く。窓口や作業のセッションが Linear で関連になっていないつながりに気づいたら、項目の説明に書くだけでなく、ユーザーが担当の Issue の `relatedTo` に足してよい
+- 連絡ツールで拾ったものが自分宛てかどうかがはっきりしないときは、そう書いて載せる
+- Issue の項目の `detail` には、収集の 1 で取った `blockedBy` と `relatedTo` があれば「つながり: 」で書く。ボードにほかの項目がある Issue は、その項目の ID も書く。窓口や作業のセッションが課題トラッカー上で未登録の関連に気づいたら、項目の説明に書くだけでなく、ユーザーが担当の Issue の `relatedTo` に足してよい
 - 待たせている日数と、止まっている日数は、事実として説明に書く。何日から古いかの線は引かない。日数で列を移すのは、WAITING の項目の 3 営業日（「ボードの更新」）と、ON HOLD の項目の 14 日（[collect/waiting.md](collect/waiting.md)）だけである
 
 ## ボードの更新
@@ -98,7 +98,7 @@ DONE の項目が画面に出るのは、DONE にした日のあいだだけで�
 変更 JSON をまとめたら、`write_db` の前に集めた対象がボードのどこかに載っているかを 1 回で確かめる（「今どうなってる？」の読み取り専用回や、「整理して」単体の回では飛ばす）。
 
 1. 収集の 1 で担当 Issue を集めていれば、1 行に 1 件、行の頭に Issue の ID（`ABC-123` または `owner/repo#42`）を書いて scratchpad のファイルに書き出す。
-2. `python3 -B <プラグインのルート>/scripts/yt.py check missing --board <書く直前に書き出したフォルダ> --changes <変更 JSON> --receipt <今回のレシート JSON> --expected-sources <設定された発生源のカンマ区切り> --today <YYYY-MM-DD>`（Issue があれば `--issues <Issue のファイル>`、メモの置き場に `なし`・`none` 以外のフォルダ指定があればフォルダごとに `--notes <フォルダ>`、較正ダイジェストがあれば `--digest <パス>` を付ける）を回す。メモの「次にすること」の付いていない項目、担当 Issue、自分の開いている PR、レビューを頼まれた PR のうちどの項目にも載っていないものに加え、**未確認の発生源（連携切れ・取得失敗・レシート未記録）**および**計測日が来たのに `retro` 未実施の待ち項目**が挙がる。
+2. `python3 -B <プラグインのルート>/scripts/yt.py check missing --board <書く直前に書き出したフォルダ> --changes <変更 JSON> --receipt <今回のレシート JSON> --expected-sources <設定された発生源のカンマ区切り> --today <YYYY-MM-DD>`（Issue があれば `--issues <Issue のファイル>`、メモの置き場に `なし`・`none` 以外のフォルダ指定があればフォルダごとに `--notes <フォルダ>` を付ける）を回す。メモの「次にすること」の付いていない項目、担当 Issue、自分の開いている PR、レビューを頼まれた PR のうちどの項目にも載っていないものに加え、**未確認の発生源（連携切れ・取得失敗・レシート未記録）**および**計測日が来たのに `retro` 未実施の待ち項目**が挙がる。
 3. 挙がった対象は、「分類」に従って同じ変更 JSON へ追加してから `yt.py board writes` → `write_db(batch)` を 1 回で適用する（未確認の発生源は「起きたことが 0 件」と誤認させないよう再認証・接続確認の TODO 項目またはボードの `_receipt` 未確認表示と報告に明示し、計測日到来の項目は `/your-turn:retro` 実施の TODO に出す）。ほかの項目と同じものだと分かったものは、その項目の `links` か `detail` に対象を書き足す（次の回から挙がらなくなる）。
 4. `python3 -B <プラグインのルート>/scripts/yt.py retro nudge --record` を実行する（未集計の判断が既定 20 件かつ 14 日経過していれば 1 行だけ出力し、`retro-state.json` の `last_nudged_at` を記録してスルー時の連日通知を抑止する。出力が空なら何もしない）。出力があればボードの TODO には載せず、下の「報告」の末尾に 1 行だけそのまま添える（`/your-turn:retro` は手動起動のみ）。
 

@@ -168,9 +168,12 @@ def _mcp_rule_matched(rule: str, observed_tools: Set[str]) -> bool:
 
 
 def _parse_tz(raw: str) -> datetime.timezone:
-    m = re.fullmatch(r"([+-])(\d{2}):(\d{2})", (raw or "+00:00").strip())
+    s = (raw or "+00:00").strip()
+    if s in ("Z", "z"):
+        return datetime.timezone.utc
+    m = re.fullmatch(r"([+-])(\d{2}):(\d{2})", s)
     if not m:
-        sys.exit(f"--tz は +09:00 の形で指定してください: {raw}")
+        sys.exit(f"--tz は +09:00 または Z の形で指定してください: {raw}")
     sign = 1 if m.group(1) == "+" else -1
     return datetime.timezone(sign * datetime.timedelta(hours=int(m.group(2)), minutes=int(m.group(3))))
 
@@ -392,21 +395,26 @@ def run_audit(
                             m_sh = re.search(r"([^\s\"']*/)?([A-Za-z0-9_.-]+)\.(sh|py)\b", cmd_s)
                             if m_sh:
                                 hname = m_sh.group(2)
-                                if hname not in ("rex",) and hname not in seen_hk:
+                                if hname not in seen_hk:
                                     seen_hk.add(hname)
                                     configured_hooks.append(hname)
-                                    raw_prefix = (m_sh.group(1) or "").replace("$HOME", os.path.expanduser("~"))
-                                    full_cand = os.path.expanduser(f"{raw_prefix}{hname}.{m_sh.group(3)}") if raw_prefix else ""
-                                    if full_cand and os.path.isfile(full_cand) and hname not in all_hook_fires:
-                                        try:
-                                            src_txt = open(full_cand, encoding="utf-8", errors="ignore").read()
-                                            py_sib = full_cand[:-3] + ".py" if full_cand.endswith(".sh") else ""
-                                            if py_sib and os.path.isfile(py_sib):
-                                                src_txt += "\n" + open(py_sib, encoding="utf-8", errors="ignore").read()
-                                            if not re.search(r"stop-log|STOP_LOG_FILE|record_stop_log", src_txt):
-                                                unverified_log_hooks.append(hname)
-                                        except OSError:
-                                            pass
+                                    if hname not in all_hook_fires:
+                                        home_dir = os.path.expanduser("~")
+                                        raw_prefix = (m_sh.group(1) or "").replace("${HOME}", home_dir).replace("$HOME", home_dir)
+                                        full_cand = os.path.expanduser(f"{raw_prefix}{hname}.{m_sh.group(3)}") if raw_prefix else ""
+                                        verified_log = False
+                                        if full_cand and os.path.isfile(full_cand) and "$" not in full_cand:
+                                            try:
+                                                src_txt = open(full_cand, encoding="utf-8", errors="ignore").read()
+                                                py_sib = full_cand[:-3] + ".py" if full_cand.endswith(".sh") else ""
+                                                if py_sib and os.path.isfile(py_sib):
+                                                    src_txt += "\n" + open(py_sib, encoding="utf-8", errors="ignore").read()
+                                                if re.search(r"stop-log|STOP_LOG_FILE|record_stop_log", src_txt):
+                                                    verified_log = True
+                                            except OSError:
+                                                pass
+                                        if not verified_log:
+                                            unverified_log_hooks.append(hname)
     except (OSError, ValueError):
         pass
     unverified_set = set(unverified_log_hooks)

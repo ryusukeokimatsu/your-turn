@@ -994,8 +994,8 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             data["forwardedAt"] = old_replied_s
         elif old:
             old_fwd_s = str(old.get("forwardedAt") or "")
-            has_handled_adv = handled is True or (isinstance(handled, str) and bool(handled.strip()))
-            if old_fwd_s and ((has_handled_adv and iso_ge(str(data.get("handledAt") or ""), old_fwd_s)) or change.get("column") == "done"):
+            eff_hnd_s = str(data.get("handledAt") if "handledAt" in data else (old.get("handledAt") or "")).strip()
+            if old_fwd_s and ((eff_hnd_s and iso_ge(eff_hnd_s, old_fwd_s)) or change.get("column") == "done"):
                 data["forwardedAt"] = ""
         # DONE のまま ask だけ更新するときは doneReason / doneUncheckedDigest / donePrUrls を CLEAR で消さない
         staying_done = old.get("column") == "done" and change.get("column", "done") == "done"
@@ -1124,7 +1124,7 @@ def mark_sent(args):
         col = str(item.get("column") or "you").strip() or "you"
         if not rep or (hnd and iso_ge(hnd, rep)):
             continue
-        if fwd and ((col != "done" and iso_ge(fwd, rep)) or not hnd or iso_gt(fwd, hnd)):
+        if fwd and col != "done" and iso_ge(fwd, rep):
             continue
         s_at = str(item.get("sentAt") or "").strip()
         s_rep = str(item.get("sentRepliedAt") or "").strip()

@@ -4,14 +4,14 @@
 
 報告の「AI に任せられる作業」と、準備のできた Issue を、作業のセッションとして始められるようにする。同じ Issue の仕事は 1 つにまとめる。
 
-準備のできた Issue は、次をすべて満たすものとする。Issue に紐づく「AI に任せられる作業」にも、同じ条件を当てる。始める前に、Issue の本文・関係・コメントを読み直して確かめる（Linear では `get_issue` に `includeRelations` を付ける、GitHub Issues では `gh issue view <Issue の URL> --json body,comments,assignees,labels,state,blockedBy`）。
+準備のできた Issue は、次をすべて満たすものとする。Issue に紐づく「AI に任せられる作業」にも、同じ条件を当てる。始める前に、課題の置き場（読み方は [collect/trackers.md](collect/trackers.md)・[collect/github.md](collect/github.md) を参照）で Issue の本文・サブ課題・関係（`blockedBy` 等）・コメントを読み直して確かめる。
 
-- ユーザーが担当で、未着手にある（Linear では Todo、GitHub Issues では open で進行中ラベルが無い）
+- ユーザーが担当で、未着手にある
 - `blockedBy`（未解決のブロッカー）が残っていない
 - 目的、終わりの条件、守る制約を、Issue から読み取れる
 - 答えを待っている質問として拾う Issue でない
 
-進行中（Linear の In Progress、GitHub Issues の進行中ラベル付き、またはすでに自分の open PR があるもの）の Issue は、別のセッションが進めているものとして扱い、始めない。
+すでに進行中の状態にある Issue、またはすでに自分の open PR がある Issue は、別のセッションが進めているものとして扱い、始めない。
 
 同時に動かす作業のセッションは、窓口のほかに既定 **5** までとする（`profile.md` の `- 同時作業セッション上限:` に値があればその上限に従う）。新しく始める前に、サブエージェント（軽量モデル可）に `list_sessions`（`children`）を `has_more == false` まで読ませ、作業中セッション（`status_bucket` が `working` のもの。返事待ちで止まっているものは数えない）の数と ID、読み切ったか（`exhausted`）だけを返させて数える（読み切れなければ上限到達として扱う）。上限に達していればボードの `WAITING` 列には移さず未着手のまま開始を見送り、報告の「空き待ち」として示す。次の収集回・返事対応回で枠が空いたら順に始める。
 

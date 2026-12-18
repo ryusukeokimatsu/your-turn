@@ -289,11 +289,15 @@ def main(argv=None):
     a = p.parse_args(argv)
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.day):
         sys.exit("--day は YYYY-MM-DD で書く")
-    m = re.fullmatch(r"([+-])(\d{2}):(\d{2})", a.tz)
-    if not m:
-        sys.exit("--tz は +09:00 の形で書く")
-    sign = 1 if m.group(1) == "+" else -1
-    tz = timezone(sign * timedelta(hours=int(m.group(2)), minutes=int(m.group(3))))
+    tz_raw = (a.tz or "").strip()
+    if tz_raw in ("Z", "z"):
+        tz = timezone.utc
+    else:
+        m = re.fullmatch(r"([+-])(\d{2}):(\d{2})", tz_raw)
+        if not m:
+            sys.exit("--tz は +09:00 または Z の形で書く")
+        sign = 1 if m.group(1) == "+" else -1
+        tz = timezone(sign * timedelta(hours=int(m.group(2)), minutes=int(m.group(3))))
 
     counted = {}  # rid -> (read_tokens, role, model) where role in ("window", "other_main", "subagent")
     windows = []

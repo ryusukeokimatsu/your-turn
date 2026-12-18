@@ -141,4 +141,17 @@ check "v5.0.0: retro audit が --tz (+09:00 の 12/01 01:00 JST = 11/30 16:00Z) 
   "$(jq -r '[.hookFires["active-guard"], (.hookFires["dormant-guard"] // 0), (.zeroFireHooks | join(","))] | join("|")' <<<"$hk_json")|$(jq -r '[.stopLogAvailable, (.zeroFireHooks | length)] | join("|")' <<<"$hk_no_log")" \
   "2|0|dormant-guard|false|0"
 
+cat >"$WORK/settings-unver.json" <<'EOF'
+{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "$UNKNOWN_DIR/never-seen-hook.sh"}]}
+    ]
+  }
+}
+EOF
+hk_unver="$(STOP_LOG_FILE="$WORK/stop-log.jsonl" python3 -B "$YT" retro audit --since 2026-12-01 --tz Z --projects "$WORK/projects" --skills "$WORK/skills" --claude-json "$WORK/claude.json" --mcp-json "$WORK/mcp.json" --settings "$WORK/settings-unver.json" --json)"
+check "v5.0.4: retro audit が --tz Z を受け付け、stop-log 出力確認不能なフックを zeroFireHooks に誤計上しない" \
+  "$(jq -r '[.tz, (.zeroFireHooks | length)] | join("|")' <<<"$hk_unver")" "Z|0"
+
 exit "$FAILED"
