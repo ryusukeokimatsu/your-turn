@@ -27,10 +27,10 @@
 | 担当 | 集めるもの |
 |---|---|
 | 窓口 | 6（書き出しはサブエージェントに依頼する）、`yt.py board pending --plan`、`yt.py board waiting` の一覧 |
-| GitHub のサブエージェント（`model: "sonnet"`） | 1 の GitHub Issues と 2・3、WAITING の項目のうち PR・GitHub Issue を待つものの読み直し（窓口が `board waiting` の一覧を渡す）、作業のセッションが作った PR の `yt.py github inspect-pr` |
-| Issue の置き場・連絡ツール・予定のサブエージェント（それぞれ `model: "sonnet"`） | 1 の GitHub Issues 以外、4、5 |
-| メモのサブエージェント（`model: "sonnet"`。GitHub のサブエージェントに兼ねさせてよい） | 8 |
-| セッションのサブエージェント（`model: "haiku"`） | 7 |
+| GitHub のサブエージェント | 1 の GitHub Issues と 2・3、WAITING の項目のうち PR・GitHub Issue を待つものの読み直し（窓口が `board waiting` の一覧を渡す）、作業のセッションが作った PR の `yt.py github inspect-pr` |
+| Issue の置き場・連絡ツール・予定のサブエージェント | 1 の GitHub Issues 以外、4、5 |
+| メモのサブエージェント（GitHub のサブエージェントに兼ねさせてよい） | 8 |
+| セッションのサブエージェント（軽量モデル可） | 7 |
 
 1. **Issue**（`profile.md` の「課題の置き場」に従う。`自動`・`auto` または未指定のときは、Linear MCP が使えれば Linear、無ければ GitHub Issues を使う。Jira・Notion 等の指定があればその MCP / CLI で同様に担当分を読む。`なし`・`none` なら飛ばす）:
     - **Linear・Jira・Notion 等**（サブエージェント）: [collect/trackers.md](collect/trackers.md) に従う

@@ -271,7 +271,9 @@ def _match_reversal_evidence(
                     continue
                 if r_is_revert_pr and not re.match(r'^revert\s+"?revert\b', subj, re.I):
                     continue
-        if re.search(r"\brevert\b|差し戻し|ロールバック", subj, re.I):
+        if re.search(r"\brevert\b|差し戻し|ロールバック", subj, re.I) and not re.match(
+            r"^(?:test|tests|docs)(?:\([^)]*\))?:", subj, re.I
+        ):
             if r_is_revert_pr and not re.search(r'revert\s+"?revert\b', subj, re.I):
                 continue
             if cat in CODE_CATEGORIES:
@@ -775,7 +777,12 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
     if cause_err:
         print(cause_err, file=sys.stderr)
         return 2
-    all_cause_targets = confirmed_list + early_confirmed_list + candidate_list + reopened_list
+    mc_confirmed_targets = (
+        list(mature_cohort_payload.get("confirmedReversals") or [])
+        if isinstance(mature_cohort_payload, dict)
+        else []
+    )
+    all_cause_targets = confirmed_list + early_confirmed_list + candidate_list + reopened_list + mc_confirmed_targets
     known_ids = {item["id"] for item in all_cause_targets}
     unknown = sorted(set(causes) - known_ids)
     if unknown:

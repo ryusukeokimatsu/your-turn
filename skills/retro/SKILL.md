@@ -11,14 +11,41 @@ license: MIT
 
 ## 手順
 
-1. **期間と置き場を決める。** `~/.config/your-turn/profile.md` の「振り返りの置き場」を読む（`なし`・`none` ならファイルを作らず会話とボードで進め、未記載なら作成か `なし` かを聞く）。前回文書があればその日から、無ければ開始日を聞く。「メモの置き場」がフォルダ指定なら未処理の仕組み直し案も読む。
-2. **材料を集める。** ボードがあれば `read_db`（`out_dir` に **リポジトリ外の一時フォルダ** を指定）で `items` と `archive` を書き出し、`python3 -B <プラグインのルート>/scripts/yt.py retro collect --since <始める日> --out <リポジトリ外の一時フォルダ>`（`--board`・既存の `--digest` 付き。`--board` 省略時も `decisions-*.jsonl` を自動補完する）と `python3 -B <プラグインのルート>/scripts/yt.py retro reversals --since <始める日> --replies <リポジトリ外の一時フォルダ>/replies.jsonl --messages <リポジトリ外の一時フォルダ>/messages.jsonl --auto-repo --profile ~/.config/your-turn/profile.md --json <リポジトリ外の一時フォルダ>/reversals.json`（`--repo` 指定時はローカル履歴を優先、`--digest` 付き。`--replies` 省略時は `decisions-*.jsonl` を直接読む）を順に実行し、推奨採用率・見送り件数・確定撤回率（非コードは `n/a`）・早期確定速報・曖昧候補・再浮上候補を取得する（生の会話や返事を含むため出力先をリポジトリ内に置かない）。追記専用の判断履歴 `~/.local/state/your-turn/decisions-YYYY-MM.jsonl` を `python3 -B <プラグインのルート>/scripts/yt.py retro summary`（カーソル更新は計測・確定後の手順 7 で行う）および `python3 -B <プラグインのルート>/scripts/yt.py retro insights --since <始める日>`（4 象限アウトカム・複数往復合意件数・ボード外の合意/失敗記録・委譲マップ・不要提案の発生源分析・計器健全性チェック・ガードレール/文書ルール監視）で確認し、未使用 MCP・未使用スキル・未使用候補 `permissions.allow`・フック発火集計（`hookFires` / `zeroFireHooks`）の読み取り専用一覧は `python3 -B <プラグインのルート>/scripts/yt.py retro audit --since <始める日>` で取得する。`messages.jsonl` から人の注意発言・会話で複数往復して合意した設計判断・自律実行の失敗、およびメモの学び候補（`Accepted` / `Rejected` / `Backlog`、`description` 調整候補）を拾う。
-3. **種類に分けて数え、ボード外の合意と失敗も確定記録する。** 注意を原因の種類ごとに数える。`reversals` の曖昧候補は AI が単独で確定せず、**人が 1 件ずつ確認して実際に手戻りだったかをこの場で確定**し、撤回確定の全項目（自動確定を含む）に人が原因（`判断ミス` / `材料ミス` / `状況変化`）を付け、`--cause <項目ID>=<原因>` を足して `yt.py retro reversals` を再実行する（件数集計は出さず、選ぶのに迷った項目と 3 分類外は人に聞く）。あわせて、`messages.jsonl` や振り返り中に確認した未記録の「自律実行して失敗・訂正された事象（`failed_autonomy`）」や「会話のやり取りで合意した重要判断（`agreed`）」があれば、人に確認したうえで `python3 -B <プラグインのルート>/scripts/yt.py retro record --kind <failed_autonomy|agreed|other_decision> --title <要約> --domain <domain> --source retro` で判断履歴に追記し（`kind` 分離によりボード採用率・撤回率の分母は汚れず、`failed_autonomy` は対象 `domain` の委譲拡大に対する反証になる）、必要なら `retro insights` を再取得する。確定項目 ID・原因（未記入含む）・迷った項目は手順 7 で残す。
+1. **期間と置き場を決める。**
+   - `~/.config/your-turn/profile.md` の「振り返りの置き場」を読む（`なし`・`none` ならファイルを作らず会話とボードで進め、未記載なら作成か `なし` かを聞く）。
+   - 前回文書があればその日から、無ければ開始日を聞く。「メモの置き場」がフォルダ指定なら未処理の仕組み直し案も読む。
+
+2. **材料を集める。** 日付境界がぶれないよう、実行環境のローカルタイムゾーン（例: `--tz +09:00`）を各コマンドで揃えて渡す。生の会話や返事を含む出力先は **リポジトリ外の一時フォルダ** に置く。
+   - ボードがあれば `read_db`（`out_dir` に一時フォルダを指定）で `items` と `archive` を書き出す。
+   - `yt.py retro collect --since <始める日> --tz <TZ> --out <一時フォルダ>`（`--board` と既存の `--digest` があれば付与）を実行し、会話と返事を抽出する。
+   - `yt.py retro reversals --since <始める日> --tz <TZ> --replies <一時フォルダ>/replies.jsonl --messages <一時フォルダ>/messages.jsonl --auto-repo --profile ~/.config/your-turn/profile.md --json <一時フォルダ>/reversals.json`（ローカル `--repo` や `--digest` があれば付与）を実行し、推奨採用率・確定撤回率・曖昧候補を取得する。
+   - `yt.py retro summary`（前回カーソル以降の未集計分。開始日で絞るときは `--since <始める日> --tz <TZ>`）、`yt.py retro insights --since <始める日> --tz <TZ>`、`yt.py retro audit --since <始める日> --tz <TZ>` を実行し、判断履歴（`~/.local/state/your-turn/decisions-YYYY-MM.jsonl`）の 4 象限・委譲マップ・不要提案の発生源・ルール監視（`watches`）・未使用ツールとフック発火数（`hookFires` / `zeroFireHooks`）を取得する。
+   - `messages.jsonl` から人の注意発言・複数往復で合意した設計判断・自律実行の失敗・メモの学び候補（`Accepted` / `Rejected` / `Backlog`）を拾う。
+
+3. **撤回候補とボード外の合意・失敗を確定する。**
+   - 注意を原因の種類ごとに数える。
+   - `reversals` の曖昧候補は AI が単独で確定せず、**人が 1 件ずつ手戻りだったかを確定**する。撤回確定の全項目に人が原因（`判断ミス` / `材料ミス` / `状況変化`）を付け、`--cause <項目ID>=<原因>` を足して `yt.py retro reversals` を再実行する（件数集計は出さず、迷った項目と 3 分類外は人に聞く）。
+   - 未記録の自律実行の失敗（`failed_autonomy`）や会話での重要合意（`agreed`）があれば、人に確認したうえで `yt.py retro record --kind <failed_autonomy|agreed|other_decision> --title <要約> --domain <domain> --source retro` で追記し、必要なら `retro insights` を再取得する。
+
 4. **繰り返しを見つける。** 2 回以上出た種類（または重大な `failed_autonomy`）ごとに、いま守らせている仕組みの有無を確かめる。
-5. **前に入れた直しと既存ガードレールの要否を確かめる。** 計測日が来た直し（`waitFor` に計測日を書いた項目）、`yt.py retro insights` のガードレール・文書ルール台帳（`watches`：`watch` / `stop-log:<hook>` / `manual`）、および `yt.py retro audit` の `hookFires` / `zeroFireHooks` ごとに、狙った注意件数の前後と、窓口の計測 `python3 -B <プラグインのルート>/scripts/yt.py retro metrics --day <日>`（読み直し・応答数・文脈増加・窓口 `Bash`/`Artifact` 呼び出し回数とコスト予算警告）を比べる（principles スキルの `references/choose-by-numbers.md` の 7 項目に照らし、同時に複数入れず 1 つずつ判定）。導入前に同じ数え方で数えた数日の最小〜最大をばらつきの幅（ベースライン）として残し、変更後数日の平均と比べる。再発 1 件以上（🔴）の `watch` は手順 6 でフィルタ・CI・検査へ押し下げ、期間内発火 0 件（⚪ `stop-log:<hook>` や `zeroFireHooks`）のフック・過剰摩擦を生んでいるガード・機械計測の無い `manual` ルールは上流で不要になっていないかを点検し、定着・機械化完了または撤去した `watch` は `yt.py retro watch close <id> --reason <理由>` で閉じる。
+
+5. **前に入れた直しと既存ガードレールの要否を確かめる。**
+   - 計測日が来た項目、`retro insights` の `watches`（`watch` / `stop-log:<hook>` / `manual`）、`retro audit` の `hookFires` / `zeroFireHooks` ごとに、注意件数の前後と `yt.py retro metrics --day <日> --tz <TZ>` を比べる（principles スキルの `references/choose-by-numbers.md` に従い、導入前のばらつき幅と変更後の平均を比較する）。
+   - 再発 1 件以上（🔴）の `watch` は手順 6 で機械的検査へ押し下げる。期間内発火 0 件（⚪）のフック・過剰摩擦を生むガード・機械計測の無い `manual` ルールは不要になっていないか点検し、定着または撤去した `watch` は `yt.py retro watch close <id> --reason <理由>` で閉じる。
    - **仕組みを足した直し**: 変更後の平均が幅の外で良くなっていれば残して待ち項目を DONE にし、それ以外（幅の中・悪化・計測不可）は外す案を TODO に出して人が決める。
    - **仕組みを外した直し**: 変更後の平均が幅の外で悪くなっていれば戻す案を出し、それ以外はそのまま維持する。
-6. **案を作る（還元と廃止の両方向）。** 2 回以上出た種類には散文を足さず、原因（欠落／未読／構造不備／`description` 不足）を切り分け、防ぐ場所の順（① **対象リポジトリや開発組織側の構造・型・CI・Rulesets・Environments・lint・`CODEOWNERS` への PR 提案を第 1 優先** → ②テスト・Claude Code の `permissions` / `autoMode` / 個人フック → ③還元できない判断だけ文書。この順の正本はここで、board スキルの `references/stop-rules.md` の「仕組みの直し」は同じ順を写す。外部 CLI やプロジェクト固有の安全境界を `your-turn` 本体のパーサへ抱え込まず、使うリポジトリ・組織ガードレール自体を育てる。追加したガードレールや文書ルールは同じ変更で `yt.py retro watch add`［ボード判断は `--signal watch --seed-id <項目ID>`、フックは `--signal stop-log:<hook>`、機械計測不可は `--signal manual`、`--target <置き場>` 付き］に登録する）で防ぐ案を作る（過去実例で失敗を検証してから入れ、一時例外には理由・期限（YYYY-MM-DD）・人間の承認を必須とし、承認済み例外の期限を WAITING 項目の `waitFor` に置く）。止めても直すものがない仕組み・発火ゼロのフック・陳腐化したガードレールや不要文書は、足す案より先に消す・まとめる案を出す。承認境界を広げる案には `yt.py retro reversals` の採用率・撤回率と該当 `domain` の `failed_autonomy` が 0 件であることを添える（返事履歴 `replies`・`detail` のおすすめ行と `choices` 選択の一致で判定。ウィンドウは既定は **7 日**、`profile.md` の `- 撤回判定ウィンドウ:` / `- Reversal window:` で変更可。判定ウィンドウの日数がたっていない返事は、分母に入れず別記。採用された推奨への撤回チェックにのみ適用し、仕組み・方針の変更は `waitFor` の個別計測日で判定）。
-7. **残して聞く。** 集計結果・案（却下案も `Rejected` と理由を明記）・撤回確定項目の原因・迷った項目を、置き場フォルダ使用時は `<振り返りの日>.md` へ書き（`なし` のときは会話出力）、手順 5 の計測と案の提示まで完了した時点で `python3 -B <プラグインのルート>/scripts/yt.py retro summary --update-cursor`（個別計測を完了したボード項目があれば `--measured-item <項目ID>` を添える）を実行して `retro-state.json` のカーソルと実施時刻を更新したうえで、案ごとに採否を聞く。導入は承認された案のみ行う。
+
+6. **案を作る（還元と廃止の両方向）。**
+   - 2 回以上出た種類には散文を足さず、原因（欠落／未読／構造不備／`description` 不足）を切り分け、次の優先順で防ぐ案を作る:
+     1. **対象リポジトリや開発組織の構造・型・CI・Rulesets・Environments・lint・`CODEOWNERS` への PR**
+     2. **テスト、または Claude Code の `permissions` / `autoMode` / 個人フック**
+     3. **機械化できない判断だけ文書**
+   - 追加したガードレールや文書ルールは `yt.py retro watch add`（ボード判断は `--signal watch --seed-id <項目ID>`、フックは `--signal stop-log:<hook>`、機械計測不可は `--signal manual`、`--target <置き場>` 付き）に登録する。過去実例で失敗を検証してから入れ、一時例外には理由・期限（`YYYY-MM-DD`）・人の承認を必須として `waitFor` に期限を置く。
+   - 発火ゼロのフック・陳腐化したガードレール・不要文書は、足す案より先に外す・まとめる案を出す。
+   - 承認境界を広げる案には `yt.py retro reversals` の採用率・撤回率と該当 `domain` の `failed_autonomy` が 0 件であることを添える（ウィンドウは既定は **7 日**、`profile.md` の `- 撤回判定ウィンドウ:` / `- Reversal window:` で変更可。判定ウィンドウの日数がたっていない返事は、分母に入れず別記。採用された推奨への撤回チェックにのみ適用し、仕組み・方針の変更は `waitFor` の個別計測日で判定）。
+
+7. **残して聞く。**
+   - 集計結果・案（却下案も `Rejected` と理由を明記）・撤回確定項目の原因・迷った項目を、置き場フォルダ使用時は `<振り返りの日>.md` へ書く（`なし` のときは会話出力）。
+   - 手順 5 の計測と案の提示まで終えた時点で `yt.py retro summary --update-cursor`（個別計測を終えたボード項目があれば `--measured-item <項目ID>` 付き）を実行し、案ごとに採否を聞く。導入は承認された案のみ行う。
 
 出典: 強さの階層・学びの 3 値仕分けは pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/correct/SKILL.md`・`skills/reflect/SKILL.md` を参考にした。

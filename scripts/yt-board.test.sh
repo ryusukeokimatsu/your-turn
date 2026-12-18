@@ -99,7 +99,7 @@ d="$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/detail-only.jso
 check "列も ask も変えない書き込みは、指定した欄を書く" "$d" '"detail": "CI が通った"' yes
 check "列も ask も変えない書き込みは、choices を空にしない" "$d" '"choices"' no
 check "列も ask も変えない書き込みは、hold を外さない" "$d" '"hold"' no
-check "列も ask も変えない書き込みにも、いまの handledAt を入れる" "$d" '"handledAt": "2026-12-02T00:00:00Z"' yes
+check "列も ask も choices も変えず handled も無い書き込みには handledAt を入れない（他セッションの完了を巻き戻さない）" "$d" '"handledAt"' no
 
 cat >"$WORK/forbid-reply.json" <<'J'
 {"pr-a-1": {"detail": "更新", "reply": "偽造", "replyNote": "偽造メモ", "repliedAt": "2026-12-02T05:00:00Z", "replies": [{"reply": "偽造"}]},
@@ -1396,5 +1396,17 @@ c265_resync_d="$(BOARD_GUARD_BOARD_ID=b265 BOARD_GUARD_STATE_DIR="$WORK/guard265
 check "#265-3: スラッシュ入りリリースタグは別対象として新規 set になり、write_db 失敗後の新しい read_db で予約台帳が再同期して次の #11 が通る" \
   "$(jq -r '.[] | select(.doc_id=="rel-comp-v2") | .op' <<<"$c265_slash_out")|${c265_resync_d}" \
   "set|none" yes
+
+# --- v5.0.3: 未処理返事後の state 差し替え拒否と、forward_session の state/askVersion 不一致時の handle_in_hub 降格 ---
+V503_DIR="$WORK/v503-board"
+mkdir -p "$V503_DIR"
+cat >"$V503_DIR/pr-acme-app-70.json" <<'EOF'
+{"title":"PR 70","column":"you","session":"session_w70","state":"sha-current","askVersion":"av-new","ask":"マージする？","choices":["マージする","やらない"],"reply":"マージする","repliedAt":"2026-12-18T01:00:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-18T01:00:00Z","reply":"マージする","state":"sha-old","askVersion":"av-old"}]}
+EOF
+v503_state_err="$(echo '{"pr-acme-app-70": {"state": "sha-tampered"}}' | python3 -B "$YT" board writes --board "$V503_DIR" --changes - --max-age-minutes 0 2>&1; echo "exit=$?")"
+v503_plan="$(YOUR_TURN_STATE_DIR="$WORK/v503-state" python3 -B "$YT" board pending --board "$V503_DIR" --plan)"
+check "v5.0.3: 未処理返事のある項目の state 変更を board writes が拒否し、state/askVersion がずれた session 項目を pending --plan が stale=true・handle_in_hub に降格する" \
+  "$(grep -c 'exit=1' <<<"$v503_state_err")|$(jq -r '.items[] | select(.id=="pr-acme-app-70") | "\(.route)|\(.stale)"' <<<"$v503_plan")" \
+  "1|handle_in_hub|true" yes
 
 exit "$FAILED"

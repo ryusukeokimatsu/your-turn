@@ -216,7 +216,7 @@ def merge_reply(replies, r):
         return
     cur_v = int(cur.get("schemaVersion") or 1)
     r_v = int(r.get("schemaVersion") or 1)
-    if (not cur.get("recommended") and r.get("recommended")) or (r_v > cur_v):
+    if (r.get("recommended") and (not cur.get("recommended") or r_v >= cur_v)) or (r_v > cur_v):
         for k in ("detail", "choices", "state", "recommended", "recommendedChoice", "recommendedStatus", "adopted", "schemaVersion", "replyId", "askVersion", "stopReason", "domain"):
             if r.get(k) or k == "adopted":
                 cur[k] = r[k]

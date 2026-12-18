@@ -138,15 +138,16 @@ def classify_stop_reason(row: Dict[str, Any]) -> str:
         if "config_edit" in acts:
             return "policy"
     did = str(row.get("id") or "").lower()
+    dom_raw = str(row.get("domain") or "").strip()
     action_text = f"{row.get('reply') or ''} {row.get('recommended') or ''}"
     text = f"{row.get('title') or ''} {action_text}"
-    if IRREVERSIBLE_RE.search(text):
+    if dom_raw in ("pr_merge", "release_deploy") or IRREVERSIBLE_RE.search(text):
         return "irreversible"
     if _ENV_WORD_RE.search(action_text) and _MUTATE_ACTION_RE.search(action_text):
         return "irreversible"
-    if did.startswith("slack-") or EXTERNAL_RE.search(text):
+    if dom_raw == "external_post" or did.startswith("slack-") or EXTERNAL_RE.search(text):
         return "external"
-    if did.startswith(("chat-", "proposal-", "note-", "measure-")) or POLICY_RE.search(text):
+    if dom_raw == "design_policy" or did.startswith(("chat-", "proposal-", "note-", "measure-")) or POLICY_RE.search(text):
         return "policy"
     return "routine"
 
@@ -997,21 +998,30 @@ def record_non_board_decision(
         replied_at = now_iso
     note_s = str(note or "").strip()
     url_s = str(url or "").strip()
-    did = str(item_id or "").strip()
-    if not did:
-        stamp = replied_at.replace("-", "").replace(":", "").replace("T", "-").rstrip("Z")
-        digest = hashlib.sha256(f"{k}\0{title_s}\0{url_s}\0{note_s}\0{replied_at}".encode("utf-8")).hexdigest()[:8]
-        did = f"{k}-{stamp}-{digest}"
-
-    probe: Dict[str, Any] = {
-        "id": did,
+    explicit_id = str(item_id or "").strip()
+    probe_pre: Dict[str, Any] = {
+        "id": explicit_id,
         "title": title_s,
         "url": url_s,
         "replyNote": note_s,
         "domain": dom,
         "stopReason": sr,
     }
-    final_dom = dom if dom else classify_domain(probe)
+    final_dom = dom if dom else classify_domain(probe_pre)
+    did = explicit_id
+    if not did:
+        day_stamp = replied_at[:10].replace("-", "")
+        digest = hashlib.sha256(f"{k}\0{final_dom}\0{title_s}\0{url_s}\0{note_s}".encode("utf-8")).hexdigest()[:8]
+        did = f"{k}-{day_stamp}-{digest}"
+
+    probe: Dict[str, Any] = {
+        "id": did,
+        "title": title_s,
+        "url": url_s,
+        "replyNote": note_s,
+        "domain": final_dom,
+        "stopReason": sr,
+    }
     final_sr = sr if sr else classify_stop_reason(probe)
     rec: Dict[str, Any] = {
         "schemaVersion": CURRENT_SCHEMA_VERSION,
@@ -1037,7 +1047,7 @@ def record_non_board_decision(
         fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
         try:
             seen = _existing_keys(sdir)
-            if (did, replied_at) in seen:
+            if (did, replied_at) in seen or (not explicit_id and any(ek[0] == did for ek in seen)):
                 rec["appended"] = False
                 return rec
             path = os.path.join(sdir, f"decisions-{_month_key(replied_at)}.jsonl")
@@ -1417,10 +1427,15 @@ def build_insights(
             legacy_unresolved += 1
 
         skey = _extract_source_key(r)
-        ss = source_stats.setdefault(skey, {"total": 0, "deferred": 0})
+        r_item_id = str(r.get("id") or "")
+        ss = source_stats.setdefault(skey, {"total": 0, "deferred": 0, "item_ids": set(), "deferred_ids": set()})
         ss["total"] += 1
+        if r_item_id:
+            ss["item_ids"].add(r_item_id)
         if out == "deferred":
             ss["deferred"] += 1
+            if r_item_id:
+                ss["deferred_ids"].add(r_item_id)
 
         cell = matrix.setdefault(
             (dom, sr),
@@ -1432,6 +1447,7 @@ def build_insights(
                 "adopted_modified": 0,
                 "rejected": 0,
                 "deferred": 0,
+                "deferred_ids": set(),
                 "unresolved_choice": 0,
                 "no_recommendation": 0,
                 "freeform": 0,
@@ -1443,6 +1459,8 @@ def build_insights(
         )
         cell["total"] += 1
         cell[out] += 1
+        if out == "deferred" and r_item_id:
+            cell["deferred_ids"].add(r_item_id)
         if skey.startswith("github:"):
             repo_slug = skey[7:]
             cell["repos"].add(repo_slug)
@@ -1535,7 +1553,8 @@ def build_insights(
             delegate_candidates.append(entry)
         else:
             monitoring.append(entry)
-        if friction >= 2 or c["deferred"] >= 3 or failed_n >= 1:
+        def_uniq_n = len(c["deferred_ids"]) if c["deferred_ids"] else c["deferred"]
+        if friction >= 2 or def_uniq_n >= 3 or failed_n >= 1:
             automate_candidates.append(entry)
 
     for f_dom, f_rows in sorted(failed_by_domain.items()):
@@ -1578,9 +1597,12 @@ def build_insights(
     noise_sources = []
     for skey, ss in source_stats.items():
         d_cnt = ss["deferred"]
+        d_uniq = len(ss["deferred_ids"]) if ss["deferred_ids"] else d_cnt
         t_cnt = ss["total"]
+        u_total = len(ss["item_ids"]) if ss["item_ids"] else t_cnt
         d_rate = (d_cnt / t_cnt) if t_cnt > 0 else 0.0
-        if d_cnt >= 3 or (d_cnt >= 2 and d_rate >= 0.5):
+        u_rate = (d_uniq / u_total) if u_total > 0 else 0.0
+        if d_uniq >= 3 or (d_uniq >= 2 and d_rate >= 0.5 and u_rate >= 0.5):
             noise_sources.append(
                 {
                     "sourceKey": skey,
@@ -2047,6 +2069,20 @@ def evaluate_watches(
         except re.error:
             continue
         domains = _parse_watch_domains(str(w.get("domain") or ""))
+        baseline_q_keys: Set[Tuple[str, str]] = set()
+        for r in all_rows:
+            ts = str(r.get("repliedAt") or "")
+            if not ts or _ts_ge(ts, since_s):
+                continue
+            if now_iso and _ts_gt(ts, now_iso):
+                continue
+            if domains and classify_domain(r) not in domains:
+                continue
+            if classify_outcome(r) in WATCH_PUSHBACK_OUTCOMES and rx.search(_watch_match_text(r)):
+                rid_b = str(r.get("id") or "").strip()
+                q_sig_b = str(r.get("askVersion") or "").strip() or str(r.get("recommended") or "").strip()
+                if rid_b:
+                    baseline_q_keys.add((rid_b, q_sig_b))
         baseline = 0
         exposure = 0
         matched_exposure = 0
@@ -2064,14 +2100,18 @@ def evaluate_watches(
             out = classify_outcome(r)
             in_watch = _ts_ge(ts, since_s)
             matched = bool(rx.search(_watch_match_text(r)))
-            if in_watch and out in WATCH_EXPOSURE_OUTCOMES:
+            rid_cur = str(r.get("id") or "").strip()
+            q_sig_cur = str(r.get("askVersion") or "").strip() or str(r.get("recommended") or "").strip()
+            is_baseline_dup = bool(rid_cur and (rid_cur, q_sig_cur) in baseline_q_keys)
+            if in_watch and out in WATCH_EXPOSURE_OUTCOMES and not is_baseline_dup:
                 exposure += 1
                 if matched:
                     matched_exposure += 1
             if out in WATCH_PUSHBACK_OUTCOMES:
                 if matched:
                     if in_watch:
-                        hits.append(_watch_row_summary(r, out))
+                        if not is_baseline_dup:
+                            hits.append(_watch_row_summary(r, out))
                     else:
                         baseline += 1
             elif out == "adopted_modified":

@@ -395,4 +395,17 @@ D_RANK_ONLY="{\"column\":\"you\",\"ask\":\"始めるか\",\"handledAt\":\"\",\"u
 check "board-guard は TODO に新しく置く項目に rankReason が無ければ止める" "$(decision "$(run "$(call s42 "$(one set "$D_RANK_ONLY")")")")" deny
 check "board-guard は TODO に新しく置く項目に rank と rankReason があれば通す" "$(decision "$(run "$(call s41 "$(one set "$D_RANK_OK")")")")" none
 
+# --- v5.0.3: 未対応 op (str_replace 等) の fail-closed 拒否、handledAt 巻き戻し拒否、未処理返事の state/url 差し替え拒否 ---
+mkdir -p "$WORK/v503-board/items" "$WORK/v503-state"
+cat >"$WORK/v503-board/items/pr-acme-app-60.json" <<'EOF'
+{"column":"you","url":"https://github.com/acme/app/pull/60","state":"sha-old","ask":"マージする？","choices":["マージする","やらない"],"detail":"おすすめ: マージする\n根拠: PR #60\n読んだもの: https://github.com/acme/app/pull/60","reply":"マージする","repliedAt":"2026-12-18T02:00:00Z","handledAt":"2026-12-18T01:00:00Z"}
+EOF
+BOARD_GUARD_STATE_DIR="$WORK/v503-state" python3 -B "$YT" board pending --board "$WORK/v503-board" >/dev/null
+Req_STR_REP="$(call s50 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"str_replace",collection:"items",doc_id:"pr-acme-app-60",old_str:"sha-old",new_str:"sha-new"}')")"
+Req_ROLLBACK_HND="$(call s50 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-60",data:{handledAt:""}}')")"
+Req_SWAP_STATE="$(call s50 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-60",data:{state:"sha-new"}}')")"
+check "v5.0.3: 未対応 db_op (str_replace)・handledAt 巻き戻し・未処理返事あり項目の state 差し替えをすべて hard deny する" \
+  "$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v503-state" run "$Req_STR_REP")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v503-state" run "$Req_ROLLBACK_HND")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v503-state" run "$Req_SWAP_STATE")")" \
+  "deny|deny|deny"
+
 exit "$FAILED"

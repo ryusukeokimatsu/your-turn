@@ -452,7 +452,7 @@ def _check_hooks_json(hooks_data: Any) -> Optional[str]:
     ss_cmd = find_cmd("SessionStart", "startup|resume|clear|compact", "session-start")
     if (
         ss_cmd
-        and find_cmd("PreToolUse", "^Artifact$", "board-guard", require_on_failure="block")
+        and find_cmd("PreToolUse", "^(Artifact|ArtifactData)$", "board-guard", require_on_failure="block")
         and find_cmd("PreToolUse", "^(Edit|Write|MultiEdit)$", "path-guard", require_on_failure="block")
         and find_cmd("PostToolUse", "Bash", "post-bash")
         and find_cmd("PostToolUseFailure", "Bash", "post-bash-failure")

@@ -786,18 +786,20 @@ body.dragging .drop.over{border-color:var(--you)}
     return "r_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
   }
   // 返事を保存する。最新スナップショット（items[id]）の履歴（replies）に足し、最新の返事を reply・replyNote・repliedAt・replyId に入れる。
-  function saveReply(btn, id, d, reply, note){
-    var cur = (items && items[id]) || d;
+  function commitSaveReply(btn, id, d, cur, reply, note){
     if(isProcessing(cur)){
+      btn.disabled = false;
       say("Claude is processing this reply.");
       return;
     }
-    // 開いたあとに列か問いが変わっていたら保存しない。WAITING の項目にも、補足（窓口への言づて）を返せる。
-    // WAITING の項目は askVersion が更新されないので、問い（ask）と待ち先（waitFor）も比べる。
+    // 開いたあとに列・問い・対象版・別タブでの返事保存が変わっていたら上書き保存しない。
     var stale = colOf(cur) !== colOf(d) || String(cur.askVersion || "") !== String(d.askVersion || "")
+      || String(cur.ask || "") !== String(d.ask || "")
       || String(cur.state || "") !== String(d.state || "") || String(cur.diffSha256 || "") !== String(d.diffSha256 || "")
-      || (colOf(d) === "waiting" && (String(cur.ask || "") !== String(d.ask || "") || String(cur.waitFor || "") !== String(d.waitFor || "")));
+      || String(cur.repliedAt || "") !== String(d.repliedAt || "")
+      || (colOf(d) === "waiting" && String(cur.waitFor || "") !== String(d.waitFor || ""));
     if(stale){
+      btn.disabled = false;
       say("Question was updated since opened. Please review the latest ask.");
       return;
     }
@@ -819,6 +821,33 @@ body.dragging .drop.over{border-color:var(--you)}
     delete drafts[id];
     delete opened[id]; // 答えた項目は閉じて、REPLIED に移す。
     write(btn, id, patch);
+  }
+
+  function saveReply(btn, id, d, reply, note){
+    var docRef = col && typeof col.doc === "function" ? col.doc(id) : null;
+    if(docRef && typeof docRef.get === "function"){
+      btn.disabled = true;
+      docRef.get().then(function(snap){
+        var fresh = (snap && typeof snap.data === "function" && snap.data()) || (items && items[id]) || d;
+        if(items) items[id] = fresh;
+        commitSaveReply(btn, id, d, fresh, reply, note);
+      }, function(){ commitSaveReply(btn, id, d, (items && items[id]) || d, reply, note); });
+      return;
+    }
+    if(col && typeof col.onSnapshot !== "function" && typeof col.get === "function"){
+      btn.disabled = true;
+      col.get().then(function(snap){
+        if(snap && Array.isArray(snap.docs)){
+          items = {};
+          snap.docs.forEach(function(doc){ items[doc.id] = doc.data() || {}; });
+        }
+        var fresh = (items && items[id]) || d;
+        if(fresh !== d) refresh();
+        commitSaveReply(btn, id, d, fresh, reply, note);
+      }, function(){ commitSaveReply(btn, id, d, (items && items[id]) || d, reply, note); });
+      return;
+    }
+    commitSaveReply(btn, id, d, (items && items[id]) || d, reply, note);
   }
 
   function write(btn, id, patch, done, onFail){
