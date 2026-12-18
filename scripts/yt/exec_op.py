@@ -11,7 +11,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from yt.approval import (
     DONE,
-    NOT_RUN_ERROR_RE,
+     NOT_RUN_ERROR_RE,
     PENDING,
     RUNNING,
     SLUG_NUM_RE,
@@ -21,6 +21,7 @@ from yt.approval import (
     Obj,
     _lock,
     _merge_check,
+    _op_satisfied_for_close,
     _records,
     _snapshot,
     _still_valid,
@@ -327,7 +328,7 @@ def exec_approval(
 
     # close の順序チェック（前の操作が未完了なら止める）
     if target_op.get("kind") == "close":
-        first = next((o for o in ops[: n - 1] if o.get("state") != DONE and o.get("action") != "config_edit"), None)
+        first = next((o for o in ops[: n - 1] if not _op_satisfied_for_close(o)), None)
         if first is not None:
             return 1, {"ok": False, "error": f"操作 {n} の前に操作 {first['n']}（{first['action']} {first['target']}）を完了させてください"}
 
@@ -356,6 +357,23 @@ def exec_approval(
         "item": rec.get("item"),
         "url": rec.get("url") or "",
         "evidenceNote": rec.get("evidenceNote") or "",
+        "priorEvidenceNotes": rec.get("priorEvidenceNotes") or [],
+        "ops": [
+            {
+                "n": o.get("n"),
+                "action": o.get("action") or "",
+                "target": o.get("target") or "",
+                "key": o.get("key") or "",
+                "kind": o.get("kind") or "",
+                "state": o.get("state") or "",
+                "tp": o.get("tp") or "",
+                "tu": o.get("tu") or "",
+                "resolvedEvidence": o.get("resolvedEvidence") or "",
+                "rawDrafts": o.get("rawDrafts") or [],
+            }
+            for o in ops
+            if isinstance(o, dict)
+        ],
         "op": n,
         "action": target_op.get("action"),
         "kind": target_op.get("kind") or "",

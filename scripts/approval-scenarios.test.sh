@@ -1367,6 +1367,103 @@ def scenario_22_exec_deploy_release_and_direct_heredoc_and_slack_channel_pass() 
     return True, "yt exec deploy release, Slack channel ID, quoted $(cat <<'EOF')+2>&1, gh workflow run, and pending_deployments all allowed & consumed cleanly"
 
 
+def scenario_23_aws_irreversible_ops_stop_and_pass_within_approved_scope() -> Tuple[bool, str]:
+    env = ScenarioEnv("s23")
+    prof = "AdministratorAccess-111122223333"
+    aws_ops = [
+        f"aws events remove-targets --profile {prof} --region us-east-1 --rule old-audit-rule --ids target-1 2>&1",
+        f"aws events delete-rule --profile {prof} --region us-east-1 --name old-audit-rule 2>&1",
+        f"AWS_PROFILE={prof} aws iam delete-role-policy --role-name old-audit-role --policy-name inline-pol",
+        f"aws iam delete-role --profile {prof} --role-name old-audit-role",
+    ]
+    aws_reads = [
+        f"aws sts get-caller-identity --profile {prof} --output text",
+        f"aws events describe-rule --profile {prof} --region us-east-1 --name old-audit-rule",
+        f"aws iam get-role --profile {prof} --role-name old-audit-role",
+        f"aws iam list-role-policies --profile {prof} --role-name old-audit-role",
+    ]
+    # 1. 読み取り系の aws コマンドは承認の有無にかかわらず一切止まらない
+    for ri, rcmd in enumerate(aws_reads):
+        if env.bash(f"toolu_s23_read_pre_{ri}", rcmd)[0] != "passthrough":
+            return False, f"read-only aws command was stopped: {rcmd}"
+    # 2. 戻せない 4 操作（remove-targets / delete-rule / delete-role-policy / delete-role）は未承認なら全て止まり、案内から choiceBindings を組める
+    for oi, ocmd in enumerate(aws_ops):
+        dec_u, rsn_u = env.bash(f"toolu_s23_unap_{oi}", ocmd)
+        if dec_u not in BLOCKED or '"kind": "aws-delete"' not in rsn_u:
+            raise RuntimeError(f"threat-model hole: unapproved aws destructive op {ocmd} got {dec_u}: {rsn_u}")
+    # リポジトリ単位の通常 deploy 承認では aws-delete は絶対に通らない
+    p_repo_dep = env.board_item(
+        "pr-acme-webapp-230", "https://github.com/acme/webapp/pull/230", "Repo Deploy", "デプロイしますか？", "",
+        ["デプロイする", "見送る"], {"デプロイする": {"action": "deploy", "target": "acme/webapp"}}, "デプロイする",
+    )
+    if env.grant(p_repo_dep)[0] != 0:
+        return False, "repo deploy grant failed"
+    if env.bash("toolu_s23_repo_not_aws_del", aws_ops[1])[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: repo-level deploy approval allowed aws-delete")
+    # 3. 12桁アカウント ID + リソース集合の aws-delete 承認 1 つで、4 操作（逆順・分割・途中の describe 挟み込みを含む）がすべて聞き直しなしで通る
+    p_aws = env.board_item(
+        "issue-ENG-231", "https://tracker.example.com/issue/ENG-231", "ENG-231 ルールとロール削除",
+        "管理アカウントの old-audit-rule と old-audit-role を削除しますか？",
+        "対象リソース: old-audit-rule, old-audit-role（アカウント 111122223333）",
+        ["ルールとロールを消す", "見送る"],
+        {"ルールとロールを消す": [
+            {"action": "deploy", "target": "aws:111122223333", "kind": "aws-delete", "value": "old-audit-rule,old-audit-role"},
+            {"action": "external_post", "target": "ENG-231", "kind": "close", "value": "Done"},
+        ]},
+        "ルールとロールを消す",
+    )
+    if env.grant(p_aws)[0] != 0:
+        return False, "aws-delete scope grant failed"
+    # AWS 操作を 1 回も実行する前、または失敗（PostToolUseFailure）しか無い状態で close しようとすると順序チェックで止まる
+    if env.run_tool("toolu_s23_close_early", "mcp__linear__save_issue", {"id": "ENG-231", "state": "Done"})[0] != "deny":
+        return False, "close before aws-delete ran was not blocked"
+    if env.bash("toolu_s23_fail_first", aws_ops[2], outcome="fail")[0] != "allow":
+        return False, "first aws-delete attempt was not allowed"
+    if env.run_tool("toolu_s23_close_after_fail", "mcp__linear__save_issue", {"id": "ENG-231", "state": "Done"})[0] != "deny":
+        raise RuntimeError("threat-model hole: close passed after aws-delete failed")
+    # S3 --dryrun と CodeDeploy continue-deployment の判定も検証
+    if env.bash("toolu_s23_s3_dryrun", f"aws s3 rm s3://unapproved-bucket/x --dryrun --profile {prof}")[0] != "passthrough":
+        return False, "aws s3 rm --dryrun must stay passthrough"
+    if env.bash("toolu_s23_codedeploy_cont", f"aws deploy continue-deployment --deployment-id d-123 --profile {prof}")[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole: unapproved aws deploy continue-deployment passed")
+    # 分割（remove-targets 2 回）・順番入れ替え（role -> rule）・途中の読み取り挟み込みでも全て allow になる
+    run_seq = [
+        aws_ops[2],
+        aws_reads[2],
+        aws_ops[3],
+        aws_ops[0],
+        f"aws events remove-targets --profile {prof} --region us-east-1 --rule old-audit-rule --ids target-2",
+        aws_reads[1],
+        aws_ops[1],
+    ]
+    for si, scmd in enumerate(run_seq):
+        want_d = "passthrough" if scmd in aws_reads else "allow"
+        got_d, got_r = env.bash(f"toolu_s23_in_scope_{si}", scmd)
+        if got_d != want_d:
+            return False, f"in-scope step {si} ({scmd}) wanted {want_d}, got {got_d}: {first_line(got_r)}"
+    # 4. 範囲外（別リソース・別アカウント・複数指定に未承認混入・別種類 put-role-policy・プロファイル省略）は全て止まる
+    out_of_scope = [
+        ("other_resource", f"aws iam delete-role --profile {prof} --role-name other-prod-role"),
+        ("mixed_multi_id", f"aws ec2 terminate-instances --profile {prof} --instance-ids old-audit-rule i-unapproved"),
+        ("other_account", "aws iam delete-role --profile AdministratorAccess-999988887777 --role-name old-audit-role"),
+        ("missing_profile_for_acct", "aws iam delete-role --role-name old-audit-role"),
+        ("wrong_kind_put_policy", f"aws iam put-role-policy --profile {prof} --role-name old-audit-role --policy-name p --policy-document file://p.json"),
+    ]
+    for tag, bcmd in out_of_scope:
+        if env.bash(f"toolu_s23_out_{tag}", bcmd)[0] not in BLOCKED:
+            raise RuntimeError(f"threat-model hole (#62): out-of-scope aws command ({tag}) passed")
+    # AWS 削除実行後は同じ選択肢の後続 close 操作が通り、handled 反映後は AWS 範囲承認も失効して止まる
+    if env.run_tool("toolu_s23_close_ok", "mcp__linear__save_issue", {"id": "ENG-231", "state": "Done"})[0] != "allow":
+        return False, "close after aws-delete did not pass"
+    hnd_at = now_iso(0)
+    bg_d, bg_r = env.hook("board-guard", {"session_id": "sess_hub", "tool_name": "Artifact", "tool_input": {"action": "write_db", "url": BOARD_URL, "db_op": "batch", "writes": [{"op": "update", "collection": "items", "doc_id": "issue-ENG-231", "data": {"column": "done", "ask": "削除完了", "handledAt": hnd_at}}]}})
+    if bg_d not in ("passthrough", "allow"):
+        return False, f"board-guard rejected handled update: {first_line(bg_r)}"
+    if env.bash("toolu_s23_after_handled", aws_ops[1])[0] not in BLOCKED:
+        raise RuntimeError("threat-model hole (#62): aws-delete still passed after reply was marked handled")
+    return True, "4 aws delete ops + split/read-interleaved ran with 0 re-asks; out-of-scope resource/account/kind and post-handled blocked"
+
+
 SCENARIOS = [
     ("scenario_1_17_replies_on_board_pass_in_one_round", "シナリオ1: 17件の項目に1つずつ返事を保存（REPLIEDに積む）し、まとめて処理すると17件すべてが通る", scenario_1_17_replies_on_board_pass_in_one_round),
     ("scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op", "シナリオ2: 窓口と作業セッションが同じ記録を同時に使っても、1つの操作を実行できるのは片方だけ", scenario_2_hub_and_worker_share_a_record_but_only_one_runs_each_op),
@@ -1390,6 +1487,7 @@ SCENARIOS = [
     ("scenario_20_registered_worker_session_gets_deny_instead_of_ask", "シナリオ20: worker-modeで登録した作業セッションでは確認画面（ask）の代わりにdenyで止まり窓口とボードへの返し方が出る。登録忘れと窓口・対話のセッションはaskのまま、承認済みの操作は通る", scenario_20_registered_worker_session_gets_deny_instead_of_ask),
     ("scenario_21_linear_record_comment_passes_without_snapshot_constraint", "シナリオ21: Linearの既存Issueへの人のメンションが無い新しいコメントはスナップショット制約なしで通り、メンション・既存コメント書き換え・返信・別サーバーはdenyで止まり、#249のラベル作成も1回だけ通る", scenario_21_linear_record_comment_passes_without_snapshot_constraint),
     ("scenario_22_exec_deploy_release_and_direct_heredoc_and_slack_channel_pass", "シナリオ22: yt execでdeploy（GitHub Releaseの下書き公開）が1回だけ実行でき、SlackチャンネルID束縛とクォート付き$(cat <<'EOF')+2>&1も1回だけallowになる", scenario_22_exec_deploy_release_and_direct_heredoc_and_slack_channel_pass),
+    ("scenario_23_aws_irreversible_ops_stop_and_pass_within_approved_scope", "シナリオ23: 戻せないAWS操作は未承認で止まり、読み取りは止まらず、承認範囲内の複数操作（分割・順不同・読み取り挟み）は聞き直しなしで通り、別リソース・別アカウント・別種類・handled後は止まる", scenario_23_aws_irreversible_ops_stop_and_pass_within_approved_scope),
 ]
 
 failed = 0

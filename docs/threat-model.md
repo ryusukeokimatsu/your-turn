@@ -16,7 +16,7 @@
 
 | 場合 | 返すもの |
 |---|---|
-| ボードの承認記録と種類・対象・構造値が一致する単一の操作（先頭 `cd <dir> &&`・`"$(cat <<'EOF'...)"`・末尾 `2>&1` を含む）、またはプラグイン自身の単一 `yt.py exec <承認ID>` | `allow`（1 回だけ通す） |
+| ボードの承認記録と種類・対象・構造値が一致する単一の操作（先頭 `cd <dir> &&`・`"$(cat <<'EOF'...)"`・末尾 `2>&1` を含む）、またはプラグイン自身の単一 `yt.py exec <承認ID>` | `allow`（通常操作は 1 回消費、`config_edit` と AWS 範囲束縛 `aws-delete` / `aws-deploy` は当該返事が有効なあいだ承認範囲内を通す） |
 | 承認記録はあるが、種類・構造値（`kind` / `value`）・マージ先 `base`・承認時点の head SHA（`--match-head-commit`）・CI 条件・実行状態が合わない | `deny` |
 | ボードに無い操作、複数の停止対象操作の抱き合わせ | `ask`（`worker-mode` 登録済みの作業セッションでは確認画面を出さず `deny`） |
 | 停止の対象でない操作 | 何も返さない（Claude Code 標準の権限確認に従う） |
@@ -25,7 +25,7 @@
 
 - **マージ**: PR のマージと自動マージ設定（`gh pr merge`・`gh api`・GitHub MCP・Linear MCP `merge_diff`）
 - **強制 push**: `git push --force` など履歴を書き換える push
-- **反映・削除**: デプロイ CLI・タスクランナー、`gh workflow run|enable|disable` と `gh api` の workflow dispatches / `pending_deployments`（環境承認）、`gh release` の作成・編集・削除・アセット操作、Issue 削除、Remote セッション削除
+- **反映・削除**: デプロイ CLI・タスクランナー、AWS CLI の削除・停止系（`delete-*`・`remove-*`・`terminate-*`・`deregister-*`・`disable-*`・`detach-*`・`stop-*`・`s3 rm/rb`）と反映・権限変更系（`cloudformation deploy/execute-change-set`・`ecs update-service`・`iam put-*-policy/attach-*` 等。`describe-*`・`list-*`・`get-*`・`wait` 等の読み取りは対象外）、`gh workflow run|enable|disable` と `gh api` の workflow dispatches / `pending_deployments`（環境承認）、`gh release` の作成・編集・削除・アセット操作、Issue 削除、Remote セッション削除
 - **外部への書き込み**: PR レビュー・コメント・ラベル付与、Issue 作成・クローズ・完了系状態変更、チャット送信・投稿、参加者つき予定の作成
 
 次の操作は承認なしで通ります（別ホスト指定・ラッパー越し・`bash -c` や任意のコマンド置換内・複数操作の抱き合わせを除く）。

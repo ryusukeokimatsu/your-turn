@@ -8,6 +8,7 @@ from yt.config import approval_dir, board_handled_cache_path, board_items_cache_
 
 VALID_ACTIONS = ("merge", "force_push", "deploy", "external_post", "config_edit")
 POST_KINDS = ("post", "reply", "approve", "request_changes", "close", "label", "reviewer", "ready_for_review")
+DEPLOY_KINDS = ("aws-delete", "aws-deploy")
 REQ_DRAFT_KINDS = ("post", "reply", "request_changes")
 OPT_DRAFT_KINDS = ("post", "reply", "approve", "request_changes", "close")
 NO_DRAFT_KINDS = ("label", "reviewer", "ready_for_review")
@@ -28,6 +29,7 @@ EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 REF_RE = re.compile(r"^(?!-)(?!HEAD$)[A-Za-z0-9._/-]+$")
 GH_RELEASE_RE = re.compile(r"(gh-release:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+):(?:create|delete|edit|upload|delete-asset):(?!-)[A-Za-z0-9._/+@-]+", re.I)
 GH_WORKFLOW_RE = re.compile(r"gh-workflow:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+):(?!-)[A-Za-z0-9._/-]+", re.I)
+AWS_TARGET_RE = re.compile(r"^aws:(?!-)[A-Za-z0-9_+=,.@-]+$", re.I)
 UNKNOWN_ERROR_RE = re.compile(r"timed?\s?out|timeout|ETIMEDOUT|ECONNRESET|connection (?:reset|closed|aborted)|broken pipe|\b50[24]\b|gateway", re.I)
 # 送信先が受け付けなかったと分かる失敗（これ以外の失敗は結果不明として扱う）
 NOT_RUN_ERROR_RE = re.compile(r"\b(?:HTTP|status|Error)\s*:?\s*(?:4(?:0[0-7]|09|1\d|2\d)|503)\b|service unavailable|rate limit|forbidden|not found|permission denied|validation failed|unprocessable|could not resolve host|connection refused", re.I)
@@ -87,8 +89,11 @@ def expand_choice_binding_ops(raw_b: object) -> Optional[List[Dict[str, str]]]:
             return None
         if (
             (act == "external_post" and kind not in POST_KINDS)
-            or (act != "external_post" and kind)
-            or (kind in ("label", "reviewer", "reply") and not value.strip())
+            or (act == "deploy" and kind and kind not in DEPLOY_KINDS)
+            or (act not in ("external_post", "deploy") and kind)
+            or (kind in ("label", "reviewer", "reply", "aws-delete", "aws-deploy") and not value.strip())
+            or (kind in DEPLOY_KINDS and (not AWS_TARGET_RE.fullmatch(tgt.strip()) or not [x.strip() for x in value.split(",") if x.strip()]))
+            or (act == "deploy" and AWS_TARGET_RE.fullmatch(tgt.strip()) and kind not in DEPLOY_KINDS)
             or (kind == "reply" and not value.strip().isdigit())
             or (kind == "ready_for_review" and value.strip())
         ):
@@ -116,8 +121,8 @@ def validate_choice_bindings(cb_val: object, choices: object = None, require_cho
         if valid and k not in valid:
             return f"choiceBindings のキー {k!r} が choices に含まれていません（choices の文字列と一致させてください）"
         if not expand_choice_binding_ops(b):
-            return (f"choiceBindings[{k!r}] には action・非空 target と、任意で count（1〜50）・kind（external_post のみ: {'/'.join(POST_KINDS)}。"
-                    "label・reviewer・reply［返信先コメントの数値 ID］は value 必須、ready_for_review は value 不要）・when（merge のみ: ci-green）を持つオブジェクトか非空配列を指定してください")
+            return (f"choiceBindings[{k!r}] には action・非空 target と、任意で count（1〜50）・kind（external_post: {'/'.join(POST_KINDS)}、deploy の AWS 範囲束縛: {'/'.join(DEPLOY_KINDS)}。"
+                    "label・reviewer・reply［返信先コメントの数値 ID］・aws-delete・aws-deploy［対象リソース名や ARN のカンマ区切り、target は aws:<profileまたは12桁アカウントID>］は value 必須、ready_for_review は value 不要）・when（merge のみ: ci-green）を持つオブジェクトか非空配列を指定してください")
     return None
 
 
@@ -140,6 +145,8 @@ def norm_target(raw: str, action: str = "") -> str:
     if s[:12].lower() == "gh-workflow:":  # ワークフローファイル名は大文字と小文字を区別する
         m_wf = GH_WORKFLOW_RE.fullmatch(s)
         return f"gh-workflow:{m_wf.group(1).lower()}:{s.split(':', 2)[2]}" if m_wf else ""
+    if s[:4].lower() == "aws:":  # AWS プロファイル名・アカウント ID は大小文字を保持する
+        return f"aws:{s[4:]}" if AWS_TARGET_RE.fullmatch(s) else ""
     if s.startswith(("/", "~", "./", "../")):
         return os.path.normcase(os.path.realpath(os.path.expanduser(s)))
     return s.lower()
@@ -189,11 +196,28 @@ def _linear_team_grounded(item: Obj, team: str) -> bool:
     return team.lower() in teams
 
 
-def _check_item_target_scope(doc_id: str, item: Obj, act: str, raw_target: str, scope_known: bool = True, label: str = "") -> Optional[str]:
+def _aws_value_grounded(item: Obj, key: str, raw_value: str) -> Optional[str]:
+    blob = "\n".join(str(item.get(k) or "") for k in ("url", "title", "ask", "detail", "work"))
+    acct_tok = key[4:] if key.startswith("aws:") else ""
+    if acct_tok and acct_tok != "default" and acct_tok not in blob:
+        return f"AWS 操作の対象アカウント／プロファイル（{acct_tok}）の根拠を項目の ask または detail に明記してください"
+    tokens = [x.strip() for x in str(raw_value or "").split(",") if x.strip()]
+    if not tokens:
+        return "AWS 操作の value に対象リソース名または ARN を 1 つ以上書いてください"
+    for tok in tokens:
+        short = tok[5:].split("/", 1)[0] if tok.startswith("s3://") else (tok.split(":", 5)[5].rsplit("/", 1)[-1] if tok.startswith("arn:aws") and tok.count(":") >= 5 else tok)
+        if tok not in blob and (not short or short not in blob):
+            return f"AWS 操作の対象リソース（{tok}）の根拠を項目の ask または detail に明記してください"
+    return None
+
+
+def _check_item_target_scope(
+    doc_id: str, item: Obj, act: str, raw_target: str, scope_known: bool = True, label: str = "", raw_value: str = "",
+) -> Optional[str]:
     pfx = f"choiceBindings[{label!r}] の " if label else ""
     key = norm_target(raw_target, act)
     if not key:
-        return f"{pfx}target を読めません（{_one_line(raw_target)}）。owner/repo#番号・owner/repo@ブランチ・linear-team:<KEY>・gh-release:owner/repo:サブコマンド:タグ・ID で書いてください"
+        return f"{pfx}target を読めません（{_one_line(raw_target)}）。owner/repo#番号・owner/repo@ブランチ・linear-team:<KEY>・gh-release:owner/repo:サブコマンド:タグ・aws:<profileまたはアカウントID>・ID で書いてください"
     scopes, primary = extract_item_scopes(item, doc_id)
     local_doc = doc_id.startswith(("chat-", "note-"))
     if act == "merge" and not SLUG_NUM_RE.fullmatch(key):
@@ -203,6 +227,9 @@ def _check_item_target_scope(doc_id: str, item: Obj, act: str, raw_target: str, 
         if branch and key.rpartition("@")[2] != branch:
             return f"{pfx}force_push のブランチ（{key.rpartition('@')[2]}）が項目のブランチ（{branch}）と違います"
         return None
+    if key.startswith("aws:"):
+        aws_err = _aws_value_grounded(item, key, raw_value) if scope_known else None
+        return f"{pfx}{aws_err}" if aws_err else None
     if key.startswith("linear-team:"):
         return None if (not scope_known or _linear_team_grounded(item, key.split(":", 1)[1])) else f"{pfx}Linear チーム（{key}）の根拠（Team の URL か本文の {key}）を項目に書いてください"
     if key == "linear-workspace":
@@ -280,7 +307,10 @@ def validate_item_choice_bindings_scope(
         return err
     for k, b in strip_tombstones_dict(cb_val).items():
         for op in expand_choice_binding_ops(b) or []:
-            err = _check_item_target_scope((doc_id or "").strip(), item, op["action"], op["target"], scope_known=scope_known, label=k)
+            err = _check_item_target_scope(
+                (doc_id or "").strip(), item, op["action"], op["target"],
+                scope_known=scope_known, label=k, raw_value=op.get("value", ""),
+            )
             if err:
                 return err
     return _check_choice_heading_drafts(item, cb_val, choices=choices)
@@ -703,6 +733,14 @@ def cmd_grant(args: argparse.Namespace, pr_meta_fetcher: PrMetaFetcher = None, d
                 rec_data["url"] = str(item.get("url") or "").strip()
             if note:
                 rec_data["evidenceNote"] = note
+            prior_notes: List[str] = []
+            for rep_e in (item.get("replies") or []) if isinstance(item.get("replies"), list) else []:
+                if isinstance(rep_e, dict):
+                    pn = str(rep_e.get("replyNote") or "").strip()
+                    if pn and pn != note and pn not in prior_notes:
+                        prior_notes.append(pn)
+            if prior_notes:
+                rec_data["priorEvidenceNotes"] = prior_notes
             _write(path, rec_data)
         rec = next((r for p, r in _records(adir) if p == path), {"ops": ops})
     out: Obj = {"granted": rid, "item": doc, "ops": [{k: op.get(k) for k in ("n", "action", "target", "kind", "value", "when", "state", "command") if op.get(k)} for op in rec["ops"]]}  # type: ignore[union-attr]
@@ -767,6 +805,77 @@ def _merge_check(op: Obj, cmd_sha: str, fetchers: Obj, deadline: float) -> Optio
     return None
 
 
+def _aws_resource_one_matches(got: str, approved: Set[str]) -> bool:
+    if got in approved:
+        return True
+    if got.startswith("s3://"):
+        rest = got[5:]
+        bkt = rest.split("/", 1)[0]
+        for v in approved:
+            if v == bkt or v == f"s3://{bkt}":
+                return True
+            if v.startswith("s3://") and v.endswith("/") and got.startswith(v):
+                return True
+        return False
+    if "/" in got and not got.startswith("arn:aws"):
+        c_part, s_part = got.split("/", 1)
+        if c_part in approved and s_part in approved:
+            return True
+    if got.startswith("arn:aws") and got.count(":") >= 5:
+        res_part = got.split(":", 5)[5]
+        cands = {res_part.rsplit("/", 1)[-1], res_part.rsplit(":", 1)[-1]}
+        if res_part.startswith("stack/") and res_part.count("/") >= 2:
+            cands.add(res_part.split("/", 2)[1])
+        return bool(cands & approved)
+    return False
+
+
+def _aws_account_matches(op_key: str, hit: Obj) -> bool:
+    if not op_key.startswith("aws:"):
+        return False
+    want = op_key[4:]
+    prof = str(hit.get("awsProfile") or "default")
+    prof_acct = str(hit.get("awsProfileAccount") or "")
+    arn_accts = [str(a) for a in (hit.get("awsArnAccounts") or []) if str(a)]
+    if re.fullmatch(r"\d{12}", want):
+        if prof_acct and prof_acct != want:
+            return False
+        if any(a != want for a in arn_accts):
+            return False
+        return bool(prof_acct == want or prof == want or (prof == "default" and arn_accts))
+    if prof != want:
+        return False
+    if prof_acct and any(a != prof_acct for a in arn_accts):
+        return False
+    return True
+
+
+def _aws_scope_matches(op: Obj, hit: Obj) -> Tuple[bool, str]:
+    """AWS 範囲束縛（action=deploy, kind=aws-delete|aws-deploy）のアカウント・種類・対象リソースを検証する。"""
+    op_kind = str(op.get("kind") or "")
+    hit_kind = str(hit.get("postKind") or "")
+    if op_kind != hit_kind:
+        return False, f"操作の種類（{hit_kind or 'deploy'}）が承認（{op_kind}）と違います"
+    if not _aws_account_matches(str(op.get("key") or ""), hit):
+        return False, f"AWS アカウント／プロファイル（{hit.get('awsProfile') or 'default'}）が承認（{op.get('target')}）と違います"
+    got_res = [str(r).strip() for r in (hit.get("awsResources") or []) if str(r).strip()]
+    approved = {x.strip() for x in str(op.get("value") or "").split(",") if x.strip()}
+    if not got_res or not approved:
+        return False, "対象リソースを特定できません"
+    outside = [r for r in got_res if not _aws_resource_one_matches(r, approved)]
+    if outside:
+        return False, f"対象リソース（{', '.join(outside)}）が承認された範囲（{op.get('value')}）の外です"
+    return True, ""
+
+
+def _op_satisfied_for_close(o: Obj) -> bool:
+    if o.get("action") == "config_edit":
+        return True
+    if o.get("action") == "deploy" and o.get("kind") in DEPLOY_KINDS:
+        return o.get("state") == DONE or int(o.get("runCount") or 0) >= 1
+    return o.get("state") == DONE
+
+
 def gate(hit: Obj, inv: str, tool_use_id: str, transcript_path: str, fetchers: Optional[Obj] = None, deadline: Optional[float] = None) -> Tuple[str, str]:
     """停止ゲートが読んだ操作 1 つを記録と照らし、('allow'|'deny'|'ask', 理由) を返す。allow のときは操作を実行中にする。"""
     adir, dl, fetchers = approval_dir(), deadline or time.monotonic() + 7.0, fetchers or {}
@@ -780,8 +889,22 @@ def gate(hit: Obj, inv: str, tool_use_id: str, transcript_path: str, fetchers: O
     for p, rec in list(_records(adir)):
         if not _still_valid(rec, snap, snap_mtime):
             continue
+        reply_live = not (snap is not None and isinstance(snap.get(str(rec.get("item"))), dict) and not _unhandled(snap[str(rec.get("item"))]))  # type: ignore[index]
         for op in rec["ops"]:
-            if op.get("action") != action or op.get("key") not in keys:
+            if op.get("action") != action:
+                continue
+            op_kind = str(op.get("kind") or "")
+            if action == "deploy" and (op_kind in DEPLOY_KINDS or kind in DEPLOY_KINDS):
+                if op_kind not in DEPLOY_KINDS or not reply_live:
+                    continue
+                ok_aws, why_aws = _aws_scope_matches(op, hit)
+                if not ok_aws:
+                    if kind in DEPLOY_KINDS:
+                        near = near or f"ボード項目 {rec['item']} の AWS 承認（{op_kind}: {op.get('target')} / {op.get('value')}）の範囲外です（{why_aws}）"
+                    continue
+                cands.append((p, int(op["n"])))
+                continue
+            if op.get("key") not in keys:
                 continue
             if not _kind_value_matches(op, kind, parts if isinstance(parts, list) else None):
                 if op.get("kind") == "close" and kind == "post" and op.get("state") in (PENDING, RUNNING):
@@ -813,8 +936,20 @@ def gate(hit: Obj, inv: str, tool_use_id: str, transcript_path: str, fetchers: O
                         continue
                     op = rec["ops"][n - 1]
                     st = op.get("state")
+                    # AWS 範囲束縛は返事が有効なあいだ承認範囲内の複数操作を回数・順序制限なしで通す（成功回数 runCount は PostToolUse で加算）
+                    if op.get("action") == "deploy" and op.get("kind") in DEPLOY_KINDS:
+                        if st == DONE:
+                            blocked = blocked or f"ボード項目 {rec['item']} の操作 {n} は完了済みです。もう一度行うなら項目を出し直して選んでもらうと通ります。"
+                            continue
+                        act_invs = [str(x) for x in (op.get("activeInvs") or []) if str(x)]
+                        if inv and inv not in act_invs:
+                            act_invs.append(inv)
+                        op["activeInvs"] = act_invs
+                        op["lastAt"] = time.time()
+                        _write(p, rec)
+                        return "allow", f"ボード項目 {rec['item']} の AWS 範囲承認（操作 {n}）で実行します。"
                     # 閉じる操作（kind=close）は、同じ選択肢の前の操作（起票など）がすべて済んでから実行する
-                    first = next((o for o in rec["ops"][: n - 1] if o.get("state") != DONE and o.get("action") != "config_edit"), None) if op.get("kind") == "close" else None
+                    first = next((o for o in rec["ops"][: n - 1] if not _op_satisfied_for_close(o)), None) if op.get("kind") == "close" else None
                     if first is not None and st == PENDING:
                         blocked = blocked or (f"ボード項目 {rec['item']} の操作 {n} の前に、操作 {first['n']}（{first['action']} {first['target']}）が{'未実行' if first.get('state') == PENDING else '実行中か結果不明'}です。"
                                               "前の操作を済ませてから実行すると通ります（結果不明なら送信先を読み直して `yt.py approval resolve` を実行）。")
@@ -843,6 +978,10 @@ def gate(hit: Obj, inv: str, tool_use_id: str, transcript_path: str, fetchers: O
     bind = {"action": action, "target": tgt}
     if action == "external_post" and kind not in ("", "post", "opaque"):
         bind["kind"] = kind
+    elif action == "deploy" and kind in DEPLOY_KINDS:
+        bind["kind"] = kind
+        aws_res = [str(r) for r in (hit.get("awsResources") or []) if str(r)]
+        bind["value"] = ",".join(aws_res) if aws_res else "<対象リソース名またはARN>"
     if kind in ("label", "reviewer", "reply") and parts:
         bind["value"] = ",".join(map(str, parts))
     return "ask", ((near + "。") if near else f"{hit.get('label') or action}（{tgt}）はボードで選ばれていません。") + (
@@ -857,11 +996,19 @@ def finish(inv: str, outcome: str, deadline: Optional[float] = None) -> int:
     try:
         with _lock(adir, deadline=deadline or time.monotonic() + 5.0):
             for p, rec in _records(adir):
-                hit = [op for op in rec["ops"] if op.get("state") == RUNNING and op.get("inv") == inv]
-                for op in hit:
-                    op["state"] = outcome
-                    n += 1
-                if hit:
+                changed = False
+                for op in rec["ops"]:
+                    if op.get("state") == RUNNING and op.get("inv") == inv:
+                        op["state"] = outcome
+                        n += 1
+                        changed = True
+                    elif op.get("action") == "deploy" and op.get("kind") in DEPLOY_KINDS and inv in (op.get("activeInvs") or []):
+                        op["activeInvs"] = [x for x in (op.get("activeInvs") or []) if x != inv]
+                        if outcome == DONE:
+                            op["runCount"] = int(op.get("runCount") or 0) + 1
+                        n += 1
+                        changed = True
+                if changed:
                     _write(p, rec)
     except TimeoutError:
         return n

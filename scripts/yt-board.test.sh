@@ -1380,4 +1380,68 @@ check "mark-sent は未処理・未ロックの REPLIED 項目だけを PROCESSI
   "$(jq -r '[length, .[0].doc_id, .[0].data.sentRepliedAt] | join("|")' <<<"$ms_out")|${ms_bg}|${ms_bg_relock}|${ms_bg_forge}|${ms_bg_mix}" \
   "1|item-unlocked|2026-12-18T01:00:00Z|none|deny|deny|deny" yes
 
+# --- #265: 同じ書き出しから並行して作った 2 つの board writes の項番・url 衝突遮断と、既存 url 項目の自動統合 ---
+C265_DIR="$WORK/c265-board"
+mkdir -p "$C265_DIR"
+cat >"$C265_DIR/_seq.json" <<'EOF'
+{"lastNo":10}
+EOF
+cat >"$C265_DIR/pr-acme-app-10.json" <<'EOF'
+{"title":"PR 10","no":10,"column":"you","url":"https://github.com/acme/app/pull/10","session":"session_ten","ask":"確認","detail":"おすすめ: 待つ\n根拠: `a.py:1`\n読んだもの: a.py","choices":["待つ"],"rank":1,"rankReason":"r","handledAt":""}
+EOF
+# 1) 同じ書き出し（lastNo=10）から 2 つのサブエージェントがそれぞれ新規項目を board writes で作る（両方とも #11 を振る）
+c265_w1="$(BOARD_GUARD_BOARD_ID=b265 BOARD_GUARD_STATE_DIR="$WORK/guard265" python3 -B "$YT" board writes --board "$C265_DIR" --changes - 2>/dev/null <<'EOF'
+{"pr-acme-app-11": {"column": "you", "url": "https://github.com/acme/app/pull/11", "title": "PR 11", "ask": "マージする？", "detail": "おすすめ: 待つ\n根拠: `a.py:2`\n読んだもの: a.py", "choices": ["待つ"], "rank": 2, "rankReason": "r"}}
+EOF
+)"
+c265_w2="$(BOARD_GUARD_BOARD_ID=b265 BOARD_GUARD_STATE_DIR="$WORK/guard265" python3 -B "$YT" board writes --board "$C265_DIR" --changes - 2>/dev/null <<'EOF'
+{"pr-acme-app-12": {"column": "you", "url": "https://github.com/acme/app/pull/12", "title": "PR 12", "ask": "マージする？", "detail": "おすすめ: 待つ\n根拠: `a.py:3`\n読んだもの: a.py", "choices": ["待つ"], "rank": 2, "rankReason": "r"}}
+EOF
+)"
+c265_w_dup_url="$(BOARD_GUARD_BOARD_ID=b265 BOARD_GUARD_STATE_DIR="$WORK/guard265" python3 -B "$YT" board writes --board "$C265_DIR" --changes - 2>/dev/null <<'EOF'
+{"issue-dup-11": {"column": "you", "url": "https://github.com/acme/app/pull/11", "title": "PR 11 別ID", "ask": "確認？", "detail": "おすすめ: 待つ\n根拠: `a.py:4`\n読んだもの: a.py", "choices": ["待つ"], "rank": 2, "rankReason": "r"}}
+EOF
+)"
+c265_r1="$(jq -nc --argjson w "$c265_w1" '{session_id:"s1",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/b265",db_op:"batch",writes:$w}}')"
+c265_r2="$(jq -nc --argjson w "$c265_w2" '{session_id:"s2",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/b265",db_op:"batch",writes:$w}}')"
+# 項番を変えただけの偽バッチでも同じ url での別 ID op=set は board-guard が遮断する
+c265_r_dup_url="$(jq -nc --argjson w "$(jq 'map(if .doc_id=="issue-dup-11" then .data.no=99 elif .doc_id=="_seq" then .data.lastNo=99 else . end)' <<<"$c265_w_dup_url")" '{session_id:"s3",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/b265",db_op:"batch",writes:$w}}')"
+c265_d1="$(BOARD_GUARD_BOARD_ID=b265 BOARD_GUARD_STATE_DIR="$WORK/guard265" python3 -B "$YT" hook board-guard <<<"$c265_r1" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+c265_d1_retry="$(BOARD_GUARD_BOARD_ID=b265 BOARD_GUARD_STATE_DIR="$WORK/guard265" python3 -B "$YT" hook board-guard <<<"$c265_r1" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+c265_d2="$(BOARD_GUARD_BOARD_ID=b265 BOARD_GUARD_STATE_DIR="$WORK/guard265" python3 -B "$YT" hook board-guard <<<"$c265_r2" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+c265_d_url="$(BOARD_GUARD_BOARD_ID=b265 BOARD_GUARD_STATE_DIR="$WORK/guard265" python3 -B "$YT" hook board-guard <<<"$c265_r_dup_url" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+check "#265-1: 同じ書き出しから作った 2 つの board writes を続けて write_db すると 1 つ目と同一再試行は通り、項番または対象 url が重なる 2 つ目は deny になる" \
+  "${c265_d1}|${c265_d1_retry}|${c265_d2}|${c265_d_url}" \
+  "none|none|deny|deny" yes
+
+# 2) 書き出し内にすでに同じ url を持つ項目がある状態で別 ID を足そうとすると、board writes が警告を出して既存 ID の update に統合する
+c265_coal_err="$WORK/c265-coal.err"
+c265_coal_out="$(python3 -B "$YT" board writes --board "$C265_DIR" --changes - 2>"$c265_coal_err" <<'EOF'
+{"chat-dup-pr10": {"column": "you", "url": "https://github.com/acme/app/pull/10", "title": "PR 10 更新", "ask": "再確認", "detail": "おすすめ: 待つ\n根拠: `a.py:5`\n読んだもの: a.py", "choices": ["待つ"], "rank": 1, "rankReason": "r"}}
+EOF
+)"
+check "#265-2: 同じ url の項目を新しい別 ID で足そうとすると既存項目（pr-acme-app-10）への update に統合され警告が出る" \
+  "$(jq -r '[length, .[0].op, .[0].doc_id] | join("|")' <<<"$c265_coal_out")|$(grep -c '警告: chat-dup-pr10' "$c265_coal_err")" \
+  "1|update|pr-acme-app-10|1" yes
+
+# 3) スラッシュ入りリリースタグ（releases/tag/comp/v1 と releases/tag/comp/v2）が誤統合されず、write_db 失敗後の新しい read_db 書き出しで claims が再同期する
+cat >"$C265_DIR/rel-comp-v1.json" <<'EOF'
+{"title":"Release comp/v1","no":11,"column":"you","url":"https://github.com/acme/app/releases/tag/comp/v1","ask":"確認","detail":"おすすめ: 待つ\n根拠: `a.py:1`\n読んだもの: a.py","choices":["待つ"],"rank":1,"rankReason":"r","handledAt":""}
+EOF
+c265_slash_out="$(python3 -B "$YT" board writes --board "$C265_DIR" --changes - 2>/dev/null <<'EOF'
+{"rel-comp-v2": {"column": "you", "url": "https://github.com/acme/app/releases/tag/comp/v2", "title": "Release comp/v2", "ask": "確認", "detail": "おすすめ: 待つ\n根拠: `a.py:2`\n読んだもの: a.py", "choices": ["待つ"], "rank": 2, "rankReason": "r"}}
+EOF
+)"
+rm -f "$C265_DIR/rel-comp-v1.json"
+python3 -c 'import os, time; p = os.environ["P"]; t = time.time() + 1.0; os.utime(p, (t, t))' P="$C265_DIR/_seq.json"
+c265_resync_w="$(BOARD_GUARD_BOARD_ID=b265 BOARD_GUARD_STATE_DIR="$WORK/guard265" python3 -B "$YT" board writes --board "$C265_DIR" --changes - 2>/dev/null <<'EOF'
+{"pr-acme-app-12": {"column": "you", "url": "https://github.com/acme/app/pull/12", "title": "PR 12", "ask": "マージする？", "detail": "おすすめ: 待つ\n根拠: `a.py:3`\n読んだもの: a.py", "choices": ["待つ"], "rank": 2, "rankReason": "r"}}
+EOF
+)"
+c265_resync_req="$(jq -nc --argjson w "$c265_resync_w" '{session_id:"s2",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/b265",db_op:"batch",writes:$w}}')"
+c265_resync_d="$(BOARD_GUARD_BOARD_ID=b265 BOARD_GUARD_STATE_DIR="$WORK/guard265" python3 -B "$YT" hook board-guard <<<"$c265_resync_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+check "#265-3: スラッシュ入りリリースタグは別対象として新規 set になり、write_db 失敗後の新しい read_db で予約台帳が再同期して次の #11 が通る" \
+  "$(jq -r '.[] | select(.doc_id=="rel-comp-v2") | .op' <<<"$c265_slash_out")|${c265_resync_d}" \
+  "set|none" yes
+
 exit "$FAILED"
