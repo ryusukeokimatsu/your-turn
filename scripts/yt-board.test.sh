@@ -1351,4 +1351,33 @@ w262_wait_out="$(echo '{"pr-w": {"column": "waiting", "waitFor": "https://github
 check "#262-2: WAITING のまま waitFor だけ別の対象に変える更新では不要な column 再送をしない" \
   "$(jq -r '.[] | select(.doc_id=="pr-w") | (.data | has("column") | tostring) + "|" + .data.waitFor' <<<"$w262_wait_out")" "false|https://github.com/acme/app/pull/2 レビュー完了" yes
 
+# --- 会話「答えた」時の board mark-sent と board-guard 検証 ---
+MS_DIR="$WORK/mark-sent-board"
+mkdir -p "$MS_DIR"
+ms_now="$(python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+cat >"$MS_DIR/item-unlocked.json" <<EOF
+{"title":"未ロック返事","column":"you","ask":"進める？","repliedAt":"2026-12-18T01:00:00Z","handledAt":"","reply":"はい"}
+EOF
+cat >"$MS_DIR/item-already-sent.json" <<EOF
+{"title":"送信済み","column":"you","ask":"進める？","repliedAt":"2026-12-18T01:00:00Z","handledAt":"","sentAt":"2026-12-18T01:01:00Z","sentRepliedAt":"2026-12-18T01:00:00Z","reply":"はい"}
+EOF
+cat >"$MS_DIR/item-dispatched.json" <<EOF
+{"title":"配送済み","column":"waiting","ask":"作業中","waitFor":"session_1","repliedAt":"2026-12-18T01:00:00Z","handledAt":"","forwardedAt":"2026-12-18T01:00:00Z","reply":"はい"}
+EOF
+cat >"$MS_DIR/item-handled.json" <<EOF
+{"title":"処理済み","column":"done","ask":"完了","repliedAt":"2026-12-18T01:00:00Z","handledAt":"2026-12-18T01:00:00Z","reply":"はい"}
+EOF
+ms_out="$(BOARD_GUARD_BOARD_ID=bms BOARD_GUARD_STATE_DIR="$WORK/guard-ms" python3 -B "$YT" board mark-sent --board "$MS_DIR" --now "$ms_now")"
+ms_req="$(jq -nc --argjson w "$ms_out" '{session_id:"bms",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/bms",db_op:"batch",writes:$w}}')"
+ms_bg="$(BOARD_GUARD_BOARD_ID=bms BOARD_GUARD_STATE_DIR="$WORK/guard-ms" python3 -B "$YT" hook board-guard <<<"$ms_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+ms_bad_relock="$(jq -nc --arg s "$ms_now" '{session_id:"bms",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/bms",db_op:"batch",writes:[{op:"update",collection:"items",doc_id:"item-already-sent",data:{sentAt:$s,sentRepliedAt:"2026-12-18T01:00:00Z"}}]}}')"
+ms_bad_forge="$(jq -nc --arg s "$ms_now" '{session_id:"bms",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/bms",db_op:"batch",writes:[{op:"update",collection:"items",doc_id:"item-unlocked",data:{sentAt:$s,sentRepliedAt:"2099-01-01T00:00:00Z"}}]}}')"
+ms_bad_mix="$(jq -nc --arg s "$ms_now" '{session_id:"bms",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/bms",db_op:"batch",writes:[{op:"update",collection:"items",doc_id:"item-unlocked",data:{sentAt:$s,sentRepliedAt:"2026-12-18T01:00:00Z",detail:"改ざん"}}]}}')"
+ms_bg_relock="$(BOARD_GUARD_BOARD_ID=bms BOARD_GUARD_STATE_DIR="$WORK/guard-ms" python3 -B "$YT" hook board-guard <<<"$ms_bad_relock" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+ms_bg_forge="$(BOARD_GUARD_BOARD_ID=bms BOARD_GUARD_STATE_DIR="$WORK/guard-ms" python3 -B "$YT" hook board-guard <<<"$ms_bad_forge" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+ms_bg_mix="$(BOARD_GUARD_BOARD_ID=bms BOARD_GUARD_STATE_DIR="$WORK/guard-ms" python3 -B "$YT" hook board-guard <<<"$ms_bad_mix" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+check "mark-sent は未処理・未ロックの REPLIED 項目だけを PROCESSING にロックし（15 分経過済みの既存ロックは延長せず）、偽装 sentRepliedAt・再ロック・他欄混在は deny する" \
+  "$(jq -r '[length, .[0].doc_id, .[0].data.sentRepliedAt] | join("|")' <<<"$ms_out")|${ms_bg}|${ms_bg_relock}|${ms_bg_forge}|${ms_bg_mix}" \
+  "1|item-unlocked|2026-12-18T01:00:00Z|none|deny|deny|deny" yes
+
 exit "$FAILED"

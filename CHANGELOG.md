@@ -2,6 +2,13 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [4.4.7] - 2026-12-18
+
+### 改善
+- **GitHub Actions のワークフロー実行（`gh workflow run`・`dispatches` API）と環境承認（`pending_deployments` API）を `action: "deploy"` として停止ゲートと承認消費に対応させました**（`scripts/yt/stop_gate.py`・`scripts/yt/approval.py`・`docs/threat-model.md`）: `choiceBindings` の `{"action": "deploy", "target": "<owner>/<repo>"}`（複数段階は `"count"` 指定可）またはワークフロー限定の `{"action": "deploy", "target": "gh-workflow:<owner>/<repo>:<workflow>"}` で 1 操作ずつ承認・消費でき、`pending_deployments` が `external_post (opaque)` 扱いで通らなかった問題を解消しました（`gh run cancel` は日常の CI 停止を妨げないよう対象外のまま維持しています）。
+- **PR のマージ承認後に `Update branch`（`base` の取り込み）で head SHA が進んだとき、PR 自身の変更差分が不変かつ現在 head の CI が緑であればボードでの選び直しなしにマージできるようにしました**（`scripts/yt/packs/github.py`・`scripts/yt/approval.py`・`scripts/yt/exec_op.py`・`skills/board/playbooks/answer.md`）: 空白やバイナリ変化を見逃す `git patch-id` ではなく、`index` 行と `@@` の行位置のみを正規化した 3-dot diff 比較（`compare/{base}...{approved}` 対 `compare/{base}...{current}`）と祖先関係・CI 全通過をすべて満たすときだけ通し、未承認のコード変更や取り込み後の CI 失敗は引き続き止めます。
+- **会話で「答えた」と送ったときも、ボード上の未ロック `REPLIED` 項目を `PROCESSING` にして処理中の編集をロックするようにしました**（`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`skills/board/playbooks/answer.md`・`skills/board/assets/board.html`）: `yt.py board mark-sent --board <フォルダ> --out <出力>` を追加し、`board-guard` は未処理項目の `repliedAt` と一致する現在時刻の `{sentAt, sentRepliedAt}` 単独 `update` のみを許可します（「Send to Claude」でロック済みの場合は空配列を返し余分な書き込みを行いません）。
+
 ## [4.4.6] - 2026-12-18
 
 ### 修正

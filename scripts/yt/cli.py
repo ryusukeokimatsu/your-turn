@@ -30,7 +30,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("-V", "--version", action="version", version=f"your-turn {_plugin_version()}")
     sub = p.add_subparsers(dest="group", required=True)
-    sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/receipt)", add_help=False)
+    sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/mark-sent/receipt)", add_help=False)
     sub.add_parser("check", help="ボードと発生源の突き合わせ (missing/woken/done)", add_help=False)
     sub.add_parser("approval", help="ボードの返事からの 1 回きりの承認記録 (grant/status/resolve/revoke)", add_help=False)
     sub.add_parser("exec", help="ボードで承認済みの操作を承認記録から直接実行", add_help=False)
@@ -117,7 +117,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         from yt import approval
         from yt.packs import github as github_pack
 
-        return approval.main(rest, pr_meta_fetcher=github_pack.fetch_pr_meta if pack_enabled("github", default=True) else None)
+        gh_on = pack_enabled("github", default=True)
+        return approval.main(
+            rest,
+            pr_meta_fetcher=github_pack.fetch_pr_meta if gh_on else None,
+            diff_checker=github_pack.verify_pr_diff_unchanged if gh_on else None,
+        )
     if group == "exec":
         from yt import exec_op
 
@@ -128,6 +133,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             fetchers = {
                 "meta": github_pack.fetch_pr_meta,
                 "ci": github_pack.pr_checks_green,
+                "diff_ok": github_pack.verify_pr_diff_unchanged,
                 "release": github_pack.fetch_release_meta,
             }
         return exec_op.main(rest, fetchers=fetchers)
@@ -257,7 +263,12 @@ def _run_hook(hc: str) -> int:
         from yt.packs import github as github_pack
 
         gh_on = pack_enabled("github", default=True)
-        fetchers = {"meta": github_pack.fetch_pr_meta, "ci": github_pack.pr_checks_green, "me": github_pack.current_login} if gh_on else {}
+        fetchers = {
+            "meta": github_pack.fetch_pr_meta,
+            "ci": github_pack.pr_checks_green,
+            "diff_ok": github_pack.verify_pr_diff_unchanged,
+            "me": github_pack.current_login,
+        } if gh_on else {}
         from yt import worker_mode
 
         return worker_mode.wrap(lambda: stop_gate.main(fetchers=fetchers, bot_check=github_pack.is_own_pr_bot_only_thread if gh_on else None))

@@ -461,24 +461,60 @@ def _missing_todo_rank(
     )
 
 
+def _is_valid_mark_sent(
+    entry: Dict[str, Any],
+    ref_now: float,
+    existing_items: Optional[Dict[str, Dict[str, Any]]],
+) -> bool:
+    """会話の「答えた」で yt.py board mark-sent が出す PROCESSING ロック更新（sentAt + sentRepliedAt のみ）か。"""
+    if entry.get("op") != "update":
+        return False
+    d = entry.get("data")
+    if not isinstance(d, dict) or set(d.keys()) != {"sentAt", "sentRepliedAt"}:
+        return False
+    sent_at, sent_rep = d.get("sentAt"), d.get("sentRepliedAt")
+    if not isinstance(sent_at, str) or not isinstance(sent_rep, str) or not sent_at.strip() or not sent_rep.strip():
+        return False
+    sent_ep = _parse_iso_epoch(sent_at)
+    if sent_ep is None or _parse_iso_epoch(sent_rep) is None or abs(sent_ep - ref_now) > SKEW_SECONDS:
+        return False
+    doc_id = str(entry.get("doc_id") or "")
+    old = existing_items.get(doc_id) if isinstance(existing_items, dict) else None
+    if not isinstance(old, dict):
+        return False
+    old_rep = str(old.get("repliedAt") or "").strip()
+    old_hnd = str(old.get("handledAt") or "").strip()
+    old_fwd = str(old.get("forwardedAt") or "").strip()
+    if not old_rep or (old_hnd and iso_ge(old_hnd, old_rep)):
+        return False
+    if old_fwd and ((old.get("column") != "done" and iso_ge(old_fwd, old_rep)) or not old_hnd or iso_gt(old_fwd, old_hnd)):
+        return False
+    old_s_at = str(old.get("sentAt") or "").strip()
+    old_s_rep = str(old.get("sentRepliedAt") or "").strip()
+    if old_s_at and old_s_rep and iso_ge(old_s_rep, old_rep):
+        return False
+    return sent_rep.strip() == old_rep
+
+
 def validate_write_docs(
     docs: List[Dict[str, Any]],
     now_epoch: Optional[float] = None,
     existing_items: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> tuple:
     """書き込みドキュメント一覧を検証し (reply_lines, hard_problems, soft_problems) を返す。"""
+    ref_now = float(time.time() if now_epoch is None else now_epoch)
     reply_lines: List[str] = []
     for entry in docs:
         doc_id = entry["doc_id"]
         d = entry["data"]
-        if any(k in d for k in FORBIDDEN_USER_FIELDS):
+        if any(k in d for k in FORBIDDEN_USER_FIELDS) and not _is_valid_mark_sent(entry, ref_now, existing_items):
             reply_lines.append(
-                f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies・replyId、送った印の sentAt・sentRepliedAt、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する。書き込みから外す（今ある項目は update で書く。board の scripts/yt.py board writes）"
+                f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies・replyId、送った印の sentAt・sentRepliedAt、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する（会話の『答えた』による PROCESSING ロックは scripts/yt.py board mark-sent を使う）。書き込みから外す（今ある項目は update で書く。board の scripts/yt.py board writes）"
             )
     if reply_lines:
         return reply_lines, [], []
 
-    limit = int(time.time() if now_epoch is None else now_epoch) + SKEW_SECONDS
+    limit = int(ref_now) + SKEW_SECONDS
     hard_problems: List[str] = []
     batch_ts: Dict[str, Dict[str, str]] = {}
     working_existing: Optional[Dict[str, Dict[str, Any]]] = (

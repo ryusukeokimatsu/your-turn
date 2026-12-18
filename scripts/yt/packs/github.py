@@ -133,6 +133,111 @@ def fetch_release_meta(owner: str, repo: str, tag: str, timeout: float = 6.0) ->
     return data if isinstance(data, dict) else None
 
 
+def _check_compare_caught_up(owner: str, repo: str, left_ref: str, right_ref: str, timeout: float) -> bool:
+    if timeout <= 0.05:
+        return False
+    cmp_jq = '{status: (.status // ""), behind_by: (.behind_by // -1)} | tojson'
+    cmp_raw = gh(["api", f"repos/{owner}/{repo}/compare/{left_ref}...{right_ref}", "--jq", cmp_jq], timeout=timeout)
+    if not cmp_raw:
+        return False
+    try:
+        cmp_obj = json.loads(cmp_raw.strip())
+    except ValueError:
+        return False
+    if not isinstance(cmp_obj, dict):
+        return False
+    try:
+        behind_val = int(cmp_obj.get("behind_by", cmp_obj.get("behind", -1)))
+    except (TypeError, ValueError):
+        return False
+    return str(cmp_obj.get("status") or "") in ("ahead", "identical") and behind_val == 0
+
+
+_DIFF_INDEX_RE = re.compile(rb"^index [0-9a-f]+\.\.[0-9a-f]+(?: ([0-7]+))?$")
+_DIFF_HUNK_RE = re.compile(rb"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(.*)$")
+
+
+def _canonicalize_pr_diff(raw: bytes) -> bytes:
+    """base 取り込み（Update branch）で変わる index の blob ID と @@ ハンク行位置だけを正規化し、変更行・空白・改行コード・バイナリ・権限は完全に保持する。"""
+    if not raw or not raw.strip():
+        return b""
+    lines = raw.split(b"\n")
+    blocks: List[List[bytes]] = []
+    cur: List[bytes] = []
+    for ln in lines:
+        if ln.startswith(b"diff --git ") and cur:
+            blocks.append(cur)
+            cur = [ln]
+        else:
+            cur.append(ln)
+    if cur:
+        blocks.append(cur)
+    out: List[bytes] = []
+    for blk in blocks:
+        has_hunk = any(_DIFF_HUNK_RE.match(ln) for ln in blk)
+        is_binary = any(ln.startswith((b"Binary files ", b"GIT binary patch")) for ln in blk)
+        if not has_hunk or is_binary:
+            out.extend(blk)
+            continue
+        for ln in blk:
+            m_idx = _DIFF_INDEX_RE.match(ln)
+            if m_idx:
+                mode = m_idx.group(1)
+                out.append(b"index " + mode if mode else b"index")
+                continue
+            m_hk = _DIFF_HUNK_RE.match(ln)
+            if m_hk:
+                old_c = m_hk.group(1) or b"1"
+                new_c = m_hk.group(2) or b"1"
+                tail = m_hk.group(3) or b""
+                out.append(b"@@ -" + old_c + b" +" + new_c + b" @@" + tail)
+                continue
+            out.append(ln)
+    return b"\n".join(out)
+
+
+def verify_pr_diff_unchanged(
+    owner: str,
+    repo: str,
+    num: str,
+    base_ref: str,
+    approved_sha: str,
+    current_sha: str,
+    timeout: float = 6.0,
+    base_sha: str = "",
+) -> bool:
+    """承認済み head SHA から現在 head SHA への変化が、現在の base を取り込んだ上で PR の変更差分不変かを検証する（失敗時は fail-closed で False）。"""
+    _ = num
+    app = (approved_sha or "").strip().lower()
+    cur = (current_sha or "").strip().lower()
+    bref = (base_ref or "").strip()
+    bsha = (base_sha or "").strip().lower()
+    if not FULL_HEX_OID_RE.fullmatch(app) or not FULL_HEX_OID_RE.fullmatch(cur) or not bref or timeout <= 0.1:
+        return False
+    pin_base = bsha if (FULL_HEX_OID_RE.fullmatch(bsha) and set(bsha) != {"0"} and bsha not in (app, cur)) else bref
+    t0 = time.monotonic()
+    if not _check_compare_caught_up(owner, repo, app, cur, min(2.0, timeout)):
+        return False
+    rem0 = timeout - (time.monotonic() - t0)
+    if rem0 <= 0.1 or not _check_compare_caught_up(owner, repo, pin_base, cur, min(2.0, rem0)):
+        return False
+    rem1 = timeout - (time.monotonic() - t0)
+    if rem1 <= 0.1:
+        return False
+    diff_old = gh_bytes(["api", "-H", "Accept: application/vnd.github.v3.diff", f"repos/{owner}/{repo}/compare/{pin_base}...{app}"], timeout=min(2.5, rem1))
+    if not diff_old or not diff_old.strip():
+        return False
+    rem2 = timeout - (time.monotonic() - t0)
+    if rem2 <= 0.1:
+        return False
+    diff_new = gh_bytes(["api", "-H", "Accept: application/vnd.github.v3.diff", f"repos/{owner}/{repo}/compare/{pin_base}...{cur}"], timeout=min(2.5, rem2))
+    if not diff_new or not diff_new.strip():
+        return False
+    c_old = _canonicalize_pr_diff(diff_old)
+    c_new = _canonicalize_pr_diff(diff_new)
+    return bool(c_old and c_old == c_new)
+
+
 class GitHubBoardProvider:
     """board_check 向けの GitHub 照会プロバイダ。"""
 
