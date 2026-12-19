@@ -80,7 +80,7 @@ def _pkg_install_hint(cmd: str) -> str:
 
 def _cmd_why(cmd: str) -> str:
     if cmd == "python3":
-        return "統合 CLI（scripts/yt.py）・全フック（session-start / board-guard / path-guard / post-bash / post-bash-failure / stop-check）・設定点検・集計に必要です"
+        return "統合 CLI（scripts/yt.py）・全フック（session-start / board-guard / path-guard / stop-check）・設定点検・集計に必要です"
     return "YOUR TURN!!! の基本動作に必要です"
 
 
@@ -454,8 +454,8 @@ def _check_hooks_json(hooks_data: Any) -> Optional[str]:
         ss_cmd
         and find_cmd("PreToolUse", "^(Artifact|ArtifactData)$", "board-guard", require_on_failure="block")
         and find_cmd("PreToolUse", "^(Edit|Write|MultiEdit)$", "path-guard", require_on_failure="block")
-        and find_cmd("PostToolUse", "Bash", "post-bash")
-        and find_cmd("PostToolUseFailure", "Bash", "post-bash-failure")
+        and "PostToolUse" not in hooks
+        and "PostToolUseFailure" not in hooks
         and find_cmd("Stop", None, "stop-check")
     ):
         return ss_cmd

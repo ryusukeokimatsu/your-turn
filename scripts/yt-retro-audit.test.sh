@@ -167,4 +167,34 @@ hk_v6="$(env -u STOP_LOG_FILE YOUR_TURN_STATE_DIR="$WORK/v6-state" python3 -B "$
 check "v6.0.0: STOP_LOG_FILE 未指定時は ~/.your-turn/state/stop-log.jsonl 出力フックのみ zeroFireHooks 対象になり別先フックは unverified になる" \
   "$(jq -r '[(.zeroFireHooks | join(",")), (.unverifiedLogHooks | join(","))] | join("|")' <<<"$hk_v6")" "v6-hook|old-hook"
 
+# v7.0.0: --out-messages による 1 パス発言抽出（システム自動注入タグ除去）と旧スキル名・相対脱出除外
+mkdir -p "$WORK/v7-proj/p" "$WORK/v7-skills/board" "$WORK/v7-skills/review" "$WORK/v7-skills/work"
+printf '# board\n' >"$WORK/v7-skills/board/SKILL.md"
+printf '# review\n' >"$WORK/v7-skills/review/SKILL.md"
+printf '# work\n' >"$WORK/v7-skills/work/SKILL.md"
+cat >"$WORK/v7-proj/p/s1.jsonl" <<'EOF'
+{"type":"assistant","timestamp":"2026-12-02T01:00:00Z","message":{"content":[{"type":"text","text":"前の返答"},{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"your-turn:flow-board"}},{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"/Users/example/.claude/plugins/cache/your-turn/other-plugin/2.0.0/skills/review/SKILL.md"}},{"type":"tool_use","id":"t3","name":"Agent","input":{"prompt":"unrelated:review and work スキルに従って進める"}}]}}
+{"type":"user","timestamp":"2026-12-02T01:00:10Z","origin":{"kind":"human"},"message":{"content":"<artifact-view-context artifact=\"a1\">{\"mode\":\"view\"}</artifact-view-context>"}}
+{"type":"user","timestamp":"2026-12-02T01:01:00Z","origin":{"kind":"human"},"message":{"content":"<artifact-view-context artifact=\"a1\">{\"mode\":\"view\"}</artifact-view-context>\n答えた！"}}
+{"type":"user","timestamp":"2026-12-02T01:02:00Z","origin":{"kind":"human"},"message":{"content":"<command-message>your-turn:help</command-message> <command-name>/your-turn:help</command-name>"}}
+EOF
+v7_json="$(python3 -B "$YT" retro audit --since 2026-12-02 --tz Z --projects "$WORK/v7-proj" --skills "$WORK/v7-skills" --claude-json "$WORK/claude.json" --mcp-json "$WORK/mcp.json" --settings "$WORK/settings.json" --out-messages "$WORK/v7-msgs.jsonl" --json)"
+check "v7.0.0: --out-messages でシステムタグ単体行を除外して人の発言を抽出し、旧名 flow-board・Agent 依頼文スキルを認識・他プラグイン cache を除外する" \
+  "$(jq -r '[.messagesCount, (.unusedSkills | join(","))] | join("|")' <<<"$v7_json")|$(jq -r '[.before, .text] | join("|")' "$WORK/v7-msgs.jsonl")" \
+  "1|review|前の返答|答えた！"
+
+sf_filter="$(PYTHONPATH="$ROOT/scripts" python3 -B - <<'PY'
+from yt.retro_audit import extract_skill_files
+own = {"board", "work"}
+res = (
+    extract_skill_files("cat skills/board/playbooks/$f.md", own)
+    + extract_skill_files("cat skills/board/playbooks/*.md", own)
+    + extract_skill_files("cat skills/board/playbooks/../../../README.md", own)
+    + extract_skill_files("cat skills/board/playbooks/answer.md", own)
+)
+print(",".join(res))
+PY
+)"
+check "v7.0.0: 未展開変数・glob・相対脱出パスをスキルファイル読込から除外する" "$sf_filter" "board/playbooks/answer.md"
+
 exit "$FAILED"

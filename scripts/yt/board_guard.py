@@ -956,7 +956,7 @@ def validate_write_docs(
             and RECOMMEND_RE.search(rec_detail)
             and (entry["op"] == "set" or any(k in d for k in ("detail", "choices", "recommendedChoice", "column")))
         ):
-            from yt.retro_collect import extract_recommendation
+            from yt.decisions import extract_recommendation
 
             _, rec_status = extract_recommendation(
                 rec_detail,

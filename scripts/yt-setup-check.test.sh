@@ -227,11 +227,11 @@ check "hooks.json の登録が空（{}）なら NG・rc=1 にする" \
 
 mkdir -p "$WORK/partial-hooks/.claude-plugin" "$WORK/partial-hooks/hooks" "$WORK/partial-hooks/scripts"
 printf '{"name":"your-turn"}\n' >"$WORK/partial-hooks/.claude-plugin/plugin.json"
-jq 'del(.hooks.PostToolUse[] | select(.matcher == "Bash"))' "$ROOT/hooks/hooks.json" >"$WORK/partial-hooks/hooks/hooks.json"
+jq 'del(.hooks.Stop)' "$ROOT/hooks/hooks.json" >"$WORK/partial-hooks/hooks/hooks.json"
 cp "$ROOT/scripts/yt.py" "$WORK/partial-hooks/scripts/yt.py"
 cp -R "$ROOT/scripts/yt" "$WORK/partial-hooks/scripts/yt"
 out_partial_hooks="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$WORK/partial-hooks")"
-check "hooks.json から PostToolUse Bash マッチャが欠落していれば NG・rc=1 にする" \
+check "hooks.json から Stop フックが欠落していれば NG・rc=1 にする" \
   "$(grep -c '^\[NG\].*hooks\.json の登録内容が不正' <<<"$out_partial_hooks")-$(tail -n 1 <<<"$out_partial_hooks")" "1-rc=1"
 
 mkdir -p "$WORK/badcmd-hooks/.claude-plugin" "$WORK/badcmd-hooks/hooks" "$WORK/badcmd-hooks/scripts"

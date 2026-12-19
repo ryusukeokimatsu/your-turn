@@ -815,7 +815,7 @@ python3 -B - "$YT" "$SPARSE_DIR" "$WORK/sparse-changes.json" "$WORK/sparse-diffo
 import importlib.util, json, os, sys
 yt_dir = os.path.dirname(os.path.realpath(sys.argv[1]))
 sys.path.insert(0, yt_dir)
-from yt.retro_collect import compute_ask_version
+from yt.decisions import compute_ask_version
 
 bdir, full_chg_path, diff_chg_path = sys.argv[2], sys.argv[3], sys.argv[4]
 for i in range(1, 61):

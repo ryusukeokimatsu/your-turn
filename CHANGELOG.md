@@ -2,6 +2,21 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [7.0.0] - 2026-12-20
+
+### 破壊的変更（毎 Bash フックの廃止と yt retro サブコマンドの整理）
+- **`PostToolUse` / `PostToolUseFailure` の毎 `Bash` フック（`post-bash`・`post-bash-failure`）を廃止し、未 push コミット検知を `Stop` 時 1 回の増分走査へ一本化しました**（[#278](https://github.com/ryusukeokimatsu/your-turn/issues/278)・`hooks/hooks.json`・`scripts/yt/stop_check.py`・`scripts/yt/cli.py`・`scripts/yt/setup_check.py`・`skills/help/SKILL.md`・`docs/threat-model.md`）:
+  - 同梱フックは `session-start`・`board-guard`・`path-guard`・`stop-check` の 4 本になり、日常の `Bash` 実行ごとの Python プロセス起動が発生しなくなります。
+  - `stop-check` は `Stop` 発火時に `transcript_path`（および同一セッションの `subagents/*.jsonl`）の前回オフセット以降を増分走査してセッション内の `git commit` 実行ブランチを検出し、リモートへの未 push コミットが残っている場合のみ通知します。
+- **`yt.py retro` を役割とデータ源が直交する 5 サブコマンド（`insights`・`reversals`・`audit`・`record`・`watch`）へ整理しました**（[#278](https://github.com/ryusukeokimatsu/your-turn/issues/278)・`scripts/yt/decisions.py`・`scripts/yt/retro_reversals.py`・`scripts/yt/retro_audit.py`・`scripts/yt/cli.py`・`skills/retro/SKILL.md`・`skills/board/playbooks/collect.md`・`docs/`）:
+  - 旧 `retro summary`・`retro sync-decisions`・`retro nudge` を `retro insights` に統合しました（推奨採用率と非採用一覧を標準出力・JSON に含め、`--since-cursor` で前回カーソル以降の集計、`--update-cursor`・`--measured-item` でカーソル更新、`--board <dir>`・`--reconcile` でボード書き出し同期、`--nudge`・`--record` で収集末尾の振り返り促し判定を行います）。
+  - 旧 `retro collect`（`replies.jsonl` 生成と重複スキル走査）および開発者向け窓口プロファイラだった `retro metrics` を削除し、期間内の人の発言抽出は `retro audit --out-messages <path>` の 1 パス走査へ統合しました。
+  - `retro reversals` から旧 `--replies`・`--messages`・`--digest` オプションを廃止し、`~/.your-turn/state/decisions-YYYY-MM.jsonl` の直接読み取りに一本化しました。
+  - 個人の振り返り手順書・`profile.md`・外部スクリプトで旧サブコマンドを参照している場合は、`retro summary` → `retro insights`（前回カーソル以降は `--since-cursor`）、`retro sync-decisions --board` → `retro insights --board`、`retro nudge` → `retro insights --nudge`、`retro collect` → `retro audit --out-messages`、`retro metrics` → `retro audit`（スキル・フック棚卸し）または手元のトランスクリプト集計スクリプトへ置き換えてください。
+
+### 開発者向け
+- `scripts/yt/retro_collect.py` の削除に伴い、ボード回答抽出・推奨照合・`compute_ask_version` 等の共有ヘルパーを `scripts/yt/decisions.py`（`board.py`・`board_guard.py`・`retro_reversals.py` から参照）へ、スキル利用判定と人の発言抽出ヘルパーを `scripts/yt/retro_audit.py` へ移しました。
+
 ## [6.0.0] - 2026-12-19
 
 ### 破壊的変更（設定と内部状態の `~/.your-turn/` 配下への一元化）

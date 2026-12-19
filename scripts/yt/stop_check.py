@@ -1,6 +1,8 @@
-"""Stop hook checking unpushed commits on upstream-tracked repos committed in session."""
+"""Stop hook checking unpushed commits on repos committed during the session via incremental transcript scan."""
 from contextlib import contextmanager
+import datetime
 import fcntl
+import glob
 import hashlib
 import json
 import os
@@ -10,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from yt.config import config_paths, state_dir
 
@@ -24,6 +26,7 @@ COMMIT_VALUE_OPTS = {
 COMMIT_SHORT_VALUE_CHARS = {"m", "F", "C", "c", "t"}
 NON_COMMIT_FLAGS = {"--dry-run", "--short", "--porcelain", "--long", "-h", "--help"}
 SESSION_TTL_SECONDS = 7 * 86400
+MAX_PENDING_TOOLS = 64
 
 
 def _stop_check_dir() -> str:
@@ -58,11 +61,13 @@ def _session_lock(lock_path: str) -> Iterator[None]:
             fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
 
-def _purge_old_sessions(d: str, now_ts: float) -> None:
+def _purge_old_sessions(d: str, now_ts: float, keep_prefix: str = "") -> None:
     if not os.path.isdir(d):
         return
     for fn in os.listdir(d):
-        if not fn.endswith((".json", ".asked")):
+        if not fn.endswith((".json", ".asked", ".lock")):
+            continue
+        if keep_prefix and fn in (f"{keep_prefix}.json", f"{keep_prefix}.asked", f"{keep_prefix}.lock"):
             continue
         p = os.path.join(d, fn)
         try:
@@ -70,6 +75,22 @@ def _purge_old_sessions(d: str, now_ts: float) -> None:
                 os.unlink(p)
         except OSError:
             pass
+
+
+def _parse_iso_epoch(ts: object) -> Optional[float]:
+    if not isinstance(ts, str) or not ts.strip():
+        return None
+    s = ts.strip()
+    if s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
+    s = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1)[:6]).ljust(6, "0"), s, count=1)
+    try:
+        dt = datetime.datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return None
 
 
 def _split_segments(command: str) -> List[List[str]]:
@@ -145,10 +166,7 @@ def extract_git_commit_dirs(command: str, base_cwd: str) -> List[str]:
                     has_dry = True
                     break
                 if opt in COMMIT_VALUE_OPTS:
-                    if k + 1 < len(rest):
-                        k += 2
-                    else:
-                        k += 1
+                    k += 2 if k + 1 < len(rest) else 1
                     continue
                 if opt.startswith("--") and any(opt.startswith(o + "=") for o in COMMIT_VALUE_OPTS if o.startswith("--")):
                     k += 1
@@ -206,7 +224,11 @@ def _git_head_branch_ref(repo_dir: str) -> str:
     return ref if ref.startswith("refs/heads/") else ""
 
 
-def _recent_committed_branch_refs(repo_dir: str, now_ts: float) -> List[str]:
+def _committed_branch_refs_since(
+    repo_dir: str,
+    since_ts: float,
+    until_ts: Optional[float] = None,
+) -> List[str]:
     refs: List[str] = []
     seen_refs = set()
     head_ref = _git_head_branch_ref(repo_dir)
@@ -236,7 +258,7 @@ def _recent_committed_branch_refs(repo_dir: str, now_ts: float) -> List[str]:
 
     try:
         lg = subprocess.run(
-            ["git", "-C", repo_dir, "log", "-g", "-n", "10", "--date=unix", "--format=%gd%x09%gs", "HEAD"],
+            ["git", "-C", repo_dir, "log", "-g", "-n", "500", "--date=unix", "--format=%gd%x09%gs", "HEAD"],
             capture_output=True,
             text=True,
             timeout=3,
@@ -251,19 +273,21 @@ def _recent_committed_branch_refs(repo_dir: str, now_ts: float) -> List[str]:
             if not m_ts:
                 continue
             ts_val = float(m_ts.group(1))
-            if now_ts - ts_val > 30.0:
+            if ts_val < since_ts:
                 break
             subj_s = subj.strip()
+            m_co = re.match(r"^checkout:\s+moving\s+from\s+(\S+)\s+to\s+\S+", subj_s)
+            if m_co:
+                prev_b = m_co.group(1)
+                cur_branch = prev_b if _is_branch(prev_b) else ""
+                continue
+            if until_ts is not None and ts_val > until_ts:
+                continue
             if subj_s.startswith("commit") and _is_branch(cur_branch):
                 full_ref = f"refs/heads/{cur_branch}"
                 if full_ref not in seen_refs:
                     seen_refs.add(full_ref)
                     refs.append(full_ref)
-            else:
-                m_co = re.match(r"^checkout:\s+moving\s+from\s+(\S+)\s+to\s+\S+", subj_s)
-                if m_co:
-                    prev_b = m_co.group(1)
-                    cur_branch = prev_b if _is_branch(prev_b) else ""
     except (OSError, subprocess.TimeoutExpired):
         return []
     return refs
@@ -283,83 +307,135 @@ def _normalize_repo_map(raw_repos: object) -> Dict[str, List[str]]:
     return out
 
 
-def record_commit_from_post(
-    payload: Dict[str, object], fallback_cwd: str = "", require_recent_ref: bool = False
-) -> int:
-    """Record committed repositories and branch refs seen during PostToolUse(Bash)."""
-    if str(payload.get("tool_name") or "") != "Bash":
-        return 0
-    tool_input = payload.get("tool_input")
-    if not isinstance(tool_input, dict):
-        return 0
-    command = str(tool_input.get("command") or "")
+def _record_commit_invocation(
+    repo_map: Dict[str, List[str]],
+    command: str,
+    base_cwd: str,
+    since_ts: float,
+    require_recent_ref: bool,
+    until_ts: Optional[float] = None,
+) -> None:
     if "commit" not in command:
-        return 0
-    base_cwd = str(payload.get("cwd") or fallback_cwd or os.getcwd())
+        return
     dirs = extract_git_commit_dirs(command, base_cwd)
     if not dirs:
-        return 0
-
-    now_ts = time.time()
-    found: Dict[str, List[str]] = {}
+        return
     for d in dirs:
         top = _git_toplevel(d)
         if not top:
             continue
-        brefs = _recent_committed_branch_refs(top, now_ts)
+        brefs = _committed_branch_refs_since(top, since_ts, until_ts=until_ts)
         if not brefs:
             if require_recent_ref:
                 continue
             hb = _git_head_branch_ref(top)
             if hb:
                 brefs = [hb]
-        refs = found.setdefault(top, [])
-        for bref in brefs:
-            if bref and bref not in refs:
-                refs.append(bref)
-    if not found:
-        return 0
+        if not brefs:
+            continue
+        cur_refs = set(repo_map.get(top, []))
+        cur_refs.update(brefs)
+        repo_map[top] = sorted(cur_refs)
 
-    sess_id = str(payload.get("session_id") or "")
-    sfile, _, lock_path = _session_files(sess_id)
-    sdir = os.path.dirname(sfile)
-    os.makedirs(sdir, mode=0o700, exist_ok=True)
-    with _session_lock(lock_path):
-        _purge_old_sessions(sdir, time.time())
-        repo_map: Dict[str, List[str]] = {}
-        if os.path.isfile(sfile):
-            try:
-                with open(sfile, encoding="utf-8") as f:
-                    data = json.load(f)
-                if isinstance(data, dict):
-                    repo_map = _normalize_repo_map(data.get("repos"))
-            except Exception:
-                repo_map = {}
 
-        for rpath, new_refs in found.items():
-            cur_refs = set(repo_map.get(rpath, []))
-            cur_refs.update(new_refs)
-            repo_map[rpath] = sorted(cur_refs)
+def _transcript_targets(transcript_path: str) -> List[str]:
+    if not transcript_path:
+        return []
+    tp = os.path.abspath(os.path.expanduser(transcript_path))
+    targets: List[str] = []
+    if os.path.isfile(tp):
+        targets.append(tp)
+    if tp.endswith(".jsonl"):
+        sub_dir = os.path.join(tp[:-6], "subagents")
+        if os.path.isdir(sub_dir):
+            targets.extend(sorted(glob.glob(os.path.join(sub_dir, "*.jsonl"))))
+    return targets
 
-        fd, tmp = tempfile.mkstemp(prefix=".sc.", suffix=".tmp", dir=sdir)
+
+def _scan_transcript_file(
+    path: str,
+    prev_offset: int,
+    pending_tools: Dict[str, Dict[str, Any]],
+    repo_map: Dict[str, List[str]],
+    fallback_cwd: str,
+    default_since_ts: float,
+) -> int:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return prev_offset
+    start = prev_offset if 0 <= prev_offset <= st.st_size else 0
+    if start == st.st_size:
+        return start
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            chunk = f.read()
+    except OSError:
+        return prev_offset
+    last_nl = chunk.rfind(b"\n")
+    if last_nl < 0:
+        return start
+    complete = chunk[: last_nl + 1]
+    new_offset = start + last_nl + 1
+
+    for raw_line in complete.splitlines():
+        if not raw_line.strip():
+            continue
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"repos": repo_map, "updatedAt": time.time()}, f, ensure_ascii=False)
-                f.write("\n")
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, sfile)
-        except Exception:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-            raise
-    return len(found)
+            obj = json.loads(raw_line.decode("utf-8", errors="ignore"))
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        row_cwd = str(obj.get("cwd") or fallback_cwd or os.getcwd())
+        row_ts = _parse_iso_epoch(obj.get("timestamp"))
+        msg = obj.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, list):
+            continue
+        for blk in content:
+            if not isinstance(blk, dict):
+                continue
+            btype = blk.get("type")
+            if btype == "tool_use" and blk.get("name") == "Bash":
+                inp = blk.get("input")
+                cmd = str(inp.get("command") or "") if isinstance(inp, dict) else ""
+                if "commit" not in cmd:
+                    continue
+                tid = str(blk.get("id") or "").strip()
+                since_ts = (row_ts - 5.0) if row_ts is not None else default_since_ts
+                entry = {"command": cmd, "cwd": row_cwd, "since_ts": since_ts}
+                if tid:
+                    pending_tools[tid] = entry
+                    if len(pending_tools) > MAX_PENDING_TOOLS:
+                        oldest = next(iter(pending_tools))
+                        pending_tools.pop(oldest, None)
+                else:
+                    _record_commit_invocation(repo_map, cmd, row_cwd, since_ts, require_recent_ref=False)
+            elif btype == "tool_result":
+                tid = str(blk.get("tool_use_id") or "").strip()
+                if not tid or tid not in pending_tools:
+                    continue
+                entry = pending_tools.pop(tid)
+                is_err = blk.get("is_error") is True
+                until_ts = (row_ts + 1.0) if row_ts is not None else None
+                _record_commit_invocation(
+                    repo_map,
+                    str(entry.get("command") or ""),
+                    str(entry.get("cwd") or row_cwd),
+                    float(entry.get("since_ts") or default_since_ts),
+                    require_recent_ref=is_err,
+                    until_ts=until_ts,
+                )
+    return new_offset
 
 
 def _unpushed_ref_status(repo_dir: str, ref_name: str) -> Optional[Tuple[int, str]]:
     if not os.path.isdir(repo_dir):
         return None
     target_ref = ref_name or "HEAD"
-    up_ref = target_ref[len("refs/heads/"):] if target_ref.startswith("refs/heads/") else target_ref
+    up_ref = target_ref[len("refs/heads/") :] if target_ref.startswith("refs/heads/") else target_ref
     try:
         up = subprocess.run(
             ["git", "-C", repo_dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", f"{up_ref}@{{u}}"],
@@ -408,23 +484,94 @@ def _unpushed_ref_status(repo_dir: str, ref_name: str) -> Optional[Tuple[int, st
     return count, (head_r.stdout or "").strip()
 
 
+def _save_state_atomic(sfile: str, state_obj: Dict[str, Any]) -> None:
+    sdir = os.path.dirname(sfile)
+    os.makedirs(sdir, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".sc.", suffix=".tmp", dir=sdir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(state_obj, f, ensure_ascii=False)
+            f.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, sfile)
+    except Exception:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        raise
+
+
 def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
     """Return block reason if unpushed commits exist in session-committed repos, else None."""
     if not os.path.isfile(config_paths()[0]):
         return None
     if payload.get("stop_hook_active") is True:
         return None
+
+    now_ts = time.time()
     sess_id = str(payload.get("session_id") or "")
+    fallback_cwd = str(payload.get("cwd") or os.getcwd())
+    transcript_path = str(payload.get("transcript_path") or "")
     sfile, asked_file, lock_path = _session_files(sess_id)
-    if not os.path.isfile(sfile):
+    sdir = os.path.dirname(sfile)
+    keep_prefix = os.path.splitext(os.path.basename(sfile))[0]
+    targets = _transcript_targets(transcript_path)
+
+    if not targets and not os.path.isfile(sfile):
         return None
+
     with _session_lock(lock_path):
-        try:
-            with open(sfile, encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            return None
-        repo_map = _normalize_repo_map(data.get("repos")) if isinstance(data, dict) else {}
+        _purge_old_sessions(sdir, now_ts, keep_prefix=keep_prefix)
+        data: Dict[str, Any] = {}
+        if os.path.isfile(sfile):
+            try:
+                with open(sfile, encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    data = loaded
+            except Exception:
+                data = {}
+
+        repo_map = _normalize_repo_map(data.get("repos"))
+        raw_offsets = data.get("offsets") if isinstance(data.get("offsets"), dict) else {}
+        offsets: Dict[str, int] = {
+            str(k): int(v) for k, v in raw_offsets.items() if isinstance(k, str) and isinstance(v, int)
+        }
+        raw_pending = data.get("pendingTools") if isinstance(data.get("pendingTools"), dict) else {}
+        pending_tools: Dict[str, Dict[str, Any]] = {
+            str(k): dict(v) for k, v in raw_pending.items() if isinstance(k, str) and isinstance(v, dict)
+        }
+        prev_updated = float(data["updatedAt"]) if isinstance(data.get("updatedAt"), (int, float)) else (now_ts - 3600.0)
+        default_since_ts = prev_updated - 5.0
+
+        changed = False
+        for tpath in targets:
+            old_off = offsets.get(tpath, 0)
+            new_off = _scan_transcript_file(
+                tpath,
+                old_off,
+                pending_tools,
+                repo_map,
+                fallback_cwd=fallback_cwd,
+                default_since_ts=default_since_ts,
+            )
+            if new_off != old_off:
+                offsets[tpath] = new_off
+                changed = True
+
+        if changed or (os.path.isfile(sfile) and repo_map != _normalize_repo_map(data.get("repos"))):
+            _save_state_atomic(
+                sfile,
+                {
+                    "repos": repo_map,
+                    "offsets": offsets,
+                    "pendingTools": pending_tools,
+                    "updatedAt": now_ts,
+                },
+            )
+
         if not repo_map:
             return None
 
@@ -449,7 +596,6 @@ def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
             except OSError:
                 pass
 
-        sdir = os.path.dirname(asked_file)
         os.makedirs(sdir, mode=0o700, exist_ok=True)
         try:
             with open(asked_file, "w", encoding="utf-8") as af:
@@ -466,26 +612,6 @@ def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
         + "\n".join(lines)
         + "\npush するか（止まる条件や委任の強さで承認が要る push はボードやユーザーに確認）、このまま止める場合は停止を続行してください。"
     )
-
-
-def _run_post_bash(failure: bool = False) -> int:
-    try:
-        if os.path.isfile(config_paths()[0]):
-            raw = sys.stdin.read()
-            payload = json.loads(raw) if raw.strip() else {}
-            if isinstance(payload, dict) and payload:
-                record_commit_from_post(payload, require_recent_ref=failure)
-    except Exception as e:
-        sys.stderr.write(f"post-bash warning: {e}\n")
-    return 0
-
-
-def main_post() -> int:
-    return _run_post_bash(False)
-
-
-def main_post_failure() -> int:
-    return _run_post_bash(True)
 
 
 def main() -> int:
