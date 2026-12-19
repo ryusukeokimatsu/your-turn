@@ -7,7 +7,7 @@ license: MIT
 
 # review（頼まれた PR をレビューする）
 
-GitHub 連携パック（`packs.github`、既定 `true`）向けのスキル。ユーザーがレビューを頼まれたほかの人の PR を読み、作者に伝える価値のある指摘だけを、短いコメントの下書きにする。始める前に未読なら `~/.config/your-turn/profile.md` があれば読み、投稿の承認は board スキルの `references/stop-rules.md`（`profile.md` に優先する規則の指定があればそちら）に従う。根拠は、コード、実行結果、原典で確かめ、確かめた事実と推測を分けて書く。
+GitHub 連携パック（`packs.github`、既定 `true`）向けのスキル。ユーザーがレビューを頼まれたほかの人の PR を読み、作者に伝える価値のある指摘だけを、短いコメントの下書きにする。始める前に未読なら `~/.your-turn/config/profile.md` があれば読み、投稿の承認は board スキルの `references/stop-rules.md`（`profile.md` に優先する規則の指定があればそちら）に従う。根拠は、コード、実行結果、原典で確かめ、確かめた事実と推測を分けて書く。
 
 対象は、ほかの人が書いた PR である。自分の PR を push する前のレビューは、リポジトリの決まりに従う。
 

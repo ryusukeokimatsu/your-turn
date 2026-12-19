@@ -2,7 +2,7 @@
 
 集める手順（[../collect.md](../collect.md) の「収集」の表）で、GitHub を任されたサブエージェントが読む。窓口は読まない。すべて読み取り専用で行う。
 
-使うツールと読む範囲は `~/.config/your-turn/profile.md` に従う。生の出力は窓口に返さず、対象ごとに 1 行（ID、題名、状態、URL と、下の各項で取るもの）または scratchpad 上の要約ファイルパスだけを返す。
+使うツールと読む範囲は `~/.your-turn/config/profile.md` に従う。生の出力は窓口に返さず、対象ごとに 1 行（ID、題名、状態、URL と、下の各項で取るもの）または scratchpad 上の要約ファイルパスだけを返す。
 
 1. **担当 Issue（GitHub Issues）**（ファイルとサブエージェント。課題の置き場が GitHub Issues のとき［collect.md の収集の 1 で選んだとき］だけ行う）: `gh search issues --assignee=@me --state=open -L 100 --json repository,title,number,url,updatedAt,labels` をファイルに書き出し、各 Issue の本文・コメント・依存関係を `gh issue view <Issue の URL> --json body,comments,assignees,labels,state,blockedBy`（サブエージェント）で読む。最後のコメントがユーザーに判断や答えを求める内容の Issue を答えを待っている質問として拾い、`blockedBy`（open のもの）や本文・コメントに未解決のブロッカー記述（`Blocked by #...` 等）があるかを確かめる
 2. **レビュー依頼**（ファイル）: `gh search prs --review-requested=@me --state=open -L 100 --json repository,title,number,url,updatedAt,author`。人が書いた PR と、bot（Renovate など）が書いた PR に分ける

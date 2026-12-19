@@ -1,6 +1,6 @@
 """フックが止めた（deny・ask・block）理由を、共有の記録ファイルへ 1 行 1 件の JSON で残す。
 
-置き場は環境変数 STOP_LOG_FILE（既定 ~/.local/state/stop-log/stop-log.jsonl）。ほかのツールのフックも同じ形式で
+置き場は環境変数 STOP_LOG_FILE（既定 ~/.your-turn/state/stop-log.jsonl）。ほかのツールのフックも同じ形式で
 追記してよい共有の置き場で、1 行は {ts, hook, tool, decision, reason（理由の 1 行目）, session_id}。
 フックの判定と出力は変えない: cli.py がフックの標準入出力を写し取り、出力を書き終えたあとにここを呼ぶ。
 ここで何が起きても黙って終わり、FIFO などの通常ファイル以外には書かず待たず、3 秒で諦める。
@@ -12,7 +12,11 @@ import signal
 import stat
 from typing import Any, Dict, List
 
-DEFAULT_PATH = "~/.local/state/stop-log/stop-log.jsonl"
+from yt.config import state_dir
+
+
+def stop_log_path(log_path: str = "") -> str:
+    return os.path.expanduser(log_path or os.environ.get("STOP_LOG_FILE") or os.path.join(state_dir(), "stop-log.jsonl"))
 
 
 class Tee:
@@ -70,7 +74,7 @@ def _line(hook: str, out: str, inp: str) -> str:
 
 
 def _write(line: str) -> None:
-    path = os.path.expanduser(os.environ.get("STOP_LOG_FILE") or DEFAULT_PATH)
+    path = stop_log_path()
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     # 置き場が FIFO などに差し替えられていても待たない（待つとフックが時間切れになり、出した判定が使われないおそれがある）
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK, 0o600)
@@ -112,7 +116,7 @@ def record(hook: str, out: str, inp: str) -> None:
 
 def stop_log_available(log_path: str = "") -> bool:
     """STOP_LOG_FILE が実在し読み取り可能かを返す（未作成・読取不能時は unknown 判定にするため）。"""
-    path = os.path.expanduser(log_path or os.environ.get("STOP_LOG_FILE") or DEFAULT_PATH)
+    path = stop_log_path(log_path)
     if not os.path.isfile(path):
         return False
     try:
@@ -123,8 +127,8 @@ def stop_log_available(log_path: str = "") -> bool:
 
 
 def summarize_stop_log(since_iso: str = "", log_path: str = "", until_iso: str = "") -> Dict[str, int]:
-    """STOP_LOG_FILE（既定 ~/.local/state/stop-log/stop-log.jsonl）の期間内フック発火件数を {hook: count} で返す。"""
-    path = os.path.expanduser(log_path or os.environ.get("STOP_LOG_FILE") or DEFAULT_PATH)
+    """STOP_LOG_FILE（既定 ~/.your-turn/state/stop-log.jsonl）の期間内フック発火件数を {hook: count} で返す。"""
+    path = stop_log_path(log_path)
     counts: Dict[str, int] = {}
     if not os.path.isfile(path):
         return counts

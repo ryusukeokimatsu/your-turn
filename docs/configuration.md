@@ -18,13 +18,13 @@
 | 場所 | 内容 |
 |---|---|
 | Claude Code Plugin | スキル群（[skills.md](skills.md)）と `hooks/hooks.json` の同梱フック（[threat-model.md](threat-model.md)） |
-| `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json` と `profile.md` を作成。個人フック `~/.claude/hooks/` は含まれない（`~/.claude/settings.json` は `setup` で Auto Mode 連携を選んだときのみ差分追加） |
+| `~/.your-turn/config/` | `/your-turn:setup` 実行時に `config.json` と `profile.md` を作成。個人フック `~/.claude/hooks/` は含まれない（`~/.claude/settings.json` は `setup` で Auto Mode 連携を選んだときのみ差分追加） |
 | `claude.ai` | 個人専用のボード用 Artifact。項目・返事履歴・アーカイブは本人の Artifact DB に保存され、再導入や別端末でも同じ `boardUrl` から復元される |
-| `~/.local/state/` | 判断履歴・ボード写し・排他ロック・未 push 検知などのローカル状態（パス一覧は [uninstall.md](uninstall.md#完全アンインストールする)） |
+| `~/.your-turn/state/` | 判断履歴・ボード写し・排他ロック・未 push 検知・停止ログなどの内部状態（パス一覧は [uninstall.md](uninstall.md#完全アンインストールする)） |
 
 ## 設定キー
 
-設定は `~/.config/your-turn/config.json` と `profile.md` に書きます（`/your-turn:setup` で差分更新するか直接編集します）。
+設定は `~/.your-turn/config/config.json` と `profile.md` に書きます（`/your-turn:setup` で差分更新するか直接編集します）。
 
 | 対象 | 書く場所 | 既定値 | 設定の書き方 |
 |---|---|---|---|
@@ -42,7 +42,7 @@
 
 ### 設定ファイルの最小例
 
-`~/.config/your-turn/config.json`:
+`~/.your-turn/config/config.json`:
 
 ```json
 {
@@ -53,7 +53,7 @@
 }
 ```
 
-`~/.config/your-turn/profile.md`:
+`~/.your-turn/config/profile.md`:
 
 ```markdown
 # YOUR TURN!!! 運用プロフィール
@@ -86,7 +86,7 @@
   "permissions": {
     "defaultMode": "auto",
     "allow": [
-      "Read(~/.config/your-turn/**)",
+      "Read(~/.your-turn/config/**)",
       "mcp__claude-code-remote__list_sessions",
       "mcp__claude-code-remote__get_session",
       "mcp__claude-code-remote__subscribe_pr_activity",

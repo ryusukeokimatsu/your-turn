@@ -2,6 +2,14 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [6.0.0] - 2026-12-19
+
+### 破壊的変更（設定と内部状態の `~/.your-turn/` 配下への一元化）
+- **`your-turn` が手元に生成・参照する設定と内部状態の既定パスを `~/.your-turn/` 配下 1 か所に集約しました**（`scripts/yt/config.py`・`scripts/yt/stop_log.py`・`scripts/yt/path_guard.py`・`skills/`・`docs/`・`README.md`・`README.en.md`・`CONTRIBUTING.md`）:
+  - 設定ファイルの既定置き場を `~/.your-turn/config/`（`config.json`・`profile.md`、旧 `~/.config/your-turn/`）へ変更しました。`path-guard` は引き続き設定の編集を本人確認（`ask`）にします。
+  - 内部状態の既定置き場を `~/.your-turn/state/`（旧 `~/.local/state/your-turn/`・`~/.local/state/board-guard/`・`~/.local/state/stop-log/stop-log.jsonl`）へ統合し、判断履歴（`decisions-*.jsonl`）・ボード写し（`board-snapshots/`）・未 push 検知（`stop-check/`）・停止ログ（`stop-log.jsonl`）をすべて同フォルダ内で管理して `path-guard` が直接編集を `deny` で遮断するようにしました。
+  - 旧パスへの自動フォールバックは持たず、アンインストール時のローカル削除は `rm -rf ~/.your-turn` の 1 コマンドで完結します。v5.x から更新する場合は、旧 `~/.config/your-turn/` を `~/.your-turn/config/` へ、旧 `~/.local/state/your-turn/`（および必要なら `stop-log.jsonl`）を `~/.your-turn/state/` へ移動し、`~/.claude/settings.json` の `permissions.allow` に `Read(~/.config/your-turn/**)` を設定している場合は `Read(~/.your-turn/config/**)` に書き換えてください。
+
 ## [5.0.6] - 2026-12-19
 
 ### 追加・改善

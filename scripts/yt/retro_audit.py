@@ -412,7 +412,13 @@ def run_audit(
                                                 py_sib = full_cand[:-3] + ".py" if full_cand.endswith(".sh") else ""
                                                 if py_sib and os.path.isfile(py_sib):
                                                     src_txt += "\n" + open(py_sib, encoding="utf-8", errors="ignore").read()
-                                                if re.search(r"stop-log|STOP_LOG_FILE|record_stop_log", src_txt):
+                                                helper_sl = os.path.join(os.path.dirname(full_cand), "stop-log.py")
+                                                if os.path.isfile(helper_sl) and os.path.realpath(helper_sl) != os.path.realpath(full_cand):
+                                                    src_txt += "\n" + open(helper_sl, encoding="utf-8", errors="ignore").read()
+                                                env_sl = bool((os.environ.get("STOP_LOG_FILE") or "").strip())
+                                                if (env_sl and re.search(r"stop-log|STOP_LOG_FILE|record_stop_log", src_txt)) or (
+                                                    not env_sl and re.search(r"\.your-turn[^\n]*stop-log|yt\.py|record_stop_log", src_txt)
+                                                ):
                                                     verified_log = True
                                             except OSError:
                                                 pass

@@ -5,6 +5,7 @@ import sys
 from typing import Dict, List, Tuple
 
 from yt.config import board_guard_state_dir, config_paths, state_dir
+from yt.stop_log import stop_log_path
 
 
 def _resolve_target(raw_path: str, cwd: str) -> str:
@@ -89,9 +90,10 @@ def _is_internal_state_file(resolved: str, sdir_real: str) -> bool:
         return False
     bn = _norm_cmp(os.path.basename(resolved))
     return (
-        bn in ("retro-state.json", ".decisions.lock", "item-snapshots.json", "resolved-approvals.jsonl")
+        bn in ("retro-state.json", ".decisions.lock", "item-snapshots.json", "resolved-approvals.jsonl", "stop-log.jsonl")
         or bn.startswith(".retro-state.")
         or bn.startswith(".item-snapshots.")
+        or bn.startswith(".stop-log.")
         or (bn.startswith("decisions-") and bn.endswith(".jsonl"))
     )
 
@@ -114,6 +116,7 @@ def evaluate(payload: Dict[str, object], fallback_cwd: str = "") -> Tuple[str, L
         ("your-turn stop-check", os.path.realpath(os.path.join(sdir_real, "stop-check"))),
         ("your-turn board-snapshots", os.path.realpath(os.path.join(sdir_real, "board-snapshots"))),
         ("board-guard state", os.path.realpath(os.path.expanduser(board_guard_state_dir()))),
+        ("your-turn stop-log", os.path.realpath(os.path.expanduser(stop_log_path()))),
     )
     cfg_file, cfg_dir, profile_file = config_paths()
     config_targets = (

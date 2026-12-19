@@ -91,6 +91,12 @@ print(b["decision"], b["reason"], b["tool"] == "", a["decision"], a["reason"], a
 PY
 )" "block 未 push True ask 確認 True True"
 
+# STOP_LOG_FILE 未指定時は state_dir()/stop-log.jsonl へ記録される
+mkdir -p "$WORK/state-default"
+env -u STOP_LOG_FILE YOUR_TURN_STATE_DIR="$WORK/state-default" python3 -B "$YT" hook path-guard <<<"$(jq -nc --arg cw "$WORK/proj" --arg p "$WORK/state-default/decisions-2026-12.jsonl" '{session_id:"sess-def",tool_name:"Write",cwd:$cw,tool_input:{file_path:$p}}')" >/dev/null 2>&1
+check "STOP_LOG_FILE 未指定時は state_dir()/stop-log.jsonl に記録される" \
+  "$([ -f "$WORK/state-default/stop-log.jsonl" ] && wc -l <"$WORK/state-default/stop-log.jsonl" | tr -d ' ' || echo 0)" 1
+
 if [ "$FAILED" -ne 0 ]; then
   exit 1
 fi

@@ -16,7 +16,7 @@ YOUR TURN!!! の日常の頼み方・コマンド・現在の設定状況を 1 �
 
 ## 手順
 
-1. 設定ファイル（`~/.config/your-turn/config.json`・`profile.md`）の有無を終了コード `0` で確認し（どちらか欠けていれば「未セットアップ」）、続けて `python3 -B <プラグインのルート>/scripts/yt.py setup check --prereq-only --project "$PWD" --active-mcp "<利用可能な MCP 名のカンマ区切り。無ければ none>" || true` で前提条件（`python3` / `gh` と使う連携）の状態を取得する。
+1. 設定ファイル（`~/.your-turn/config/config.json`・`profile.md`）の有無を終了コード `0` で確認し（どちらか欠けていれば「未セットアップ」）、続けて `python3 -B <プラグインのルート>/scripts/yt.py setup check --prereq-only --project "$PWD" --active-mcp "<利用可能な MCP 名のカンマ区切り。無ければ none>" || true` で前提条件（`python3` / `gh` と使う連携）の状態を取得する。
 2. 決めた言語で、次の 3 節だけを短く出力する（余計な前置きは書かない）。
 
 ### 日本語で出す内容

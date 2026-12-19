@@ -7,7 +7,7 @@ license: MIT
 
 # work（Issue の実装・意思決定・PR 対応を進める）
 
-Issue 1 件の実装・意思決定・push 後の PR 対応を一貫して進める統合スキル。始める前に未読なら `~/.config/your-turn/profile.md` があれば読み、止まって聞く境界は board スキルの `references/stop-rules.md` を下限として、`profile.md` の委任の強さ・優先規則を重ねて従う。
+Issue 1 件の実装・意思決定・push 後の PR 対応を一貫して進める統合スキル。始める前に未読なら `~/.your-turn/config/profile.md` があれば読み、止まって聞く境界は board スキルの `references/stop-rules.md` を下限として、`profile.md` の委任の強さ・優先規則を重ねて従う。
 
 - リポジトリごとに違うこと（確かめ方、ブランチと PR の形、bot の設定）は、このスキルに書かず、作業するリポジトリから読む。
 - principles スキルは毎回すべてを読まず、必要な場面（設計・実装・調査・記録）に当たるときだけオンデマンドで索引と該当ファイルを読む（`config.json` の `requiredSkills.principles` で差し替えた場合はその基準に従う）。

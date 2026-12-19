@@ -5,7 +5,7 @@ pair の相手として Codex を呼ぶときの呼び方。どの用途で選�
 ## モデル
 
 - `~/.codex/config.toml` の `model` を既定にする。
-- 具体的なモデル ID はスキル本体に固定せず、利用者が `~/.codex/config.toml` または `~/.config/your-turn/profile.md` で指定したモデルを使う。
+- 具体的なモデル ID はスキル本体に固定せず、利用者が `~/.codex/config.toml` または `~/.your-turn/config/profile.md` で指定したモデルを使う。
 
 ## 役割の帯域とモデル
 

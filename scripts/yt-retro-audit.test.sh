@@ -154,4 +154,17 @@ hk_unver="$(STOP_LOG_FILE="$WORK/stop-log.jsonl" python3 -B "$YT" retro audit --
 check "v5.0.4: retro audit が --tz Z を受け付け、stop-log 出力確認不能なフックを zeroFireHooks に誤計上しない" \
   "$(jq -r '[.tz, (.zeroFireHooks | length)] | join("|")' <<<"$hk_unver")" "Z|0"
 
+# v6.0.0: STOP_LOG_FILE 未指定時、~/.your-turn/state/stop-log.jsonl への出力が確認できない個人フックは unverifiedLogHooks になり zeroFireHooks に誤計上しない
+mkdir -p "$WORK/v6-state" "$WORK/v6-hooks"
+printf '{"ts":"2026-12-07T00:00:00Z","hook":"your-turn:path-guard","decision":"deny"}\n' >"$WORK/v6-state/stop-log.jsonl"
+printf '#!/bin/bash\npython3 stop-log.py old-hook\n' >"$WORK/v6-hooks/old-hook.sh"
+printf 'DEFAULT = "/tmp/other-stop-log.jsonl"\n' >"$WORK/v6-hooks/stop-log.py"
+printf '#!/bin/bash\n# writes to ~/.your-turn/state/stop-log.jsonl\n' >"$WORK/v6-hooks/v6-hook.sh"
+cat >"$WORK/settings-v6-sl.json" <<EOF
+{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"$WORK/v6-hooks/old-hook.sh"},{"type":"command","command":"$WORK/v6-hooks/v6-hook.sh"}]}]}}
+EOF
+hk_v6="$(env -u STOP_LOG_FILE YOUR_TURN_STATE_DIR="$WORK/v6-state" python3 -B "$YT" retro audit --since 2026-12-01 --tz Z --projects "$WORK/projects" --skills "$WORK/skills" --claude-json "$WORK/claude.json" --mcp-json "$WORK/mcp.json" --settings "$WORK/settings-v6-sl.json" --json)"
+check "v6.0.0: STOP_LOG_FILE 未指定時は ~/.your-turn/state/stop-log.jsonl 出力フックのみ zeroFireHooks 対象になり別先フックは unverified になる" \
+  "$(jq -r '[(.zeroFireHooks | join(",")), (.unverifiedLogHooks | join(","))] | join("|")' <<<"$hk_v6")" "v6-hook|old-hook"
+
 exit "$FAILED"
