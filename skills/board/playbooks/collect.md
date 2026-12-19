@@ -20,7 +20,7 @@
 
 ## 収集（すべて読み取り専用・並列実行）
 
-窓口には生の出力を入れない（SKILL.md の「窓口の決まり」）。使うツールと読む範囲は `~/.config/your-turn/profile.md` に従う。`~/.config/your-turn/config.json` で `packs.github` が `false`（GitHub を使わない環境）のときは、下の 2 と 3 および 1 の GitHub Issues の収集を飛ばし、既存の GitHub 項目は状態を保持する。
+窓口には生の出力を入れない（SKILL.md の「窓口の決まり」）。使うツールと読む範囲は `~/.your-turn/config/profile.md` に従う。`~/.your-turn/config/config.json` で `packs.github` が `false`（GitHub を使わない環境）のときは、下の 2 と 3 および 1 の GitHub Issues の収集を飛ばし、既存の GitHub 項目は状態を保持する。
 
 だれが何を集めるかは、次の表で決める。先に窓口が 6 の書き出しと `yt.py board waiting` の一覧を得てから、サブエージェントを並列に立てる。サブエージェントには、上の「読むファイル」で読むファイルのパス（`<プラグインのルート>/skills/board/playbooks/collect/<ファイル>`）と、この手順と `profile.md` から写した読む範囲（連絡ツールには手順 6 の `_receipt.updatedAt` も）を渡してファイルを読んで従うよう書き、対象ごとに 1 行（ID、題名、状態、URL と、下の各項で取るもの）か scratchpad 上の要約ファイルのパスだけを返させる。サブエージェントがファイルを読めないときだけ、窓口がそのファイルを読んで中身を写して渡す。
 

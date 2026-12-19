@@ -1,12 +1,12 @@
 ---
 name: setup
-description: YOUR TURN!!! の初回キッティングと設定の更新を対話形式で行う。検出した環境に合わせた推奨値（Recommended）つきの選択 UI で基本項目から詳細項目まで迷わず設定し、~/.config/your-turn/（および希望時は ~/.claude/settings.json の Auto Mode 連携）に保存して自己点検まで完了させる。「YOUR TURN!!! をセットアップして」「キッティングして」「使うツールを変えたい」と言われたとき、または未設定時の初回案内から起動。
+description: YOUR TURN!!! の初回キッティングと設定の更新を対話形式で行う。検出した環境に合わせた推奨値（Recommended）つきの選択 UI で基本項目から詳細項目まで迷わず設定し、~/.your-turn/config/（および希望時は ~/.claude/settings.json の Auto Mode 連携）に保存して自己点検まで完了させる。「YOUR TURN!!! をセットアップして」「キッティングして」「使うツールを変えたい」と言われたとき、または未設定時の初回案内から起動。
 license: MIT
 ---
 
 # setup（初回キッティングと設定の更新）
 
-YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.config/your-turn/config.json`（フック用）と `~/.config/your-turn/profile.md`（AI・人間用）に保存する。全項目に環境検出ベースの推奨値を用意し、選択式ツール（`AskUserQuestion` 等が使える環境では選択肢の先頭に `(Recommended)` を付けた UI、使えない環境では番号付きの選択プロンプト）で基本設定から詳細設定までインタラクティブに選べるようにする。既存の `~/.claude/CLAUDE.md`・スキル・`settings.json` を合意なく書き換えない。
+YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-turn/config/config.json`（フック用）と `~/.your-turn/config/profile.md`（AI・人間用）に保存する。全項目に環境検出ベースの推奨値を用意し、選択式ツール（`AskUserQuestion` 等が使える環境では選択肢の先頭に `(Recommended)` を付けた UI、使えない環境では番号付きの選択プロンプト）で基本設定から詳細設定までインタラクティブに選べるようにする。既存の `~/.claude/CLAUDE.md`・スキル・`settings.json` を合意なく書き換えない。
 
 ## 手順
 
@@ -15,7 +15,7 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.config
      - `[NG]` または使う連携への `[WARN]` があれば、**何が・なぜ必要か** と **具体的な直し方** を示す。
      - `[承認後実行可]`（パッケージ導入や `mkdir -p` など）は承認を得たうえで実行を申し出る。
      - `[本人操作・完了待ち]`（`gh auth login`、Connectors / `/mcp` での OAuth 認可、外部モデル CLI への本人ログインなど）は、**`setup` が自動で「解決する」とは書かず**、手順を案内して本人の完了後に `--prereq-only` で再確認する（使わない場合は後の選択で `なし` を選べることも添える）。
-   - 既存の `~/.config/your-turn/config.json`・`profile.md`、個人の `~/.claude/CLAUDE.md`（または `AGENTS.md`）にある既存ボード URL・置き場・承認ルール節・口調指定、Artifact ツールの利用可否、接続済み MCP、導入済み外部 CLI を読み取る（共有リポジトリ内のファイルからはボード URL を探さない）。
+   - 既存の `~/.your-turn/config/config.json`・`profile.md`、個人の `~/.claude/CLAUDE.md`（または `AGENTS.md`）にある既存ボード URL・置き場・承認ルール節・口調指定、Artifact ツールの利用可否、接続済み MCP、導入済み外部 CLI を読み取る（共有リポジトリ内のファイルからはボード URL を探さない）。
    - **保護レベルと既存フック・権限設定の棚卸し**: 現在の実行環境で YOUR TURN!!! の同梱フックが有効か（Claude Code Plugin 有効 / `/plugin disable` で停止中 / Codex・Antigravity 単体でフック不在）と、`~/.claude/settings.json`（および作業リポジトリの `.claude/settings*.json`）・`~/.claude/hooks/` の `hooks`・`permissions`（`defaultMode` を含む）・`autoMode` を読み取り専用で確認し、次の 2 点を簡潔に表示する。
      1. **保護レベルと役割分担**: YOUR TURN!!! のフックは **ボードの返事・判断履歴の保護と未 push コミット検知** を担い、個別コマンドの実行制限は Claude Code 本体の `permissions` / `autoMode`・個人フック・対象リポジトリの CI / Rulesets が担うこと、**Codex・Antigravity 単体ではフック不在であること**、**実行時 fail-open の検知は `setup check` の範囲外であること**。
      2. **既存フックの一覧と干渉候補**: 登録されている既存フック一覧と、干渉しうる物（`Artifact`・`Bash`・`mcp__*` への `deny` 系・承認要求系フック）の指摘。
@@ -54,13 +54,13 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.config
 4. **設定を書き出し、自己点検を実行して完了を伝える。**
    - **既存設定の差分保護**: `path-guard`（および `~/.claude/settings.json` 編集時の確認）が出たら、手順 2 で合意した書き込みであることを示して Yes を選んでもらう。既存ファイルがある場合は丸ごと上書き（`Write`）せず、合意した箇所だけを差分編集（`Edit`）し、既存の個人追記や他設定を消さない。
    - 手順 2 で「Auto Mode でボードに集約する」が選ばれた場合（かつ `boardUrl` が空でない場合）のみ、`~/.claude/settings.json` の既存キーを保ったまま `"permissions"` に `"defaultMode": "auto"` を設定し、`"autoMode"` の `"environment"`（先頭 `"$defaults"` を保持）に YOUR TURN!!! ボード承認定義の 1 行が無ければ追加する（文面は `docs/configuration.md` を参照）。
-   - `~/.config/your-turn/config.json` に正本キーを書き出す（ボード URL は `config.json` の `boardUrl` 1 か所のみに書く）。新規作成時は `packs`（`github`: 既定 `true`、`pair`: 既定 `false`）・`requiredSkills`・`decidePairReview`・`evidenceUrlPrefixes` を既定から変えたときだけ書く。**既存 `config.json` の更新時は、既定値に戻されたキー（例: `packs.pair: true` から「使わない」に戻したとき）も忘れず `false` に更新するかキーを削除して `profile.md` と食い違わないようにする。**
+   - `~/.your-turn/config/config.json` に正本キーを書き出す（ボード URL は `config.json` の `boardUrl` 1 か所のみに書く）。新規作成時は `packs`（`github`: 既定 `true`、`pair`: 既定 `false`）・`requiredSkills`・`decidePairReview`・`evidenceUrlPrefixes` を既定から変えたときだけ書く。**既存 `config.json` の更新時は、既定値に戻されたキー（例: `packs.pair: true` から「使わない」に戻したとき）も忘れず `false` に更新するかキーを削除して `profile.md` と食い違わないようにする。**
      ```json
      {
        "boardUrl": "<ボードの URL。無ければ空文字>"
      }
      ```
-   - 新規作成時は `~/.config/your-turn/profile.md` を次の形で書き出す（更新時は合意した行だけ `Edit` する。第 2 段で運用しきい値を変更した場合は `## 優先する規則` 配下に必ず正式キー名 `- 同時作業セッション上限: <整数>` / `- 撤回判定ウィンドウ: <N日>` / `- 振り返りの促し: <N件 / M日 または なし>` の独立した箇条書き行として書く）。
+   - 新規作成時は `~/.your-turn/config/profile.md` を次の形で書き出す（更新時は合意した行だけ `Edit` する。第 2 段で運用しきい値を変更した場合は `## 優先する規則` 配下に必ず正式キー名 `- 同時作業セッション上限: <整数>` / `- 撤回判定ウィンドウ: <N日>` / `- 振り返りの促し: <N件 / M日 または なし>` の独立した箇条書き行として書く）。
      ```markdown
      # YOUR TURN!!! 運用プロフィール
      <!-- your-turn-defaults: 2 -->

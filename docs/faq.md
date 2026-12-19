@@ -3,7 +3,7 @@
 ## 導入
 
 ### Q. AGENTS.md や CLAUDE.md が無くても使えますか？
-使えます。`setup` が作るのは `~/.config/your-turn/` の `config.json` と `profile.md`、および個人用ボードです（希望したときのみ `~/.claude/settings.json` に Auto Mode 連携を差分追加しますが、`AGENTS.md` や `CLAUDE.md` は作成しません）。
+使えます。`setup` が作るのは `~/.your-turn/config/` の `config.json` と `profile.md`、および個人用ボードです（希望したときのみ `~/.claude/settings.json` に Auto Mode 連携を差分追加しますが、`AGENTS.md` や `CLAUDE.md` は作成しません）。
 
 ### Q. 非エンジニアでも使えますか？
 使えます（[daily-guide.md](daily-guide.md)）。初期設定をエンジニアが補助すれば、日常の判断と回答はボード画面だけで完結します。
@@ -40,7 +40,7 @@
 現在の環境で同梱フック（ボード返事保護・内部状態保護・未 push 検知）が有効かを示す表示で、`setup` と `help` が出します。役割分担は [threat-model.md](threat-model.md) を参照してください。
 
 ### Q. データはどこに保存されますか？
-ボード項目と返事履歴は本人の `claude.ai` Artifact DB に、判断履歴や内部状態は手元の `~/.local/state/` 配下に保存されます（[uninstall.md](uninstall.md#完全アンインストールする)）。業務利用では組織のデータ取り扱い基準を確認してください。
+ボード項目と返事履歴は本人の `claude.ai` Artifact DB に、設定・判断履歴・内部状態は手元の `~/.your-turn/` 配下に保存されます（[uninstall.md](uninstall.md#完全アンインストールする)）。業務利用では組織のデータ取り扱い基準を確認してください。
 
 ### Q. チームで 1 つのボードを共有できますか？
 できません。誰の判断かを一意に記録するため、ボードは個人専用です。

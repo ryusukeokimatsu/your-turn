@@ -37,7 +37,7 @@ Claude Code のデスクトップアプリでは、`start_session` を使う。
     目的: <何のための仕事か>
     対象: <Issue か PR のリンク>。work スキル（<build / decide / pr-fix>）に従って進める
     終わりの形: <PR と受け取りの材料、または投稿しない下書き>。文書を作る作業では、その置き場
-    承認済みの範囲と制約: <あれば。~/.config/your-turn/config.json の有効パック実効値（packs.github / packs.pair）、profile.md の「委任の強さ」および「優先する規則」（承認後でもユーザー自身が行う操作など）もここに転記する>
+    承認済みの範囲と制約: <あれば。~/.your-turn/config/config.json の有効パック実効値（packs.github / packs.pair）、profile.md の「委任の強さ」および「優先する規則」（承認後でもユーザー自身が行う操作など）もここに転記する>
     窓口: <このセッションのリモート ID（session_... 等。get_session で読む）>
     <同じリポジトリで、ほかの作業のセッションが動いているか、同時に始めるとき> 別の作業ツリーで作業する（EnterWorktree があればそれで、無ければ git worktree で作る）
 

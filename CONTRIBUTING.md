@@ -22,7 +22,7 @@
 
 | 区分 | 置く場所 | 対象 |
 |---|---|---|
-| **個人・組織固有の設定** | `~/.config/your-turn/`（`profile.md`・`config.json`）、個人の `CLAUDE.md`、対象リポジトリの CI・Rulesets・lint・`CODEOWNERS` | 連携ツールと収集範囲、置き場、会話の口調、プロジェクト固有の検査・停止条件（[docs/configuration.md](docs/configuration.md)） |
+| **個人・組織固有の設定** | `~/.your-turn/config/`（`profile.md`・`config.json`）、個人の `CLAUDE.md`、対象リポジトリの CI・Rulesets・lint・`CODEOWNERS` | 連携ツールと収集範囲、置き場、会話の口調、プロジェクト固有の検査・停止条件（[docs/configuration.md](docs/configuration.md)） |
 | **公開デフォルト（このリポジトリへの PR）** | `skills/`・`hooks/` | 特定の環境に依存せず判断コストや手戻りを減らせる止まる条件（`stop-rules.md`）、原則（`principles`）、スキル手順、ボード・状態保護フック |
 
 `skills/` の手順変更やルールの提案 PR には、`yt.py retro` で計測した **1. 対象の判断・作業の種類、2. 件数と計測期間、3. 採用率と撤回（手戻り）** を本文に添えます。実測前の提案は推測の数値を書かず、PR 本文に **「未計測の提案」** と `測り方: `（英語は `Unmeasured proposal` / `How to measure:`）で導入後の計測方法を書きます（コマンドは [docs/output-usage.md](docs/output-usage.md)）。

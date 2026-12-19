@@ -1,6 +1,6 @@
 # YOUR TURN!!! 判断履歴の活用
 
-ボードで保存した返事は `~/.local/state/your-turn/decisions-YYYY-MM.jsonl` に自動で追記されます（`Already done` / `済んだ` と `Undo reply` で取り消した返事は除外）。会話での合意や自律実行の失敗も `yt.py retro record` で同じ履歴に残せます。`/your-turn:retro`（内部で `yt.py retro` を実行）を使うと、この履歴から次の 4 つの見直しを行えます。
+ボードで保存した返事は `~/.your-turn/state/decisions-YYYY-MM.jsonl` に自動で追記されます（`Already done` / `済んだ` と `Undo reply` で取り消した返事は除外）。会話での合意や自律実行の失敗も `yt.py retro record` で同じ履歴に残せます。`/your-turn:retro`（内部で `yt.py retro` を実行）を使うと、この履歴から次の 4 つの見直しを行えます。
 
 ## 活用例
 
@@ -183,5 +183,5 @@
 
 ```bash
 jq -s -r 'group_by([.id, .repliedAt]) | map(last) | .[] | select(.undone != true and (.kind // "board_reply") == "board_reply" and .outcome == "rejected") | "\(.repliedAt) | \(.id) | \(.url // "") | 推奨:\(.recommended) -> 選択:\(.reply) \(.replyNote // "")"' \
-  ~/.local/state/your-turn/decisions-*.jsonl
+  ~/.your-turn/state/decisions-*.jsonl
 ```

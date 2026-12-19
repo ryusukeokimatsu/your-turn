@@ -2,7 +2,7 @@
 
 集める手順（[../collect.md](../collect.md) の「収集」の 4）で、連絡ツール（Slack・Chatwork・Discord・Teams 等のうち `profile.md` の「連絡ツール」で使うもの）を任されたサブエージェントが読む。窓口は読まない。すべて読み取り専用で行う。
 
-使うツールと読む範囲は `~/.config/your-turn/profile.md` に従う。生の出力は窓口に返さず、対象ごとに 1 行（ID、題名、状態、URL と、下で取るもの）または scratchpad 上の要約ファイルパスだけを返す。
+使うツールと読む範囲は `~/.your-turn/config/profile.md` に従う。生の出力は窓口に返さず、対象ごとに 1 行（ID、題名、状態、URL と、下で取るもの）または scratchpad 上の要約ファイルパスだけを返す。
 
 - ボード項目の ID はツール名を先頭に付ける（例: Slack は `slack-<チャンネル ID>-<ts の . を - に替えたもの>`、Chatwork は `chatwork-<ルーム ID>-<メッセージ ID>`）
 - 読んでよい対象範囲は、`profile.md` に調整があればそれに従い、既定では「①自分宛てのメンション、②DM、③自分が発言・開始したスレッド、④担当 Issue・PR にリンクされたスレッド」の 4 つだけとする

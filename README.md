@@ -21,7 +21,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-導入後は Claude Code デスクトップアプリで `/your-turn:setup` を実行し、連携ツール・人間が判断する境界（`~/.config/your-turn/config.json`・`profile.md`）とボード URL を作成します（版固定は [docs/configuration.md](docs/configuration.md#版を固定して入れる)、スマートフォンからの操作は [docs/daily-guide.md](docs/daily-guide.md#tipsスマホから操作するとき)）。
+導入後は Claude Code デスクトップアプリで `/your-turn:setup` を実行し、連携ツール・人間が判断する境界（`~/.your-turn/config/config.json`・`profile.md`）とボード URL を作成します（版固定は [docs/configuration.md](docs/configuration.md#版を固定して入れる)、スマートフォンからの操作は [docs/daily-guide.md](docs/daily-guide.md#tipsスマホから操作するとき)）。
 
 ## 文書
 

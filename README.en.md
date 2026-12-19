@@ -21,7 +21,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-After installing, run `/your-turn:setup` in the Claude Code desktop app to configure your connectors, human decision boundary (`~/.config/your-turn/config.json`, `profile.md`), and board URL (version pinning: [docs/configuration.md](docs/configuration.md#版を固定して入れる); mobile use: [docs/daily-guide.en.md](docs/daily-guide.en.md#tips-operating-from-your-phone)).
+After installing, run `/your-turn:setup` in the Claude Code desktop app to configure your connectors, human decision boundary (`~/.your-turn/config/config.json`, `profile.md`), and board URL (version pinning: [docs/configuration.md](docs/configuration.md#版を固定して入れる); mobile use: [docs/daily-guide.en.md](docs/daily-guide.en.md#tips-operating-from-your-phone)).
 
 ## Docs
 

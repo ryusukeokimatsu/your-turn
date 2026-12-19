@@ -114,6 +114,35 @@ check "Issue#143: .item-snapshots.* 一時ファイルへの Write は deny す�
 check "resolved-approvals.jsonl への Write/Edit は deny する" \
   "$(run_pg Write "$(jq -nc --arg p "$WORK/state/resolved-approvals.jsonl" '{file_path:$p}')")|$(run_pg Edit "$(jq -nc --arg p "$WORK/state/resolved-approvals.jsonl" '{file_path:$p}')")" "deny|deny"
 
+check "stop-log.jsonl（state_dir 直下および STOP_LOG_FILE 指定先）への Write/Edit は deny する" \
+  "$(run_pg Write "$(jq -nc --arg p "$WORK/state/stop-log.jsonl" '{file_path:$p}')")|$(STOP_LOG_FILE="$WORK/ext-stop.jsonl" run_pg Edit "$(jq -nc --arg p "$WORK/ext-stop.jsonl" '{file_path:$p}')")" "deny|deny"
+
+FAKE_HOME="$WORK/fake-home"
+mkdir -p "$FAKE_HOME/.your-turn/config" "$FAKE_HOME/.your-turn/state/board-snapshots" "$FAKE_HOME/.your-turn/notes" "$FAKE_HOME/tilde-bg"
+v6_defaults="$(env -u YOUR_TURN_CONFIG -u YOUR_TURN_CONFIG_DIR -u YOUR_TURN_STATE_DIR -u BOARD_GUARD_STATE_DIR -u STOP_LOG_FILE HOME="$FAKE_HOME" PYTHONPATH="$ROOT/scripts" python3 -B - <<'PY'
+import os
+from yt.config import board_guard_state_dir, board_items_cache_path, config_paths, state_dir
+from yt.stop_log import stop_log_path
+cf, cd, pf = config_paths()
+os.environ["BOARD_GUARD_STATE_DIR"] = "~/tilde-bg"
+tilde_ok = os.path.dirname(board_items_cache_path("b1")) == board_guard_state_dir() == os.path.expanduser("~/tilde-bg")
+del os.environ["BOARD_GUARD_STATE_DIR"]
+print("|".join([cf, cd, pf, state_dir(), board_guard_state_dir(), stop_log_path(), str(tilde_ok)]))
+PY
+)"
+check "v6.0.0: 既定パスがすべて ~/.your-turn/（config/ と state/）配下に解決され、BOARD_GUARD_STATE_DIR=~/... も一致展開される" \
+  "$v6_defaults" \
+  "$FAKE_HOME/.your-turn/config/config.json|$FAKE_HOME/.your-turn/config|$FAKE_HOME/.your-turn/config/profile.md|$FAKE_HOME/.your-turn/state|$FAKE_HOME/.your-turn/state/board-snapshots|$FAKE_HOME/.your-turn/state/stop-log.jsonl|True"
+
+run_pg_default_home() {
+  local p="$1" out
+  out="$(env -u YOUR_TURN_CONFIG -u YOUR_TURN_CONFIG_DIR -u YOUR_TURN_STATE_DIR -u BOARD_GUARD_STATE_DIR -u STOP_LOG_FILE HOME="$FAKE_HOME" python3 -B "$YT" hook path-guard <<<"$(jq -nc --arg fp "$p" --arg cw "$WORK/proj" '{tool_name:"Write",cwd:$cw,tool_input:{file_path:$fp}}')")"
+  if [ -z "$out" ]; then echo "allow"; else jq -r '.hookSpecificOutput.permissionDecision // "allow"' <<<"$out"; fi
+}
+check "v6.0.0: 既定 HOME 下で ~/.your-turn/config は ask、~/.your-turn/state は deny、~/.your-turn/notes は allow になる" \
+  "$(run_pg_default_home "$FAKE_HOME/.your-turn/config/profile.md")|$(run_pg_default_home "$FAKE_HOME/.your-turn/state/decisions-2026-12.jsonl")|$(run_pg_default_home "$FAKE_HOME/.your-turn/state/stop-log.jsonl")|$(run_pg_default_home "$FAKE_HOME/.your-turn/notes/memo.md")" \
+  "ask|deny|deny|allow"
+
 pg_bad_rc="$(YOUR_TURN_STATE_DIR="$WORK/state" YOUR_TURN_CONFIG_DIR="$WORK/cfg" python3 -B "$YT" hook path-guard <<<"{" >/dev/null 2>&1; echo "$?")"
 pg_empty_rc="$(YOUR_TURN_STATE_DIR="$WORK/state" YOUR_TURN_CONFIG_DIR="$WORK/cfg" python3 -B "$YT" hook path-guard </dev/null >/dev/null 2>&1; echo "$?")"
 pg_arr_rc="$(YOUR_TURN_STATE_DIR="$WORK/state" YOUR_TURN_CONFIG_DIR="$WORK/cfg" python3 -B "$YT" hook path-guard <<<"[]" >/dev/null 2>&1; echo "$?")"

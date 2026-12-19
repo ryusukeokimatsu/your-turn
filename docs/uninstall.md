@@ -6,7 +6,7 @@
 claude plugin update your-turn@your-turn
 ```
 
-`skills/board/assets/board.html` が更新された版では、次に窓口セッションでボードを更新する回（「さあやるぞ」「更新して」、または `/your-turn:setup` の再実行）で既存の `boardUrl` の Artifact HTML が capabilities `{"db": {}, "user": {}, "room": {}}` のまま自動で in-place `update` されます。URL と保存済みの項目はそのまま残ります。
+v5.x 以前から v6.0.0 以降へ更新する場合は、設定と内部状態の置き場が `~/.your-turn/` 配下（`config/` と `state/`）に集約されているため、[CHANGELOG.md](../CHANGELOG.md) の `6.0.0` 節の手順に沿って旧設定・状態を移動してください。`skills/board/assets/board.html` が更新された版では、次に窓口セッションでボードを更新する回（「さあやるぞ」「更新して」、または `/your-turn:setup` の再実行）で既存の `boardUrl` の Artifact HTML が capabilities `{"db": {}, "user": {}, "room": {}}` のまま自動で in-place `update` されます。URL と保存済みの項目はそのまま残ります。
 
 ## 返事履歴を持ち出す
 
@@ -25,15 +25,13 @@ python3 -B <your-turnのパス>/scripts/yt.py retro collect --replies-only --boa
 1. クラウド上のボードも消す場合は、`config.json` の `boardUrl` を `claude.ai` で開いて削除します（残しておけば再導入時に復元できます）。
 2. `claude plugin uninstall your-turn@your-turn` を実行します（不要なら `claude plugin marketplace remove your-turn` も実行します）。`setup` で `~/.claude/settings.json` に `autoMode.environment` の `**YOUR TURN!!! board**` 行（および `permissions.defaultMode: "auto"`）を追加していた場合は、`~/.claude/settings.json` から該当箇所を削除・復元します。
 3. 手元の設定と状態を削除します。GitHub・Linear・Slack などの連携先にプラグイン固有のデータは残りません。
-   - `~/.config/your-turn/`: `config.json` と `profile.md`
-   - `~/.local/state/your-turn/`: ボード写しと `board-guard` 排他ロック（`board-snapshots/`）、判断履歴（`decisions-*.jsonl`）、`retro-state.json`、`item-snapshots.json`、`.decisions.lock`、未 push 検知状態（`stop-check/`）
-   - `~/.local/state/board-guard/`: `path-guard` が保護対象に含める予備の状態パス（存在する場合のみ削除）
-   - `~/.local/state/stop-log/stop-log.jsonl`: 他ツールのフックとも共有する停止ログ（`your-turn:` で始まる行のみ本プラグインの出力）
-   - `~/.local/state/your-turn/` 内に置いた振り返りメモを残して状態だけ消すとき:
+   - `~/.your-turn/config/`: `config.json` と `profile.md`
+   - `~/.your-turn/state/`: ボード写しと `board-guard` 排他ロック（`board-snapshots/`）、判断履歴（`decisions-*.jsonl`）、`retro-state.json`、`item-snapshots.json`、`.decisions.lock`、未 push 検知状態（`stop-check/`）、停止ログ（`stop-log.jsonl`）
+   - `~/.your-turn/` 配下（`retro/` や `state/retro/` など）に置いた振り返りメモを残して設定と内部状態だけ消すとき:
      ```bash
-     rm -rf ~/.config/your-turn ~/.local/state/board-guard ~/.local/state/your-turn/board-snapshots ~/.local/state/your-turn/stop-check ~/.local/state/your-turn/retro-state.json ~/.local/state/your-turn/item-snapshots.json ~/.local/state/your-turn/.decisions.lock && find ~/.local/state/your-turn -maxdepth 1 -name 'decisions-*.jsonl' -delete
+     rm -rf ~/.your-turn/config ~/.your-turn/state/board-snapshots ~/.your-turn/state/stop-check ~/.your-turn/state/retro-state.json ~/.your-turn/state/item-snapshots.json ~/.your-turn/state/.decisions.lock ~/.your-turn/state/stop-log.jsonl && find ~/.your-turn/state -maxdepth 1 -name 'decisions-*.jsonl' -delete
      ```
-   - 振り返りメモも含めてすべて消すとき:
+   - 設定・内部状態・メモも含めてすべて消すとき:
      ```bash
-     rm -rf ~/.config/your-turn ~/.local/state/your-turn ~/.local/state/board-guard
+     rm -rf ~/.your-turn
      ```

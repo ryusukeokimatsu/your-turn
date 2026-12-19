@@ -19,24 +19,20 @@ def config_paths() -> Tuple[str, str, str]:
     """(config_file, config_dir, profile_file) を返す。"""
     env_cfg = os.environ.get("YOUR_TURN_CONFIG") or ""
     if env_cfg:
-        cfg_file = env_cfg
-        cfg_dir = os.environ.get("YOUR_TURN_CONFIG_DIR") or os.path.dirname(env_cfg)
+        cfg_file = os.path.expanduser(env_cfg)
+        cfg_dir = os.path.expanduser(os.environ.get("YOUR_TURN_CONFIG_DIR") or os.path.dirname(cfg_file))
     else:
-        cfg_dir = os.environ.get("YOUR_TURN_CONFIG_DIR") or os.path.expanduser("~/.config/your-turn")
+        cfg_dir = os.path.expanduser(os.environ.get("YOUR_TURN_CONFIG_DIR") or "~/.your-turn/config")
         cfg_file = os.path.join(cfg_dir, "config.json")
     return cfg_file, cfg_dir, os.path.join(cfg_dir, "profile.md")
 
 
 def state_dir() -> str:
-    return os.environ.get("YOUR_TURN_STATE_DIR") or os.path.join(
-        os.path.expanduser("~"), ".local", "state", "your-turn"
-    )
+    return os.path.expanduser(os.environ.get("YOUR_TURN_STATE_DIR") or "~/.your-turn/state")
 
 
 def board_guard_state_dir() -> str:
-    return os.environ.get("BOARD_GUARD_STATE_DIR") or os.path.join(
-        os.path.expanduser("~"), ".local", "state", "board-guard"
-    )
+    return os.path.expanduser(os.environ.get("BOARD_GUARD_STATE_DIR") or os.path.join(state_dir(), "board-snapshots"))
 
 
 def load_config(config_file: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -210,7 +206,7 @@ def is_pure_evidence_note(note: str, config_file: Optional[str] = None) -> bool:
 def board_items_cache_path(board_id: str = "") -> str:
     bid = (board_id or resolve_board_id() or "default").strip()
     safe_bid = re.sub(r"[^A-Za-z0-9_.-]+", "_", bid)[:64] or "default"
-    base_dir = os.environ.get("BOARD_GUARD_STATE_DIR") or os.path.join(state_dir(), "board-snapshots")
+    base_dir = board_guard_state_dir()
     return os.path.join(base_dir, f"board-snapshot-{safe_bid}.json")
 
 

@@ -5,7 +5,7 @@ pair の相手として Gemini を呼ぶときの呼び方。どの用途で選�
 ## モデル
 
 - Antigravity CLI（`agy`）で呼び、選べるモデル ID は `agy models` で確かめる。
-- 具体的なモデル ID はスキル本体に固定せず、`~/.config/your-turn/profile.md` で指定されたモデル、または `agy models` で確認した利用可能なモデルを使う。`agy` は他社モデルも呼べるため、代替時のモデル指定も同じ方針で行う。
+- 具体的なモデル ID はスキル本体に固定せず、`~/.your-turn/config/profile.md` で指定されたモデル、または `agy models` で確認した利用可能なモデルを使う。`agy` は他社モデルも呼べるため、代替時のモデル指定も同じ方針で行う。
 
 ## 役割の帯域とモデル
 
@@ -25,7 +25,7 @@ pair の相手として Gemini を呼ぶときの呼び方。どの用途で選�
 | どちらでも | 実装・調査 | `cd <repo> && agy -p "$(cat <prompt>)" --model <選んだモデルID> --mode accept-edits --sandbox --settings <pair>/assets/agy-build.json --output-format json < /dev/null > <out>` |
 | どちらでも | レビュー | `cd <repo> && agy -p "$(cat <prompt>)" --model <選んだモデルID> --sandbox --settings <pair>/assets/agy-review.json --output-format json < /dev/null > <out>` |
 
-- `~/.config/your-turn/profile.md` にリポジトリや言語別の許可設定ファイルの指定があれば、実装・調査の `--settings` には既定の `agy-build.json` の代わりにそのファイルを渡す。
+- `~/.your-turn/config/profile.md` にリポジトリや言語別の許可設定ファイルの指定があれば、実装・調査の `--settings` には既定の `agy-build.json` の代わりにそのファイルを渡す。
 
 ## 気をつけること
 

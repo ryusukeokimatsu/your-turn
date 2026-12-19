@@ -16,7 +16,7 @@
 | フック | 対象イベント | 判定と保護対象 |
 |---|---|---|
 | `yt.py hook board-guard` | `PreToolUse` (`Artifact` / `ArtifactData`) | 未処理返事（`repliedAt > handledAt`）の上書き・削除・対象版（`state`）や `---` 下書きの差し替えを遮断する。返事欄の AI 書き込み、`handledAt` や `_seq.lastNo` の巻き戻し、項番 `no`・対象 `url`・`session` の重複作成、パス参照のみの外部投稿項目、根拠や `waitFor` 欠落も遮断する |
-| `yt.py hook path-guard` | `PreToolUse` (`Edit` / `Write` / `MultiEdit`) | `~/.local/state/your-turn/` と `~/.local/state/board-guard/` への直接編集を `deny` で遮断し、`~/.config/your-turn/`（`config.json`・`profile.md`）の編集を確認（`ask`）にする |
+| `yt.py hook path-guard` | `PreToolUse` (`Edit` / `Write` / `MultiEdit`) | `~/.your-turn/state/` への直接編集を `deny` で遮断し、`~/.your-turn/config/`（`config.json`・`profile.md`）の編集を確認（`ask`）にする |
 | `yt.py hook post-bash` / `post-bash-failure` / `stop-check` | `PostToolUse` / `PostToolUseFailure` (`Bash`)・`Stop` | セッション内で `git commit` したブランチを記録し、`Stop` 時にリモートへの未 push コミットが残っていれば 1 回 `block` で通知する（リモート無しのローカルリポジトリは対象外） |
 | `yt.py hook session-start` | `SessionStart` | `CLAUDE_ENV_FILE` にセッション ID・トランスクリプトパスを書き出し、設定済み環境では `profile.md`・`stop-rules.md`・`records.md` の参照先と口調指定を注入する |
 
