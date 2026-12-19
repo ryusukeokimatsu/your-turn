@@ -7,7 +7,7 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 ### 追加・改善
 - **「更新して」や作業セッション報告のボード反映もサブエージェント委譲に統一し、窓口セッションのコンテキスト肥大化を防ぎました**（`skills/board/SKILL.md`・`skills/board/playbooks/collect.md`・`scripts/measure-hub-reads.py`）:
   - 窓口セッションは「並列収集（軽量モデル可、要約ファイルパスのみ返却）→ ボード統合・更新・退避サブエージェント 1 体への委譲（最終報告 Markdown と購読対象 PR 一覧のみ返却）」の 2 段だけを指揮し、`collect.md`・`items.md`・`rank.md`・`cleanup.md`・要約全文・変更 JSON・`write_db` を窓口自身の文脈に入れない構成にしました。
-  - 作業セッションからの未反映報告・PR 通知・会話からの単発項目更新もサブエージェント 1 体へ委譲する手順を `SKILL.md` に明記し、`collect.md` から `answer.md` への不要参照と `read_db` 専用ラッパーサブエージェントを削りました。
+  - 作業セッションからの相談・報告（可逆判断への回答と PR/CI 裏取りを含む）・PR 通知・会話からの単発項目更新もサブエージェント 1 体へ委譲し、会話での質問・相談には窓口自身が（原典確認のみ経緯・論点付きでサブエージェントを使って）回答する切り分けを `SKILL.md` に明記し、`collect.md` から `answer.md` への不要参照と `read_db` 専用ラッパーサブエージェントを削りました。
 - **前日以前の DONE 退避を行う `yt.py board archive` を追加しました**（`scripts/yt/board.py`・`scripts/yt/cli.py`・`skills/board/playbooks/collect/cleanup.md`）:
   - `--candidates` で時差（`--tz`）・開存対象（`--active-ids`）・未処理返事・`--keep-user-done` を考慮した退避対象 ID を判定し、`--out` で旧形式 `repliedAt` の `replies` 配列変換と既存 `archive` 文書との履歴重複除去マージを行った `file_path` 付きの `set`（`archive`）＋`delete`（`items`）バッチを 1 回で出力できるようにしました。
 
