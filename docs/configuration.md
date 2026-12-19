@@ -31,7 +31,7 @@
 | **連携ツールと読む範囲** | `profile.md` | 接続済みツールから自動選択 | `課題の置き場`・`連絡ツール`・`予定ツール`・`メモの置き場`・`振り返りの置き場` を箇条書きで指定し、使わない項目は `なし` と書く |
 | **会話の口調** | `profile.md` の `- 会話の口調:` | 標準文体（注入なし） | `ギャル口調` や任意の口調を書く。未記入・`標準`・`なし` では注入せず、コード・PR・Issue・文書は常に標準文体になる |
 | **止まる条件と委任の強さ** | `profile.md` の `- 委任の強さ:` と `- 優先する規則:` | [stop-rules.md](../skills/board/references/stop-rules.md) の 4 条件を下限とし、`標準` | `標準` は 4 条件で止まり draft PR 作成や bot 対応は自動で進める。`慎重` は PR の draft 解除と Issue の状態変更でも確認し、`最小委任` は外部に残る書き込み全般で確認する |
-| **スキルの基準** | `config.json` の `requiredSkills` と `profile.md` | 同梱の `principles`・`pair` | 併用は `["your-turn:principles", "my-plugin:principles"]` のように並べ、差し替えは自前スキル名のみを指定する（`pair` は空配列にしない） |
+| **スキルの基準** | `config.json` の `requiredSkills` と `profile.md` | 同梱の `principles`・`pair` | 併用は `["your-turn:principles", "my-plugin:principles"]` のように並べ、差し替えは自前スキル名のみを指定する（`principles`・`pair` とも空配列にしない） |
 | **任意機能パック** | `config.json` の `packs`（`github`・`pair`） | `github: true`、`pair: false` | `packs.github: false` で GitHub 収集・PR 操作・`gh` 点検を省略する。`packs.pair` は外部モデル CLI 利用の有効・無効で、`profile.md` より優先する |
 | **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | `packs.pair` 未指定時に参照する。`codex` や `agy` を呼ぶ場合は `使う` と書く |
 | **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `"off"` | TODO に出す `decide` おすすめ項目（「残す先:」を含む項目）への `pair` 欄の要求。`"all"` で常時要求、`"auto"` で外部モデル有効時のみ要求する |

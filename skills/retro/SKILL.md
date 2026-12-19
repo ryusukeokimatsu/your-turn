@@ -40,7 +40,7 @@ license: MIT
      1. **対象リポジトリや開発組織の構造・型・CI・Rulesets・Environments・lint・`CODEOWNERS` への PR**
      2. **テスト、または Claude Code の `permissions` / `autoMode` / 個人フック**
      3. **機械化できない判断だけ文書**
-   - 追加したガードレールや文書ルールは `yt.py retro watch add`（ボード判断は `--signal watch --seed-id <項目ID>`、フックは `--signal stop-log:<hook>`、機械計測不可は `--signal manual`、`--target <置き場>` 付き）に登録する。過去実例で失敗を検証してから入れ、一時例外には理由・期限（`YYYY-MM-DD`）・人の承認を必須として `waitFor` に期限を置く。
+   - 追加したガードレールや文書ルールは `yt.py retro watch add --id <ID> --label <説明>`（ボード判断は `--signal watch --match <正規表現> [--seed-id <項目ID>]`、フックは `--signal stop-log:<hook>`、機械計測不可は `--signal manual`、`--target <置き場>` 付き）に登録する。過去実例で失敗を検証してから入れ、一時例外には理由・期限（`YYYY-MM-DD`）・人の承認を必須として `waitFor` に期限を置く。
    - 発火ゼロのフック・陳腐化したガードレール・不要文書は、足す案より先に外す・まとめる案を出す。
    - 承認境界を広げる案には `yt.py retro reversals` の採用率・撤回率と該当 `domain` の `failed_autonomy` が 0 件であることを添える（ウィンドウは既定は **7 日**、`profile.md` の `- 撤回判定ウィンドウ:` / `- Reversal window:` で変更可。判定ウィンドウの日数がたっていない返事は、分母に入れず別記。採用された推奨への撤回チェックにのみ適用し、仕組み・方針の変更は `waitFor` の個別計測日で判定）。
 

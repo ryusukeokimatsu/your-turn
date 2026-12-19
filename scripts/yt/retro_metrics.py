@@ -296,8 +296,11 @@ def main(argv=None):
         m = re.fullmatch(r"([+-])(\d{2}):(\d{2})", tz_raw)
         if not m:
             sys.exit("--tz は +09:00 または Z の形で書く")
+        hh, mm = int(m.group(2)), int(m.group(3))
+        if hh > 23 or mm > 59:
+            sys.exit(f"--tz の時差が範囲外です: {tz_raw}")
         sign = 1 if m.group(1) == "+" else -1
-        tz = timezone(sign * timedelta(hours=int(m.group(2)), minutes=int(m.group(3))))
+        tz = timezone(sign * timedelta(hours=hh, minutes=mm))
 
     counted = {}  # rid -> (read_tokens, role, model) where role in ("window", "other_main", "subagent")
     windows = []

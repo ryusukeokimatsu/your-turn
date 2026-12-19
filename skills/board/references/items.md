@@ -16,7 +16,7 @@
 - TODO の項目には、対象領域 `domain`（`pr_merge` / `pr_review` / `external_post` / `issue_triage` / `design_policy` / `release_deploy` / `other`）と、止めた理由 `stopReason`（`irreversible` / `external` / `policy` / `scope` / `routine`）を添える。省略時も `decisions.py` が URL・内容から分類し、領域の下限より弱い指定は安全側へ昇格する。
 - 選ぶと作業のセッションで進める選択肢（Issue 着手、PR への push、PR 作成）には `choiceWork` を添える（例: `{"始める": "build"}`。値は `build` / `decide` / `pr-fix`）。
 - 投稿（レビュー、コメント、スレッド返信、起票、連絡ツールへの文面）や理由付きクローズの承認を聞く項目は、送る文面そのものを `detail` の `---` 区切り行（例: `--- 投稿する文面 ---` … `---`、クローズ理由は `--- 閉じる理由 ---` … `---`）で囲んで全文入れる（ファイルパスだけの参照は `board writes` と `board-guard` が拒否する）。本文なしの `approve` は区切り節を置かず、起票の下書きは 1 行目に題名・空行・本文の順で書く。複数件を 1 選択肢で行うときは `--- 返信 1 ---` のように見出し付きで順に全文を囲む。
-- 本題と別に決めることや「あわせて」の案を混ぜない。本題のあとに続ける作業なら WAITING の `waitFor` に次の一手として書き、判断が要るなら別の項目にする。
+- 本題と別に決めることや「あわせて」の案を混ぜない。本題のあとに続ける作業なら WAITING の `waitFor` に次の一手として書き、別対象・別セッションの独立した判断なら別の項目にする。ただし、1 個別対象 URL・1 稼働 `session` につきアクティブ項目は 1 件とし、その既存項目がすでに `TODO` で未回答のまま同じ対象 URL または同じ稼働 `session` で別の判断が生じたときは、前の問いを上書きで消さず既存項目の `ask`・`detail`・`choices` に Q1/Q2 として統合する。
 
 ## 順番
 
@@ -26,13 +26,13 @@
 
 - 列か `ask` を変えるときは、`title`・`ask`・`detail`・`choices`・`links` を今の状態に合わせ、引き続き使う欄は変更に含める（TODO に置くなら `rank`・`rankReason` も書き直す）。
 - WAITING に移すのは、ユーザーがする手順が残っていないときだけにする。ユーザー自身が行う操作は、済んだと返事が来るまで TODO に置く。
-- WAITING の `waitFor` には、待つ対象（PR・Issue・文書の URL か ID、作業セッション ID、置き場の無い待ちは日付 `YYYY-MM-DD`）と何が起きたら動かすかを書く。人のレビューを待つときは PR に依頼先が入っていることを確かめてから置く（無ければ誰に頼むかを TODO で聞く）。
+- WAITING の `waitFor` には、待つ対象（PR・Issue・文書の URL か ID、作業セッションのリモート ID `session_...`、置き場の無い待ちは日付 `YYYY-MM-DD`）と何が起きたら動かすかを書く。人のレビューを待つときは PR に依頼先が入っていることを確かめてから置く（無ければ誰に頼むかを TODO で聞く）。
 - DONE に移す前（PR マージ後を含む）に、紐づく Issue と PR の本文・チェックボックス・サブ Issue を読み直す。済んだチェックボックスには根拠を添えて印を付ける。未完了のチェックボックスや残作業があれば DONE にせず次の TODO か WAITING にし、完了済み Issue を戻すか別 Issue に切るかは TODO で聞く（選択外のテンプレート項目など意図して残すときだけ `doneReason` に理由を書く）。メモの項目（`note-`）は元のメモの「次にすること」にチェックと理由を添える。
 - 起票によって項目を DONE に移すときは、同じ書き込みで起票した Issue の項目を作る。すぐ始められる Issue（[../playbooks/dispatch.md](../playbooks/dispatch.md)）は `choiceWork` 付きの TODO にし、`blockedBy` が残る Issue は `waitFor` にブロッカーを書いて WAITING に置く。
 
 ## 作った人
 
 - 集める手順で作った項目には `source: "board"` を入れ、ほかの手順やセッションが作った項目（`chat-*` を含む）には入れない。
-- 作業のセッションが自分の仕事について聞く項目には、`session` にそのセッション ID を、`state` に聞いた時点の対象の版を入れる（[../worker.md](../worker.md)）。
+- 作業のセッションが自分の仕事について聞く項目には、`session` にそのリモートセッション ID（`session_...` 等。ローカル UUID は不可）を、`state` に聞いた時点の対象の版を入れる（[../worker.md](../worker.md)）。
 
 出典: 受け入れ基準と `unknown` の明記は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/ketchup/SKILL.md` を参考に構成した。

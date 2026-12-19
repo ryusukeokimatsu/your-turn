@@ -5,17 +5,15 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 ## [5.0.6] - 2026-12-19
 
 ### 追加・改善
-- **「更新して」や作業セッション報告のボード反映もサブエージェント委譲に統一し、窓口セッションのコンテキスト肥大化を防ぎました**（`skills/board/SKILL.md`・`skills/board/playbooks/collect.md`・`scripts/measure-hub-reads.py`）:
-  - 窓口セッションは「並列収集（軽量モデル可、要約ファイルパスのみ返却）→ ボード統合・更新・退避サブエージェント 1 体への委譲（最終報告 Markdown と購読対象 PR 一覧のみ返却）」の 2 段だけを指揮し、`collect.md`・`items.md`・`rank.md`・`cleanup.md`・要約全文・変更 JSON・`write_db` を窓口自身の文脈に入れない構成にしました。
-  - 作業セッションからの相談・報告（可逆判断への回答と PR/CI 裏取りを含む）・PR 通知・会話からの単発項目更新もサブエージェント 1 体へ委譲し、会話での質問・相談には窓口自身が（原典確認のみ経緯・論点付きでサブエージェントを使って）回答する切り分けを `SKILL.md` に明記し、`collect.md` から `answer.md` への不要参照と `read_db` 専用ラッパーサブエージェントを削りました。
-- **前日以前の DONE 退避を行う `yt.py board archive` を追加しました**（`scripts/yt/board.py`・`scripts/yt/cli.py`・`skills/board/playbooks/collect/cleanup.md`）:
-  - `--candidates` で時差（`--tz`）・開存対象（`--active-ids`）・未処理返事・`--keep-user-done` を考慮した退避対象 ID を判定し、`--out` で旧形式 `repliedAt` の `replies` 配列変換と既存 `archive` 文書との履歴重複除去マージを行った `file_path` 付きの `set`（`archive`）＋`delete`（`items`）バッチを 1 回で出力できるようにしました。
+- **前日以前の DONE 退避を行う `yt.py board archive` を追加し、収集時の不要な手順書読み込みを省きました**（`scripts/yt/board.py`・`scripts/yt/cli.py`・`skills/board/playbooks/collect.md`・`skills/board/playbooks/collect/cleanup.md`）:
+  - `--candidates` で時差（`--tz`）・開存対象（`--active-ids`）・同ターンの再オープン（`--changes`）・未処理返事・`--keep-user-done` を考慮した退避対象 ID を判定し、`--out` で旧形式 `repliedAt` の `replies` 配列変換と既存 `archive` 文書との履歴重複除去マージを行った `file_path` 付きの `set`（`archive`）＋`delete`（`items`）バッチを 1 回で出力できるようにしました。
+  - `collect.md` の収集サブエージェント分担に軽量モデル可の指定を揃え、ボード書き出しの依頼文と未処理返事の扱いを直接記載して収集回での `answer.md` 読み込みを不要にしました。
 
 ### 修正
-- **公開済み Artifact HTML の自動更新（`board.html`）と回答待ち TODO 項目の重複起票ガード・引き継ぎ手順を修正しました**（`skills/board/playbooks/collect.md`・`skills/setup/SKILL.md`・`skills/board/playbooks/switch.md`・`skills/board/playbooks/collect/trackers.md`・`scripts/yt/board.py`）:
-  - 既存 `boardUrl` の HTML を in-place 更新する際に未閲覧による publish 拒否を避けるため、先に `out_dir` 付きで現在版を view してから更新する手順に修正しました。
-  - `yt.py board writes` で、すでに `TODO` で回答待ちの既存項目と対象 URL・`domain`・種別（`pr-*` と `issue-*`）が食い違う別件の新規項目が衝突したときは、既存の問いを暗黙に上書きせずエラーで止めて Q1/Q2 統合を案内するようにしました。
-  - `switch.md` の引き継ぎセッション ID がリモートセッション ID（`session_...` 等）であることを明記し、`trackers.md` に Linear `list_issues` 呼び出し前のスキーマ引数確認を追記しました。
+- **公開済み Artifact HTML の自動更新（`board.html`）・重複起票統合・同一バッチ競合・ドキュメント整合を修正しました**（`skills/board/`・`skills/setup/SKILL.md`・`skills/retro/SKILL.md`・`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`scripts/yt/board_check.py`・`docs/`・`CONTRIBUTING.md`）:
+  - 既存 `boardUrl` の HTML を in-place 更新する際に未閲覧による publish 拒否を避けるため、先に `out_dir` 付きで現在版を view してから `file_path` 指定で更新する手順に統一しました。
+  - `yt.py board writes` で新規 ID（`column` 省略）が既存の `WAITING`・`DONE` 項目に合流した際に `column: "you"` と `askVersion` が補完されない不具合を修正し、すでに回答待ち・保留中（`TODO` / `ON HOLD`）の既存項目への別件衝突や稼働中 `session` の別 PR 待ち上書きをエラーで止めて Q1/Q2 統合を案内するようにしました（あわせて `board-guard` で同一バッチ内の同一項目への複数操作共存および並行再オープン済み非 DONE 項目の `delete` を遮断し、`#!` ハッシュバン URL の識別保持にも対応）。
+  - リモートセッション ID（`session_...`）とローカル UUID の区別、`worker.md` 直接更新時の `recommendedChoice`・PR `state` 形式、`check missing --receipt` での `--out` レシート読込、および `CONTRIBUTING.md`・`docs/` の版検査箇所・`requiredSkills` 空配列不可・コマンド一覧の記載を現行実装に揃えました。
 
 ## [5.0.5] - 2026-12-19
 

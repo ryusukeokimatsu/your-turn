@@ -12,7 +12,7 @@
 
 タグと GitHub Release は手動で作成しません。版を上げた PR が `main` にマージされると `.github/workflows/release.yml` が注釈付きタグ `vX.Y.Z` と GitHub Release（本文は `CHANGELOG.md` の該当節）を作成します。
 
-- `.claude-plugin/plugin.json`・`.claude-plugin/marketplace.json`・`CHANGELOG.md`（`## [X.Y.Z]` 見出し）の版は一致が検査されます。版を上げない PR は 3 か所とも据え置きで出します。
+- `.claude-plugin/plugin.json`・`.claude-plugin/marketplace.json`・`CHANGELOG.md`（`## [X.Y.Z]` 見出し）・`skills/board/assets/board.html`（ヘッダーの `YOUR TURN!!! vX.Y.Z`）の版は一致が検査されます。版を上げない PR は 4 か所とも据え置きで出します。
 - `CHANGELOG.md` は利用者から見える挙動の変更を記載し、開発者向けの変更は各版の「開発者向け」に分けます。
 - タグはルールセットで更新・削除できません。`Release` ワークフローが失敗した場合は該当 push の run を再実行し、ワークフローや検証の不備で失敗した場合は修正 PR で版を 1 段上げます。
 
@@ -38,7 +38,7 @@ bash scripts/test.sh
 ## 4. 検査スクリプトが強制する主な規則
 
 - **シェルスクリプトと Python 依存**（`scripts/plugin.test.sh`・`scripts/yt-arch.test.sh`）: `.sh` は最初の `cd` より前に `unset CDPATH` を置く。`scripts/yt/` は Python 3.9 標準ライブラリのみを使い、`cli.py` と `packs/` 以外から `yt.packs` を import しない。
-- **マニフェスト・CHANGELOG・アセット**（`scripts/plugin.test.sh`）: `plugin.json`・`marketplace.json`・`CHANGELOG.md` の版を一致させ、`CHANGELOG.md` にはコードフェンス（` ``` ` や `~~~`）を書かない。`assets/icon.png` は 512〜2048px の正方形 PNG とし、`images/ogp.png`・`images/decision-queue.png`・`images/acceptance-rate.png`・`images/morning.png` を含む `images/`・`assets/` の全ファイルが文書・マニフェスト・スキルのいずれかから参照されていること。
+- **マニフェスト・CHANGELOG・アセット**（`scripts/plugin.test.sh`）: `plugin.json`・`marketplace.json`・`CHANGELOG.md`・`skills/board/assets/board.html` の版を一致させ、`CHANGELOG.md` にはコードフェンス（` ``` ` や `~~~`）を書かない。`assets/icon.png` は 512〜2048px の正方形 PNG とし、`images/ogp.png`・`images/decision-queue.png`・`images/acceptance-rate.png`・`images/morning.png` を含む `images/`・`assets/` の全ファイルが文書・マニフェスト・スキルのいずれかから参照されていること。
 - **スキルの構成とリンク**（`scripts/check-skills.sh`）: 各 `skills/<name>/SKILL.md` は YAML フロントマター（`name`・1,536 文字以内の `description`・`license: MIT`）と `# <name>（何をするか）` 見出しを持ち、`board`・`work`・`retro`・`review`・`setup`・`help` には `## 手順` を置く。スキル内の相対リンクはすべて実在し、自分のスキルフォルダの外へ出ないこと。
 - **第三者素材とライセンス**（`scripts/check-third-party-notices.py`）: 取り込み可能なライセンスは `MIT`・`Apache-2.0`・`BSD-2-Clause`・`BSD-3-Clause`・`ISC` のみ。`THIRD_PARTY_NOTICES.md` への登録と対象ファイル側の `出典:` / `Source:` 行を一致させる（`skills/` 配下の未登録ファイルで行頭に `出典:` / `Source:` を書くと検査が失敗する）。
 

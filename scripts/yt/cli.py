@@ -38,7 +38,7 @@ def _build_parser() -> argparse.ArgumentParser:
     retro = sub.add_parser("retro", help="振り返り計測 (collect/reversals/metrics/sync-decisions/record/summary/insights/audit/nudge/watch)")
     retro_sub = retro.add_subparsers(dest="retro_cmd", required=True)
     retro_sub.add_parser("collect", help="振り返り材料の収集", add_help=False)
-    retro_sub.add_parser("reversals", help="採用率・撤回率・散文棚卸し", add_help=False)
+    retro_sub.add_parser("reversals", help="採用率・撤回率の検証", add_help=False)
     retro_sub.add_parser("metrics", help="窓口メトリクス集計", add_help=False)
     retro_sub.add_parser("sync-decisions", help="判断履歴 JSONL の同期", add_help=False)
     retro_sub.add_parser("record", help="会話での合意・自律実行失敗・開発判断の追記", add_help=False)

@@ -1528,4 +1528,94 @@ check "v5.0.6-3: 回答待ち TODO の既存項目と別種別/別 domain の新
   "<$([ "$v506_coal_todo_rc" -ne 0 ] && echo blocked || echo leaked)|$(grep -c 'issue-APP-88' <<<"$v506_coal_todo_err")|$(jq -r '.[0].op + ":" + .[0].doc_id' <<<"$v506_coal_wait_out")>" \
   "<blocked|1|update:issue-APP-88>" yes
 
+# 全ページ監査回帰確認:
+# (a) 新規 ID で column 省略のまま WAITING/DONE 項目へ合流したときに column="you" と askVersion が補完される
+# (b) ON HOLD 項目や session のみ一致の回答待ち TODO 項目への別 ID 合流を fail-closed で止める
+# (c) read_db(get) の {"id", "data"} ラッパー付き existing-archive をアンラップし、裸の Issue ID（APP-99 題名）も --active-ids で照合する
+# (d) 同一バッチ内の同一 doc_id に対する update と delete の共存を board-guard が deny する
+v506_omitted_col_out="$(python3 -B "$YT" board writes --board "$V506_COAL" --changes - 2>/dev/null <<'EOF'
+{"pr-acme-app-83": {"url": "https://github.com/acme/app/pull/83", "session": "session_app88", "domain": "pr_review", "stopReason": "policy", "title": "PR #83", "ask": "#83 の確認", "detail": "おすすめ: 進める\n根拠: `README.md:10`\n読んだもの: https://github.com/acme/app/pull/83", "choices": ["進める", "直す"], "rank": 2, "rankReason": "r"}}
+EOF
+)"
+cat >"$V506_COAL/issue-APP-88.json" <<'EOF'
+{"title":"APP-88","no":164,"column":"you","hold":true,"url":"https://github.com/acme/app/pull/83","session":"session_app88","ask":"保留中の問い","detail":"おすすめ: 進める\n根拠: `a.py:1`\n読んだもの: https://github.com/acme/app/pull/83","choices":["進める","やめる"],"rank":1,"rankReason":"r","handledAt":""}
+EOF
+v506_hold_rc=0
+python3 -B "$YT" board writes --board "$V506_COAL" --changes - >/dev/null 2>&1 <<'EOF' || v506_hold_rc=$?
+{"chat-dup-83": {"url": "https://github.com/acme/app/pull/83", "title": "PR #83", "ask": "別の問い", "detail": "おすすめ: 進める\n根拠: `a.py:2`\n読んだもの: https://github.com/acme/app/pull/83", "choices": ["進める", "やめる"], "rank": 1, "rankReason": "r"}}
+EOF
+check "v5.0.6-4: 新規 ID（column 省略）の WAITING 合流で column=you と askVersion が補完され、ON HOLD 項目への暗黙上書きはブロックされる" \
+  "<$(jq -r '.[0] | "\(.data.column)|\((.data.askVersion // "") | length > 0)"' <<<"$v506_omitted_col_out")|$([ "$v506_hold_rc" -ne 0 ] && echo blocked || echo leaked)>" \
+  "<you|true|blocked>" yes
+
+V506_WRAP="$WORK/v506-wrap-exist"
+mkdir -p "$V506_WRAP"
+cat >"$V506_WRAP/pr-reclosed-1.json" <<'EOF'
+{"id":"pr-reclosed-1","data":{"title":"再完了PR","no":14,"column":"done","replies":[{"repliedAt":"2026-12-10T01:00:00Z","reply":"A","state":"wrapped0"}]}}
+EOF
+cat >"$V506_ARC/issue-APP-99.json" <<'EOF'
+{"title":"裸ID開存","no":22,"column":"done","doneBy":"user","updatedAt":"2026-12-15T00:00:00Z","ask":"やらない","handledAt":"2026-12-15T00:00:00Z"}
+EOF
+printf 'APP-99 開いている課題の題名\nissue-still-open\nhttps://discord.com/channels/100/200/300/\n' >"$WORK/v506-active3.txt"
+v506_wrap_out="$(python3 -B "$YT" board archive --board "$V506_ARC" --today 2026-12-19 --tz +09:00 --active-ids "$WORK/v506-active3.txt" --existing-archive "$V506_WRAP" --out "$WORK/v506-wrap-out")"
+v506_wrap_rec="$(jq -r '.[] | select(.collection=="archive" and .doc_id=="pr-reclosed-1") | .file_path' <<<"$v506_wrap_out")"
+v506_dup_op_req="$(jq -nc '{session_id:"b506d",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/b506d",db_op:"batch",writes:[{op:"update",collection:"items",doc_id:"pr-reclosed-1",data:{column:"you",ask:"再確認",detail:"おすすめ: 確認\n根拠: `a.py:1`\n読んだもの: a.py",choices:["確認"],rank:1,rankReason:"r",handledAt:""}},{op:"delete",collection:"items",doc_id:"pr-reclosed-1"}]}}')"
+v506_dup_op_bg="$(BOARD_GUARD_BOARD_ID=b506d BOARD_GUARD_STATE_DIR="$WORK/guard506d" python3 -B "$YT" hook board-guard <<<"$v506_dup_op_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+check "v5.0.6-5: read_db ラッパー付き existing-archive の履歴統合・裸 Issue ID の開存除外・同一バッチ update+delete 共存の board-guard 遮断がすべて働く" \
+  "<$(jq -r '[.[] | select(.doc_id=="issue-APP-99")] | length' <<<"$v506_wrap_out")|$(jq -r '.replies | map(.state) | join(",")' "$v506_wrap_rec")|${v506_dup_op_bg}>" \
+  "<0|wrapped0,s1,s2|deny>" yes
+
+# pair 最終レビュー回帰確認（v5.0.6-6）:
+# 1) 同 PR・同 domain でも既存 chat-* TODO 項目への別質問上書きを止め、Issue の waitFor 内別 PR 待ちも保護する
+# 2) board-guard が非 DONE（並行再オープン済み）項目の delete を拒否する
+# 3) 項番の無い旧 DONE 項目は --changes 付き archive では writes 自動採番との衝突を避けて除外される
+# 4) Chatwork #!rid... の識別維持、links 内 Issue URL への裸 ID 保護、--verified-closed の主対象限定が働く
+V506_P2="$WORK/v506-pair2-board"
+mkdir -p "$V506_P2"
+cat >"$V506_P2/chat-review-a.json" <<'EOF'
+{"title":"指摘A相談","no":30,"column":"you","url":"https://github.com/acme/app/pull/9","domain":"pr_review","stopReason":"policy","ask":"指摘Aを直すか","detail":"おすすめ: 直す\n根拠: `a.py:1`\n読んだもの: https://github.com/acme/app/pull/9","choices":["直す","直さない"],"rank":1,"rankReason":"r","handledAt":""}
+EOF
+cat >"$V506_P2/issue-APP-1.json" <<'EOF'
+{"title":"APP-1","no":31,"column":"waiting","url":"https://tracker.example.com/acme/issue/APP-1","session":"session_app1","ask":"PR #8 CI待ち","waitFor":"https://github.com/acme/app/pull/8 の CI 完了","handledAt":""}
+EOF
+v506_samepr_rc=0
+python3 -B "$YT" board writes --board "$V506_P2" --changes - >/dev/null 2>&1 <<'EOF' || v506_samepr_rc=$?
+{"pr-acme-app-9": {"column": "you", "url": "https://github.com/acme/app/pull/9", "domain": "pr_review", "stopReason": "policy", "title": "PR #9", "ask": "指摘Bを直すか", "detail": "おすすめ: 直す\n根拠: `a.py:2`\n読んだもの: https://github.com/acme/app/pull/9", "choices": ["直す", "直さない"], "rank": 2, "rankReason": "r"}}
+EOF
+v506_waitpr_rc=0
+python3 -B "$YT" board writes --board "$V506_P2" --changes - >/dev/null 2>&1 <<'EOF' || v506_waitpr_rc=$?
+{"pr-acme-app-9b": {"column": "you", "url": "https://github.com/acme/app/pull/9", "session": "session_app1", "domain": "pr_review", "stopReason": "policy", "title": "PR #9", "ask": "PR #9 を確認するか", "detail": "おすすめ: 確認\n根拠: `a.py:3`\n読んだもの: https://github.com/acme/app/pull/9", "choices": ["確認", "後で"], "rank": 2, "rankReason": "r"}}
+EOF
+
+# board-guard: スナップショット上で column="you" に再オープンされた項目の delete を拒否
+V506_REOPEN_SNAP="$WORK/v506-reopen-snap"
+mkdir -p "$V506_REOPEN_SNAP"
+cat >"$V506_REOPEN_SNAP/item-reopened.json" <<'EOF'
+{"title":"再オープン済み","no":40,"column":"you","ask":"確認","detail":"おすすめ: 進める\n根拠: `a.py:1`\n読んだもの: a.py","choices":["進める"],"rank":1,"rankReason":"r","handledAt":""}
+EOF
+BOARD_GUARD_BOARD_ID=b506ro BOARD_GUARD_STATE_DIR="$WORK/guard506ro" python3 -B "$YT" board pending --board "$V506_REOPEN_SNAP" >/dev/null
+v506_del_act_req="$(jq -nc '{session_id:"b506ro",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/b506ro",db_op:"batch",writes:[{op:"delete",collection:"items",doc_id:"item-reopened"}]}}')"
+v506_del_act_bg="$(BOARD_GUARD_BOARD_ID=b506ro BOARD_GUARD_STATE_DIR="$WORK/guard506ro" python3 -B "$YT" hook board-guard <<<"$v506_del_act_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+
+# no 無し旧 DONE + Chatwork #! + links 内 Issue + --verified-closed 主対象限定
+V506_ARC2="$WORK/v506-arc2"
+mkdir -p "$V506_ARC2"
+cat >"$V506_ARC2/legacy-no-num.json" <<'EOF'
+{"title":"番号なし旧DONE","column":"done","updatedAt":"2026-12-10T00:00:00Z","ask":"完了","handledAt":""}
+EOF
+cat >"$V506_ARC2/cw-open.json" <<'EOF'
+{"title":"CW開存","no":51,"column":"done","doneBy":"user","url":"https://www.chatwork.com/#!rid123-456","updatedAt":"2026-12-10T00:00:00Z","ask":"やらない","handledAt":""}
+EOF
+cat >"$V506_ARC2/chat-linked-issue.json" <<'EOF'
+{"title":"リンクIssue","no":52,"column":"done","doneBy":"user","links":[{"label":"APP-77","url":"https://tracker.example.com/acme/issue/APP-77/task"},{"label":"PR","url":"https://github.com/acme/app/pull/50"}],"updatedAt":"2026-12-10T00:00:00Z","ask":"やらない","handledAt":""}
+EOF
+printf '{}' >"$WORK/v506-empty-chg.json"
+printf 'APP-77\n' >"$WORK/v506-act-cw.txt"
+printf 'https://www.chatwork.com/#!rid999-888\nhttps://github.com/acme/app/pull/50\n' >"$WORK/v506-ver-cw.txt"
+v506_arc2_with_chg="$(python3 -B "$YT" board archive --board "$V506_ARC2" --changes "$WORK/v506-empty-chg.json" --today 2026-12-19 --tz +09:00 --active-ids "$WORK/v506-act-cw.txt" --keep-user-done --verified-closed "$WORK/v506-ver-cw.txt" --candidates | paste -sd ',' -)"
+v506_arc2_standalone="$(python3 -B "$YT" board archive --board "$V506_ARC2" --today 2026-12-19 --tz +09:00 --keep-user-done --verified-closed "$WORK/v506-ver-cw.txt" --candidates | paste -sd ',' -)"
+check "v5.0.6-6: 同PR別質問TODO・waitFor別PR待ち・非DONE削除・番号なし旧DONE同時採番・Chatwork #!・links内Issue・verified-closed主対象限定がすべて保護される" \
+  "<$([ "$v506_samepr_rc" -ne 0 ] && echo blocked || echo leaked)|$([ "$v506_waitpr_rc" -ne 0 ] && echo blocked || echo leaked)|${v506_del_act_bg}|${v506_arc2_with_chg:-none}|${v506_arc2_standalone}>" \
+  "<blocked|blocked|deny|none|legacy-no-num>" yes
+
 exit "$FAILED"

@@ -300,7 +300,9 @@ def specific_target_url(raw_url: Any) -> str:
     """個別対象（PR・Issue・課題管理票・Slack メッセージ等）を指す URL を正規化して返す。リポや Team 等のコンテナ URL は空文字。"""
     if not isinstance(raw_url, str) or not raw_url.strip():
         return ""
-    u = raw_url.strip().rstrip("/")
+    no_frag = re.split(r"#(?!!)", raw_url.strip(), maxsplit=1)[0]
+    u_base, sep, q_part = no_frag.partition("?")
+    u = u_base.rstrip("/") + (sep + q_part if sep else "")
     m_rel = _SPECIFIC_GH_REL_URL_RE.match(u)
     if m_rel:
         return f"https://github.com/{m_rel.group(1).lower()}/{m_rel.group(2).lower()}/releases/tag/{m_rel.group(3)}"
@@ -726,6 +728,7 @@ def validate_write_docs(
     if isinstance(claims, dict) and _valid_pos_no(claims.get("lastNo")):
         prev_seq_last = max(prev_seq_last, int(claims["lastNo"]))
 
+    seen_batch_ops: Dict[str, str] = {}
     for entry in docs:
         doc_id = entry["doc_id"]
         if str(entry["op"]).startswith("unsupported:"):
@@ -734,15 +737,27 @@ def validate_write_docs(
                 f"- {doc_id}: 未対応の書き込み操作（op={bad_op}）は許可されていません。scripts/yt.py board writes で生成した set / update（または delete）を使ってください"
             )
             continue
+        if doc_id in seen_batch_ops:
+            hard_problems.append(
+                f"- {doc_id}: 同一バッチ内に同じ項目への複数操作（{seen_batch_ops[doc_id]} と {entry['op']}）が含まれています。更新と削除が競合しないよう board archive に --changes を渡すか 1 操作にまとめてください"
+            )
+            continue
+        seen_batch_ops[doc_id] = str(entry["op"])
         if entry["op"] == "delete":
             old_del = working_existing.get(doc_id) if isinstance(working_existing, dict) else None
             if isinstance(old_del, dict):
+                old_del_col = str(old_del.get("column") or "you").strip() or "you"
+                if old_del_col != "done":
+                    hard_problems.append(
+                        f"- {doc_id}: DONE でない稼働中の項目（現在の列: {old_del_col}）は delete（削除・退避）できません。最新のボードを書き出し直してください"
+                    )
                 del_rep_s = str(old_del.get("repliedAt") or "").strip()
                 del_hnd_s = str(old_del.get("handledAt") or "").strip()
                 if del_rep_s and (not del_hnd_s or iso_gt(del_rep_s, del_hnd_s)):
                     hard_problems.append(
                         f"- {doc_id}: 未処理の返事（repliedAt: {del_rep_s}）が残っている項目は delete（削除・退避）できません。先に返事を処理して handledAt を進めてください"
                     )
+                working_existing.pop(doc_id, None)
             continue
         d = entry["data"]
         if entry["op"] == "set" and _has_delete_tombstone_recursive(d):
