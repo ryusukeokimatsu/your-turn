@@ -1409,4 +1409,22 @@ check "v5.0.3: 未処理返事のある項目の state 変更を board writes �
   "$(grep -c 'exit=1' <<<"$v503_state_err")|$(jq -r '.items[] | select(.id=="pr-acme-app-70") | "\(.route)|\(.stale)"' <<<"$v503_plan")" \
   "1|handle_in_hub|true" yes
 
+# --- v5.0.4: 配送中項目への追伸返事の mark-sent ロック、chatwork-* 待ち対象許容、handledAt 完了時の forwardedAt 未クリア遮断 ---
+V504_MS="$WORK/v504-ms-board"
+mkdir -p "$V504_MS"
+cat >"$V504_MS/pr-followup-1.json" <<'EOF'
+{"title":"追伸返事","column":"you","session":"session_w1","ask":"どう進める？","reply":"方針変更","repliedAt":"2026-12-18T02:00:00Z","forwardedAt":"2026-12-18T01:00:00Z","handledAt":""}
+EOF
+v504_ms_now="$(python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+v504_ms_out="$(BOARD_GUARD_BOARD_ID=b504 BOARD_GUARD_STATE_DIR="$WORK/guard504" python3 -B "$YT" board mark-sent --board "$V504_MS" --now "$v504_ms_now")"
+v504_ms_req="$(jq -nc --argjson w "$v504_ms_out" '{session_id:"b504",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/b504",db_op:"batch",writes:$w}}')"
+v504_ms_bg="$(BOARD_GUARD_BOARD_ID=b504 BOARD_GUARD_STATE_DIR="$WORK/guard504" python3 -B "$YT" hook board-guard <<<"$v504_ms_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+v504_stale_fwd_req="$(jq -nc '{session_id:"b504",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/b504",db_op:"update",collection:"items",doc_id:"pr-followup-1",data:{handledAt:"2026-12-18T02:00:00Z"}}}')"
+v504_stale_fwd_bg="$(BOARD_GUARD_BOARD_ID=b504 BOARD_GUARD_STATE_DIR="$WORK/guard504" python3 -B "$YT" hook board-guard <<<"$v504_stale_fwd_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+v504_cw_wait_req="$(jq -nc '{session_id:"b504",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/b504",db_op:"set",collection:"items",doc_id:"issue-cw-1",data:{column:"waiting",title:"CW待ち",ask:"返事待ち",waitFor:"chatwork-100-200 の回答待ち",handledAt:""}}}')"
+v504_cw_wait_bg="$(BOARD_GUARD_BOARD_ID=b504 BOARD_GUARD_STATE_DIR="$WORK/guard504" python3 -B "$YT" hook board-guard <<<"$v504_cw_wait_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+check "v5.0.4: 配送中項目への新規追伸返事を mark-sent と board-guard が通し、forwardedAt 未クリアの完了更新を deny し、chatwork-* の waitFor を通す" \
+  "$(jq -r 'length' <<<"$v504_ms_out")|${v504_ms_bg}|${v504_stale_fwd_bg}|${v504_cw_wait_bg}" \
+  "1|none|deny|none" yes
+
 exit "$FAILED"

@@ -178,13 +178,13 @@ body.dragging .drop.over{border-color:var(--you)}
   //   replies: 返事の履歴 [{replyId, askVersion, repliedAt, reply, replyNote, state, diffSha256, detail, choices, links, recommendedChoice, stopReason, domain}]。保存のたびに末尾に足し、上書きしない。state・detail・choices 等は、返事をしたときの項目の値である
   //            （項目の detail と choices は列を移すと書き換わるので、そのとき出ていたおすすめと選べる答えは、ここにだけ残る。retro が数える）。
   //            この欄の無い項目（以前に書いた項目）は、repliedAt があれば、いまの reply・replyNote・repliedAt を 1 件目とする履歴として扱う。
-  //   返事を取り消すと、replies から取り消した返事を外す。進めていない返事が残れば、その最新を reply・replyNote・repliedAt・replyId に戻す。
+  //   返事を取り消すと、replies から取り消した返事を外し、undoneReplies [{replyId, repliedAt}] に記録する。進めていない返事が残れば、その最新を reply・replyNote・repliedAt・replyId に戻す。
   //   残らなければ、reply と replyNote と replyId を空にし、repliedAt を handledAt（無ければ空）にそろえる。
   //   sentAt・sentRepliedAt: 「Send to Claude」で送るときにページが先に書くか、会話で「答えた」を受けた窓口が scripts/yt.py board mark-sent で書く処理中の印（送った日時と、その時点の repliedAt）。
   //                          handledAt か forwardedAt が追いつくまで PROCESSING に出して編集と再送を止め、15 分過ぎたら「Release」で解除できる。
   // TODO の並びは、rank の小さい順。同じ数と、rank の無い項目どうしは updatedAt の新しい順。rank の無い項目は、ある項目のあとに出す。
   // そのうえで、手で動かした項目を、すぐ上に置いた項目の直後に出す（同じ項目の直後に置いた項目が複数あれば、あとに動かしたほうを上に出す）。
-  // Claude が今ある項目を書き換えるときは、返事の欄（reply、replyNote、repliedAt、replyId、sentAt、sentRepliedAt、replies）と userAfter・userMovedAt を書き込みに入れない（scripts/yt.py board writes）。
+  // Claude が今ある項目を書き換えるときは、返事の欄（reply、replyNote、repliedAt、replyId、sentAt、sentRepliedAt、replies、undoneReplies）と userAfter・userMovedAt を書き込みに入れない（scripts/yt.py board writes）。
   // TODO のうち、返事を保存して Claude がまだ進めていない項目は、列の下の「REPLIED」にまとめ、件数に数えない。
   // TODO のうち、hold が true の項目は、その下の「ON HOLD」に出し、TODO の件数に数えない。
   // DONE の項目のうち、画面に出すのは updatedAt が今日のものだけ。
@@ -402,7 +402,7 @@ body.dragging .drop.over{border-color:var(--you)}
   // 未完了の配送（forwardedAt > handledAt）が進行中かどうか。上書き返信後も Undo で実行中の配送を消せないようにする。
   function hasActiveDispatch(d){ return !!(d.forwardedAt && (!d.handledAt || isoCmp(d.forwardedAt, d.handledAt) > 0)); }
   // 「Send to Claude」で送信済みかつ窓口がまだ handled / forwarded を書いていない処理中の項目。
-  function isProcessing(d){ return waitingForClaude(d) && !isDispatched(d) && !hasActiveDispatch(d) && !!(d.sentAt && d.sentRepliedAt && isoCmp(d.sentRepliedAt, d.repliedAt) >= 0); }
+  function isProcessing(d){ return waitingForClaude(d) && !isDispatched(d) && !!(d.sentAt && d.sentRepliedAt && isoCmp(d.sentRepliedAt, d.repliedAt) >= 0); }
   function canRelease(d){ if(!isProcessing(d)) return false; var t = Date.parse(d.sentAt); return !isNaN(t) && (Date.now() - t) >= RELEASE_MS; }
   setInterval(function(){
     if(items && Object.keys(items).some(function(k){ return k.charAt(0) !== "_" && isProcessing(items[k]); })) refresh();
@@ -995,7 +995,7 @@ body.dragging .drop.over{border-color:var(--you)}
     // WAITING・DONE の項目に残った未処理（未配送）の返事も、TODO の下の REPLIED / PROCESSING に出して隠れないようにする。
     ["waiting", "done"].forEach(function(colKey){
       groups[colKey] = groups[colKey].filter(function(p){
-        if(waitingForClaude(p[1]) && !isDispatched(p[1]) && !hasActiveDispatch(p[1])){ groups.you.push(p); return false; }
+        if(waitingForClaude(p[1]) && !isDispatched(p[1])){ groups.you.push(p); return false; }
         return true;
       });
     });
@@ -1067,7 +1067,7 @@ body.dragging .drop.over{border-color:var(--you)}
       var targets = Object.keys(items).filter(function(k){
         if(k.charAt(0) === "_") return false;
         var cur = items[k];
-        return waitingForClaude(cur) && !isDispatched(cur) && !hasActiveDispatch(cur) && !isProcessing(cur);
+        return waitingForClaude(cur) && !isDispatched(cur) && !isProcessing(cur);
       });
       if(!targets.length){ refresh(); return; }
       b.disabled = true;

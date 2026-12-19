@@ -18,7 +18,7 @@
 | 場所 | 内容 |
 |---|---|
 | Claude Code Plugin | スキル群（[skills.md](skills.md)）と `hooks/hooks.json` の同梱フック（[threat-model.md](threat-model.md)） |
-| `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json` と `profile.md` を作成。個人フック `~/.claude/hooks/` などの設定は含まれない |
+| `~/.config/your-turn/` | `/your-turn:setup` 実行時に `config.json` と `profile.md` を作成。個人フック `~/.claude/hooks/` は含まれない（`~/.claude/settings.json` は `setup` で Auto Mode 連携を選んだときのみ差分追加） |
 | `claude.ai` | 個人専用のボード用 Artifact。項目・返事履歴・アーカイブは本人の Artifact DB に保存され、再導入や別端末でも同じ `boardUrl` から復元される |
 | `~/.local/state/` | 判断履歴・ボード写し・排他ロック・未 push 検知などのローカル状態（パス一覧は [uninstall.md](uninstall.md#完全アンインストールする)） |
 
@@ -77,19 +77,26 @@
 - スキルの拡張・差し替え: `principles` で `~/dotfiles/principles/` もあわせて読む
 ```
 
-### 確認を減らす `permissions.allow` の例
+### 確認アラートを減らしボードに集約する `autoMode` と `permissions` の例
 
-個別コマンド・ツールの実行可否は Claude Code 本体の `permissions` と `autoMode` が判定します（境界は [threat-model.md](threat-model.md)）。窓口が使う読み取り系の操作を `~/.claude/settings.json` の `permissions.allow` に登録すると都度の確認を省けます。`permissions.allow` は `autoMode` の審査も省略するため、マージ・外部投稿・セッション作成など副作用のある操作は入れません。
+個別コマンド・ツールの実行可否は Claude Code 本体の `permissions` と `autoMode` が判定します（境界は [threat-model.md](threat-model.md)）。`~/.claude/settings.json` で `"defaultMode": "auto"` と `autoMode.environment` を設定すると（`/your-turn:setup` の推奨選択肢でも設定可）、`permissions.ask` 対象外かつ連続拒否上限に達していない未承認の副作用操作は確認ダイアログではなく分類器の拒否エラーとして Claude に返り、ボードの `TODO` に集約されます。あわせて窓口の読み取り系ツールを `permissions.allow` に入れると巡回時の確認も省けます（副作用のある操作は `permissions.allow` に入れません）。
 
 ```json
 {
   "permissions": {
+    "defaultMode": "auto",
     "allow": [
       "Read(~/.config/your-turn/**)",
       "mcp__claude-code-remote__list_sessions",
       "mcp__claude-code-remote__get_session",
       "mcp__claude-code-remote__subscribe_pr_activity",
       "mcp__claude-code-remote__watch_url"
+    ]
+  },
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "**YOUR TURN!!! board**: Personal decision board managed by the your-turn plugin. Only the human user in the browser UI can write reply, replyNote, repliedAt, replies, and undoneReplies in the board DB (enforced by PreToolUse board-guard). An unhandled human reply read from the board DB via Artifact(action: \"read_db\") whose state and askVersion match the current target and whose replyNote contains no hold, question, or condition-change instruction establishes verified user consent for the specific target and choice shown on that board item."
     ]
   }
 }

@@ -509,4 +509,11 @@ check "v5.0.0: evidenceUrlPrefixes の正常設定は rc=0、文字列単独指�
   "$(tail -n 1 <<<"$out_v500_good")|$(grep -c '^\[NG\].*evidenceUrlPrefixes' <<<"$out_v500_bad_str")|$(tail -n 1 <<<"$out_v500_bad_str")|$(grep -c '^\[NG\].*approvalEvidenceUrlPrefixes' <<<"$out_v500_bad_http")|$(tail -n 1 <<<"$out_v500_bad_http")" \
   "rc=0|1|rc=1|1|rc=1"
 
+mkdir -p "$WORK/v504-empty-pair"
+cp "$WORK/good-cfg/profile.md" "$WORK/v504-empty-pair/profile.md"
+printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001","requiredSkills":{"pair":[]}}\n' >"$WORK/v504-empty-pair/config.json"
+out_v504_ep="$(run_check "$WORK/v504-empty-pair" "$WORK/plain-repo" "$ROOT")"
+check "v5.0.4: requiredSkills の空配列（pair: []）を NG・rc=1 として検出する" \
+  "$(grep -c '^\[NG\].*requiredSkills' <<<"$out_v504_ep")|$(tail -n 1 <<<"$out_v504_ep")" "1|rc=1"
+
 exit "$FAILED"

@@ -2,6 +2,18 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [5.0.4] - 2026-12-19
+
+### 修正・改善
+- **`/your-turn:setup` を推奨値（`(Recommended)`）つきの 2 段インタラクティブ設定に刷新し、Auto Mode 連携もその場で選べるようにしました**（`skills/setup/SKILL.md`・`scripts/yt/setup_check.py`・`docs/configuration.md`・`docs/faq.md`・`docs/uninstall.md`）:
+  - 第 1 段で好みが分かれる基本項目（Claude Code の Auto Mode ボード集約設定 `defaultMode: "auto"`・委任の強さ・GitHub PR 連携と課題トラッカー・連絡/予定ツール・外部モデル `pair`・会話の口調）を `AskUserQuestion` 等の選択 UI で選び、続けて第 2 段で希望者のみ詳細項目（置き場フォルダ・連絡の読む範囲・`decidePairReview`・同時作業セッション上限・撤回判定ウィンドウ・振り返りの促し・`requiredSkills` 等）も対話形式で設定できるようにしました。
+  - `docs/configuration.md` に未承認操作を分類器拒否経由でボードの `TODO` へ集約するための `permissions.defaultMode: "auto"` と条件付き `autoMode.environment` の設定例を追加し、`yt.py setup check` で空配列の `requiredSkills` を検出するようにしました。
+- **共通スキルの本線フローから特定サービス・モデル名を剥がし、末端のアダプタファイルへ隔離しました**（`skills/board/`・`skills/work/`・`skills/pair/`・`scripts/yt/`）:
+  - `board/SKILL.md`・`answer.md`・`switch.md`・`dispatch.md`・`collect.md`・`items.md`・`work/SKILL.md`・`build.md`・`decide.md`・`pair/SKILL.md` の共通手順を抽象役割での記述に統一し、ツール固有の API 引数・ID 形式・CLI 呼び出し作法を `collect/` および `pair/references/partners/` の各アダプタに集約しました。あわせて `chatwork-`・`discord-`・`teams-` の連絡ツール項目 ID を `board-guard`・`board_check`・`decisions`・`retro_reversals` で `slack-` と同等に扱うようにしました。
+- **全文監査で見つかった配送中項目の追伸ロック・退避履歴・棚卸し監査の不整合を修正しました**（`skills/board/assets/board.html`・`skills/board/playbooks/collect/cleanup.md`・`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`scripts/yt/retro_audit.py`・`scripts/yt/retro_metrics.py`）:
+  - 作業セッションへ配送中（`forwardedAt > handledAt`）の項目に新しい追伸返事（`repliedAt > forwardedAt`）が保存されたとき、`board.html` の「Send to Claude」および `yt.py board mark-sent` で送信・ロックできるようにし、作業セッションの直接 `update` で `handledAt` を完了にする際の `forwardedAt: ""` クリアを徹底しました。
+  - `collect/cleanup.md` の `archive` 退避コピー対象に `undoneReplies` および v5 構造化欄を追加し、`retro_audit.py`・`retro_metrics.py` の `--tz Z` 対応と未検証個人フックの誤った「発火 0 件」計上防止を入れました。
+
 ## [5.0.3] - 2026-12-19
 
 ### 修正・改善

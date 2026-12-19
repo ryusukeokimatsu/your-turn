@@ -20,7 +20,7 @@ Issue 1 件の実装・意思決定・push 後の PR 対応を一貫して進め
 |---|---|---|
 | 作る・直す（build） | 作るものが決まっている Issue 1 件を着手から PR・bot 対応・受け取りまで進める（「始めて」「進めて」「実装して」） | [playbooks/build.md](playbooks/build.md) |
 | 決める・確かめる（decide） | 何を作るか決める・事実を確かめる Issue 1 件を裏取りから選択肢提示・決定の記録まで進める（「決めて」「確かめて」） | [playbooks/decide.md](playbooks/decide.md) |
-| PR 対応（pr-fix） | `packs.github` が有効な環境で、自分の PR への push 後に bot（CodeRabbit 等）のレビューと CI を待ち対応する（「bot の指摘に対応して」「CI が通るまで見て」） | [playbooks/pr-fix.md](playbooks/pr-fix.md) |
+| PR 対応（pr-fix） | `packs.github` が有効な環境で、自分の PR への push 後に bot のレビューと CI を待ち対応する（「bot の指摘に対応して」「CI が通るまで見て」） | [playbooks/pr-fix.md](playbooks/pr-fix.md) |
 
 ## 止まるときと、詰まったとき
 

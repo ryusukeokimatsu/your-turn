@@ -95,7 +95,7 @@ def classify_domain(row: Dict[str, Any]) -> str:
         return "pr_merge"
     if did.startswith("pr-") or any(seg in url_s for seg in ("/pull/", "/pulls/", "/merge_requests/")):
         return "pr_merge" if re.search(r"マージ|merge", text, re.I) else "pr_review"
-    if did.startswith("slack-") or ".slack.com/" in url_s:
+    if did.startswith(("slack-", "chatwork-", "discord-", "teams-")) or ".slack.com/" in url_s or "chatwork.com/" in url_s:
         return "external_post"
     if did.startswith("issue-") or any(seg in url_s for seg in ("/issues/", "/issue/", "/browse/")):
         return "issue_triage"
@@ -145,7 +145,7 @@ def classify_stop_reason(row: Dict[str, Any]) -> str:
         return "irreversible"
     if _ENV_WORD_RE.search(action_text) and _MUTATE_ACTION_RE.search(action_text):
         return "irreversible"
-    if dom_raw == "external_post" or did.startswith("slack-") or EXTERNAL_RE.search(text):
+    if dom_raw == "external_post" or did.startswith(("slack-", "chatwork-", "discord-", "teams-")) or EXTERNAL_RE.search(text):
         return "external"
     if dom_raw == "design_policy" or did.startswith(("chat-", "proposal-", "note-", "measure-")) or POLICY_RE.search(text):
         return "policy"
@@ -1337,13 +1337,13 @@ def _extract_source_key(row: Dict[str, Any]) -> str:
     did = str(row.get("id") or "").strip()
     if not did:
         return "unknown"
-    m = re.match(r"^slack-([A-Za-z0-9_]+)(?:-|$)", did, re.I)
+    m = re.match(r"^(slack|chatwork|discord|teams)-([A-Za-z0-9_]+)(?:-|$)", did, re.I)
     if m:
-        return f"slack:{m.group(1)}"
+        return f"{m.group(1).lower()}:{m.group(2)}"
     m = re.match(r"^issue-([A-Za-z][A-Za-z0-9]*)-\d+", did, re.I)
     if m:
         return f"issue:{m.group(1).upper()}"
-    for prefix in ("chat", "note", "proposal", "measure", "pr", "issue", "slack"):
+    for prefix in ("chat", "note", "proposal", "measure", "pr", "issue", "slack", "chatwork", "discord", "teams"):
         if did.lower().startswith(prefix + "-") or did.lower() == prefix:
             return prefix
     return did.split("-", 1)[0].lower()

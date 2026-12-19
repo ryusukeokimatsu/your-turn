@@ -62,7 +62,7 @@ PR_SLUG_REF = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za
 PR_CONTEXT_RE = re.compile(r"(?:^|[^A-Za-z])(?:PR|pull|merge|review|approve|CI)(?:$|[^A-Za-z])|マージ|レビュー|承認", re.I)
 RETRO_WAIT = re.compile(r"flow-retro|(?:^|[^A-Za-z])retro(?:[^A-Za-z]|$)|数える|計測日|効果測定", re.I)
 CI_WAIT = re.compile(r"(?:^|[^A-Za-z])CI(?:$|[^A-Za-z])|必須チェック|ステータスチェック|gh\s+pr\s+checks", re.I)
-BOARD_ITEM_ID = re.compile(r"(?<![^\s,、。()（）「」『』\[\]\"'`])((?:pr|issue|chat|note|slack)-[^\s,、。()（）「」『』\[\]\"'`]+)")
+BOARD_ITEM_ID = re.compile(r"(?<![^\s,、。()（）「」『』\[\]\"'`])((?:pr|issue|chat|note|slack|chatwork|discord|teams)-[^\s,、。()（）「」『』\[\]\"'`]+)")
 SESSION_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(session_[A-Za-z0-9_-]+)(?![A-Za-z0-9_-])")
 SESSION_WAIT_RE = re.compile(r"セッション|session", re.I)
 

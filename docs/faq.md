@@ -3,7 +3,7 @@
 ## 導入
 
 ### Q. AGENTS.md や CLAUDE.md が無くても使えますか？
-使えます。`setup` が作るのは `~/.config/your-turn/` の `config.json` と `profile.md`、および個人用ボードだけです。
+使えます。`setup` が作るのは `~/.config/your-turn/` の `config.json` と `profile.md`、および個人用ボードです（希望したときのみ `~/.claude/settings.json` に Auto Mode 連携を差分追加しますが、`AGENTS.md` や `CLAUDE.md` は作成しません）。
 
 ### Q. 非エンジニアでも使えますか？
 使えます（[daily-guide.md](daily-guide.md)）。初期設定をエンジニアが補助すれば、日常の判断と回答はボード画面だけで完結します。
@@ -18,12 +18,12 @@
 `yt.py setup check` は必須ツール・連携・設定・フック配線・ボード URL をすべて検査します。`help` は使い方と現在の設定を一覧表示するスキルで、前提条件のみを `--prereq-only` で確認します。
 
 ### Q. setup を再実行するとどうなりますか？
-既存の設定を上書きせず、不足項目の補完や変更したい箇所だけを 1 回の確認後に差分編集します。
+既存の設定を上書きせず、対話式の選択 UI で確認・変更した箇所だけを差分編集します。
 
 ## 既存のスキル・フックとの関係
 
 ### Q. 既に AGENTS.md やスキル、フックを持っています。干渉しませんか？
-`your-turn` が既存の設定や資産を壊すことはありません。プラグインのフックは `settings.json` を書き換えず、`setup` 完了前は `path-guard` と `session-start` の環境変数書き出し以外のフックは何もしません。`Artifact`・`Bash`・`mcp__*` を遮断・確認する既存フックがある場合は操作が止まることがあるため、`setup` の棚卸しで既存フック一覧と干渉候補を提示します。既存の個人スキルは [configuration.md](configuration.md#設定キー) の `requiredSkills` で併用・差し替えできます。
+`your-turn` が既存の設定や資産を壊すことはありません。プラグインのフックは `settings.json` を書き換えず（`setup` でも Auto Mode 連携を選んだとき以外は `settings.json` を変更しません）、`setup` 完了前は `path-guard` と `session-start` の環境変数書き出し以外のフックは何もしません。`Artifact`・`Bash`・`mcp__*` を遮断・確認する既存フックがある場合は操作が止まることがあるため、`setup` の棚卸しで既存フック一覧と干渉候補を提示します。既存の個人スキルは [configuration.md](configuration.md#設定キー) の `requiredSkills` で併用・差し替えできます。
 
 ### Q. 個人スキルや個人フックは自動で作られますか？
 作られません。`/your-turn:retro` で繰り返す差し戻しや失敗が見つかったときは、対象リポジトリの CI・lint・Rulesets 等への PR 案や設定変更案を出し、承認されたものだけを適用します。

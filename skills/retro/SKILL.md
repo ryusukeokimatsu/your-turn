@@ -17,8 +17,8 @@ license: MIT
 
 2. **材料を集める。** 日付境界がぶれないよう、実行環境のローカルタイムゾーン（例: `--tz +09:00`）を各コマンドで揃えて渡す。生の会話や返事を含む出力先は **リポジトリ外の一時フォルダ** に置く。
    - ボードがあれば `read_db`（`out_dir` に一時フォルダを指定）で `items` と `archive` を書き出す。
-   - `yt.py retro collect --since <始める日> --tz <TZ> --out <一時フォルダ>`（`--board` と既存の `--digest` があれば付与）を実行し、会話と返事を抽出する。
-   - `yt.py retro reversals --since <始める日> --tz <TZ> --replies <一時フォルダ>/replies.jsonl --messages <一時フォルダ>/messages.jsonl --auto-repo --profile ~/.config/your-turn/profile.md --json <一時フォルダ>/reversals.json`（ローカル `--repo` や `--digest` があれば付与）を実行し、推奨採用率・確定撤回率・曖昧候補を取得する。
+   - `yt.py retro collect --since <始める日> --tz <TZ> --out <一時フォルダ>`（`--board` があれば付与）を実行し、会話と返事を抽出する。
+   - `yt.py retro reversals --since <始める日> --tz <TZ> --replies <一時フォルダ>/replies.jsonl --messages <一時フォルダ>/messages.jsonl --auto-repo --profile ~/.config/your-turn/profile.md --json <一時フォルダ>/reversals.json`（ローカル `--repo` があれば付与）を実行し、推奨採用率・確定撤回率・曖昧候補を取得する。
    - `yt.py retro summary`（前回カーソル以降の未集計分。開始日で絞るときは `--since <始める日> --tz <TZ>`）、`yt.py retro insights --since <始める日> --tz <TZ>`、`yt.py retro audit --since <始める日> --tz <TZ>` を実行し、判断履歴（`~/.local/state/your-turn/decisions-YYYY-MM.jsonl`）の 4 象限・委譲マップ・不要提案の発生源・ルール監視（`watches`）・未使用ツールとフック発火数（`hookFires` / `zeroFireHooks`）を取得する。
    - `messages.jsonl` から人の注意発言・複数往復で合意した設計判断・自律実行の失敗・メモの学び候補（`Accepted` / `Rejected` / `Backlog`）を拾う。
 

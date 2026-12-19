@@ -616,7 +616,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     for k, v in rs.items():
                         if k not in ("principles", "pair"):
                             bad_req_parts.append(json.dumps(k, ensure_ascii=False))
-                        elif not isinstance(v, list) or any(not isinstance(el, str) or len(el) == 0 for el in v):
+                        elif not isinstance(v, list) or len(v) == 0 or any(not isinstance(el, str) or len(el) == 0 for el in v):
                             bad_req_parts.append(f"{k}(空でない文字列配列以外)")
             bad_packs_parts: List[str] = []
             if "packs" in cfg_data:
