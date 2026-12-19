@@ -42,6 +42,7 @@
 import argparse
 import datetime
 import glob
+import hashlib
 import json
 import math
 import os
@@ -1142,6 +1143,44 @@ def mark_sent(args):
     print()
 
 
+def _board_html_path() -> str:
+    return os.path.abspath(os.path.join(_SCRIPTS_DIR, "..", "skills", "board", "assets", "board.html"))
+
+
+def _board_html_sha256() -> str:
+    try:
+        with open(_board_html_path(), "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _plugin_version() -> str:
+    plugin_json = os.path.abspath(os.path.join(_SCRIPTS_DIR, "..", ".claude-plugin", "plugin.json"))
+    try:
+        with open(plugin_json, encoding="utf-8") as f:
+            ver = json.load(f).get("version")
+            if isinstance(ver, str) and ver.strip():
+                return ver.strip()
+    except (OSError, ValueError, AttributeError):
+        pass
+    return ""
+
+
+def html_status(args):
+    """書き出したボードの _receipt.htmlSha256 と同梱 board.html のハッシュを比較し、未同期時のみ 1 行出す。"""
+    board = load_board(args.board)
+    cur_sha = _board_html_sha256()
+    if not cur_sha:
+        return
+    old_rc = board.get("_receipt")
+    old_sha = str(old_rc.get("htmlSha256") or "").strip() if isinstance(old_rc, dict) else ""
+    if old_sha != cur_sha:
+        ver = _plugin_version()
+        ver_tag = f"v{ver}" if ver else "unknown"
+        print(f"update-required\t{_board_html_path()}\t{ver_tag}")
+
+
 def receipt(args):
     board = load_board(args.board)
     try:
@@ -1175,6 +1214,22 @@ def receipt(args):
             "reason": str(s.get("reason") or "").strip(),
         })
     data = {"sources": norm_sources, "updatedAt": now}
+    if getattr(args, "html_synced", False):
+        cur_sha = _board_html_sha256()
+        cur_ver = _plugin_version()
+        if cur_sha:
+            data["htmlSha256"] = cur_sha
+        if cur_ver:
+            data["version"] = cur_ver
+    else:
+        old_rc = board.get("_receipt")
+        if isinstance(old_rc, dict):
+            old_sha = str(old_rc.get("htmlSha256") or "").strip()
+            old_ver = str(old_rc.get("version") or "").strip()
+            if old_sha:
+                data["htmlSha256"] = old_sha
+            if old_ver:
+                data["version"] = old_ver
     op = "update" if "_receipt" in board else "set"
     out = [{"op": op, "collection": "items", "doc_id": "_receipt", "data": data}]
     if _emit_slim_writes(out, getattr(args, "out", "")):
@@ -1206,12 +1261,15 @@ def main(argv=None, github_provider=None):
     rc.add_argument("--board", required=True)
     rc.add_argument("--sources", required=True)
     rc.add_argument("--now", default="")
+    rc.add_argument("--html-synced", action="store_true", help="公開中 Artifact の HTML を同梱 board.html と一致させた回に指定し、htmlSha256 と version を記録する")
     rc.add_argument("--out", default="", help="writes --out と同じく、中身を <フォルダ>/_receipt.json に置き file_path だけの writes を出す")
+    hs = sub.add_parser("html-status")
+    hs.add_argument("--board", required=True)
     a = p.parse_args(argv)
     if a.cmd == "pending":
         pending(a, github_provider=github_provider)
         return
-    {"waiting": waiting, "writes": writes, "mark-sent": mark_sent, "receipt": receipt}[a.cmd](a)
+    {"waiting": waiting, "writes": writes, "mark-sent": mark_sent, "receipt": receipt, "html-status": html_status}[a.cmd](a)
 
 
 if __name__ == "__main__":

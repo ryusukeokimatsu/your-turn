@@ -1427,4 +1427,16 @@ check "v5.0.4: 配送中項目への新規追伸返事を mark-sent と board-gu
   "$(jq -r 'length' <<<"$v504_ms_out")|${v504_ms_bg}|${v504_stale_fwd_bg}|${v504_cw_wait_bg}" \
   "1|none|deny|none" yes
 
+# --- v5.0.5: board html-status と board receipt --html-synced による公開 HTML 追従状態管理 ---
+V505_HTML_DIR="$WORK/v505-html-board"
+mkdir -p "$V505_HTML_DIR"
+v505_hs_before="$(python3 -B "$YT" board html-status --board "$V505_HTML_DIR")"
+v505_rc_sync="$(echo '[{"name":"GitHub","status":"ok","found":1,"placed":1}]' | python3 -B "$YT" board receipt --board "$V505_HTML_DIR" --sources - --html-synced --now 2026-12-19T00:00:00Z)"
+jq '.[0].data' <<<"$v505_rc_sync" >"$V505_HTML_DIR/_receipt.json"
+v505_hs_after="$(python3 -B "$YT" board html-status --board "$V505_HTML_DIR")"
+v505_rc_keep="$(echo '[{"name":"GitHub","status":"ok","found":1,"placed":1}]' | python3 -B "$YT" board receipt --board "$V505_HTML_DIR" --sources - --now 2026-12-19T01:00:00Z)"
+check "v5.0.5: html-status が未同期を検知し、receipt --html-synced 記録後は空になり、通常の receipt 更新でも htmlSha256 と version を維持する" \
+  "$(cut -f1 <<<"$v505_hs_before")|${v505_hs_after:-clean}|$(jq -r '.[0].data | "\(.htmlSha256 | length)|\(.version != "")"' <<<"$v505_rc_keep")" \
+  "update-required|clean|64|true" yes
+
 exit "$FAILED"

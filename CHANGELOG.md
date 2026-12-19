@@ -2,6 +2,13 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [5.0.5] - 2026-12-19
+
+### 追加・改善
+- **ボードのヘッダーに版番号（`YOUR TURN!!! v5.0.5`）を表示し、プラグイン更新時に公開済み Artifact HTML が自動追従するようにしました**（`skills/board/assets/board.html`・`skills/board/playbooks/collect.md`・`scripts/yt/board.py`・`scripts/plugin.test.sh`・`docs/uninstall.md`）:
+  - `board.html` の `YOUR TURN!!!` の右横に半角スペースあけて現在の版番号（`vX.Y.Z`）を表示し、`plugin.json` の `version` と常に一致することを `plugin.test.sh` で機械検査するようにしました。
+  - `yt.py board html-status` と `yt.py board receipt --html-synced` を追加し、同梱 `board.html` の SHA-256（`htmlSha256`）が変わった版では、次回のボード更新（「さあやるぞ」「更新して」）で既存の `boardUrl` を URL と保存済み項目を保ったまま自動で in-place `update` するようにしました。
+
 ## [5.0.4] - 2026-12-19
 
 ### 修正・改善

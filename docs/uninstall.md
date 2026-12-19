@@ -6,7 +6,7 @@
 claude plugin update your-turn@your-turn
 ```
 
-`skills/board/assets/board.html` が更新された版では、窓口セッションで既存の `boardUrl` の Artifact HTML を `update` します。URL と保存済みの項目はそのまま残ります。「Send to Claude」ボタンを有効にするには capabilities を `{"db": {}, "user": {}, "room": {}}` にします。
+`skills/board/assets/board.html` が更新された版では、次に窓口セッションでボードを更新する回（「さあやるぞ」「更新して」、または `/your-turn:setup` の再実行）で既存の `boardUrl` の Artifact HTML が capabilities `{"db": {}, "user": {}, "room": {}}` のまま自動で in-place `update` されます。URL と保存済みの項目はそのまま残ります。
 
 ## 返事履歴を持ち出す
 
