@@ -14,8 +14,9 @@ license: MIT
 
 | 言われたこと・届いたもの | 読むファイル |
 |---|---|
-| 「さあやるぞ」「更新して」「ボードを更新して」「整理して」「今どうなってる？」 | [playbooks/collect.md](playbooks/collect.md) |
+| 「さあやるぞ」「更新して」「ボードを更新して」「整理して」「今どうなってる？」 | 下の「集めるのを任せる」（窓口は手順のファイルを読まない） |
 | 「答えた」、またはボードの「Send to Claude」から合図（`your-turn-replied`）が届いた | 下の「返事を任せる」（窓口は手順のファイルを読まない） |
+| 作業のセッションからの報告・PR の動きの通知・会話での単発項目更新 | 下の「報告・単発変更を任せる」（窓口は手順のファイルを読まない） |
 | 「始めて」、または `board pending --plan` の `route` が `dispatch_session` | [playbooks/dispatch.md](playbooks/dispatch.md) |
 | 「窓口を引き継いで」 | [playbooks/switch.md](playbooks/switch.md) |
 | 作業のセッションが自分の仕事の項目を書き換える | 下の「自分の項目を書き換える」 |
@@ -24,6 +25,7 @@ license: MIT
 
 ## 索引（要るときだけ読む）
 
+- 集めて載せる（任されたサブエージェントが読む）: [playbooks/collect.md](playbooks/collect.md)
 - 項目の書き方（ID、聞き方、選択肢、順番、列を移すとき）: [references/items.md](references/items.md)
 - 止まる所（承認が要る操作の下限）: [references/stop-rules.md](references/stop-rules.md)。`profile.md` の優先規則を重ねる
 - 返事の扱い: [playbooks/answer.md](playbooks/answer.md) の「返事の扱い」
@@ -35,6 +37,32 @@ license: MIT
 
 - `~/.config/your-turn/config.json` の `boardUrl`（空なら `profile.md` の記載）のボードを使う。無ければ setup スキルで用意する。Artifact を使えない環境では、同じ分け方で会話に出す。
 - 項目は collection `items` に、対象 1 つにつき 1 文書を置く。
+
+## 集めるのを任せる
+
+窓口は、収集・統合・ボード更新・DONE 退避を自分の文脈で行わず、次の 2 段でサブエージェントに任せて報告だけを受ける（生の一覧・要約ファイルの中身・変更 JSON・`write_db` を窓口に入れない）。
+
+1. **並列に集める（「整理して」だけの回は飛ばして 2 へ）。** `profile.md` と `config.json` で有効な発生源について、読み取り専用の収集サブエージェント（定型抽出のため軽量モデル可）を 1 応答で並列に立て、結果を `<scratchpad>/collect-<時刻>/` 配下のファイルに書き出させて **書き出したファイルパスと発生源ごとの成否 1 行だけ**を返させる。
+   - **リポジトリ・PR とメモ**（`packs.github` が `false` でないとき、または `profile.md` にメモの置き場があるとき）: `packs.github` が `false` でないときだけ `<プラグインのルート>/skills/board/playbooks/collect/github.md` に従って収集し（`packs.github: false` のときは `github.md` を飛ばす）、メモの置き場があれば `archive/` を除く `.md` の未チェック「次にすること」（`Next actions`）を抽出してファイルに保存する。
+   - **外部の課題トラッカー・連絡ツール・予定**（いずれかが有効なとき）: 連絡ツールが有効で `profile.md` に日数固定が無いときは先に `Artifact` の `read_db`（`url: <boardUrl>`、`db_op: "get"`、`collection: "items"`、`doc_id: "_receipt"`）で前回収集日時 `_receipt.updatedAt` を確かめたうえで、`<プラグインのルート>/skills/board/playbooks/collect/trackers.md`・`<プラグインのルート>/skills/board/playbooks/collect/chat.md` と当日の予定（先の日数指定があれば含める）を読んでファイルに保存する。
+   - **セッション**（`list_sessions` が使えるとき）: `list_sessions(mine: true, limit: 100)` を `has_more == false` まで走査し、`archived != true` のセッション（確認待ち・作業中は最後の報告要約付き）と走査結果だけをファイルに保存する。
+2. **統合してボードを更新・退避する。** 1 のパスが揃ったら（または「整理して」だけの回は最初から）、判断を伴うためモデルを指定しないサブエージェント 1 体に次を任せて終わるのを待つ。
+
+    依頼文:
+
+    ```text
+    YOUR TURN!!! の収集結果の統合とボード更新（種類: <更新して / 今どうなってる？ / 整理して>）を行ってほしい。先に ~/.config/your-turn/profile.md を読み、<プラグインのルート>/skills/board/playbooks/collect.md に従って分類・ボード更新・載せ漏れ検査・前日以前の DONE 退避（yt.py board archive）・完了子セッションのアーカイブまで完了させる（「今どうなってる？」は読み取りと報告作成のみ、「整理して」は DONE 退避と完了子セッションのアーカイブのみ）。始める前に Artifact（read_db・write_db）を呼べるかを確かめ、呼べなければ何も書き換えずに呼べない道具の名前だけを返す。ボードの read_db（out_dir 付き）もあなた自身が直接呼ぶ。ボード: <boardUrl>。作業フォルダ: <scratchpad>/collect-<時刻>。収集要約ファイル: <手順 1 のパス一覧（整理しての回は「なし」）>。
+    報告は次の 2 点だけにする（変更 JSON や write_db の中身は返さない）。
+    1. ユーザーに出す報告 Markdown（collect.md の「報告」の形。profile.md の board 拡張で会話に出すものがあれば含める）
+    2. 窓口セッション自身で行う PR 購読・解除の一覧（無ければ「購読変更: なし」）
+    ```
+
+3. **見張りと報告。** 窓口は、2 の購読・解除があれば `subscribe_pr_activity` / `unsubscribe_pr_activity` を行い、1 の報告 Markdown を会話に出す。任された側が必要な道具（Artifact など）を呼べないと返したときと、サブエージェントを立てられない環境でだけ、窓口が [playbooks/collect.md](playbooks/collect.md) を読んで進める。
+
+## 報告・単発変更を任せる
+
+- 作業のセッションから `send_message` で報告が届き、そのセッション自身がすでに自分のボード項目を更新済みであれば、窓口はボードを読み書きせず会話で要点と項番リンク（分かっていれば）を 2〜3 行知らせるだけで終える。
+- 作業のセッションが Artifact を持たず窓口に項目作成・更新を頼んだとき、購読中の PR の動きで項目を動かすとき、または会話で単発の調査・項目追加を頼まれたときは、窓口自身が `read_db`・PR 差分・`board writes` を直接流さず、サブエージェント 1 体に `<プラグインのルート>/skills/board/references/items.md` に従った `read_db(out_dir)` → `yt.py board writes --out` → `write_db(batch)`（および必要なら作業セッションへの待機連絡）を任せ、項番リンク付きの 1〜3 行の報告だけを受け取って会話に出す（任された側が Artifact を呼べないと返したときと、サブエージェントを立てられない環境でだけ窓口が行う）。
 
 ## 返事を任せる
 

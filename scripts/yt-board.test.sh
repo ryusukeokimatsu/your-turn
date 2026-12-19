@@ -1439,4 +1439,93 @@ check "v5.0.5: html-status が未同期を検知し、receipt --html-synced 記�
   "$(cut -f1 <<<"$v505_hs_before")|${v505_hs_after:-clean}|$(jq -r '.[0].data | "\(.htmlSha256 | length)|\(.version != "")"' <<<"$v505_rc_keep")" \
   "update-required|clean|64|true" yes
 
+# --- v5.0.6: board archive（前日以前 DONE 退避・履歴統合・--out・board-guard 連携）と回答待ち TODO 別件上書き遮断 ---
+V506_ARC="$WORK/v506-arc-board"
+V506_EXIST="$WORK/v506-arc-existing"
+mkdir -p "$V506_ARC" "$V506_EXIST"
+cat >"$V506_ARC/_seq.json" <<'EOF'
+{"lastNo":20}
+EOF
+# 1) JST(+09:00) で当日 00:30（UTC 前日 15:30）の DONE -> 当日分なので退避しない
+cat >"$V506_ARC/pr-today-jst.json" <<'EOF'
+{"title":"当日DONE","no":15,"column":"done","updatedAt":"2026-12-18T15:30:00Z","ask":"マージ済み","handledAt":""}
+EOF
+# 2) JST(+09:00) で前日 23:59（UTC 前日 14:59）の DONE（旧形式: replies 無し・repliedAt のみ） -> 退避し 1 件配列へ正規化
+cat >"$V506_ARC/chat-legacy-done.json" <<'EOF'
+{"title":"旧形式DONE","no":16,"column":"done","updatedAt":"2026-12-18T14:59:59Z","ask":"確認済み","reply":"了解","replyNote":"メモ","repliedAt":"2026-12-18T10:00:00Z","handledAt":"2026-12-18T10:05:00Z"}
+EOF
+# 3) 既存 archive がある再クローズ項目 -> replies と undoneReplies を repliedAt 重複除去で統合
+cat >"$V506_ARC/pr-reclosed-1.json" <<'EOF'
+{"title":"再クローズPR","no":17,"column":"done","url":"https://github.com/acme/app/pull/17","updatedAt":"2026-12-17T05:00:00Z","ask":"完了","reply":"マージする","repliedAt":"2026-12-17T04:00:00Z","handledAt":"2026-12-17T04:10:00Z","replies":[{"repliedAt":"2026-12-16T01:00:00Z","reply":"直してから","state":"s1"},{"repliedAt":"2026-12-17T04:00:00Z","reply":"マージする","state":"s2"}],"undoneReplies":[{"repliedAt":"2026-12-17T03:00:00Z","replyId":"u2"}]}
+EOF
+cat >"$V506_EXIST/pr-reclosed-1.json" <<'EOF'
+{"title":"旧クローズPR","column":"done","replies":[{"repliedAt":"2026-12-15T01:00:00Z","reply":"一旦閉じる","state":"s0"},{"repliedAt":"2026-12-16T01:00:00Z","reply":"直してから","state":"s1"}],"undoneReplies":[{"repliedAt":"2026-12-15T00:30:00Z","replyId":"u1"},{"repliedAt":"2026-12-17T03:00:00Z","replyId":"u2"}]}
+EOF
+# 4) まだ開いている対象で doneBy=user（「やらない」） -> --active-ids に含まれる間は items に残す
+cat >"$V506_ARC/issue-still-open.json" <<'EOF'
+{"title":"やらない開存","no":18,"column":"done","doneBy":"user","url":"https://github.com/acme/app/issues/18","updatedAt":"2026-12-15T00:00:00Z","ask":"やらない（元は開いたまま）","handledAt":"2026-12-15T00:00:00Z"}
+EOF
+# 5) 元の置き場で閉じた doneBy=user -> 通常収集では退避、--keep-user-done（「整理して」単体回）では保持（--verified-closed 指定時のみ退避）
+cat >"$V506_ARC/issue-user-closed.json" <<'EOF'
+{"title":"ユーザー完了","no":19,"column":"done","doneBy":"user","updatedAt":"2026-12-15T00:00:00Z","ask":"済んだ","handledAt":"2026-12-15T00:00:00Z"}
+EOF
+# 6) 未処理返事が残る DONE -> 退避・削除しない
+cat >"$V506_ARC/pr-unhandled-done.json" <<'EOF'
+{"title":"未処理追伸あり","no":20,"column":"done","updatedAt":"2026-12-15T00:00:00Z","repliedAt":"2026-12-18T12:00:00Z","handledAt":"2026-12-15T00:00:00Z"}
+EOF
+printf 'issue-still-open\n' >"$WORK/v506-active.txt"
+
+v506_cand_norm="$(python3 -B "$YT" board archive --board "$V506_ARC" --today 2026-12-19 --tz +09:00 --active-ids "$WORK/v506-active.txt" --candidates | paste -sd ',' -)"
+v506_cand_keep="$(python3 -B "$YT" board archive --board "$V506_ARC" --today 2026-12-19 --tz +09:00 --keep-user-done --candidates | paste -sd ',' -)"
+check "v5.0.6-1: board archive --candidates が時差境界・active-ids・未処理返事・--keep-user-done を正しく判定する" \
+  "<${v506_cand_norm}|${v506_cand_keep}>" \
+  "<chat-legacy-done,issue-user-closed,pr-reclosed-1|chat-legacy-done,pr-reclosed-1>" yes
+
+V506_OUT="$WORK/v506-writes-shared"
+v506_arc_out="$(BOARD_GUARD_BOARD_ID=b506 BOARD_GUARD_STATE_DIR="$WORK/guard506" python3 -B "$YT" board archive --board "$V506_ARC" --today 2026-12-19 --tz +09:00 --active-ids "$WORK/v506-active.txt" --existing-archive "$V506_EXIST" --out "$V506_OUT")"
+v506_arc_req="$(jq -nc --argjson w "$v506_arc_out" '{session_id:"b506",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/b506",db_op:"batch",writes:$w}}')"
+v506_arc_bg="$(BOARD_GUARD_BOARD_ID=b506 BOARD_GUARD_STATE_DIR="$WORK/guard506" python3 -B "$YT" hook board-guard <<<"$v506_arc_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
+v506_leg_file="$(jq -r '.[] | select(.collection=="archive" and .doc_id=="chat-legacy-done") | .file_path' <<<"$v506_arc_out")"
+v506_rec_file="$(jq -r '.[] | select(.collection=="archive" and .doc_id=="pr-reclosed-1") | .file_path' <<<"$v506_arc_out")"
+check "v5.0.6-2: board archive --out が旧形式正規化・既存履歴重複除去マージを行い、archive/ サブフォルダに書き出して board-guard を通過する" \
+  "<$(jq -r '[length, ([.[] | .op + ":" + .collection] | unique | join(","))] | join("|")' <<<"$v506_arc_out")|$(jq -r '[(.replies | length), (.replies[0] | has("detail") or has("choices"))] | join("|")' "$v506_leg_file")|$(jq -r '[(.replies | map(.state) | join(",")), (.undoneReplies | map(.replyId) | join(","))] | join("|")' "$v506_rec_file")|${v506_arc_bg}>" \
+  "<6|delete:items,set:archive|1|false|s0,s1,s2|u1,u2|none>" yes
+
+# pair レビュー回帰確認: --changes で再オープンする項目の退避除外、Discord 生 URL の --active-ids 照合、壊れた --existing-archive の fail-closed 停止
+cat >"$V506_ARC/discord-open-1.json" <<'EOF'
+{"title":"Discord開存","no":21,"column":"done","doneBy":"user","url":"https://discord.com/channels/100/200/300","updatedAt":"2026-12-15T00:00:00Z","ask":"やらない","handledAt":"2026-12-15T00:00:00Z"}
+EOF
+printf 'issue-still-open\nhttps://discord.com/channels/100/200/300/\n' >"$WORK/v506-active2.txt"
+cat >"$WORK/v506-reopen-chg.json" <<'EOF'
+{"pr-reclosed-1": {"column": "you", "ask": "残作業あり", "detail": "おすすめ: 確認\n根拠: `a.py:1`\n読んだもの: a.py", "choices": ["確認"], "rank": 1, "rankReason": "r"}}
+EOF
+v506_cand_chg="$(python3 -B "$YT" board archive --board "$V506_ARC" --changes "$WORK/v506-reopen-chg.json" --today 2026-12-19 --tz +09:00 --active-ids "$WORK/v506-active2.txt" --candidates | paste -sd ',' -)"
+v506_bad_exist_rc=0
+python3 -B "$YT" board archive --board "$V506_ARC" --today 2026-12-19 --tz +09:00 --existing-archive "$WORK/no-such-archive-dir" >/dev/null 2>&1 || v506_bad_exist_rc=$?
+check "v5.0.6-2b: board archive が --changes の再オープン項目と Discord URL の開存対象を除外し、不在の --existing-archive で fail-closed 停止する" \
+  "<${v506_cand_chg}|$([ "$v506_bad_exist_rc" -ne 0 ] && echo blocked || echo leaked)>" \
+  "<chat-legacy-done,issue-user-closed|blocked>" yes
+
+# 回答待ち TODO 項目（issue-APP-88）に対する別 PR 質問（pr-acme-app-83）の暗黙上書きを fail-closed で止め、WAITING からの昇格は従来どおり統合する
+V506_COAL="$WORK/v506-coal-board"
+mkdir -p "$V506_COAL"
+cat >"$V506_COAL/issue-APP-88.json" <<'EOF'
+{"title":"APP-88","no":164,"column":"you","url":"https://github.com/acme/app/pull/83","session":"session_app88","domain":"release_deploy","stopReason":"irreversible","ask":"#81 の反映を進めるか","detail":"おすすめ: 取り消す\n根拠: `tf.plan:1`\n読んだもの: https://github.com/acme/app/pull/81","choices":["取り消す","進める"],"rank":1,"rankReason":"r","handledAt":""}
+EOF
+v506_coal_todo_rc=0
+v506_coal_todo_err="$(python3 -B "$YT" board writes --board "$V506_COAL" --changes - 2>&1 <<'EOF'
+{"pr-acme-app-83": {"column": "you", "url": "https://github.com/acme/app/pull/83", "session": "session_app88", "domain": "pr_review", "stopReason": "policy", "title": "PR #83", "ask": "#83 の bot 指摘を直さず進めるか", "detail": "おすすめ: 直さず進める\n根拠: `README.md:10`\n読んだもの: https://github.com/acme/app/pull/83", "choices": ["直さず進める", "直す"], "rank": 2, "rankReason": "r"}}
+EOF
+)" || v506_coal_todo_rc=$?
+cat >"$V506_COAL/issue-APP-88.json" <<'EOF'
+{"title":"APP-88","no":164,"column":"waiting","url":"https://github.com/acme/app/pull/83","session":"session_app88","ask":"作業中","waitFor":"session_app88 の完了報告","handledAt":""}
+EOF
+v506_coal_wait_out="$(python3 -B "$YT" board writes --board "$V506_COAL" --changes - 2>/dev/null <<'EOF'
+{"pr-acme-app-83": {"column": "you", "url": "https://github.com/acme/app/pull/83", "session": "session_app88", "domain": "pr_review", "stopReason": "policy", "title": "PR #83", "ask": "#83 の bot 指摘を直さず進めるか", "detail": "おすすめ: 直さず進める\n根拠: `README.md:10`\n読んだもの: https://github.com/acme/app/pull/83", "choices": ["直さず進める", "直す"], "rank": 2, "rankReason": "r"}}
+EOF
+)"
+check "v5.0.6-3: 回答待ち TODO の既存項目と別種別/別 domain の新規項目衝突は暗黙上書きせずエラー終了し、WAITING 項目への昇格は従来どおり update に統合する" \
+  "<$([ "$v506_coal_todo_rc" -ne 0 ] && echo blocked || echo leaked)|$(grep -c 'issue-APP-88' <<<"$v506_coal_todo_err")|$(jq -r '.[0].op + ":" + .[0].doc_id' <<<"$v506_coal_wait_out")>" \
+  "<blocked|1|update:issue-APP-88>" yes
+
 exit "$FAILED"

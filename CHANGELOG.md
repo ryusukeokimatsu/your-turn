@@ -2,6 +2,21 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [5.0.6] - 2026-12-19
+
+### 追加・改善
+- **「更新して」や作業セッション報告のボード反映もサブエージェント委譲に統一し、窓口セッションのコンテキスト肥大化を防ぎました**（`skills/board/SKILL.md`・`skills/board/playbooks/collect.md`・`scripts/measure-hub-reads.py`）:
+  - 窓口セッションは「並列収集（軽量モデル可、要約ファイルパスのみ返却）→ ボード統合・更新・退避サブエージェント 1 体への委譲（最終報告 Markdown と購読対象 PR 一覧のみ返却）」の 2 段だけを指揮し、`collect.md`・`items.md`・`rank.md`・`cleanup.md`・要約全文・変更 JSON・`write_db` を窓口自身の文脈に入れない構成にしました。
+  - 作業セッションからの未反映報告・PR 通知・会話からの単発項目更新もサブエージェント 1 体へ委譲する手順を `SKILL.md` に明記し、`collect.md` から `answer.md` への不要参照と `read_db` 専用ラッパーサブエージェントを削りました。
+- **前日以前の DONE 退避を行う `yt.py board archive` を追加しました**（`scripts/yt/board.py`・`scripts/yt/cli.py`・`skills/board/playbooks/collect/cleanup.md`）:
+  - `--candidates` で時差（`--tz`）・開存対象（`--active-ids`）・未処理返事・`--keep-user-done` を考慮した退避対象 ID を判定し、`--out` で旧形式 `repliedAt` の `replies` 配列変換と既存 `archive` 文書との履歴重複除去マージを行った `file_path` 付きの `set`（`archive`）＋`delete`（`items`）バッチを 1 回で出力できるようにしました。
+
+### 修正
+- **公開済み Artifact HTML の自動更新（`board.html`）と回答待ち TODO 項目の重複起票ガード・引き継ぎ手順を修正しました**（`skills/board/playbooks/collect.md`・`skills/setup/SKILL.md`・`skills/board/playbooks/switch.md`・`skills/board/playbooks/collect/trackers.md`・`scripts/yt/board.py`）:
+  - 既存 `boardUrl` の HTML を in-place 更新する際に未閲覧による publish 拒否を避けるため、先に `out_dir` 付きで現在版を view してから更新する手順に修正しました。
+  - `yt.py board writes` で、すでに `TODO` で回答待ちの既存項目と対象 URL・`domain`・種別（`pr-*` と `issue-*`）が食い違う別件の新規項目が衝突したときは、既存の問いを暗黙に上書きせずエラーで止めて Q1/Q2 統合を案内するようにしました。
+  - `switch.md` の引き継ぎセッション ID がリモートセッション ID（`session_...` 等）であることを明記し、`trackers.md` に Linear `list_issues` 呼び出し前のスキーマ引数確認を追記しました。
+
 ## [5.0.5] - 2026-12-19
 
 ### 追加・改善

@@ -147,8 +147,10 @@ def measure(n_items, n_replied):
 
     res = {}
     res["session_start"] = chars(run_yt(["hook", "session-start"], env, '{"session_id":"x"}'))
+    routed_by_key = {}
     for key, trigger in (("docs_update", "更新して"), ("docs_answer", "答えた")):
         docs = routed_docs(trigger)
+        routed_by_key[key] = docs
         res[key] = sum(chars(read(p)) for p in docs)
         res[key + "_files"] = [os.path.relpath(p, ROOT) for p in docs]
 
@@ -185,9 +187,17 @@ def measure(n_items, n_replied):
         res["read_db_list"] = chars(brief) + chars(SAMPLE_OUT_DIR + "/items")
         res["read_db_mode"] = "subagent"
     res["read_db_list_raw"] = chars(list_txt)
-    # 「更新して」は、収集の冒頭と書く直前の 2 回ボードを書き出し、書く前に pending --plan を読む
-    res["total_update"] = res["session_start"] + res["docs_update"] + 2 * res["read_db_list"] + res["pending_plan"] + res["writes"]
-    if os.path.join(BOARD, "playbooks", "answer.md") in docs:
+    if os.path.join(BOARD, "playbooks", "collect.md") in routed_by_key["docs_update"]:
+        # 「更新して」を窓口自身が行う手順では、収集の冒頭と書く直前の 2 回ボードを書き出し、書く前に pending --plan を読む
+        res["update_mode"] = "hub"
+        res["total_update"] = res["session_start"] + res["docs_update"] + 2 * res["read_db_list"] + res["pending_plan"] + res["writes"]
+    else:
+        # 収集と統合・ボード更新をサブエージェントに任せる手順では、窓口に入るのは SKILL.md・収集要約パス・最終報告 Markdown だけ
+        res["update_mode"] = "subagent"
+        collect_paths = "\n".join(f"{SAMPLE_OUT_DIR}/summary-{i}.md: ok" for i in range(3))
+        update_report = "ボード: https://claude.ai/code/artifact/x（TODO 20 件、ON HOLD 2 件、WAITING 10 件）\n## 今\nなし\n## 変わったこと\n- [#1](https://claude.ai/code/artifact/x#1) PR #1\n## AI に任せられる作業\nなし\n## 取得できなかったもの\nなし\n購読変更: なし"
+        res["total_update"] = res["session_start"] + res["docs_update"] + chars(collect_paths) + chars(update_report)
+    if os.path.join(BOARD, "playbooks", "answer.md") in routed_by_key["docs_answer"]:
         res["answer_mode"] = "hub"
         res["total_answer"] = res["session_start"] + res["docs_answer"] + res["read_db_list"] + res["pending_plan"] + res["writes"]
     else:

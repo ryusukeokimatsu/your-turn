@@ -48,7 +48,7 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.config
      - **運用しきい値**: `profile.md` に独立行で書く `- 同時作業セッション上限:`（既定 `5`）・`- 撤回判定ウィンドウ:`（既定 `7日`）・`- 振り返りの促し:`（既定 `20件 / 14日` または `なし`）、および `config.json` に書く `evidenceUrlPrefixes`（既定 `[]`）
 
 3. **ボードを用意する。**
-   - 手順 2 で自分専用と確認された既存ボード URL があれば引き継ぐ。公開中の HTML と同梱 `skills/board/assets/board.html` の一致確認はサブエージェントかハッシュ比較で行い、`board.html` 全文を会話文脈に読み込まない。更新が必要なときは同じ `boardUrl` に `assets/board.html` を capabilities `{"db": {}, "user": {}, "room": {}}` で in-place 更新し、URL と保存済み項目を保つ。
+   - 手順 2 で自分専用と確認された既存ボード URL があれば引き継ぐ。公開中の HTML と同梱 `skills/board/assets/board.html` の一致確認はサブエージェントかハッシュ比較で行い、`board.html` 全文を会話文脈に読み込まない。更新が必要なときは未閲覧による publish 拒否を避けるため先に `out_dir` 付きで現在版を view してから、同じ `boardUrl` に `assets/board.html` を capabilities `{"db": {}, "user": {}, "room": {}}` で in-place 更新し、URL と保存済み項目を保つ。
    - 無ければ `artifact-capabilities` スキルを読み、`assets/board.html` を capabilities `{"db": {}, "user": {}, "room": {}}` 付きで個人用 Artifact として公開する。Artifact 非対応環境では `boardUrl` を空文字にし、会話への Markdown 出力で使う。
 
 4. **設定を書き出し、自己点検を実行して完了を伝える。**

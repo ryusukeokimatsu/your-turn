@@ -23,6 +23,8 @@ check "窓口の手順は read_db の一覧を窓口の外で読み、board writ
   "$(jq -r '"\(.read_db_mode)|\(.writes_mode)"' <<<"$out")" "subagent|out"
 check "窓口は「答えた」で answer.md・pending --plan・writes を読まず、返事 1 回分をサブエージェントに任せて報告だけを受ける" \
   "$(jq -r '"\(.answer_mode)|\(.docs_answer_files | join(","))|\(.total_answer < .session_start + .docs_answer + .pending_plan)"' <<<"$out")" "subagent|skills/board/SKILL.md|true"
+check "窓口は「更新して」で collect.md・pending --plan・writes を読まず、収集とボード更新をサブエージェントに任せて報告だけを受ける" \
+  "$(jq -r '"\(.update_mode)|\(.docs_update_files | join(","))|\(.total_update < .session_start + .docs_update + .pending_plan)"' <<<"$out")" "subagent|skills/board/SKILL.md|true"
 
 # answer.md の route の表が、board.py の返す route をすべて扱う（振り分けの条件は board.py にだけ置く）
 routes="$(python3 - "$ROOT" <<'PY'
