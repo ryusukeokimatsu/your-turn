@@ -174,8 +174,11 @@ def _parse_tz(raw: str) -> datetime.timezone:
     m = re.fullmatch(r"([+-])(\d{2}):(\d{2})", s)
     if not m:
         sys.exit(f"--tz は +09:00 または Z の形で指定してください: {raw}")
+    hh, mm = int(m.group(2)), int(m.group(3))
+    if hh > 23 or mm > 59:
+        sys.exit(f"--tz の時差が範囲外です: {raw}")
     sign = 1 if m.group(1) == "+" else -1
-    return datetime.timezone(sign * datetime.timedelta(hours=int(m.group(2)), minutes=int(m.group(3))))
+    return datetime.timezone(sign * datetime.timedelta(hours=hh, minutes=mm))
 
 
 def _ts_to_local_day(ts: str, tz: datetime.timezone) -> str:

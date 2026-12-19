@@ -191,8 +191,10 @@ def _overlay_changes(board, changes_path):
         sys.exit(f"変更のファイルを読めない: {e}")
     if not isinstance(changes, dict) or not all(isinstance(v, dict) for v in changes.values()):
         sys.exit('変更のファイルは {"<項目の ID>": {欄: 値}} の形で書く')
-    from yt.board import CLEAR, FORBIDDEN
+    from yt.board import CLEAR, FORBIDDEN, _coalesce_duplicate_new_items
 
+    raw_board_dicts = {k: v[0] for k, v in board.items() if isinstance(v, tuple) and v and isinstance(v[0], dict)}
+    changes = _coalesce_duplicate_new_items(raw_board_dicts, changes, quiet=True)
     merged = dict(board)
     for item_id, patch in changes.items():
         if str(item_id).startswith("_"):
@@ -226,9 +228,21 @@ def _load_receipt_override(receipt_path):
     except (OSError, ValueError) as e:
         sys.exit(f"レシートのファイルを読めない: {e}")
     if isinstance(raw, list):
-        if raw and isinstance(raw[0], dict) and isinstance(raw[0].get("data"), dict) and isinstance(raw[0]["data"].get("sources"), list):
-            return raw[0]["data"]
-        return {"sources": raw}
+        if raw and isinstance(raw[0], dict):
+            if isinstance(raw[0].get("data"), dict) and isinstance(raw[0]["data"].get("sources"), list):
+                return raw[0]["data"]
+            fp = raw[0].get("file_path")
+            if isinstance(fp, str) and fp.strip() and os.path.isfile(fp):
+                try:
+                    with open(fp, encoding="utf-8") as ff:
+                        fp_data = json.load(ff)
+                    if isinstance(fp_data, dict) and isinstance(fp_data.get("sources"), list):
+                        return fp_data
+                except (OSError, ValueError) as e:
+                    sys.exit(f"レシートの file_path を読めない（{fp}）: {e}")
+        if all(isinstance(x, dict) and "name" in x for x in raw):
+            return {"sources": raw}
+        sys.exit("レシート JSON の形式が不正です（sources 配列または board receipt 出力を指定してください）")
     if isinstance(raw, dict):
         if isinstance(raw.get("data"), dict) and isinstance(raw["data"].get("sources"), list):
             return raw["data"]
@@ -307,7 +321,11 @@ def missing(args, github_provider=None):
             failed.append(msg)
 
     # W3: 計測日が到来したのに retro 未実施（または個別計測未了）の項目を missing に混ぜる
-    today_str = args.today or datetime.date.today().isoformat()
+    today_str = (args.today or "").strip() or datetime.date.today().isoformat()
+    try:
+        datetime.date.fromisoformat(today_str)
+    except ValueError:
+        sys.exit(f"--today は有効な YYYY-MM-DD で指定してください（{today_str!r}）")
     latest_retro_end = ""
     measured_by_item = {}
 
@@ -543,11 +561,11 @@ def done(args, github_provider=None):
 
 def done_sections(board, today="", github_provider=None, hold_stale_days=14):
     """[(見出し, 行の一覧)]。済んだ待ち・だれも動かない待ち・見直す ON HOLD と、取得できなかったもの。"""
-    today = today or datetime.date.today().isoformat()
+    today = (today or "").strip() or datetime.date.today().isoformat()
     try:
         today_date = datetime.date.fromisoformat(today)
     except ValueError:
-        today_date = datetime.date.today()
+        sys.exit(f"--today は有効な YYYY-MM-DD で指定してください（{today!r}）")
     hold_stale_days = int(hold_stale_days or 14)
     found, dated, unassigned, ci_passed, item_done, session_check, done_unchecked, failed = [], [], [], [], [], [], [], []
     hold_closed, hold_stale, hold_sessions = [], [], []

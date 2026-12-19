@@ -95,6 +95,8 @@
 | `retro watch` | ルールやフックの再発・発火監視の登録（`add`）・一覧（`list`）・終了（`close`） | 入れた直しの効きを数え、定着や廃止を判定する |
 | `retro audit` | 期間内に 0 呼び出しの MCP、未使用スキル、未使用 `permissions.allow`、フック停止件数 | 使っていない連携・権限・フックを棚卸しする |
 | `retro metrics` | 1 日の読み取りトークン、「答えた」1 回あたりの応答数、ツール呼び出し回数 | 手順や設定を変えた前後で窓口の負荷を比べる |
+| `retro collect` | セッション記録とボード返事履歴（`messages.jsonl`・`replies.jsonl`）の収集 | スキル利用状況の集計や、`--replies-only` での返事履歴一括書き出しに使う |
+| `retro nudge` | 未集計の判断件数と経過日数に基づく `/your-turn:retro` 案内 1 行の判定 | 収集報告の末尾に振り返り案内を添える条件（既定 20 件・14 日）を判定する |
 | `retro sync-decisions` | 書き出し済みボードフォルダからの手動同期（通常は `board pending` で自動同期） | 過去の `items` / `archive` 書き出しを履歴に取り込む |
 
 ### 集計の前提

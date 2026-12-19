@@ -147,8 +147,10 @@ def measure(n_items, n_replied):
 
     res = {}
     res["session_start"] = chars(run_yt(["hook", "session-start"], env, '{"session_id":"x"}'))
+    routed_by_key = {}
     for key, trigger in (("docs_update", "更新して"), ("docs_answer", "答えた")):
         docs = routed_docs(trigger)
+        routed_by_key[key] = docs
         res[key] = sum(chars(read(p)) for p in docs)
         res[key + "_files"] = [os.path.relpath(p, ROOT) for p in docs]
 
@@ -187,13 +189,13 @@ def measure(n_items, n_replied):
     res["read_db_list_raw"] = chars(list_txt)
     # 「更新して」は、収集の冒頭と書く直前の 2 回ボードを書き出し、書く前に pending --plan を読む
     res["total_update"] = res["session_start"] + res["docs_update"] + 2 * res["read_db_list"] + res["pending_plan"] + res["writes"]
-    if os.path.join(BOARD, "playbooks", "answer.md") in docs:
+    if os.path.join(BOARD, "playbooks", "answer.md") in routed_by_key["docs_answer"]:
         res["answer_mode"] = "hub"
         res["total_answer"] = res["session_start"] + res["docs_answer"] + res["read_db_list"] + res["pending_plan"] + res["writes"]
     else:
         # 返事 1 回分をサブエージェントに任せる手順では、窓口に入るのは SKILL.md（依頼文を含む）と、項目ごと 1 行の報告だけ
         res["answer_mode"] = "subagent"
-        report = "\n".join(f"{e['id']}: 返事どおりに進めた。残り: なし" for e in plan.get("items", [])) + "\n2. なし\n3. なし"
+        report = "\n".join(f"{e['id']}: 返事どおりに進めた。残り: なし" for e in plan.get("items", [])) + "\n2. なし"
         res["total_answer"] = res["session_start"] + res["docs_answer"] + chars(report)
     res["items"], res["replied"] = n_items, n_replied
     res["_work"] = work

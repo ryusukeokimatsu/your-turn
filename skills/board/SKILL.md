@@ -43,8 +43,8 @@ license: MIT
 依頼文:
 
 ```text
-YOUR TURN!!! の返事を 1 回分進めてほしい。先に ~/.config/your-turn/profile.md を読み、委任の強さと優先規則に従う。<プラグインのルート>/skills/board/playbooks/answer.md の手順 1〜6 を、窓口の代わりに行う（そのファイルの「窓口」はあなたを指す）。項目の detail に「済ませたこと: 」があれば、そこに書かれた操作はしない。手順の中でサブエージェントに任せる所は、立てられなければ自分で行う。作業のセッションへの依頼文の「窓口」には <窓口のセッション ID> を書く。ボード: <boardUrl>。作業フォルダ: <scratchpad>/reply-<時刻>。合図の items（目安）: <items>。
-始める前に、Artifact（read_db・write_db）と、返事に要る道具（send_message・create_session など）を呼べるかを確かめる。呼べないものがあれば、何も進めずに、呼べない道具の名前だけを返す。
+YOUR TURN!!! の返事を 1 回分進めてほしい。先に ~/.config/your-turn/profile.md を読み、委任の強さと優先規則に従う。<プラグインのルート>/skills/board/playbooks/answer.md の手順 1〜6 を、窓口の代わりに行う（そのファイルの「窓口」はあなたを指す）。項目の detail に「済ませたこと: 」があれば、そこに書かれた操作はしない。手順の中でサブエージェントに任せる所は、立てられなければ自分で行う。作業のセッションへの依頼文の「窓口」には <get_session で確かめた窓口のリモートセッション ID（session_... 等。ローカル UUID は不可）> を書く。ボード: <boardUrl>。作業フォルダ: <scratchpad>/reply-<時刻>。合図の items（目安）: <items>。
+始める前に Artifact（read_db・write_db）を呼べるかを確かめ、pending --plan の route でセッション操作（send_message・start_session / create_session など）が要る項目があるのにその道具を呼べない場合（または Artifact を呼べない場合）は、何も書き換えずに呼べない道具の名前だけを返す。
 報告はこの形だけにする。
 1. 進めた項目ごとに 1 行（ID と項番 #<no>、したこと、ユーザーに残ったこと。アーカイブしたセッションはその名前。項番は書き出しの no か pending --plan の no、この回で振った項目は board writes の標準エラーの「項番:」の行）
 2. 返事で決まったこと（置き場に残す候補）。無ければ「なし」

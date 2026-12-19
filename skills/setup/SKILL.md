@@ -44,12 +44,12 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.config
      - **メモの置き場 / 振り返りの置き場**: `なし`（または `CLAUDE.md` 検出パス）とフォルダパス指定（今決めなくてよい項目）
      - **連絡ツールの読む範囲・日数**: 既定（自分宛て・DM・自発言スレッド・担当案件リンク先、直近 3 日）かカスタム範囲（今決めなくてよい項目）
      - **`decide` ペア強制ゲートと外部モデル詳細**: `config.json` の `decidePairReview`（`(Recommended) "off"` / `"auto"` / `"all"`。外部 CLI を使わない環境でも同一社サブエージェントによる必須レビューとして `"all"` を選択可）と、外部モデル有効時の優先 CLI・モデル指定
-     - **個人ルールの重ね合わせと既存スキル併用**: 個人 `CLAUDE.md` の承認ルール節を `- 優先する規則:` に載せるか、既存スキルを `config.json` の `requiredSkills`（`principles` / `pair`）で併用・差し替えするか（今決めなくてよい項目。指定されたスキル名が `~/.claude/skills`・`~/.agents/skills` または有効 Plugin に実在することを必ず確かめ、`pair` は空配列にしない）
+     - **個人ルールの重ね合わせと既存スキル併用**: 個人 `CLAUDE.md` の承認ルール節を `- 優先する規則:` に載せるか、既存スキルを `config.json` の `requiredSkills`（`principles` / `pair`）で併用・差し替えするか（今決めなくてよい項目。指定されたスキル名が `~/.claude/skills`・`~/.agents/skills` または有効 Plugin に実在することを必ず確かめ、`principles`・`pair` とも空配列にしない）
      - **運用しきい値**: `profile.md` に独立行で書く `- 同時作業セッション上限:`（既定 `5`）・`- 撤回判定ウィンドウ:`（既定 `7日`）・`- 振り返りの促し:`（既定 `20件 / 14日` または `なし`）、および `config.json` に書く `evidenceUrlPrefixes`（既定 `[]`）
 
 3. **ボードを用意する。**
-   - 手順 2 で自分専用と確認された既存ボード URL があれば引き継ぐ。公開中の HTML と同梱 `skills/board/assets/board.html` の一致確認はサブエージェントかハッシュ比較で行い、`board.html` 全文を会話文脈に読み込まない。更新が必要なときは同じ `boardUrl` に `assets/board.html` を capabilities `{"db": {}, "user": {}, "room": {}}` で in-place 更新し、URL と保存済み項目を保つ。
-   - 無ければ `artifact-capabilities` スキルを読み、`assets/board.html` を capabilities `{"db": {}, "user": {}, "room": {}}` 付きで個人用 Artifact として公開する。Artifact 非対応環境では `boardUrl` を空文字にし、会話への Markdown 出力で使う。
+   - 手順 2 で自分専用と確認された既存ボード URL があれば引き継ぐ。公開中の HTML と同梱 `<プラグインのルート>/skills/board/assets/board.html` の一致確認はサブエージェントかハッシュ比較で行い、`board.html` 全文を会話文脈に読み込まない。更新が必要なときは未閲覧による publish 拒否を避けるため先に `out_dir` 付きで現在版を view してから、同じ `boardUrl` に `<プラグインのルート>/skills/board/assets/board.html` を `file_path` 指定・capabilities `{"db": {}, "user": {}, "room": {}}` で in-place 更新し、URL と保存済み項目を保つ。
+   - 無ければ `artifact-capabilities` スキルを読み、`<プラグインのルート>/skills/board/assets/board.html` を `file_path` 指定・capabilities `{"db": {}, "user": {}, "room": {}}` 付きで個人用 Artifact として公開する。Artifact 非対応環境では `boardUrl` を空文字にし、会話への Markdown 出力で使う。
 
 4. **設定を書き出し、自己点検を実行して完了を伝える。**
    - **既存設定の差分保護**: `path-guard`（および `~/.claude/settings.json` 編集時の確認）が出たら、手順 2 で合意した書き込みであることを示して Yes を選んでもらう。既存ファイルがある場合は丸ごと上書き（`Write`）せず、合意した箇所だけを差分編集（`Edit`）し、既存の個人追記や他設定を消さない。

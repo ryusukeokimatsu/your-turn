@@ -3,7 +3,7 @@
 [SKILL.md](../SKILL.md) の「窓口の決まり」「設計思想」と [../references/items.md](../references/items.md)（項目の書き方）に従う。
 
 - **「今どうなってる？」のように状況確認だけを頼まれた回**: 下の「収集」と WAITING の読み直し（読み取りのみ）を行い、「報告」の形で今の状況を会話に出すだけで終える。ずれの修正、元のメモのチェック更新、ボードへの `write_db`、DONE の退避、子セッションのアーカイブは一切行わない。
-- **「さあやるぞ」「更新して」「ボードを更新して」「整理して」と言われた回**: 収集から「ボードの更新」「報告」まで一通り行う（「整理して」とだけ言われた回は、外部ツールの再収集を省いてボードの DONE 退避と完了済み子セッションのアーカイブだけ行う）。
+- **「さあやるぞ」「更新して」「ボードを更新して」「整理して」と言われた回**: 収集から「ボードの更新」「報告」まで一通り行う（「整理して」とだけ言われた回は、外部ツールの再収集を省き、収集の 6（ボード書き出し＋`board pending --plan`）と 7（セッション一覧）だけを行って [collect/cleanup.md](collect/cleanup.md) の DONE 退避と完了済み子セッションのアーカイブを行う）。
 
 ## 読むファイル
 
@@ -27,9 +27,9 @@
 | 担当 | 集めるもの |
 |---|---|
 | 窓口 | 6（書き出しはサブエージェントに依頼する）、`yt.py board pending --plan`、`yt.py board waiting` の一覧 |
-| リポジトリ・PR（`packs.github`）のサブエージェント | 1 のリポジトリ付属の Issues と 2・3、WAITING の項目のうち PR・リポジトリ付属の Issue を待つものの読み直し（窓口が `board waiting` の一覧を渡す）、作業のセッションが作った PR の `yt.py github inspect-pr` |
-| 課題の置き場・連絡ツール・予定のサブエージェント | 1 の外部の課題トラッカー、4、5 |
-| メモのサブエージェント（リポジトリ・PR のサブエージェントに兼ねさせてよい） | 8 |
+| リポジトリ・PR（`packs.github`）のサブエージェント（軽量モデル可） | 1 のリポジトリ付属の Issues と 2・3、WAITING の項目のうち PR・リポジトリ付属の Issue を待つものの読み直し（窓口が `board waiting` の一覧を渡す）、作業のセッションが作った PR の `yt.py github inspect-pr` |
+| 課題の置き場・連絡ツール・予定のサブエージェント（軽量モデル可） | 1 の外部の課題トラッカー、4、5 |
+| メモのサブエージェント（軽量モデル可。リポジトリ・PR のサブエージェントに兼ねさせてよい） | 8 |
 | セッションのサブエージェント（軽量モデル可） | 7 |
 
 1. **Issue**（`profile.md` の「課題の置き場」に従う。`自動`・`auto` または未指定のときは、[collect/trackers.md](collect/trackers.md) の外部課題トラッカー MCP が使えればそれを、無ければ `packs.github` のリポジトリ付属 Issues を使う。`なし`・`none` なら飛ばす）:
@@ -39,7 +39,7 @@
 3. **自分の open PR**（ファイル）: [collect/github.md](collect/github.md) の 3 に従う
 4. **連絡ツール**（`profile.md` の「連絡ツール」に従い、有効なツールをサブエージェントで読む。`なし`・`none` なら飛ばす）: [collect/chat.md](collect/chat.md) に従う。WAITING の項目の連絡ツールリンクを開くときも chat.md の対象範囲（日数制限を除く）を当てる
 5. **予定**（`profile.md` の「予定ツール」に従い、有効なカレンダー連携をサブエージェントで読む。`なし`・`none` なら飛ばす）: 今日の予定（`profile.md` に先の日数の指定があればそれも含める）
-6. **ボード**: 収集の冒頭で、[answer.md](answer.md) の手順 1 の「読み出しの依頼文」でサブエージェントに `read_db` の `out_dir` 書き出しをさせ、フォルダのパスだけを受け取る（`read_db` の一覧は 1 回 1 万字ほどになるため窓口に入れない。通常の収集では `collection: "archive"` の一覧 `read_db` は行わない）
+6. **ボード**: 収集の冒頭で、サブエージェント（軽量モデル可）に「`Artifact` の `read_db` を 1 回だけ呼ぶ（`url: <boardUrl>`、`db_op: "list"`、`collection: "items"`、`query: {"limit": 1000}`、`out_dir: <scratchpad>/board-<時刻>`）。書き出したフォルダのパスだけを 1 行で返し、ほかのことはしない」と頼んで書き出させ、フォルダのパスだけを受け取る（`read_db` の一覧は 1 回 1 万字ほどになるため窓口に入れない。サブエージェントが Artifact を使えないときだけ窓口で呼ぶ。通常の収集では `collection: "archive"` の一覧 `read_db` は行わない）
 7. **セッション**（Claude Code のデスクトップアプリで `list_sessions` を使えれば）: サブエージェントで `ToolSearch` から `mcp__claude-code-remote__list_sessions` を読み込み、`list_sessions(mine: true, limit: 100)` を `has_more == false` まで全件ページング走査させ、①`archived != true` の全セッション（確認待ち・作業中は最後の報告要約付き）＋ ②手順 6 の書き出しボード項目が参照する `session_*` 全件の稼働・アーカイブ状態 ＋ ③`{totalScanned, exhausted: true}` だけを 1 行ずつ窓口へ返させる（生の `list_sessions` 応答を窓口に入れない）。報告がユーザーに判断や答えを求めていて、ボードに項目が無ければ、TODO に載せる。答えはそのセッションでするように書く
 8. **メモ**: `profile.md` の「メモの置き場」にフォルダの指定（複数可）があれば、各フォルダ配下（サブフォルダを含む。`archive/` の中は除く）の `.md` 文書の「次にすること」（または `Next actions`）のうち、チェックの付いていないもの。指定が無いか `なし`・`none` なら読まない
 9. （会話中に特定の案件への言及があれば、その Issue/リポジトリを優先的に深掘り）
@@ -70,7 +70,7 @@
 
 ## ボードの更新
 
-書く直前に、収集の 6 と同じ形で最新の項目を書き出し直す（収集のあいだに届いた返事や Undo を見落とさないため）。`python3 -B <プラグインのルート>/scripts/yt.py board pending --board <書き出したフォルダ> --plan` で進めていない返事と待ち先の照合（`waiting`）を確かめ、更新対象の項目ファイルを読む。集めた対象ごとに、ID が同じ項目を探して、次のとおりに書く。ID が違っても `url` が同じ項目は、同じ対象の項目として扱う。
+書く直前に、収集の 6 と同じ形で最新の項目を書き出し直す（収集のあいだに届いた返事や Undo を見落とさないため）。`python3 -B <プラグインのルート>/scripts/yt.py board pending --board <書き出したフォルダ> --plan` で進めていない返事と待ち先の照合（`waiting`）を確かめ、更新対象の項目ファイルを読む。集めた対象ごとに、ID が同じ項目を探して、次のとおりに書く。ID が違っても個別対象 `url` または稼働中の `session` が同じ項目は同じ対象の項目として扱い、すでに `TODO` で回答待ちの既存項目とは別の判断が増えたときは前の問いを上書きで消さず既存 ID に Q1/Q2 として統合する。
 
 | いまの項目 | 行うこと |
 |---|---|
@@ -79,7 +79,7 @@
 | まだ進めていない返事がある（`repliedAt` があり、`handledAt` がそれより前か、ない。`forwardedAt` がある配送済みも含む） | 変えない。返事が残っていること（配送済みで作業セッション未完了ならその旨）を報告に出す |
 | 上のどれでもない | 列か `ask` が変わるときは、今の状態に合わせて聞き方を書き直す。列も `ask` も変わらなければ、変わった内容だけを反映する |
 
-新規・既存の項目は、変更 JSON とレシート JSON を scratchpad のファイルに書き出したまま（中身を標準出力に出して窓口の文脈に流さず）、まず `python3 -B <プラグインのルート>/scripts/yt.py board html-status --board <書き出したフォルダ>` を実行する。出力が空でなければ（プラグイン更新等で同梱 `board.html` が変わったとき）、`board.html` 全文を会話に読み込まず `file_path` 指定で既存の `boardUrl` を capabilities `{"db": {}, "user": {}, "room": {}}` のまま in-place `update` し、下の `board receipt` に `--html-synced` を付ける（URL と保存済み項目を保ったまま公開 HTML とヘッダーの版表示を最新化する）。そのうえで、`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <書き出したフォルダ> --changes <変更 JSON ファイル> --out <scratchpad>/writes-<時刻>` の出力（`file_path` だけの `writes`）と、今回の収集結果を記録した証跡レシート `python3 -B <プラグインのルート>/scripts/yt.py board receipt --board <書き出したフォルダ> --sources <レシート JSON ファイル> [--html-synced] --out <writes と同じフォルダ>`（各発生源の `name`・`status`［`ok` / `unverified` / `skipped`］・`checkedAt`・`found`・`placed`・失敗時の `reason` を記録）の出力（これも `file_path` だけ）を、1 つの配列につないで `write_db` の batch の `writes` に 1 回で渡す（中身はファイルにあるので、変更とレシートを `writes` に書き写さない）。変更に含める欄は [../references/items.md](../references/items.md) に、返事の扱いは [answer.md](answer.md) の「返事の扱い」に従う。
+新規・既存の項目は、変更 JSON とレシート JSON を scratchpad のファイルに書き出したまま（中身を標準出力に出して窓口の文脈に流さず）、まず `python3 -B <プラグインのルート>/scripts/yt.py board html-status --board <書き出したフォルダ>` を実行する。出力が空でなければ（プラグイン更新等で同梱 `board.html` が変わったとき）、未閲覧による publish 拒否を避けるため先に `Artifact` で既存の `boardUrl` を `out_dir: <scratchpad>/live-html` 付きで view して現在版を確認済みにしたうえで（`board.html` 全文は会話に読み込まない）、同梱 `<プラグインのルート>/skills/board/assets/board.html` の `file_path` 指定で既存の `boardUrl` を capabilities `{"db": {}, "user": {}, "room": {}}` のまま in-place `update` し、下の `board receipt` に `--html-synced` を付ける（URL と保存済み項目を保ったまま公開 HTML とヘッダーの版表示を最新化する）。そのうえで、`python3 -B <プラグインのルート>/scripts/yt.py board writes --board <書き出したフォルダ> --changes <変更 JSON ファイル> --out <scratchpad>/writes-<時刻>` の出力（`file_path` だけの `writes`）と、今回の収集結果を記録した証跡レシート `python3 -B <プラグインのルート>/scripts/yt.py board receipt --board <書き出したフォルダ> --sources <レシート JSON ファイル> [--html-synced] --out <writes と同じフォルダ>`（各発生源の `name`・`status`［`ok` / `unverified` / `skipped`］・`checkedAt`・`found`・`placed`・失敗時の `reason` を記録）の出力（これも `file_path` だけ）、および退避対象がある回は [collect/cleanup.md](collect/cleanup.md) の手順 1〜3 で出した `yt.py board archive` の出力を、1 つの配列につないで `write_db` の batch の `writes` に 1 回で渡す（中身はファイルにあるので、変更・レシート・退避を `writes` に書き写さない）。変更に含める欄は [../references/items.md](../references/items.md) に従い、進めていない返事がある項目は上の表のとおり変えずに報告に出す。
 
 `source` が `board` の項目のうち、対象が集まらなくなったもの（マージされた、閉じられた、返信した、レビューした）は、元の置き場と紐づく Issue の残作業を確かめ、[../references/items.md](../references/items.md)に従って残作業が無ければ DONE に移し（`ask` に理由を書く）、残作業があれば次の TODO または WAITING に更新する（連絡ツールの既存項目が新規検索の期間を過ぎて検索結果から外れただけでは変えずそのまま残し、元のスレッドで返信・完了を確かめたときだけ DONE に移す）。`source` が `board` でない項目（作業のセッションが書いた項目や、元の置き場を持たず会話から直接載せた `chat-*` の項目）は、対象を集めていなければ変えない。ただし、WAITING の項目は次の決まりで読み直す。
 
