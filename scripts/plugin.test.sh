@@ -37,6 +37,10 @@ if [ -f "$PJ" ] && [ -f "$MJ" ]; then
   check "plugin.json の version が X.Y.Z の形" \
     "$(jq -e '.version | type == "string" and test("\\A(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\z")' "$PJ" >/dev/null && echo yes || echo no)" yes
   check "marketplace.json と plugin.json の version が一致" "$(jq -r '.plugins[0].version // empty' "$MJ")" "$(jq -r '.version // empty' "$PJ")"
+  BOARD_HTML="$ROOT/skills/board/assets/board.html"
+  check "board.html のヘッダー版表示（YOUR TURN!!! vX.Y.Z）が plugin.json の version と一致" \
+    "$(sed -n 's#.*<h1>YOUR TURN!!! <span id="ver" class="ver">v\([^<]*\)</span></h1>.*#\1#p' "$BOARD_HTML")" \
+    "$(jq -r '.version // empty' "$PJ")"
   CL="$ROOT/CHANGELOG.md"
   check "CHANGELOG.md がある" "$([ -f "$CL" ] && echo yes || echo no)" yes
   # リリースの workflow が Release の本文に使う抜き出しを、PR の時点で同じスクリプトで確かめる
