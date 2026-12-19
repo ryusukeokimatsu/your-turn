@@ -3,7 +3,7 @@
 #   出題（board writes + hook board-guard + domain/stopReason）→ Artifact DB 反映（set / update + __delete__）→
 #   選択肢変更（手並べ userMovedAt と返事欄の保全）→ 実 board.html saveReply（links + 証跡 URL replyNote + domain/stopReason 保存）→
 #   mark-sent PROCESSING ロック → pending --plan（forward_session）→ retro record（agreed / failed_autonomy の分母隔離）→
-#   handled 反映 → decisions-YYYY-MM.jsonl / retro summary / retro insights --strict / retro reversals 計器精度までを一気通貫検証する。
+#   handled 反映 → decisions-YYYY-MM.jsonl / retro insights --strict / retro reversals 計器精度までを一気通貫検証する。
 set -euo pipefail
 unset CDPATH
 
@@ -372,7 +372,7 @@ check "E2E Step4: mark-sent が PROCESSING ロックを生成して board-guard 
 python3 -B "$YT" retro record --state-dir "$YOUR_TURN_STATE_DIR" --kind agreed --title "マイグレーションは段階リリースにする" --domain design_policy --stop-reason policy --at "2026-12-14T10:06:00Z" >/dev/null
 python3 -B "$YT" retro record --state-dir "$YOUR_TURN_STATE_DIR" --kind failed_autonomy --title "ステージング反映前に環境変数差分を確認し忘れた" --domain release_deploy --stop-reason irreversible --at "2026-12-14T10:07:00Z" >/dev/null
 
-# Step 6: 完了後に handled: true & column: done を反映し、DB 状態と decisions-*.jsonl / retro summary / retro insights --strict / retro reversals の計器精度・分母隔離を検証
+# Step 6: 完了後に handled: true & column: done を反映し、DB 状態と decisions-*.jsonl / retro insights --strict / retro reversals の計器精度・分母隔離を検証
 w3="$(python3 -B "$YT" board writes --board "$WORK/board" --now "2026-12-14T10:10:00Z" --changes - <<'EOF'
 {
   "pr-acme-service-10": {
@@ -387,8 +387,7 @@ check "E2E Step6a: 完了反映の board writes + board-guard が通り DB 上�
   "$(apply_write_db_batch "$w3")|$(jq -r '[.column, (.handledAt == .repliedAt and .handledAt != "")] | join("|")' "$WORK/board/items/pr-acme-service-10.json")" \
   "applied|done|true"
 
-python3 -B "$YT" retro sync-decisions --board "$WORK/board" --state-dir "$YOUR_TURN_STATE_DIR" >/dev/null
-sum_e2e="$(python3 -B "$YT" retro summary --state-dir "$YOUR_TURN_STATE_DIR" --json)"
+sum_e2e="$(python3 -B "$YT" retro insights --board "$WORK/board" --state-dir "$YOUR_TURN_STATE_DIR" --since-cursor --json)"
 ins_e2e="$(python3 -B "$YT" retro insights --state-dir "$YOUR_TURN_STATE_DIR" --since 2026-12-14 --now 2026-12-14T12:00:00Z --strict --json -)"
 python3 -B "$YT" retro reversals --state-dir "$YOUR_TURN_STATE_DIR" --repo "$WORK/repo" --since 2026-12-14 --today 2026-12-14 --json "$WORK/rev.json" >/dev/null
 check "E2E Step6b: ボード判断は 1 件 clean 採用で分母隔離され、retro record の agreed/failed_autonomy が nonBoard と automateCandidates に反映される" \

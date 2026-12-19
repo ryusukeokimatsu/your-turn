@@ -1,10 +1,10 @@
-#!/usr/bin/env python3
-"""返事スナップショット（replies.jsonl）と git ログ／発言履歴から採用率・撤回率を計算する。
+"""判断履歴（decisions-YYYY-MM.jsonl）と git / GitHub コミット履歴から採用率・撤回率を計算する。
 
 使い方:
-  reversals.py --replies <replies.jsonl> [--messages <messages.jsonl>] [--repo <git-repo> ...]
-               [--prs-json <prs.json>] [--profile <profile.md>] [--window-days 7]
-               [--today YYYY-MM-DD] [--digest <calibration-digest.json>] [--json <out.json>]
+  yt retro reversals [--since YYYY-MM-DD] [--tz +09:00] [--state-dir <dir>]
+                     [--repo <git-repo> ...] [--auto-repo | --no-auto-repo]
+                     [--prs-json <prs.json>] [--profile <profile.md>] [--window-days 7]
+                     [--today YYYY-MM-DD] [--json <out.json>] [--cause <ID>=<原因> ...]
 """
 
 import argparse
@@ -17,10 +17,9 @@ import subprocess
 import sys
 from typing import Dict, List, Optional, Set, Tuple
 
-from yt.config import config_paths
-from yt.decisions import classify_outcome
+from yt.config import config_paths, state_dir as _default_state_dir
+from yt.decisions import classify_outcome, load_decisions, since_match
 from yt.markdown_util import iter_non_fenced_lines
-from yt.retro_collect import coalesce_replies, is_excluded_reply
 
 PR_URL_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/(\d+)(?!\d)")
 LINEAR_ID_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
@@ -314,24 +313,6 @@ def _match_reversal_evidence(
     return confirmed_ev, cand_evs
 
 
-def load_jsonl(path: str) -> List[Dict[str, object]]:
-    if not path or not os.path.isfile(path):
-        return []
-    out = []
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(obj, dict):
-                out.append(obj)
-    return out
-
-
 CODE_CATEGORIES = {"merge", "review"}
 
 
@@ -405,51 +386,21 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
         print("--window-days は 1 以上で指定してください", file=sys.stderr)
         return 2
 
-    all_state_replies: List[Dict[str, object]] = []
-    if args.replies:
-        replies = load_jsonl(os.path.expanduser(args.replies))
-    else:
-        from yt.config import state_dir as _default_state_dir
-        from yt.retro_collect import _reply_sort_key, _since_match, decisions_replies, merge_reply
-
-        sdir = os.path.expanduser(args.state_dir) if args.state_dir else _default_state_dir()
-        tz_s = getattr(args, "tz", "+00:00") or "+00:00"
-        merged_all: Dict[Tuple[str, str], Dict[str, object]] = {}
-        merged: Dict[Tuple[str, str], Dict[str, object]] = {}
-        for r in decisions_replies(sdir):
-            merge_reply(merged_all, r)
-            if _since_match(str(r.get("repliedAt") or ""), args.since or "", tz_s):
-                merge_reply(merged, r)
-        all_state_replies = [
-            r for r in coalesce_replies(sorted(merged_all.values(), key=_reply_sort_key)) if not is_excluded_reply(r)
-        ]
-        replies = sorted(merged.values(), key=_reply_sort_key)
-        if not replies:
-            print("集計には --replies が必要です（または判断履歴 decisions-*.jsonl がありません）", file=sys.stderr)
-            return 2
-    if args.replies and args.since:
-        from yt.retro_collect import _since_match
-
-        tz_s = getattr(args, "tz", "+00:00") or "+00:00"
-        replies = [r for r in replies if _since_match(str(r.get("repliedAt") or ""), args.since, tz_s)]
-    replies = [r for r in coalesce_replies(replies) if not is_excluded_reply(r)]
+    sdir = os.path.expanduser(args.state_dir) if args.state_dir else _default_state_dir()
+    tz_s = getattr(args, "tz", "+00:00") or "+00:00"
+    all_state_replies: List[Dict[str, object]] = load_decisions(out_dir=sdir)
+    replies = [
+        r for r in all_state_replies if since_match(str(r.get("repliedAt") or ""), args.since or "", tz_s)
+    ]
+    if not replies:
+        print("集計対象の判断履歴（decisions-*.jsonl）がありません", file=sys.stderr)
+        return 2
 
     # --since が直近ウィンドウのみを覆う場合、直前の成熟コホート（[today-2W+1, today-W] の W 日間）も decisions-*.jsonl から補完取得する
     mature_cohort_replies: List[Dict[str, object]] = []
     cohort_start_date: Optional[datetime.date] = None
     cohort_end_date: Optional[datetime.date] = None
-    if args.since and (not args.replies or getattr(args, "auto_repo", False) or bool(args.repo) or bool(args.prs_json)):
-        if not all_state_replies:
-            from yt.config import state_dir as _default_state_dir
-            from yt.retro_collect import _reply_sort_key, decisions_replies, merge_reply
-
-            sdir_mc = os.path.expanduser(args.state_dir) if args.state_dir else _default_state_dir()
-            merged_mc: Dict[Tuple[str, str], Dict[str, object]] = {}
-            for r in decisions_replies(sdir_mc):
-                merge_reply(merged_mc, r)
-            all_state_replies = [
-                r for r in coalesce_replies(sorted(merged_mc.values(), key=_reply_sort_key)) if not is_excluded_reply(r)
-            ]
+    if args.since:
         since_d = parse_iso_date(args.since)
         mature_cutoff = today - datetime.timedelta(days=window_days)
         c_start = mature_cutoff - datetime.timedelta(days=window_days - 1)
@@ -470,7 +421,6 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
                 cohort_start_date = c_start
                 cohort_end_date = mature_cutoff
 
-    messages = load_jsonl(os.path.expanduser(args.messages)) if args.messages else []
     prs_extra: List[Dict[str, object]] = []
     has_prs_file = bool(args.prs_json and os.path.isfile(os.path.expanduser(args.prs_json)))
     if has_prs_file:
@@ -494,7 +444,7 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
         gh_commit_fetcher is not None
         and not (args.repo or [])
         and not has_prs_file
-        and (getattr(args, "auto_repo", False) or (not args.replies and not getattr(args, "no_auto_repo", False)))
+        and not getattr(args, "no_auto_repo", False)
     )
     if want_auto_repo:
         from yt.config import pack_enabled
@@ -673,16 +623,6 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
             r, cat, toks, pr_ref, min_commit_dt, win_end_dt, commits, prs_extra, single_repo
         )
 
-        if not confirmed_ev and not is_immature:
-            for m in messages:
-                m_dt = parse_iso_dt(str(m.get("time") or ""))
-                if m_dt is None or m_dt < min_commit_dt or m_dt > win_end_dt:
-                    continue
-                m_text = str(m.get("text") or "")
-                if any(token_in_text(t, m_text) for t in toks):
-                    snippet = m_text.replace("\n", " ")[:80]
-                    cand_evs.append(f"対象への後続発言 ({m_dt.date().isoformat()}): {snippet}")
-
         if confirmed_ev and is_code_obs:
             if is_immature:
                 overall["earlyReversed"] += 1
@@ -792,13 +732,6 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
         if item["id"] in causes:
             item["cause"] = causes[item["id"]]
 
-    past_periods = []
-    if args.digest and os.path.isfile(os.path.expanduser(args.digest)):
-        with open(os.path.expanduser(args.digest), encoding="utf-8") as f:
-            dg = json.load(f)
-            if isinstance(dg, dict) and isinstance(dg.get("periods"), list):
-                past_periods = dg["periods"]
-
     structured_denom = overall["totalReplies"] - freeform_count - no_recommendation_count
     unresolved_rate = (unresolved_choice / structured_denom) if structured_denom > 0 else 0.0
     health_ok = unresolved_rate <= 0.05
@@ -834,7 +767,6 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
         "earlyConfirmedReversals": early_confirmed_list,
         "ambiguousCandidates": candidate_list,
         "reopenedOrChangedCandidates": reopened_list,
-        "pastDigestPeriodsCount": len(past_periods),
     }
 
     if args.json:
@@ -890,7 +822,7 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
         print(f"- PR URL 未紐付けのため検証対象外のコード採用: {unverified_no_pr_ref} 件")
     if failed_repos:
         print(f"- ⚠️ 履歴取得に失敗したリポジトリ（検証対象外）: {', '.join(failed_repos)}")
-    print(f"- 人が確定する曖昧候補（修正コミット／後続発言）: {len(candidate_list)} 件")
+    print(f"- 人が確定する曖昧候補（後続修正コミット等）: {len(candidate_list)} 件")
     print(f"- 見送り・取り下げ変化候補（履歴上の要確認・非コード含む）: {len(reopened_list)} 件\n")
 
     print("## 種類別の内訳\n\n| 種類 | 推奨あり | 見送り | 採用数（採用率） | 判定対象採用数（検証可能） | 確定撤回数（撤回率） |\n|---|---|---|---|---|---|")
@@ -930,36 +862,22 @@ def run_reversals(args: argparse.Namespace, gh_commit_fetcher=None) -> int:
         print("\n## 再浮上・見送り変化候補（要確認：正常な次フェーズ進行と区別して人が判定）\n")
         for item in reopened_list:
             print(f"- `{item['id']}` ({item['repliedAt'][:10]}, {item['category']}): {item['evidence']}")
-
-    if past_periods:
-        print("\n## ダイジェストから読み戻した過去期間の推移\n\n| 期間 | 採用率 | 撤回率 |\n|---|---|---|")
-        for p in past_periods:
-            pov = p.get("overall") or {}
-            par = f"{pov['adoptionRate']:.1%}" if pov.get("adoptionRate") is not None else "-"
-            if pov.get("reversalVerified") is False:
-                prr = "unknown"
-            else:
-                prr = f"{pov['reversalRate']:.1%}" if pov.get("reversalRate") is not None else "-"
-            print(f"| {p.get('period')} | {par} | {prr} |")
     return 0
 
 
 def main(argv: Optional[List[str]] = None, gh_commit_fetcher=None) -> int:
-    p = argparse.ArgumentParser(description="Calculate adoption and reversal rates")
-    p.add_argument("--replies", default="")
-    p.add_argument("--since", default="")
+    p = argparse.ArgumentParser(prog="yt retro reversals", description="Calculate adoption and reversal rates")
+    p.add_argument("--since", default="", help="この日以降の判断を集計（YYYY-MM-DD）")
     p.add_argument("--tz", default="+00:00", help="--since の日付境界の時差（例: +09:00、既定 +00:00）")
-    p.add_argument("--state-dir", default="")
-    p.add_argument("--messages", default="")
-    p.add_argument("--repo", action="append")
+    p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
+    p.add_argument("--repo", action="append", help="検証対象のローカル git リポジトリ（複数指定可）")
     p.add_argument("--auto-repo", action="store_true", help="--repo 未指定時に GitHub API（gh api）から対象リポのコミット履歴を自動取得する")
-    p.add_argument("--no-auto-repo", action="store_true", help="decisions-*.jsonl 読込時の GitHub API 自動リポ解決を無効化する")
-    p.add_argument("--prs-json", default="")
-    p.add_argument("--profile", default="")
-    p.add_argument("--window-days", type=int, default=None)
-    p.add_argument("--today", default="")
-    p.add_argument("--digest", default="")
-    p.add_argument("--json", default="")
+    p.add_argument("--no-auto-repo", action="store_true", help="GitHub API による自動リポ解決を無効化する")
+    p.add_argument("--prs-json", default="", help="PR 一覧 JSON ファイルの上書き")
+    p.add_argument("--profile", default="", help="profile.md パスの上書き")
+    p.add_argument("--window-days", type=int, default=None, help="撤回判定ウィンドウ日数（既定 7 または profile.md）")
+    p.add_argument("--today", default="", help="基準日の上書き（YYYY-MM-DD）")
+    p.add_argument("--json", default="", help="JSON 出力先ファイルパス")
     p.add_argument("--cause", action="append", default=[], help="人が確定した撤回の原因 <項目ID>=<判断ミス|材料ミス|状況変化>（複数指定可）")
     args = p.parse_args(argv)
 

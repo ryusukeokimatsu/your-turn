@@ -74,8 +74,7 @@ from yt.board_guard import (
     validate_write_docs,
 )
 from yt.config import config_paths, resolve_board_id
-from yt.decisions import sync_board_decisions
-from yt.retro_collect import compute_ask_version
+from yt.decisions import compute_ask_version, sync_board_decisions
 from yt.pr_checklist import (
     PrBodyFetcher,
     extract_item_pr_refs,
@@ -1010,7 +1009,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             eff_detail_for_rec = cleaned["detail"] if detail_changed else ("" if moved else (old or {}).get("detail", ""))
             auto_rec = ""
             if valid_ch and isinstance(eff_detail_for_rec, str) and eff_detail_for_rec:
-                from yt.retro_collect import extract_recommendation
+                from yt.decisions import extract_recommendation
 
                 cand_rec, auto_status = extract_recommendation(eff_detail_for_rec, valid_ch)
                 if auto_status == "resolved" and cand_rec:
@@ -1520,7 +1519,7 @@ def _normalized_reply_entries(doc: dict) -> list:
     if not rep_s.strip() and not note_s.strip():
         return []
     # replies 配列が無い処理済み DONE 項目の detail / choices / recommendedChoice は完了後に上書きされた値であり、
-    # 回答時点のスナップショットではないためコピーしない（retro_collect の採用率母数を汚染しないため）。
+    # 回答時点のスナップショットではないためコピーしない（判断履歴の採用率母数を汚染しないため）。
     entry = {
         "repliedAt": rep_at,
         "reply": rep_s,

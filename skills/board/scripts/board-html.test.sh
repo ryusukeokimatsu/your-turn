@@ -9,7 +9,7 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$DIR/../../.." && pwd)"
 HTML="$DIR/../assets/board.html"
 BOARD_PY="$ROOT/scripts/yt/board.py"
-COLLECT_PY="$ROOT/scripts/yt/retro_collect.py"
+DECISIONS_PY="$ROOT/scripts/yt/decisions.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
@@ -26,18 +26,18 @@ check() {
 }
 
 # --- 1. スキーマ・DOM ID・XSS 防止契約の静的検査
-static_out="$(python3 - "$HTML" "$BOARD_PY" "$COLLECT_PY" "$WORK/script.js" <<'PY'
+static_out="$(python3 - "$HTML" "$BOARD_PY" "$DECISIONS_PY" "$WORK/script.js" <<'PY'
 import ast
 import re
 import sys
 
-html_path, board_py_path, collect_py_path, out_js = sys.argv[1:5]
+html_path, board_py_path, decisions_py_path, out_js = sys.argv[1:5]
 with open(html_path, encoding="utf-8") as f:
     html = f.read()
 with open(board_py_path, encoding="utf-8") as f:
     board_py = f.read()
-with open(collect_py_path, encoding="utf-8") as f:
-    collect_py = f.read()
+with open(decisions_py_path, encoding="utf-8") as f:
+    decisions_py = f.read()
 
 scripts = re.findall(r"<script>([\s\S]*?)</script>", html)
 if len(scripts) != 1:
@@ -82,8 +82,8 @@ rank_contract_ok = ({"rank", "rankReason"}.issubset(clear_keys) and {"userAfter"
 tags_m = re.search(r"var\s+TAGS\s*=\s*\{([\s\S]*?)\};", js)
 tag_keys = set(re.findall(r'"([^"]+)"\s*:', tags_m.group(1))) if tags_m else set()
 rec_words = {"おすすめ", "推奨", "recommended", "recommendation"}
-rec_in_collect = all(w in collect_py.lower() for w in rec_words)
-rec_contract_ok = rec_words.issubset({k.lower() for k in tag_keys}) and rec_in_collect
+rec_in_decisions = all(w in decisions_py.lower() for w in rec_words)
+rec_contract_ok = rec_words.issubset({k.lower() for k in tag_keys}) and rec_in_decisions
 
 help_aside = re.search(r'<aside\b[^>]*id="help-drawer"[^>]*>', html_without_script)
 help_html_ok = bool(
@@ -112,7 +112,7 @@ check "innerHTML 等の危険な DOM 挿入を使わない" "$(val_of unsafe)" "
 check "返事欄 4 キーが board.py の FORBIDDEN に含まれ JS 側でも使われている" "$(val_of reply_contract)" "ok"
 check "聞き方のクリア対象欄が board.py の CLEAR と整合する" "$(val_of clear_contract)" "ok"
 check "rank・rankReason が board.py の CLEAR に、userAfter・userMovedAt が FORBIDDEN にあり、JS 側でも使われている" "$(val_of rank_contract)" "ok"
-check "おすすめ見出し語が collect.py と一致する" "$(val_of rec_contract)" "ok"
+check "おすすめ見出し語が decisions.py と一致する" "$(val_of rec_contract)" "ok"
 check "実 HTML の Help ドロワー初期属性（hidden・aria-expanded・aria-controls）が正しい" "$(val_of help_html)" "ok"
 
 # --- 2. ミニ DOM ハーネスによるデータ変換・状態遷移の実働検証
@@ -782,7 +782,7 @@ __GLOBAL.document.trigger("keydown", {key: "Escape"});
 __assert("非入力中の Escape キーで Help が閉じ内部フォーカス時のみ Help ボタンへ戻す",
   String(__BY_ID["help-drawer"].hidden) + "|" + __BY_ID["help-toggle"].getAttribute("aria-expanded") + "|" + (__BY_ID["help-toggle"]._focusCount - focusBeforeClose), "true|false|1");
 
-// --- おすすめ一致・非おすすめ選択時の理由チップと placeholder 補助（focus 強制なし・retro_collect.py 境界一致）
+// --- おすすめ一致・非おすすめ選択時の理由チップと placeholder 補助（focus 強制なし・decisions.py 境界一致）
 __DOCS = {
   "ov-1": {
     title: "PR #99",
@@ -862,7 +862,7 @@ var lsRecBtns = __walk(__todoRow("PR #102"), function(x){ return x.tagName === "
 var bomRecBtns = __walk(__todoRow("PR #103"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
 var numStrRecBtns = __walk(__todoRow("PR #105"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
 var arrRecBtns = __walk(__todoRow("PR #104"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
-__assert("retro_collect.py と境界一致（非文字列除外・U+2029/U+2028 行分割・U+FEFF 非空白・U+001F 空白・配列 detail 無効）",
+__assert("decisions.py と境界一致（非文字列除外・U+2029/U+2028 行分割・U+FEFF 非空白・U+001F 空白・配列 detail 無効）",
   [
     edgeRecBtns[0] ? edgeRecBtns[0].textContent : "",
     lsRecBtns.length,

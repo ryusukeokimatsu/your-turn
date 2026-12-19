@@ -225,7 +225,7 @@ check "計測日到来の retro 未実施項目（新名 retro）を missing に
 check "通常の『仕組み』を含む会議待ちを retro 未実施と誤判定しない" "$out_w23" "wait-normal-mtg" no
 check "まだ計測日が来ていない項目は missing に出さない" "$out_w23" "wait-retro-future" no
 
-# retro-state.json の型不正でも落ちず、last_retro_at だけでは解消せず、retro summary --update-cursor（last_run_at）で解消すること
+# retro-state.json の型不正でも落ちず、last_retro_at だけでは解消せず、retro insights --update-cursor（last_run_at）で解消すること
 mkdir -p "$YOUR_TURN_STATE_DIR"
 printf '[1]\n' >"$YOUR_TURN_STATE_DIR/retro-state.json"
 out_w23_bad="$(python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github" --today 2026-12-06)"
@@ -236,9 +236,9 @@ out_w23_cursor_only="$(python3 -B "$YT" check missing --board "$WORK/board3" --i
 check "last_retro_at（返事カーソル）だけでは未実施の計測日を消さない" "$out_w23_cursor_only" "wait-retro-due" yes
 
 rm -f "$YOUR_TURN_STATE_DIR/retro-state.json"
-python3 -B "$YT" retro summary --state-dir "$YOUR_TURN_STATE_DIR" --update-cursor >/dev/null
+python3 -B "$YT" retro insights --state-dir "$YOUR_TURN_STATE_DIR" --update-cursor >/dev/null
 out_w23_done="$(python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github" --today 2099-12-31)"
-check "yt retro summary --update-cursor 実行後（last_run_at 記録後）は計測済みとして未実施を出さない" "$out_w23_done" "wait-retro-due" no
+check "yt retro insights --update-cursor 実行後（last_run_at 記録後）は計測済みとして未実施を出さない" "$out_w23_done" "wait-retro-due" no
 
 # JST 午前（UTC で前日 15:30Z = JST 当日 00:30）がローカル日付として比較されること
 printf '{"last_run_at":"2026-11-30T15:30:00Z","summarized_keys":[]}\n' >"$YOUR_TURN_STATE_DIR/retro-state.json"
@@ -323,9 +323,9 @@ out145="$(python3 -B "$YT" check missing --board "$WORK/board145" --issues "$WOR
 check "Issue#145: watchId 付き未計測項目は全体 last_run_at だけでは消えず個別計測未了として残る" "$out145" "計測日到来（個別計測未了）: wait-watch-1 (2026-12-01 / watch:w-rule-1" yes
 check "Issue#145: measuredItems に計測日以降の記録がある項目は解消される" "$out145" "wait-watch-2" no
 check "Issue#145: watch close 済み（closedAt あり）の watchId 項目は自動で解消される" "$out145" "wait-watch-closed" no
-python3 -B "$YT" retro summary --state-dir "$YOUR_TURN_STATE_DIR" --measured-item "wait-watch-1" >/dev/null
+python3 -B "$YT" retro insights --state-dir "$YOUR_TURN_STATE_DIR" --measured-item "wait-watch-1" >/dev/null
 out145_after="$(python3 -B "$YT" check missing --board "$WORK/board145" --issues "$WORK/empty-issues.txt" --today 2099-12-31)"
-check "Issue#145: yt retro summary --measured-item で記録後は個別計測未了が解消される" "$out145_after" "wait-watch-1" no
+check "Issue#145: yt retro insights --measured-item で記録後は個別計測未了が解消される" "$out145_after" "wait-watch-1" no
 
 # Issue #176: ON HOLD 項目の対象クローズ・人の動き・長期保留（>=14日）・紐づくセッション検知
 mkdir -p "$WORK/board176/items"

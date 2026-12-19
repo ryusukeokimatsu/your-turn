@@ -17,7 +17,7 @@
 |---|---|---|
 | `yt.py hook board-guard` | `PreToolUse` (`Artifact` / `ArtifactData`) | 未処理返事（`repliedAt > handledAt`）の上書き・削除・対象版（`state`）や `---` 下書きの差し替えを遮断する。返事欄の AI 書き込み、`handledAt` や `_seq.lastNo` の巻き戻し、項番 `no`・対象 `url`・`session` の重複作成、パス参照のみの外部投稿項目、根拠や `waitFor` 欠落も遮断する |
 | `yt.py hook path-guard` | `PreToolUse` (`Edit` / `Write` / `MultiEdit`) | `~/.your-turn/state/` への直接編集を `deny` で遮断し、`~/.your-turn/config/`（`config.json`・`profile.md`）の編集を確認（`ask`）にする |
-| `yt.py hook post-bash` / `post-bash-failure` / `stop-check` | `PostToolUse` / `PostToolUseFailure` (`Bash`)・`Stop` | セッション内で `git commit` したブランチを記録し、`Stop` 時にリモートへの未 push コミットが残っていれば 1 回 `block` で通知する（リモート無しのローカルリポジトリは対象外） |
+| `yt.py hook stop-check` | `Stop` | `transcript_path`（および同一セッションの `subagents/*.jsonl`）を増分走査してセッション内で `git commit` したブランチを検出し、リモートへの未 push コミットが残っていれば 1 回 `block` で通知する（リモート無しのローカルリポジトリは対象外） |
 | `yt.py hook session-start` | `SessionStart` | `CLAUDE_ENV_FILE` にセッション ID・トランスクリプトパスを書き出し、設定済み環境では `profile.md`・`stop-rules.md`・`records.md` の参照先と口調指定を注入する |
 
 ## 対象外と前提条件
@@ -33,5 +33,5 @@
 | 設定・内部状態の保護と未 push 検知 | `scripts/yt/path_guard.py` · `scripts/yt/stop_check.py` |
 | ボード書き込み検査・項番・状態遷移 | `scripts/yt/board.py` · `scripts/yt/board_guard.py` · `scripts/yt/board_check.py` · `skills/board/assets/board.html` |
 | GitHub PR 一括照会・動き監視（任意パック） | `scripts/yt/packs/github.py` |
-| 判断履歴・振り返り集計・停止ログ | `scripts/yt/decisions.py` · `scripts/yt/retro_collect.py` · `scripts/yt/retro_reversals.py` · `scripts/yt/retro_metrics.py` · `scripts/yt/retro_audit.py` · `scripts/yt/stop_log.py` |
+| 判断履歴・振り返り集計・停止ログ | `scripts/yt/decisions.py` · `scripts/yt/retro_reversals.py` · `scripts/yt/retro_audit.py` · `scripts/yt/stop_log.py` |
 | セッション開始注入・初期設定点検 | `scripts/yt/session_start.py` · `scripts/yt/setup_check.py` |

@@ -1,5 +1,5 @@
 #!/bin/bash
-# yt retro sync-decisions / summary と board pending|writes 自動同期のテスト。
+# yt retro insights（--board 同期 / --since-cursor / --update-cursor / --nudge）・record・watch と board 自動同期のテスト。
 #   bash scripts/yt-decisions.test.sh
 set -u
 unset CDPATH
@@ -23,6 +23,10 @@ check() {
     FAILED=1
   fi
 }
+
+check "yt.py --version が plugin.json の版番号を返す" \
+  "$(python3 -B "$YT" --version)" \
+  "your-turn 7.0.0"
 
 cat >"$WORK/board/pr-o-r-1.json" <<'EOF'
 {
@@ -80,7 +84,7 @@ check "board pending の標準出力は元のタブ区切り行だけを保つ" 
 cp "$jsonl" "$WORK/jsonl.before"
 printf '{"pr-o-r-1":{"handled":true}}\n' >"$WORK/changes.json"
 python3 -B "$YT" board writes --board "$WORK/board" --changes "$WORK/changes.json" >/dev/null
-sync_second="$(python3 -B "$YT" retro sync-decisions --board "$WORK/board" | jq -r '.synced')"
+sync_second="$(python3 -B "$YT" retro insights --board "$WORK/board" --json | jq -r '.synced')"
 byte_eq="$(python3 -B -c "b=open('$WORK/jsonl.before','rb').read(); a=open('$jsonl','rb').read(); print('ok' if a.startswith(b) and len(a)==len(b) else 'diff')")"
 check "重複同期は追加 0 件かつ既存行バイト列を 1 バイトも変更しない" "$(wc -l <"$jsonl" | tr -d ' ')-${sync_second}-${byte_eq}" "2-0-ok"
 
@@ -89,19 +93,19 @@ direct_out="$(python3 -B "$ROOT/scripts/yt/board.py" pending --board "$WORK/boar
 check "scripts/yt/board.py 直接実行も yt.py board pending と同一出力・終了0になる" \
   "$([ "$direct_out" = "$pending_out" ] && echo match || echo diff)" "match"
 
-# summary --json + --update-cursor 動作確認
-sum_json="$(python3 -B "$YT" retro summary --json --update-cursor)"
-check "retro summary が件数と採用率（1/2 = 50.0%）を正しく集計する" \
+# insights --since-cursor --json + --update-cursor 動作確認
+sum_json="$(python3 -B "$YT" retro insights --since-cursor --json --update-cursor)"
+check "retro insights --since-cursor が件数と採用率（1/2 = 50.0%）を正しく集計する" \
   "$(jq -r '[.total, .withRecommendation, .adopted, .rejected, .adoptionRate] | join("-")' <<<"$sum_json")" \
   "2-2-1-1-50.0"
 
 cursor_val="$(jq -r '.last_retro_at' "$WORK/state/retro-state.json")"
 check "--update-cursor が最新 repliedAt を retro-state.json に保存する" "$cursor_val" "2026-12-02T11:00:00Z"
 
-# 2 回目カーソル基準の summary は 0 件、空サマリに --update-cursor しても cursor を未来へ進めない
-sum_after="$(python3 -B "$YT" retro summary --json --update-cursor)"
+# 2 回目カーソル基準の insights は 0 件、空集計に --update-cursor しても cursor を未来へ進めない
+sum_after="$(python3 -B "$YT" retro insights --since-cursor --json --update-cursor)"
 cursor_after_empty="$(jq -r '.last_retro_at' "$WORK/state/retro-state.json")"
-check "更新直後の cursor 基準 summary は 0 件を返し last_retro_at を保持する" \
+check "更新直後の cursor 基準 insights は 0 件を返し last_retro_at を保持する" \
   "$(jq -r '.total' <<<"$sum_after")-${cursor_after_empty}" "0-2026-12-02T11:00:00Z"
 
 # M4: cursor より前の遅着・同一時刻の新規項目も summarized_keys により漏れなく拾う
@@ -118,10 +122,10 @@ cat >"$WORK/board/note-late.json" <<'EOF'
   "handledAt": ""
 }
 EOF
-python3 -B "$YT" retro sync-decisions --board "$WORK/board" >/dev/null
+python3 -B "$YT" retro insights --board "$WORK/board" --json >/dev/null
 byte_append_ok="$(python3 -B -c "b=open('$WORK/jsonl.pre_late','rb').read(); a=open('$jsonl','rb').read(); print('ok' if a.startswith(b) and len(a)>len(b) else 'diff')")"
-sum_late="$(python3 -B "$YT" retro summary --json --update-cursor)"
-check "遅着した過去日時の新規判断も追記バイト列不変を保ちつつサマリに拾われる" \
+sum_late="$(python3 -B "$YT" retro insights --since-cursor --json --update-cursor)"
+check "遅着した過去日時の新規判断も追記バイト列不変を保ちつつ集計に拾われる" \
   "${byte_append_ok}-$(jq -r '[.total, .adopted, .adoptionRate] | join("-")' <<<"$sum_late")" \
   "ok-1-1-100.0"
 
@@ -137,9 +141,9 @@ cat >"$WORK/board/note-5.json" <<'EOF'
   "handledAt": ""
 }
 EOF
-python3 -B "$YT" retro sync-decisions --board "$WORK/board" >/dev/null
-sum_new="$(python3 -B "$YT" retro summary --json)"
-check "新着追加後の cursor 基準 summary は追加分 1 件だけを集計する" \
+python3 -B "$YT" retro insights --board "$WORK/board" --json >/dev/null
+sum_new="$(python3 -B "$YT" retro insights --since-cursor --json)"
+check "新着追加後の cursor 基準 insights は追加分 1 件だけを集計する" \
   "$(jq -r '[.total, .adopted, .adoptionRate] | join("-")' <<<"$sum_new")" \
   "1-1-100.0"
 
@@ -177,7 +181,7 @@ st = decisions.load_retro_state(out_dir=tdir)
 import io, contextlib
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
-    decisions.main_summary(["--since", "2026-12-08T18:00:00Z", "--state-dir", tdir, "--json"])
+    decisions.main_insights(["--since", "2026-12-08T18:00:00Z", "--state-dir", tdir, "--json"])
 cnt = json.loads(buf.getvalue())["total"]
 print(f"{st['last_retro_at']}|{cnt}")
 PY
@@ -200,14 +204,14 @@ cat >"$WORK/tz-collect-board/item-tz.json" <<'EOF'
 EOF
 tz_collect_out="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/tz-collect-board" "$WORK/tz-collect-state" <<'PY'
 import contextlib, io, json, sys
-from yt import decisions, retro_collect
+from yt import decisions
 
 bdir, sdir = sys.argv[1], sys.argv[2]
-rows = retro_collect.exported_replies(bdir)
+rows = decisions.exported_replies(bdir)
 decisions.sync_board_decisions([bdir], out_dir=sdir)
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
-    decisions.main_summary(["--state-dir", sdir, "--json"])
+    decisions.main_insights(["--state-dir", sdir, "--json"])
 summary = json.loads(buf.getvalue())
 print(f"{rows[0]['recommended']}|{summary['withRecommendation']}|{summary['adopted']}")
 PY
@@ -215,7 +219,7 @@ PY
 check "R5-RegM4: 履歴なし項目でも repliedAt > handledAt を UTC 比較しおすすめと adoptionRate 母数を落とさない" \
   "$tz_collect_out" "進める|1|1"
 
-# --- retro nudge（未集計判断履歴に基づく軽い振り返り案内）
+# --- retro insights --nudge（未集計判断履歴に基づく軽い振り返り案内）
 NUDGE_STATE="$WORK/nudge-state"
 NUDGE_PROF="$WORK/nudge-profile.md"
 mkdir -p "$NUDGE_STATE"
@@ -239,8 +243,8 @@ with open(path, "w", encoding="utf-8") as f:
 PY
 
 # 1. 件数不足（19件・20日経過）-> shouldNudge=false & 空文字出力
-nudge_below_cnt="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-21T00:00:00Z" --json)"
-nudge_below_txt="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-21T00:00:00Z")"
+nudge_below_cnt="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-21T00:00:00Z" --json)"
+nudge_below_txt="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-21T00:00:00Z")"
 check "nudge: 19件では20日経過しても発火せずテキスト出力も空になる" \
   "$(jq -r '[.shouldNudge, .reason, .unsummarized, .elapsedDays] | join("|")' <<<"$nudge_below_cnt")|$([ -z "$nudge_below_txt" ] && echo empty || echo nonempty)" \
   "false|below_decision_threshold|19|20|empty"
@@ -259,34 +263,34 @@ with open(sys.argv[1], "a", encoding="utf-8") as f:
 PY
 
 # 2. 日数不足（20件・10日経過）-> AND 条件で抑止
-nudge_below_days="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-11T00:00:00Z" --json)"
+nudge_below_days="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-11T00:00:00Z" --json)"
 check "nudge: 20件あっても経過10日では発火しない（厳格 AND 条件）" \
   "$(jq -r '[.shouldNudge, .reason, .unsummarized, .elapsedDays] | join("|")' <<<"$nudge_below_days")" \
   "false|below_day_threshold|20|10"
 
 # 3. 初回発火（20件・最古 repliedAt から14日経過・--record なし / あり）
-nudge_hit_dry="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-15T00:00:00Z" --json)"
-nudge_hit_txt="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-15T00:00:00Z")"
+nudge_hit_dry="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-15T00:00:00Z" --json)"
+nudge_hit_txt="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-15T00:00:00Z")"
 check "nudge: 初回は最古repliedAtから14日かつ20件で発火し --record なしでは retro-state.json を作らない" \
   "$(jq -r '[.shouldNudge, .reason, .unsummarized, .nonAdopted, .elapsedDays, .anchorSource, .recorded] | join("|")' <<<"$nudge_hit_dry")|$(grep -c '20 件' <<<"$nudge_hit_txt")|$(grep -c '推奨非採用 3 件' <<<"$nudge_hit_txt")|$(grep -c '/your-turn:retro' <<<"$nudge_hit_txt")|$([ ! -e "$NUDGE_STATE/retro-state.json" ] && echo nostate || echo hasstate)" \
   "true|threshold_met|20|3|14|oldest_unsummarized|false|1|1|1|nostate"
 
-nudge_hit_rec="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-15T00:00:00Z" --record --json)"
+nudge_hit_rec="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-15T00:00:00Z" --record --json)"
 check "nudge: --record 付きで発火すると retro-state.json に last_nudged_at を保存する" \
   "$(jq -r '.recorded' <<<"$nudge_hit_rec")|$(jq -r '.last_nudged_at' "$NUDGE_STATE/retro-state.json")" \
   "true|2026-12-15T00:00:00Z"
 
 # 4. スルー時の連日抑止（13日後は黙り、14日後は再発火）
-nudge_suppressed="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-28T00:00:00Z" --json)"
-nudge_renudge="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-29T00:00:00Z" --json)"
+nudge_suppressed="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-28T00:00:00Z" --json)"
+nudge_renudge="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-29T00:00:00Z" --json)"
 check "nudge: --record 後は13日間抑止され（last_nudged_at 起点）、14日後に再案内される" \
   "$(jq -r '[.shouldNudge, .reason, .elapsedDays, .anchorSource] | join("|")' <<<"$nudge_suppressed")|$(jq -r '[.shouldNudge, .elapsedDays, .anchorSource] | join("|")' <<<"$nudge_renudge")" \
   "false|below_day_threshold|13|last_nudged_at|true|14|last_nudged_at"
 
-# 5. summary --update-cursor は last_nudged_at を消さずに残し、未集計 0 件により nudge を止める
-python3 -B "$YT" retro summary --state-dir "$NUDGE_STATE" --update-cursor >/dev/null
-nudge_after_retro="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-29T00:00:00Z" --json)"
-check "summary --update-cursor が last_nudged_at を保持しつつ未集計 0 件で nudge を止める" \
+# 5. insights --update-cursor は last_nudged_at を消さずに残し、未集計 0 件により nudge を止める
+python3 -B "$YT" retro insights --state-dir "$NUDGE_STATE" --update-cursor >/dev/null
+nudge_after_retro="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_STATE" --profile "$NUDGE_PROF" --now "2026-12-29T00:00:00Z" --json)"
+check "insights --update-cursor が last_nudged_at を保持しつつ未集計 0 件で nudge を止める" \
   "$(jq -r '.last_nudged_at' "$NUDGE_STATE/retro-state.json")|$(jq -r '[.shouldNudge, .reason, .unsummarized] | join("|")' <<<"$nudge_after_retro")" \
   "2026-12-15T00:00:00Z|false|below_decision_threshold|0"
 
@@ -310,13 +314,13 @@ cat >"$WORK/nudge-off.md" <<'EOF'
 # profile
 - 振り返りの促し: なし（手動のみ）
 EOF
-nudge_off="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --profile "$WORK/nudge-off.md" --now "2026-12-30T00:00:00Z" --json)"
+nudge_off="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_CFG_STATE" --profile "$WORK/nudge-off.md" --now "2026-12-30T00:00:00Z" --json)"
 
 cat >"$WORK/nudge-ja.md" <<'EOF'
 # profile
 - 振り返りの促し: 5件 / 7日
 EOF
-nudge_ja="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --profile "$WORK/nudge-ja.md" --now "2026-12-08T00:00:00Z" --json)"
+nudge_ja="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_CFG_STATE" --profile "$WORK/nudge-ja.md" --now "2026-12-08T00:00:00Z" --json)"
 
 cat >"$WORK/nudge-en.md" <<'EOF'
 # profile
@@ -328,22 +332,22 @@ cat >"$WORK/nudge-en.md" <<'EOF'
 - 振り返りの促し: 100件 / 100日
 ~~~~
 EOF
-nudge_en="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --profile "$WORK/nudge-en.md" --now "2026-12-08T00:00:00Z" --json)"
+nudge_en="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_CFG_STATE" --profile "$WORK/nudge-en.md" --now "2026-12-08T00:00:00Z" --json)"
 
 cat >"$WORK/nudge-invalid.md" <<'EOF'
 # profile
 - Retro nudge: -5 decisions / 1.5 days
 EOF
-nudge_inv="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --profile "$WORK/nudge-invalid.md" --now "2026-12-30T00:00:00Z" --json)"
+nudge_inv="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_CFG_STATE" --profile "$WORK/nudge-invalid.md" --now "2026-12-30T00:00:00Z" --json)"
 
 check "profile.md の無効化・日英しきい値上書き・後置ネストフェンス無視・不正数値拒否が正しく動く" \
   "$(jq -r '[.enabled, .shouldNudge, .reason] | join("|")' <<<"$nudge_off")|$(jq -r '[.enabled, .minDecisions, .minDays, .shouldNudge] | join("|")' <<<"$nudge_ja")|$(jq -r '[.enabled, .minDecisions, .minDays, .shouldNudge] | join("|")' <<<"$nudge_en")|$(jq -r '[.minDecisions, .minDays] | join("|")' <<<"$nudge_inv")" \
   "false|false|disabled|true|5|7|true|true|5|7|true|20|14"
 
 # 7. --now の不正入力・空文字・UTC 変換 Overflow すべて rc=2 で traceback を出さない
-bad_now_rc="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --now "not-a-date" >/dev/null 2>&1; echo "$?")"
-empty_now_rc="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --now "" >/dev/null 2>&1; echo "$?")"
-ovf_now_rc="$(python3 -B "$YT" retro nudge --state-dir "$NUDGE_CFG_STATE" --now "0001-01-01T00:00:00+01:00" >/dev/null 2>&1; echo "$?")"
+bad_now_rc="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_CFG_STATE" --now "not-a-date" >/dev/null 2>&1; echo "$?")"
+empty_now_rc="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_CFG_STATE" --now "" >/dev/null 2>&1; echo "$?")"
+ovf_now_rc="$(python3 -B "$YT" retro insights --nudge --state-dir "$NUDGE_CFG_STATE" --now "0001-01-01T00:00:00+01:00" >/dev/null 2>&1; echo "$?")"
 check "nudge: 不正・空文字・Overflow の --now はすべて終了コード 2 を返す" "${bad_now_rc}-${empty_now_rc}-${ovf_now_rc}" "2-2-2"
 
 # 8. 既存状態保持（last_retro_at/last_run_at/summarized_keys）・壊れた日時無視・破損JSON非上書き・同時 --record 排他
@@ -369,7 +373,7 @@ cat >"$PRESERVE_STATE/retro-state.json" <<'EOF'
   "summarized_keys": ["p-0\u00002026-12-01T00:00:00Z"]
 }
 EOF
-nudge_bad_ts="$(python3 -B "$YT" retro nudge --state-dir "$PRESERVE_STATE" --profile "$WORK/nudge-ja.md" --now "2026-12-20T00:00:00Z" --json)"
+nudge_bad_ts="$(python3 -B "$YT" retro insights --nudge --state-dir "$PRESERVE_STATE" --profile "$WORK/nudge-ja.md" --now "2026-12-20T00:00:00Z" --json)"
 check "nudge: 壊れた last_run_at/last_nudged_at を無視して有効な last_retro_at（経過4日）を採用する" \
   "$(jq -r '[.shouldNudge, .reason, .unsummarized, .elapsedDays, .anchorSource] | join("|")' <<<"$nudge_bad_ts")" \
   "false|below_day_threshold|5|4|last_retro_at"
@@ -386,8 +390,8 @@ conc_out="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$YT" "$PRESERVE_STATE" "$WO
 import json, subprocess, sys
 
 yt, sdir, prof = sys.argv[1], sys.argv[2], sys.argv[3]
-p1 = subprocess.Popen([sys.executable, "-B", yt, "retro", "nudge", "--state-dir", sdir, "--profile", prof, "--now", "2026-12-15T00:00:00Z", "--record", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-p2 = subprocess.Popen([sys.executable, "-B", yt, "retro", "nudge", "--state-dir", sdir, "--profile", prof, "--now", "2026-12-15T00:00:00Z", "--record", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+p1 = subprocess.Popen([sys.executable, "-B", yt, "retro", "insights", "--nudge", "--state-dir", sdir, "--profile", prof, "--now", "2026-12-15T00:00:00Z", "--record", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+p2 = subprocess.Popen([sys.executable, "-B", yt, "retro", "insights", "--nudge", "--state-dir", sdir, "--profile", prof, "--now", "2026-12-15T00:00:00Z", "--record", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 o1, _ = p1.communicate()
 o2, _ = p2.communicate()
 r1, r2 = json.loads(o1), json.loads(o2)
@@ -405,20 +409,20 @@ CORRUPT_STATE="$WORK/corrupt-state"
 mkdir -p "$CORRUPT_STATE"
 cp "$PRESERVE_STATE/decisions-2026-12.jsonl" "$CORRUPT_STATE/decisions-2026-12.jsonl"
 printf '{broken-json' >"$CORRUPT_STATE/retro-state.json"
-corrupt_rc="$(python3 -B "$YT" retro nudge --state-dir "$CORRUPT_STATE" --profile "$WORK/nudge-ja.md" --now "2026-12-30T00:00:00Z" --record --json >/dev/null 2>&1; echo "$?")"
+corrupt_rc="$(python3 -B "$YT" retro insights --nudge --state-dir "$CORRUPT_STATE" --profile "$WORK/nudge-ja.md" --now "2026-12-30T00:00:00Z" --record --json >/dev/null 2>&1; echo "$?")"
 corrupt_body="$(cat "$CORRUPT_STATE/retro-state.json")"
 check "nudge: 破損した retro-state.json があるときは --record を拒否し既存ファイルを上書きしない" \
   "${corrupt_rc}|${corrupt_body}" \
   "1|{broken-json"
 
-# 9. summary --since に実在しない日付（2026-02-30）を渡した場合は更新せず終了する
+# 9. insights --since に実在しない日付（2026-02-30）を渡した場合は更新せず終了する
 BAD_SINCE_STATE="$WORK/bad-since-state"
 mkdir -p "$BAD_SINCE_STATE"
 cp "$PRESERVE_STATE/decisions-2026-12.jsonl" "$BAD_SINCE_STATE/decisions-2026-12.jsonl"
-bad_since_rc="$(python3 -B "$YT" retro summary --since "2026-02-30" --state-dir "$BAD_SINCE_STATE" --update-cursor --json >/dev/null 2>&1; echo "$?")"
-check "summary: 実在しない --since 2026-02-30 は拒否し retro-state.json を作成しない" \
+bad_since_rc="$(python3 -B "$YT" retro insights --since "2026-02-30" --state-dir "$BAD_SINCE_STATE" --update-cursor --json >/dev/null 2>&1; echo "$?")"
+check "insights: 実在しない --since 2026-02-30 は拒否し retro-state.json を作成しない" \
   "${bad_since_rc}|$([ ! -e "$BAD_SINCE_STATE/retro-state.json" ] && echo nostate || echo hasstate)" \
-  "1|nostate"
+  "2|nostate"
 
 # 10. 表記揺れ正規化照合・出題時スナップショット復元・yt retro insights（4 象限・委譲マップ・--strict 計器ゲート）
 INS_BOARD="$WORK/ins-board/items"
@@ -446,7 +450,7 @@ cat >"$INS_BOARD/issue-CIRC-1.json" <<'EOF'
 }
 EOF
 # 1 回目同期: issue-SNAP-1 は未返事なのでスナップショットのみ保存、issue-CIRC-1 は丸数字表記揺れ照合＋条件付き採用で記録
-python3 -B "$YT" retro sync-decisions --board "$WORK/ins-board" --state-dir "$INS_STATE" >/dev/null
+python3 -B "$YT" retro insights --board "$WORK/ins-board" --state-dir "$INS_STATE" --json >/dev/null
 # 2 回目同期: issue-SNAP-1 が列移動（done）＋返事された状態で同期 -> スナップショットから recommended を復元
 cat >"$INS_BOARD/issue-SNAP-1.json" <<'EOF'
 {
@@ -460,7 +464,7 @@ cat >"$INS_BOARD/issue-SNAP-1.json" <<'EOF'
   "repliedAt": "2026-12-10T02:00:00Z"
 }
 EOF
-python3 -B "$YT" retro sync-decisions --board "$WORK/ins-board" --state-dir "$INS_STATE" >/dev/null
+python3 -B "$YT" retro insights --board "$WORK/ins-board" --state-dir "$INS_STATE" --json >/dev/null
 ins_json="$(python3 -B "$YT" retro insights --state-dir "$INS_STATE" --now "2026-12-10T12:00:00Z" --json -)"
 ins_strict_ok="$(python3 -B "$YT" retro insights --state-dir "$INS_STATE" --now "2026-12-10T12:00:00Z" --strict >/dev/null 2>&1; echo "$?")"
 check "表記揺れ（案A・①）と列移動後スナップショット復元により 4 象限と --strict 健全性ゲートが通る" \
@@ -482,8 +486,7 @@ check "未解決選択肢が 5% 超のとき --strict は rc=1 を返し警告�
 
 # 誤爆防止＆分類精度: 英語冠詞 A、skip 実務返事、replyNote での「やらない」、issue 項目上の PR マージ承認
 guard_out="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
-from yt.retro_collect import recommended
-from yt.decisions import classify_outcome, classify_domain
+from yt.decisions import recommended, classify_outcome, classify_domain
 r1 = recommended("Recommended: A simple script works", ["A: 全面書き換え", "B: そのまま"])
 o1 = classify_outcome({"reply": "skip していたテストを有効化する", "recommended": "", "adopted": False, "replyNote": ""})
 o2 = classify_outcome({"reply": "skip for now", "recommended": "", "adopted": False, "replyNote": ""})
@@ -532,11 +535,10 @@ check "policy は委譲禁止(🔴)、routine 10/10 のみ🟢、n<10 routine �
   ] | join("|")' <<<"$calib_json")" \
   "routine|1|other,pr_review|29|29|slack:C999,github:my-org/my-repo"
 
-# 12. 実運用回帰: extract_recommendation 多段照合・freeform 分離・--reconcile 非破壊追記・連打統合・reversals Issue起点マージ・audit TZ/短期間・metrics 確定usage
+# 12. 実運用回帰: extract_recommendation 多段照合・freeform 分離・--reconcile 非破壊追記・連打統合（別 askVersion は非統合）・reversals Issue起点マージ・audit Bash
 REGR_CHECK="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK" "$YT" <<'PY'
 import json, os, subprocess, sys
-from yt.retro_collect import extract_recommendation, coalesce_replies
-from yt.decisions import classify_outcome, sync_board_decisions, load_decisions
+from yt.decisions import extract_recommendation, coalesce_replies, classify_outcome, sync_board_decisions, load_decisions
 from yt.retro_reversals import classify_category
 from yt.retro_audit import _bash_rule_matched, run_audit
 
@@ -556,12 +558,17 @@ assert classify_outcome({"reply": "", "replyNote": "$ terraform output ...", "re
 assert classify_outcome({"reply": "", "replyNote": "やらない", "recommended": "A", "choices": ["A", "B"]}) == "deferred"
 assert classify_outcome({"reply": "完了した", "replyNote": "", "recommended": "", "recommendedStatus": "absent", "choices": ["完了した"]}) == "no_recommendation"
 
-# (c) 連打重複統合（同一 id・短時間の再保存を 1 件化）
+# (c) 連打重複統合（同一 id・同一質問の短時間再保存を 1 件化し、別 askVersion は潰さない）
 coal = coalesce_replies([
     {"id": "pr-x-1", "repliedAt": "2026-12-11T09:41:03Z", "reply": "A", "state": "s1"},
     {"id": "pr-x-1", "repliedAt": "2026-12-11T09:41:11Z", "reply": "A", "replyNote": "補足", "state": "s1"},
 ])
 assert len(coal) == 1 and coal[0]["replyNote"] == "補足"
+coal_diff_av = coalesce_replies([
+    {"id": "pr-x-2", "repliedAt": "2026-12-11T09:41:03Z", "reply": "A", "state": "", "askVersion": "ver_aaaaaaaa"},
+    {"id": "pr-x-2", "repliedAt": "2026-12-11T09:41:30Z", "reply": "B", "state": "", "askVersion": "ver_bbbbbbbb"},
+])
+assert len(coal_diff_av) == 2
 
 # (d) --reconcile の非破壊追記と冪等性
 r_state = os.path.join(work, "reconcile-state")
@@ -607,9 +614,9 @@ check "watch add: 導入前ベースライン 0 件はセルフテストで拒�
 w_ok="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id db-mig --label "DBマイグレーション差し戻し" --match "DB マイグレーション" --since 2026-12-12 --domain pr_merge --seed-id pr-acme-1)"
 check "watch add: --seed-id セルフテスト通過で登録できる" "$(jq -r '.id' <<<"$w_ok")" "db-mig"
 
-# summary --update-cursor 後も watches が消えない
-python3 -B "$YT" retro summary --state-dir "$WSTATE" --update-cursor >/dev/null
-check "watch list: summary --update-cursor 後も watches が保持される" \
+# insights --update-cursor 後も watches が消えない
+python3 -B "$YT" retro insights --state-dir "$WSTATE" --update-cursor >/dev/null
+check "watch list: insights --update-cursor 後も watches が保持される" \
   "$(python3 -B "$YT" retro watch list --state-dir "$WSTATE" --json | jq -r '.[0].id')" "db-mig"
 
 # insights: --since 2026-12-12 でも baselineCount=1, recurrenceCount=1（pr-acme-3 のみ、detailのみの pr-acme-4 は除外）, exposureCount=3, freeformHits=1
@@ -741,7 +748,7 @@ for want, row in enum_cases.items():
 if d.classify_outcome({"reply": "やらない", "recommended": "やらない", "adopted": True}) != "adopted_clean":
     errs.append("defer-rec-adopted")
 
-# 3. 分母 4/2/1 + セル 4 値合計 == total 不変条件 + summary/insights/reversals 3 計器一致
+# 3. 分母 4/2/1 + セル 4 値合計 == total 不変条件 + insights (--json / --json -) と reversals の計器一致
 cdir = os.path.join(work, "contract-state")
 os.makedirs(cdir, exist_ok=True)
 rows_421 = [
@@ -755,7 +762,7 @@ with open(os.path.join(cdir, "decisions-2026-12.jsonl"), "w", encoding="utf-8") 
         f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 yt = os.path.join(root, "scripts", "yt.py")
-sum_j = json.loads(subprocess.check_output([sys.executable, "-B", yt, "retro", "summary", "--state-dir", cdir, "--json"], text=True))
+sum_j = json.loads(subprocess.check_output([sys.executable, "-B", yt, "retro", "insights", "--state-dir", cdir, "--json"], text=True))
 ins_j = json.loads(subprocess.check_output([sys.executable, "-B", yt, "retro", "insights", "--state-dir", cdir, "--json", "-"], text=True))
 ins_md = subprocess.check_output([sys.executable, "-B", yt, "retro", "insights", "--state-dir", cdir], text=True)
 rev_path = os.path.join(work, "contract_rev.json")
@@ -776,12 +783,12 @@ for bucket in ("delegateCandidates", "humanOwned", "monitoring"):
 if "推奨なし 1 件" not in ins_md:
     errs.append("missing-no-rec-cell-label")
 
-# 4. 見送り推奨への同意で summary / insights / reversals の 3 計器が一致
+# 4. 見送り推奨への同意で insights と reversals の計器が一致
 ddir = os.path.join(work, "defer-agree-state")
 os.makedirs(ddir, exist_ok=True)
 with open(os.path.join(ddir, "decisions-2026-12.jsonl"), "w", encoding="utf-8") as f:
     f.write(json.dumps({"schemaVersion": 2, "id": "slack-d-1", "repliedAt": "2026-12-01T01:00:00Z", "reply": "やらない", "replyNote": "", "recommended": "やらない", "adopted": True, "title": "見送り推奨", "choices": ["やる", "やらない"]}, ensure_ascii=False) + "\n")
-ds = json.loads(subprocess.check_output([sys.executable, "-B", yt, "retro", "summary", "--state-dir", ddir, "--json"], text=True))
+ds = json.loads(subprocess.check_output([sys.executable, "-B", yt, "retro", "insights", "--state-dir", ddir, "--json"], text=True))
 dr_p = os.path.join(work, "defer_agree_rev.json")
 subprocess.check_output([sys.executable, "-B", yt, "retro", "reversals", "--state-dir", ddir, "--today", "2026-12-10", "--json", dr_p], text=True)
 dr = json.load(open(dr_p, encoding="utf-8"))
@@ -826,10 +833,10 @@ for b in blocks:
     except ValueError as e:
         errs.append(f"doc-json-invalid:{e}")
 
-# summary --json のブロックを特定してキー集合一致を検証
+# insights --json のブロックを特定してキー集合一致を検証
 sum_blocks = [b for b in parsed_blocks if isinstance(b, dict) and "adoptionRate" in b and "nonAdopted" in b]
 if len(sum_blocks) != 1 or set(sum_blocks[0].keys()) != set(sum_j.keys()):
-    errs.append(f"doc-summary-keys-mismatch:{len(sum_blocks)}")
+    errs.append(f"doc-insights-keys-mismatch:{len(sum_blocks)}")
 
 # decisions-*.jsonl のブロックを特定して実際の sync 出力キー集合と一致検証
 dec_blocks = [b for b in parsed_blocks if isinstance(b, dict) and "repliedAt" in b and "outcome" in b]
@@ -939,7 +946,7 @@ EOF
 cat >"$CB_DEC_BOARD/pr-acme-app-91.json" <<'EOF'
 {"title":"マージ前の確認PR","url":"https://github.com/acme/app/pull/91","column":"done","replies":[{"replyId":"r91","askVersion":"av91","repliedAt":"2026-12-15T02:00:00Z","reply":"OK","replyNote":"","state":"s91","detail":"おすすめ: OK","choices":["OK","Hold"],"choiceBindings":{"OK":{"action":"external_post","target":"acme/app#91","kind":"approve"}}}]}
 EOF
-python3 -B "$YT" retro sync-decisions --board "$CB_DEC_BOARD" --state-dir "$CB_DEC_STATE" >/dev/null
+python3 -B "$YT" retro insights --board "$CB_DEC_BOARD" --state-dir "$CB_DEC_STATE" --json >/dev/null
 check "v4.3.4: decisions sync が散文語彙に惑わされず過去 replies の choiceBindings から pr_merge/irreversible と pr_review/external を分類する" \
   "$(jq -sr 'map("\(.id):\(.domain):\(.stopReason)") | join("|")' "$CB_DEC_STATE/decisions-2026-12.jsonl")" \
   "pr-acme-app-90:pr_merge:irreversible|pr-acme-app-91:pr_review:external"
@@ -963,7 +970,7 @@ for i in $(seq 1 10); do
 ]}
 EOF
 done
-python3 -B "$YT" retro sync-decisions --board "$V5_BOARD" --state-dir "$V5_STATE" >/dev/null
+python3 -B "$YT" retro insights --board "$V5_BOARD" --state-dir "$V5_STATE" --json >/dev/null
 # 自律失敗が 0 件の時点では issue_triage x routine (10/10 clean, explicit routine) は delegateCandidates に入る
 ins_before_fail="$(python3 -B "$YT" retro insights --state-dir "$V5_STATE" --now 2026-12-17T00:00:00Z --json -)"
 check "v5.0.0: 上流 domain/stopReason(scope) と複数往復合意(multiRoundBoardCount=1)が集計され、失敗 0 件の explicit routine 10/10 は委譲候補になる" \
@@ -975,11 +982,11 @@ python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind agreed --title "API
 python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind failed_autonomy --title "担当 Issue を誤って自動クローズしかけた" --url "https://github.com/acme/app/issues/77" --stop-reason routine --source retro --at "2026-12-10T04:05:00Z" >/dev/null
 python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind other_decision --title "監視しきい値を 5% に維持" --domain other --at "2026-12-16T04:10:00Z" >/dev/null
 
-sum_after_rec="$(python3 -B "$YT" retro summary --state-dir "$V5_STATE" --json)"
+sum_after_rec="$(python3 -B "$YT" retro insights --state-dir "$V5_STATE" --json)"
 ins_after_rec="$(STOP_LOG_FILE="$V5_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V5_STATE" --now 2026-12-17T00:00:00Z --json -)"
 ins_since_rec="$(STOP_LOG_FILE="$V5_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V5_STATE" --since 2026-12-15 --now 2026-12-17T00:00:00Z --json -)"
 python3 -B "$YT" retro reversals --state-dir "$V5_STATE" --today 2026-12-25 --json "$WORK/v5-rev.json" >/dev/null
-check "v5.0.0: retro record の 3 種が summary/reversals のボード分母を汚さず、--domain 省略+Issue URL の過去日 failed_autonomy も --since 指定下で委譲候補をブロックする" \
+check "v5.0.0: retro record の 3 種が insights/reversals のボード分母を汚さず、--domain 省略+Issue URL の過去日 failed_autonomy も --since 指定下で委譲候補をブロックする" \
   "$(jq -r '[.total, .withRecommendation, .adopted, .rejected, .multiRoundBoardCount, .nonBoard.total, .nonBoard.agreed, .nonBoard.failedAutonomy, .nonBoard.otherDecision] | join("|")' <<<"$sum_after_rec")|$(jq -r '[.overall.withRecommendation, .overall.adopted] | join("|")' "$WORK/v5-rev.json")|$(jq -r '[(.delegationMap.delegateCandidates | length), (.delegationMap.monitoring | map(select(.domain=="issue_triage"))[0].blockedByFailedAutonomy), (.delegationMap.automateCandidates | map(select(.domain=="issue_triage"))[0].failedAutonomyCount)] | join("|")' <<<"$ins_after_rec")|$(jq -r '[(.delegationMap.delegateCandidates | length), (.delegationMap.monitoring | map(select(.domain=="issue_triage"))[0].blockedByFailedAutonomy)] | join("|")' <<<"$ins_since_rec")" \
   "12|12|11|1|1|3|1|1|1|12|11|0|true|1|0|true"
 
@@ -1041,7 +1048,7 @@ cat >"$V502_BOARD/issue-hold-twice.json" <<'EOF'
   ]
 }
 EOF
-python3 -B "$YT" retro sync-decisions --board "$V502_BOARD" --state-dir "$V502_STATE" >/dev/null
+python3 -B "$YT" retro insights --board "$V502_BOARD" --state-dir "$V502_STATE" --json >/dev/null
 # Undo して 10 分後に A で進める を選び直す
 cat >"$V502_BOARD/pr-acme-undo-1.json" <<'EOF'
 {
@@ -1060,20 +1067,18 @@ cat >"$V502_BOARD/pr-acme-undo-1.json" <<'EOF'
   "replies": [{"replyId": "rid-final-2", "askVersion": "av1", "repliedAt": "2026-12-18T16:10:00Z", "reply": "A で進める", "recommendedChoice": "A で進める"}]
 }
 EOF
-python3 -B "$YT" retro sync-decisions --board "$V502_BOARD" --state-dir "$V502_STATE" >/dev/null
+python3 -B "$YT" retro insights --board "$V502_BOARD" --state-dir "$V502_STATE" --json >/dev/null
 python3 -B "$YT" retro watch add --state-dir "$V502_STATE" --id w-bg-short --label "ボード保護" --signal "stop-log:board-guard" --since 2026-12-18 >/dev/null
 echo '{"ts":"2026-12-18T16:05:00Z","hook":"your-turn:board-guard","decision":"deny","reason":"blocked"}' >"$V502_STOPLOG"
-v502_sum="$(python3 -B "$YT" retro summary --state-dir "$V502_STATE" --since 2026-12-19 --tz +09:00 --json)"
+v502_sum="$(python3 -B "$YT" retro insights --state-dir "$V502_STATE" --since 2026-12-19 --tz +09:00 --json)"
 v502_ins="$(STOP_LOG_FILE="$V502_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V502_STATE" --now 2026-12-19T00:00:00Z --json -)"
 check "v5.0.2: Undo 済み返事が母数から消え、あとで×2 は複数往復合意に入らず、stop-log:board-guard が your-turn:board-guard を数え、--tz +09:00 が効く" \
   "$(jq -r '[.withRecommendation, .adopted, .rejected, .multiRoundBoardCount] | join("|")' <<<"$v502_sum")|$(jq -r '.watches[0] | "\(.signal)|\(.fireCount)|\(.zeroFire)"' <<<"$v502_ins")" \
   "1|1|0|0|stop-log:your-turn:board-guard|1|false"
 
-# Undo 前の古いボード書き出しを再同期 (--reconcile 含む) したり retro collect の read_db に残っていても Undo 済み返事が復活しない
+# Undo 前の古いボード書き出しを再同期 (--reconcile 含む) しても Undo 済み返事が復活しない
 V502_STALE="$WORK/v502-stale-board"
-V502_PROJ="$WORK/v502-projects/proj1"
-V502_COL_OUT="$WORK/v502-collect-out"
-mkdir -p "$V502_STALE" "$V502_PROJ"
+mkdir -p "$V502_STALE"
 cat >"$V502_STALE/pr-acme-undo-1.json" <<'EOF'
 {
   "title": "PR undo test",
@@ -1090,16 +1095,10 @@ cat >"$V502_STALE/pr-acme-undo-1.json" <<'EOF'
   "replies": [{"replyId": "rid-undo-1", "askVersion": "av1", "repliedAt": "2026-12-18T16:00:00Z", "reply": "B で進める", "recommendedChoice": "A で進める"}]
 }
 EOF
-python3 -B "$YT" retro sync-decisions --board "$V502_STALE" --state-dir "$V502_STATE" --reconcile >/dev/null
-cat >"$V502_PROJ/sess.jsonl" <<'EOF'
-{"type":"assistant","timestamp":"2026-12-18T16:01:00Z","message":{"content":[{"type":"tool_use","id":"tu_1","name":"Artifact","input":{"action":"read_db"}}]}}
-{"type":"user","timestamp":"2026-12-18T16:01:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu_1","content":"ok"}]},"toolUseResult":{"db_read":{"docs":[{"id":"pr-acme-undo-1","data":{"title":"PR undo test","reply":"B で進める","replyId":"rid-undo-1","repliedAt":"2026-12-18T16:00:00Z","detail":"おすすめ: A で進める","choices":["A で進める","B で進める"]}}]}}}
-EOF
-python3 -B "$YT" retro collect --projects "$WORK/v502-projects" --board "$V502_STALE" --state-dir "$V502_STATE" --since 2026-12-19 --tz +09:00 --out "$V502_COL_OUT" >/dev/null
-v502_after_stale="$(python3 -B "$YT" retro summary --state-dir "$V502_STATE" --since 2026-12-19 --tz +09:00 --json)"
-check "v5.0.2: Undo 前の古いボード書き出しや過去 read_db が残っていても取消済み返事が復活しない" \
-  "$(jq -r '[.withRecommendation, .adopted, .rejected] | join("|")' <<<"$v502_after_stale")|$(jq -sr 'map("\(.id):\(.reply)") | join(",")' "$V502_COL_OUT/replies.jsonl")" \
-  "1|1|0|issue-hold-twice:あとで,pr-acme-undo-1:A で進める,issue-hold-twice:あとで"
+v502_after_stale="$(python3 -B "$YT" retro insights --board "$V502_STALE" --state-dir "$V502_STATE" --reconcile --since 2026-12-19 --tz +09:00 --json)"
+check "v5.0.2: Undo 前の古いボード書き出しを --reconcile 付きで再同期しても取消済み返事が復活しない" \
+  "$(jq -r '[.synced, .withRecommendation, .adopted, .rejected] | join("|")' <<<"$v502_after_stale")" \
+  "0|1|1|0"
 
 # --- v5.0.3: domain 下限強制(pr_merge×routine→irreversible)、retro record 同日重複防止、単一項目あとで×2 の noiseSources 非誤爆、watch seedId 自己再発除外 ---
 V503_BOARD="$WORK/v503-board/items"
@@ -1159,7 +1158,7 @@ cat >"$V503_BOARD/pr-watch-seed.json" <<'EOF'
   ]
 }
 EOF
-python3 -B "$YT" retro sync-decisions --board "$WORK/v503-board" --state-dir "$V503_STATE" >/dev/null
+python3 -B "$YT" retro insights --board "$WORK/v503-board" --state-dir "$V503_STATE" --json >/dev/null
 python3 -B "$YT" retro watch add --state-dir "$V503_STATE" --id w-seed --label "種項目の再発除外" --domain pr_review --match "magic-watch-token" --seed-id pr-watch-seed --since 2026-12-18 >/dev/null
 cat >"$V503_BOARD/pr-watch-seed.json" <<'EOF'
 {
@@ -1179,7 +1178,7 @@ cat >"$V503_BOARD/pr-watch-seed.json" <<'EOF'
   ]
 }
 EOF
-python3 -B "$YT" retro sync-decisions --board "$WORK/v503-board" --state-dir "$V503_STATE" >/dev/null
+python3 -B "$YT" retro insights --board "$WORK/v503-board" --state-dir "$V503_STATE" --json >/dev/null
 rec1="$(python3 -B "$YT" retro record --state-dir "$V503_STATE" --kind failed_autonomy --title "同一日重複テスト" --domain issue_triage --at 2026-12-18T14:00:00Z)"
 rec2="$(python3 -B "$YT" retro record --state-dir "$V503_STATE" --kind failed_autonomy --title "同一日重複テスト" --domain issue_triage --at 2026-12-18T15:00:00Z)"
 rec3="$(python3 -B "$YT" retro record --state-dir "$V503_STATE" --kind failed_autonomy --title "同一日重複テスト" --domain pr_review --at 2026-12-18T15:05:00Z)"
@@ -1187,5 +1186,54 @@ v503_ins="$(python3 -B "$YT" retro insights --state-dir "$V503_STATE" --now 2026
 check "v5.0.3: pr_merge×routine は irreversible に昇格して委譲候補に入らず、単一項目のあとで×2 は noiseSources に入らず、watch の同一質問再保存は自己再発に数えず、retro record 同日同領域重複のみ抑止し別領域は記録する" \
   "$(jq -r '[(.delegationMap.delegateCandidates | length), (.noiseSources | length), .watches[0].recurrenceCount] | join("|")' <<<"$v503_ins")|$(jq -r '.appended' <<<"$rec1")|$(jq -r '.appended' <<<"$rec2")|$(jq -r '.appended' <<<"$rec3")" \
   "0|0|0|true|false|true"
+
+# --- v7.0.0 回帰: 初回同期前 Undo の古い書き出し再同期非復活、--strict 失敗時のカーソル非進行、存在しない --board の rc=2 拒否 ---
+V7_UNDO_NOW="$WORK/v7-undo-now"
+V7_UNDO_OLD="$WORK/v7-undo-old"
+V7_UNDO_STATE="$WORK/v7-undo-state"
+mkdir -p "$V7_UNDO_NOW" "$V7_UNDO_OLD" "$V7_UNDO_STATE"
+cat >"$V7_UNDO_NOW/pr-acme-preundo.json" <<'EOF'
+{
+  "title": "Pre-sync undo test",
+  "column": "you",
+  "detail": "おすすめ: A案",
+  "choices": ["A案", "B案"],
+  "recommendedChoice": "A案",
+  "reply": "",
+  "repliedAt": "",
+  "undoneReplies": [{"repliedAt": "2026-12-19T01:00:00Z", "replyId": "rid-pre-1"}],
+  "replies": []
+}
+EOF
+cat >"$V7_UNDO_OLD/pr-acme-preundo.json" <<'EOF'
+{
+  "title": "Pre-sync undo test",
+  "column": "you",
+  "detail": "おすすめ: A案",
+  "choices": ["A案", "B案"],
+  "recommendedChoice": "A案",
+  "reply": "B案",
+  "replyId": "rid-pre-1",
+  "repliedAt": "2026-12-19T01:00:00Z",
+  "replies": [{"replyId": "rid-pre-1", "repliedAt": "2026-12-19T01:00:00Z", "reply": "B案", "recommendedChoice": "A案"}]
+}
+EOF
+python3 -B "$YT" retro insights --board "$V7_UNDO_NOW" --state-dir "$V7_UNDO_STATE" --json >/dev/null
+v7_preundo_after="$(python3 -B "$YT" retro insights --board "$V7_UNDO_OLD" --state-dir "$V7_UNDO_STATE" --reconcile --json)"
+check "v7.0.0: 初回同期前に Undo された返事も tombstone 保存され、後から Undo 前の古い書き出しを --reconcile しても復活しない" \
+  "$(jq -r '[.synced, .total] | join("|")' <<<"$v7_preundo_after")" \
+  "0|0"
+
+V7_STRICT_STATE="$WORK/v7-strict-state"
+mkdir -p "$V7_STRICT_STATE"
+cat >"$V7_STRICT_STATE/decisions-2026-12.jsonl" <<'EOF'
+{"id":"issue-strict-1","repliedAt":"2026-12-19T02:00:00Z","reply":"A：方式1","replyNote":"","recommended":"","adopted":false,"title":"未解決"}
+EOF
+v7_strict_rc="$(python3 -B "$YT" retro insights --state-dir "$V7_STRICT_STATE" --since-cursor --strict --update-cursor >/dev/null 2>&1; echo "$?")"
+v7_strict_retry="$(python3 -B "$YT" retro insights --state-dir "$V7_STRICT_STATE" --since-cursor --json | jq -r '.total')"
+v7_missing_board_rc="$(python3 -B "$YT" retro insights --board "$WORK/no-such-board-dir" --state-dir "$V7_STRICT_STATE" >/dev/null 2>&1; echo "$?")"
+check "v7.0.0: --strict 失敗時は --update-cursor でもカーソルを進めず、存在しない --board は rc=2 で拒否する" \
+  "${v7_strict_rc}|$([ ! -e "$V7_STRICT_STATE/retro-state.json" ] && echo nostate || echo hasstate)|${v7_strict_retry}|${v7_missing_board_rc}" \
+  "1|nostate|1|2"
 
 exit "$FAILED"

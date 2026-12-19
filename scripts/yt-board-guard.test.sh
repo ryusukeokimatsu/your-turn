@@ -202,7 +202,7 @@ check "M2: 見出し ## おすすめ の次行おすすめも根拠必須で止�
 D_REC_NUM='{"column":"you","handledAt":"","detail":"1. **おすすめ**: 承認する"}'
 check "M2: 番号付き太字見出し 1. **おすすめ** も根拠必須で止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_NUM")")")")" deny
 rc_parity="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
-from yt.retro_collect import recommended
+from yt.decisions import recommended
 a = recommended("1. *おすすめ*: 案B\n", ["案A", "案B"])
 b = recommended("## おすすめ\n案B\n", ["案A", "案B"])
 c = recommended("Recommended:\nOption A", ["Option A", "Option B"])
@@ -213,7 +213,7 @@ g = recommended("おすすめ\n案B\n", ["案A", "案B"])
 print(f"{a}|{b}|{c}|{d}|{e}|{f}|{g}")
 PY
 )"
-check "M2: retro_collect.recommended が番号付き・見出し・太字斜体・次行パターンでも board_guard と整合する" "$rc_parity" "案B|案B|Option A|案B|案B|案B|案B"
+check "M2: decisions.recommended が番号付き・見出し・太字斜体・次行パターンでも board_guard と整合する" "$rc_parity" "案B|案B|Option A|案B|案B|案B|案B"
 for pat_d in \
   '{"column":"you","handledAt":"","detail":"## **おすすめ**\n承認する"}' \
   '{"column":"you","handledAt":"","detail":"1. **おすすめ**\n承認する"}' \

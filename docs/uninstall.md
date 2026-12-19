@@ -10,10 +10,12 @@ v5.x 以前から v6.0.0 以降へ更新する場合は、設定と内部状態�
 
 ## 返事履歴を持ち出す
 
-`read_db` の `out_dir` で書き出した `items`・`archive` フォルダから、返事履歴を `replies.jsonl` に書き出せます。返事本文を含むため公開リポジトリの外に保存してください。クラウド上のボードを消す場合は先に書き出します。個人フック `~/.claude/hooks/` と `settings.json` の `hooks` は含まれません。
+クラウド上のボード（`items`・`archive`）を消す前に全項目・全返事を欠落なく手元へ残す場合は、`read_db`（`out_dir` 指定）で書き出した `items`・`archive` フォルダの JSON 原本ごと公開リポジトリの外へ保存し、あわせて `retro insights --board` で未同期分を反映した判断履歴（`~/.your-turn/state/decisions-*.jsonl`、`済んだ` / `Already done` 以外の集計用履歴）もコピーしてください。個人フック `~/.claude/hooks/` と `settings.json` の `hooks` は含まれません。
 
 ```bash
-python3 -B <your-turnのパス>/scripts/yt.py retro collect --replies-only --board <itemsフォルダ> --board <archiveフォルダ> --out ~/your-turn-replies
+mkdir -p ~/your-turn-backup && cp -R <itemsフォルダ> <archiveフォルダ> ~/your-turn-backup/
+python3 -B <your-turnのパス>/scripts/yt.py retro insights --board <itemsフォルダ> --board <archiveフォルダ> >/dev/null
+cp ~/.your-turn/state/decisions-*.jsonl ~/your-turn-backup/
 ```
 
 ## 一時停止する

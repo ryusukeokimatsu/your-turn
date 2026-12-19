@@ -346,21 +346,6 @@ def missing(args, github_provider=None):
         if k and d and d > measured_by_item.get(k, ""):
             measured_by_item[k] = d
 
-    if args.digest and os.path.isfile(os.path.expanduser(args.digest)):
-        try:
-            with open(os.path.expanduser(args.digest), encoding="utf-8") as f:
-                dg = json.load(f)
-            if isinstance(dg, dict):
-                for p in dg.get("periods") or []:
-                    if isinstance(p, dict) and ".." in str(p.get("period") or ""):
-                        end_d = str(p["period"]).split("..", 1)[1][:10]
-                        if end_d > latest_retro_end:
-                            latest_retro_end = end_d
-                if isinstance(dg.get("measuredItems"), dict):
-                    for mk, mv in dg["measuredItems"].items():
-                        _record_measured(mk, mv)
-        except (OSError, ValueError):
-            pass
     rs = load_retro_state()
     active_watch_ids = set()
     if isinstance(rs, dict):
@@ -713,7 +698,6 @@ def main(argv=None, github_provider=None) -> int:
     m.add_argument("--max-receipt-age-hours", type=float, default=0)
     m.add_argument("--now", default="")
     m.add_argument("--today", default="")
-    m.add_argument("--digest", default="")
     w = sub.add_parser("woken")
     w.add_argument("--board", required=True)
     d = sub.add_parser("done")

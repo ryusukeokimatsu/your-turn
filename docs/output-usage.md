@@ -88,16 +88,11 @@
 
 | コマンド | 出るもの | 主な使い道 |
 |---|---|---|
-| `retro summary` | 推奨採用率、複数往復した項目数、ボード外記録の件数、非採用一覧 | 前回以降の全体像を見て深掘り対象を絞る |
-| `retro insights` | 4 象限アウトカム、委譲マップ、要仕組み化候補、見送りノイズ源、`watch` 監視結果 | 委任拡大、CI / lint 化、横展開、ノイズ削減を決める |
-| `retro reversals` | 判定ウィンドウ（既定 7 日）経過後の確定 revert 率、早期確定、曖昧候補 | 委譲候補に手戻りが無いことを確かめ、撤回原因を残す |
+| `retro insights` | 推奨採用率・非採用一覧、4 象限アウトカム、委譲マップ、要仕組み化候補、見送りノイズ源、`watch` 監視結果（`--board` で同期、`--update-cursor` でカーソル更新、`--nudge` で振り返り促し判定） | 全体像の確認、委任拡大、CI / lint 化、横展開、ノイズ削減を決める |
+| `retro reversals` | 判定ウィンドウ（既定 7 日）経過後の確定 revert 率、早期確定、曖昧候補 | 委譲候補に手戻りが無いことを確かめ、`--cause` で撤回原因を残す |
+| `retro audit` | 期間内に 0 呼び出しの MCP、未使用スキル、未使用 `permissions.allow`、フック停止件数（`--out-messages` で人の発言抽出） | 使っていない連携・権限・フックを棚卸しし、注意発言を抽出する |
 | `retro record` | 会話での合意（`agreed`）や自律失敗（`failed_autonomy`）の履歴追記 | ボード外の重要合意や自律失敗を振り返り集計に載せる |
 | `retro watch` | ルールやフックの再発・発火監視の登録（`add`）・一覧（`list`）・終了（`close`） | 入れた直しの効きを数え、定着や廃止を判定する |
-| `retro audit` | 期間内に 0 呼び出しの MCP、未使用スキル、未使用 `permissions.allow`、フック停止件数 | 使っていない連携・権限・フックを棚卸しする |
-| `retro metrics` | 1 日の読み取りトークン、「答えた」1 回あたりの応答数、ツール呼び出し回数 | 手順や設定を変えた前後で窓口の負荷を比べる |
-| `retro collect` | セッション記録とボード返事履歴（`messages.jsonl`・`replies.jsonl`）の収集 | スキル利用状況の集計や、`--replies-only` での返事履歴一括書き出しに使う |
-| `retro nudge` | 未集計の判断件数と経過日数に基づく `/your-turn:retro` 案内 1 行の判定 | 収集報告の末尾に振り返り案内を添える条件（既定 20 件・14 日）を判定する |
-| `retro sync-decisions` | 書き出し済みボードフォルダからの手動同期（通常は `board pending` で自動同期） | 過去の `items` / `archive` 書き出しを履歴に取り込む |
 
 ### 集計の前提
 
@@ -107,20 +102,30 @@
 
 ## データの形
 
-`retro summary --json` の出力:
+`retro insights --since-cursor --json` の出力例（`--board` を指定した場合はあわせて `synced`・`reconcile` キーが追加されます）:
 
 ```json
 {
-  "window": "前回以降（未集計・前回末尾 2026-12-09T01:00:00Z）",
-  "total": 5,
-  "withRecommendation": 4,
-  "adopted": 3,
+  "total": 2,
+  "structured": 2,
+  "withRecommendation": 2,
+  "adopted": 1,
   "rejected": 1,
   "deferred": 0,
   "unresolvedChoice": 0,
   "noRecommendation": 0,
-  "freeform": 1,
-  "multiRoundBoardCount": 1,
+  "freeform": 0,
+  "adoptionRate": 50.0,
+  "nonAdopted": [
+    {
+      "id": "pr-acme-payments-42",
+      "repliedAt": "2026-12-10T02:00:00Z",
+      "recommended": "マージする",
+      "reply": "人のレビューを頼む"
+    }
+  ],
+  "healthOk": true,
+  "multiRoundBoardCount": 0,
   "nonBoard": {
     "total": 1,
     "agreed": 1,
@@ -128,9 +133,9 @@
     "otherDecision": 0,
     "items": [
       {
-        "id": "rec-20261209-1",
+        "id": "rec-20261210-1",
         "kind": "agreed",
-        "repliedAt": "2026-12-09T02:00:00Z",
+        "repliedAt": "2026-12-10T03:00:00Z",
         "domain": "design_policy",
         "stopReason": "policy",
         "title": "マイグレーションは CONCURRENTLY を必須にする",
@@ -140,16 +145,127 @@
       }
     ]
   },
-  "healthOk": true,
-  "adoptionRate": 75.0,
-  "nonAdopted": [
+  "health": {
+    "ok": true,
+    "unresolvedChoice": 0,
+    "legacySchemaUnresolved": 0,
+    "unresolvedRatePct": 0.0,
+    "steeringWithNoteOrReject": 1,
+    "steeringOtherNote": 0
+  },
+  "overall": {
+    "total": 2,
+    "structured": 2,
+    "evaluated": 2,
+    "counts": {
+      "adopted_clean": 1,
+      "adopted_modified": 0,
+      "rejected": 1,
+      "deferred": 0,
+      "unresolved_choice": 0,
+      "no_recommendation": 0,
+      "freeform": 0
+    },
+    "cleanPct": 50.0,
+    "modifiedPct": 0.0,
+    "rejectedPct": 50.0,
+    "deferredPct": 0.0
+  },
+  "trend": {
+    "windowDays": 7,
+    "minSample": 3,
+    "sufficientSample": false,
+    "recent": {
+      "total": 2,
+      "structured": 2,
+      "evaluated": 2,
+      "counts": {
+        "adopted_clean": 1,
+        "adopted_modified": 0,
+        "rejected": 1,
+        "deferred": 0,
+        "unresolved_choice": 0,
+        "no_recommendation": 0,
+        "freeform": 0
+      },
+      "cleanPct": 50.0,
+      "modifiedPct": 0.0,
+      "rejectedPct": 50.0,
+      "deferredPct": 0.0
+    },
+    "previous": {
+      "total": 0,
+      "structured": 0,
+      "evaluated": 0,
+      "counts": {
+        "adopted_clean": 0,
+        "adopted_modified": 0,
+        "rejected": 0,
+        "deferred": 0,
+        "unresolved_choice": 0,
+        "no_recommendation": 0,
+        "freeform": 0
+      },
+      "cleanPct": null,
+      "modifiedPct": null,
+      "rejectedPct": null,
+      "deferredPct": null
+    }
+  },
+  "delegationMap": {
+    "delegateCandidates": [],
+    "humanOwned": [
+      {
+        "domain": "pr_merge",
+        "stopReason": "irreversible",
+        "total": 2,
+        "evaluated": 2,
+        "unresolvedCount": 0,
+        "noRecommendationCount": 0,
+        "freeformCount": 0,
+        "cleanRate": 0.5,
+        "frictionCount": 1,
+        "deferredCount": 0,
+        "failedAutonomyCount": 0,
+        "historicalFailedAutonomyCount": 0,
+        "blockedByFailedAutonomy": false,
+        "humanOwnedOverlap": true,
+        "repos": [
+          "acme/payments"
+        ],
+        "frictionRepos": [],
+        "examples": [
+          {
+            "id": "pr-acme-payments-42",
+            "repliedAt": "2026-12-10T02:00:00Z",
+            "domain": "pr_merge",
+            "stopReason": "irreversible",
+            "outcome": "rejected",
+            "recommended": "マージする",
+            "reply": "人のレビューを頼む",
+            "replyNote": ""
+          }
+        ]
+      }
+    ],
+    "monitoring": [],
+    "automateCandidates": []
+  },
+  "noiseSources": [],
+  "steeringExamples": [
     {
       "id": "pr-acme-payments-42",
-      "repliedAt": "2026-12-09T01:00:00Z",
+      "repliedAt": "2026-12-10T02:00:00Z",
+      "domain": "pr_merge",
+      "stopReason": "irreversible",
+      "outcome": "rejected",
       "recommended": "マージする",
-      "reply": "人のレビューを頼む"
+      "reply": "人のレビューを頼む",
+      "replyNote": ""
     }
-  ]
+  ],
+  "window": "前回以降（未集計・前回末尾 2026-12-09T01:00:00Z）",
+  "watches": []
 }
 ```
 

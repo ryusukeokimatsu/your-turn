@@ -1,4 +1,4 @@
-"""Read-only retro audit for unused MCP servers, unused skills, and stale allow rules."""
+"""Read-only retro audit for unused MCP servers, unused skills, stale allow rules, hook fires, and human message extraction."""
 import argparse
 import collections
 import datetime
@@ -10,17 +10,130 @@ import re
 import sys
 from typing import Any, Dict, List, Optional, Set
 
-from yt.retro_collect import (
-    DEFAULT_SKILLS,
-    bash_reads,
-    delegated_skills,
-    extract_skill_files,
-    normalize_own_skill,
-)
-
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 ALLOW_RULE_RE = re.compile(r"^([A-Za-z0-9_.*-]+)(?:\((.*)\))?$")
 ON_DEMAND_SKILLS = {"setup", "help"}
+REMINDER = re.compile(
+    r"<(system-reminder|artifact-view-context|command-message|command-name|command-args|local-command-stdout)\b[^>]*>.*?</\1>",
+    re.S,
+)
+READERS = {"cat", "sed", "head", "tail", "less", "more", "bat", "nl", "view"}
+SKILL_FILE = re.compile(r"(?:^|[\s'\"/=])([a-z0-9-]+)/(SKILL\.md|(?:references|playbooks)/[^\s'\"|;&)<>]+\.md)")
+DELEGATE = ("create_session", "start_session", "send_message")
+NS_SKILL_RE = re.compile(r"(?<![A-Za-z0-9_/-])([a-z0-9-]+):([a-z0-9-]+)(?![a-z0-9-])")
+DEFAULT_SKILLS = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "skills"))
+LEGACY_SKILL_MAP = {
+    "flow-board": "board",
+    "flow-build": "work",
+    "flow-decide": "work",
+    "flow-pr-fix": "work",
+    "flow-pr-review": "review",
+    "flow-retro": "retro",
+}
+
+
+def normalize_own_skill(raw_name: Any, own_set: Set[str]) -> Optional[str]:
+    """自プラグイン（your-turn: または無印）のスキル名（旧名を含む）を現行スキル名へ正規化する。他プラグインは None。"""
+    if not isinstance(raw_name, str) or not raw_name:
+        return None
+    if ":" in raw_name:
+        ns, _, short = raw_name.partition(":")
+        if ns != "your-turn":
+            return None
+        mapped = LEGACY_SKILL_MAP.get(short, short)
+        return mapped if mapped in own_set else None
+    mapped = LEGACY_SKILL_MAP.get(raw_name, raw_name)
+    return mapped if mapped in own_set else None
+
+
+def _text_of(content: Any) -> Optional[str]:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return None
+    if any(isinstance(x, dict) and x.get("type") == "tool_result" for x in content):
+        return None
+    return "\n".join(str(x.get("text") or "") for x in content if isinstance(x, dict) and x.get("type") == "text")
+
+
+def _typed_by_human(d: Dict[str, Any]) -> bool:
+    origin = d.get("origin")
+    kind = origin.get("kind") if isinstance(origin, dict) else None
+    return bool(kind == "human" and not d.get("textNotTyped") and not d.get("isMeta") and not d.get("isSidechain"))
+
+
+def _is_external_plugin_cache(path_str: str) -> bool:
+    m = re.search(r"/plugins/cache/(.+?)/skills/", path_str)
+    if not m:
+        return False
+    segs = [s for s in m.group(1).strip("/").split("/") if s]
+    if len(segs) >= 3:
+        plugin_name = segs[1]
+    elif len(segs) >= 1:
+        plugin_name = segs[0]
+    else:
+        return False
+    return plugin_name != "your-turn"
+
+
+def extract_skill_files(path_str: str, own_set: Set[str]) -> List[str]:
+    if _is_external_plugin_cache(path_str):
+        return []
+    known = own_set | set(LEGACY_SKILL_MAP)
+    out: List[str] = []
+    for m in SKILL_FILE.finditer(path_str):
+        raw_skill = m.group(1)
+        if raw_skill not in known:
+            continue
+        if _is_external_plugin_cache(path_str[: m.end()]):
+            continue
+        mapped = LEGACY_SKILL_MAP.get(raw_skill, raw_skill)
+        rel = m.group(2)
+        if any(ch in rel for ch in "$*?{}") or ".." in rel.split("/"):
+            continue
+        if mapped in own_set:
+            out.append(mapped + "/" + rel)
+    return out
+
+
+def bash_reads(command: str, own: Set[str]) -> List[str]:
+    own_set = set(own)
+    found: List[str] = []
+    for part in re.split(r"\|\||&&|[|;\n]", command):
+        words = part.split()
+        if not words or os.path.basename(words[0]) not in READERS:
+            continue
+        found.extend(extract_skill_files(part, own_set))
+    return found
+
+
+def delegated_skills(name: str, inp: Dict[str, Any], own: Set[str]) -> Set[str]:
+    if name != "Agent" and not name.endswith(DELEGATE):
+        return set()
+    own_set = set(own)
+    text = " ".join(str(inp.get(k) or "") for k in ("prompt", "message", "description"))
+    out: Set[str] = set()
+    for m in NS_SKILL_RE.finditer(text):
+        ns, short = m.group(1), m.group(2)
+        if ns == "your-turn":
+            mapped = LEGACY_SKILL_MAP.get(short, short)
+            if mapped in own_set:
+                out.add(mapped)
+    cleaned = NS_SKILL_RE.sub(" ", text)
+    for f in extract_skill_files(cleaned, own_set):
+        out.add(f.split("/")[0])
+    for leg, mapped in LEGACY_SKILL_MAP.items():
+        if mapped in own_set and re.search(r"(?<![a-z0-9-])" + re.escape(leg) + r"(?![a-z0-9-])", cleaned):
+            out.add(mapped)
+    for s in own_set:
+        if re.search(
+            r"(?<![a-z0-9-])`?" + re.escape(s) + r"`?\s*(?:スキル|skill\b)"
+            r"|(?:スキル|skill)\s*[:：]?\s*`?" + re.escape(s) + r"`?(?![a-z0-9-])",
+            cleaned,
+            re.I,
+        ):
+            out.add(s)
+    return out
 
 
 def _load_json(path: str) -> Any:
@@ -201,6 +314,7 @@ def run_audit(
     mcp_json: str = "",
     settings_path: str = "",
     tz_str: str = "+09:00",
+    out_messages: str = "",
 ) -> Dict[str, Any]:
     tz = _parse_tz(tz_str)
     proj = os.path.expanduser(projects_dir or "~/.claude/projects")
@@ -223,6 +337,8 @@ def run_audit(
     mcp_calls: collections.Counter = collections.Counter()
     observed_mcp_tools: Set[str] = set()
     observed_bash_cmds: List[str] = []
+    messages: List[Dict[str, str]] = []
+    want_msgs = bool(out_messages and out_messages.strip())
     min_date: str = ""
     max_date: str = ""
 
@@ -236,6 +352,7 @@ def run_audit(
             dated_sys_mcps: Set[str] = set()
             undated_sys_mcps: Set[str] = set()
             out_of_window_mcps: Set[str] = set()
+            last_assistant = ""
             with f:
                 for line in f:
                     try:
@@ -255,6 +372,13 @@ def run_audit(
                             min_date = d_str
                         if not max_date or d_str > max_date:
                             max_date = d_str
+
+                    msg_any = d.get("message") or {}
+                    content_any = msg_any.get("content") if isinstance(msg_any, dict) else None
+                    if want_msgs and d.get("type") == "assistant" and isinstance(content_any, list):
+                        for xb in content_any:
+                            if isinstance(xb, dict) and xb.get("type") == "text":
+                                last_assistant = str(xb.get("text") or "")
 
                     if d.get("type") == "system":
                         row_mcps: Set[str] = set()
@@ -277,20 +401,28 @@ def run_audit(
                             undated_sys_mcps.update(row_mcps)
                         continue
                     if not in_window:
-                        msg_old = d.get("message") or {}
-                        content_old = msg_old.get("content") if isinstance(msg_old, dict) else None
-                        if d.get("type") == "assistant" and isinstance(content_old, list):
-                            for x in content_old:
+                        if d.get("type") == "assistant" and isinstance(content_any, list):
+                            for x in content_any:
                                 if isinstance(x, dict) and x.get("type") == "tool_use":
                                     srv = _mcp_server_of_tool(str(x.get("name") or ""))
                                     if srv:
                                         out_of_window_mcps.add(srv)
                         continue
-                    msg = d.get("message") or {}
-                    content = msg.get("content") if isinstance(msg, dict) else None
-                    if d.get("type") != "assistant" or not isinstance(content, list):
+                    if want_msgs and d.get("type") == "user" and _typed_by_human(d):
+                        raw_txt = _text_of(content_any)
+                        cleaned_txt = REMINDER.sub("", raw_txt or "").strip()
+                        if cleaned_txt:
+                            messages.append(
+                                {
+                                    "time": ts,
+                                    "session": os.path.relpath(path, proj),
+                                    "before": last_assistant[-200:],
+                                    "text": cleaned_txt,
+                                }
+                            )
+                    if d.get("type") != "assistant" or not isinstance(content_any, list):
                         continue
-                    for x in content:
+                    for x in content_any:
                         if not isinstance(x, dict) or x.get("type") != "tool_use":
                             continue
                         name = str(x.get("name") or "")
@@ -433,7 +565,23 @@ def run_audit(
         else []
     )
 
-    return {
+    messages_path_out: Optional[str] = None
+    messages_count_out: Optional[int] = None
+    if want_msgs:
+        messages.sort(key=lambda m: m["time"])
+        messages_path_out = os.path.abspath(os.path.expanduser(out_messages.strip()))
+        os.makedirs(os.path.dirname(messages_path_out) or ".", exist_ok=True)
+        m_fd = os.open(messages_path_out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(m_fd, "w", encoding="utf-8") as mf:
+            for m_item in messages:
+                mf.write(json.dumps(m_item, ensure_ascii=False) + "\n")
+        try:
+            os.chmod(messages_path_out, 0o600)
+        except OSError:
+            pass
+        messages_count_out = len(messages)
+
+    result: Dict[str, Any] = {
         "since": since or "all",
         "tz": tz_str,
         "observedFrom": min_date or None,
@@ -457,6 +605,10 @@ def run_audit(
         "unverifiedLogHooks": unverified_log_hooks,
         "zeroFireHooks": zero_fire_hooks,
     }
+    if messages_path_out is not None:
+        result["messagesPath"] = messages_path_out
+        result["messagesCount"] = messages_count_out
+    return result
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -468,6 +620,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--claude-json", default="", help="~/.claude.json の上書き")
     p.add_argument("--mcp-json", default="", help=".mcp.json の上書き")
     p.add_argument("--settings", default="", help="settings.json の上書き（読み取り専用）")
+    p.add_argument("--out-messages", default="", help="期間内の人の発言を JSONL で書き出すファイルパス（リポジトリ外を指定）")
     p.add_argument("--json", action="store_true", help="JSON 形式で出力する")
     args = p.parse_args(argv)
     if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
@@ -481,6 +634,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         mcp_json=args.mcp_json,
         settings_path=args.settings,
         tz_str=args.tz,
+        out_messages=args.out_messages,
     )
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -551,5 +705,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         lines.append(
             f"- 期間内発火 0 件の個人フック（抑止中か不要化の点検候補）: {', '.join(f'`{h}`' for h in res['zeroFireHooks'])}"
         )
+    if res.get("messagesPath") is not None:
+        lines.extend(["", "## 抽出した人の発言", f"- {res['messagesCount']} 件（出力: `{res['messagesPath']}`）"])
     print("\n".join(lines))
     return 0

@@ -144,15 +144,12 @@ fi
 help_errs=""
 for pair in \
   "board:pending" "check:missing" "watch-pr:owner/repo" "github:inspect-pr" \
-  "retro collect:--replies-only" "retro reversals:--replies" "retro metrics:--day" \
-  "retro sync-decisions:--board" "retro record:--kind" "retro summary:--state-dir" "retro insights:--state-dir" \
-  "retro audit:--skills" "retro nudge:--record" "retro watch:add" \
+  "retro insights:--state-dir" "retro reversals:--state-dir" \
+  "retro audit:--out-messages" "retro record:--kind" "retro watch:add" \
   "setup check:--prereq-only" \
   "hook session-start:usage: yt hook session-start" \
   "hook board-guard:usage: yt hook board-guard" \
   "hook path-guard:usage: yt hook path-guard" \
-  "hook post-bash:usage: yt hook post-bash" \
-  "hook post-bash-failure:usage: yt hook post-bash-failure" \
   "hook stop-check:usage: yt hook stop-check"; do
   cmd="${pair%%:*}"
   needle="${pair#*:}"
@@ -264,7 +261,7 @@ else
   FAILED=1
 fi
 
-# AC 4-3: フックテスト空振り防止の自動故障注入（正常対照での全通過確認後に、フック個別で exit 1 空出力・不正 JSON・PostToolUse 無消費を注入し確実に fail すること）
+# AC 4-3: フックテスト空振り防止の自動故障注入（正常対照での全通過確認後に、フック個別で exit 1 空出力・不正 JSON・Stop 無消費を注入し確実に fail すること）
 mut_work="$(mktemp -d)" || exit 1
 [ -n "$mut_work" ] && [ -d "$mut_work" ] || exit 1
 mkdir -p "$mut_work/scripts" || exit 1
@@ -293,8 +290,7 @@ if [ -z "$mut_errs" ]; then
     "board-guard:yt-board-guard.test.sh:badjson" \
     "path-guard:yt-path-guard.test.sh:exit1" \
     "path-guard:yt-path-guard.test.sh:badjson" \
-    "post-bash:yt-stop-check.test.sh:noop" \
-    "post-bash-failure:yt-stop-check.test.sh:noop" \
+    "stop-check:yt-stop-check.test.sh:noop" \
     "stop-check:yt-stop-check.test.sh:exit1" \
     "stop-check:yt-stop-check.test.sh:badjson"; do
     target_hc="${pair_spec%%:*}"
@@ -323,7 +319,7 @@ EOF
 fi
 rm -rf "$mut_work"
 if [ -z "$mut_errs" ]; then
-  echo "ok   AC4-3: 複製対照確認のうえ全フック個別（board-guard/path-guard/post-bash/post-bash-failure/stop-check）故障注入時に確実に失敗する"
+  echo "ok   AC4-3: 複製対照確認のうえ全フック個別（board-guard/path-guard/stop-check）故障注入時に確実に失敗する"
 else
   echo "FAIL AC4-3: 故障注入検査に失敗したフックテストがある:$mut_errs"
   FAILED=1
