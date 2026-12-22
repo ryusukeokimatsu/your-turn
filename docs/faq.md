@@ -45,6 +45,9 @@
 ### Q. チームで 1 つのボードを共有できますか？
 できません。誰の判断かを一意に記録するため、ボードは個人専用です。
 
+### Q. プラグインを更新したら、開いたままのセッションが `Plugin directory does not exist` のフックエラーで止まりました
+Claude Code はセッション起動時に読み込んだ版ごとのプラグインキャッシュ（`~/.claude/plugins/cache/.../<version>`）をそのセッション内で固定参照します。プラグイン更新後にキャッシュ掃除（sweep）で旧版ディレクトリが削除されると、フックコマンドを実行する前段階で Claude Code 側が `Plugin directory does not exist` エラーを出し、`onFailure: "block"` の `PreToolUse` フックがツール実行を止めます。プラグイン側の設定では回避できないため、止まった作業セッションはそのまま続けず [skills/board/playbooks/dispatch.md](../skills/board/playbooks/dispatch.md) の「やり直すとき」に従って新しいセッションを立て直してください（窓口セッションが止まった場合は [skills/board/playbooks/switch.md](../skills/board/playbooks/switch.md) に従って新しいセッションへ引き継ぎます）。
+
 ## 自己点検の表示と対処
 
 `yt.py setup check` は `/your-turn:setup` の最後に実行されます（手動実行は `python3 -B <your-turnのパス>/scripts/yt.py setup check`）。
