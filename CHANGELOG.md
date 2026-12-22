@@ -2,6 +2,16 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [7.0.1] - 2026-12-22
+
+### 修正・改善
+- **Slack 収集のチャンネル内メンション検索クエリと未検証時の扱いを明記しました**（[#281](https://github.com/ryusukeokimatsu/your-turn/pull/281)・`skills/board/playbooks/collect/chat.md`）:
+  - Slack MCP（`slack_search_public_and_private` 等）でチャンネル内の自分宛てメンションを検索するとき、`<@ユーザーID>` を `filters` ではなく `keywords` に入れ、`channel_types: "public_channel,private_channel"`・`include_bots: false`・`-from:<@ユーザーID>`・`sort: "timestamp"` を指定して DM と分けて検索する手順を追加しました。
+  - 検索失敗や対象範囲の未検証時に 0 件扱いせず、未確認の理由を添えてレシートの該当発生源を `status: "unverified"` として残す手順を追加しました。
+- **窓口引き継ぎ時の最新状態再読込とプラグイン更新時の復旧手順を追加しました**（[#280](https://github.com/ryusukeokimatsu/your-turn/pull/280)・`skills/board/playbooks/switch.md`・`skills/board/worker.md`・`skills/board/playbooks/dispatch.md`・`docs/faq.md`）:
+  - 窓口引き継ぎ時の宛先変更連絡では新窓口自身の ID のみ記載して `get_session` 戻り値と一致確認し、報告を送り直す作業セッションは PR・Issue の最新状態を読み直して（`packs.github` 有効時は `yt.py github inspect-pr` の結果を添えて）報告するよう明記しました。
+  - プラグイン更新後の旧キャッシュ削除で既存セッションが `Plugin directory does not exist` で停止する事象について、原因と新しいセッションでの立て直し手順を追記しました。
+
 ## [7.0.0] - 2026-12-20
 
 ### 破壊的変更（毎 Bash フックの廃止と yt retro サブコマンドの整理）
