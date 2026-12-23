@@ -1693,6 +1693,7 @@ hub_disp="$(echo '{"purpose":"P","target":"https://example.com/i/1","playbook":"
 check "#295: dispatch の依頼文に記録した窓口の ID を埋める" "$hub_disp" "窓口: $HUB_ID（" yes
 check "#295: dispatch の依頼文に worker.md の箇条書きを埋める" "$hub_disp" "- **止まる 4 条件。**" yes
 check "#295: dispatch の依頼文に worker.md の出典行は入れない" "$hub_disp" "出典:" no
+check "#300: dispatch の依頼文に、おすすめを左右する事実を反証させる決まりを埋める" "$hub_disp" "- **おすすめを左右する事実は反証させてから載せる。**" yes
 hub_bad_pb="$(echo '{"purpose":"P","target":"T","playbook":"ship","deliverable":"PR"}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
 check "#295: dispatch の playbook が build / decide / pr-fix でなければ止める" "$hub_bad_pb" "rc=1" yes
 hub_notes="$(echo '{"purpose":"P","target":"T","playbook":"decide","deliverable":"D","notes":"replyNote: 先に A を確かめる"}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec -)"
