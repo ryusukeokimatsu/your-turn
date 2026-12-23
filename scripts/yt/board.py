@@ -71,6 +71,7 @@ from yt.board_guard import (
     iso_gt,
     save_board_snapshot_for_guard,
     specific_target_url,
+    user_action_problem,
     validate_write_docs,
 )
 from yt.config import config_paths, resolve_board_id
@@ -876,6 +877,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
     changes = _stabilize_todo_ranks(board, changes)
     now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = []
+    user_actions = {}
     for item_id, change in changes.items():
         if "handledAt" in change:
             sys.exit(f"{item_id}: handledAt は直接書かず handled を使う")
@@ -977,6 +979,17 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         if not cleaned and "handled" not in change and "forwarded" not in change:
             continue
         check_rank(item_id, cleaned)
+        # userAction は CLEAR に入れない（列を移すだけで消えると、人の操作を残したまま WAITING に置けてしまうため）
+        eff_item = dict(old or {})
+        eff_item.update(cleaned)
+        if "column" not in cleaned and old is None:
+            raw_wait = cleaned.get("waitFor")
+            eff_item["column"] = "waiting" if isinstance(raw_wait, str) and raw_wait.strip() else "you"
+        ua_problem = user_action_problem(eff_item)
+        if ua_problem:
+            sys.exit(f"{item_id}: {ua_problem}")
+        if str(eff_item.get("userAction") or "").strip():
+            user_actions[item_id] = str(eff_item["userAction"]).strip()
         if "stopReason" in cleaned:
             sr_val = cleaned["stopReason"]
             if not isinstance(sr_val, str) or sr_val not in VALID_STOP_REASONS:
@@ -1163,6 +1176,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
     if assigned:
         # 報告で項目を項番のリンクで指すため、この書き込みで振った項番を出す（--out では書き込みの中身を出さないため）。
         print("項番: " + ", ".join(f"{iid}=#{n}" for iid, n in assigned.items()), file=sys.stderr)
+    if user_actions:
+        # 報告の「ユーザーに残ったこと」をこの行から書くため、この書き込みで残っている人の操作を出す
+        print("ユーザーの操作: " + ", ".join(f"{iid}={a}" for iid, a in user_actions.items()), file=sys.stderr)
     if _emit_slim_writes(out, getattr(args, "out", "")):
         return
     json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
