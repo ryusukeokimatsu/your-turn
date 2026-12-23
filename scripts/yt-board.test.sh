@@ -411,6 +411,7 @@ check "Issue#122: check done が DONE 項目の PR 本文に残る - [ ] を検�
 PR_E2E="$WORK/pr-e2e-board"
 mkdir -p "$PR_E2E"
 jq '.[0].data' <<<"$out_10_ok" >"$PR_E2E/issue-10.json"
+jq '{lastNo: .no}' "$PR_E2E/issue-10.json" >"$PR_E2E/_seq.json"  # 全件の書き出しには _seq がある
 cat >"$PR_GH_BIN/gh" <<'EOF'
 #!/bin/bash
 if [ "$1" = "api" ] && [ "$2" = "repos/acme/app/pulls/10" ]; then
@@ -891,6 +892,7 @@ with open(diff_chg_path, "w", encoding="utf-8") as f:
         }
     }, f, ensure_ascii=False)
 PY
+echo '{"lastNo":60}' >"$SPARSE_DIR/_seq.json"  # 全件の書き出しには _seq がある（無いと一部だけの書き出しと見なして項番を振らない）
 
 sparse_out="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --changes "$WORK/sparse-changes.json" --now 2026-12-15T00:00:00Z)"
 check "v3.4.2: 63 件全渡しでも未変更 59 件は No-Op 除外され新規 3 件 + 順位移動 1 件の計 4 件のみ出力される" \
@@ -907,7 +909,7 @@ const bdir = process.argv[2];
 const ops = JSON.parse(process.argv[3]);
 const db = {};
 for (const fnm of fs.readdirSync(bdir)) {
-  if (fnm.endsWith(".json")) db[fnm.slice(0, -5)] = JSON.parse(fs.readFileSync(path.join(bdir, fnm), "utf8"));
+  if (fnm.endsWith(".json") && !fnm.startsWith("_")) db[fnm.slice(0, -5)] = JSON.parse(fs.readFileSync(path.join(bdir, fnm), "utf8"));
 }
 for (const op of ops) {
   if (op.doc_id.startsWith("_")) continue;
@@ -1021,6 +1023,7 @@ EOF
 cat >"$LT/chat-wait-dep.json" <<'EOF'
 {"title":"前提待ち","no":23,"column":"waiting","ask":"前提を待つ","waitFor":"chat-done-dep が終わったら再開","handledAt":"","updatedAt":"2026-12-09T00:00:00Z"}
 EOF
+echo '{"lastNo":23}' >"$LT/_seq.json"  # 全件の書き出しには _seq がある
 lt_plan="$(YOUR_TURN_STATE_DIR="$WORK/lt-state" python3 -B "$YT" board pending --board "$LT" --plan)"
 check "pending --plan が choiceWork の選択肢を選んだ返事を dispatch_session にし、手順書・対象・補足・項目ファイルを返す" \
   "$(jq -r '.items[] | select(.id=="issue-acme-20") | [.route, .playbook, .url, .work, .replyNote, (.file | endswith("issue-acme-20.json")), has("detail")] | join("|")' <<<"$lt_plan")" \
@@ -1191,19 +1194,38 @@ NB2="$WORK/no-board-legacy"
 mkdir -p "$NB2"
 echo '{"title":"新しめ","column":"you","ask":"?","updatedAt":"2026-12-12T00:00:00Z","handledAt":""}' >"$NB2/late.json"
 echo '{"title":"古め","column":"waiting","ask":"待つ","waitFor":"https://github.com/o/r/pull/9","updatedAt":"2026-12-01T00:00:00Z","handledAt":""}' >"$NB2/early.json"
-echo '{"title":"番号あり","no":5,"column":"done","ask":"済み","updatedAt":"2026-12-01T00:00:00Z","handledAt":""}' >"$NB2/numbered.json"
 no_legacy="$(echo '{}' | python3 -B "$YT" board writes --board "$NB2" --changes - --now 2026-12-15T00:00:00Z 2>/dev/null)"
-check "board writes は項番の無い既存の項目に、今ある最大の項番の次から updatedAt の古い順に振り、updatedAt は変えない" \
+check "board writes は項番の無い既存の項目（項番を入れる前のボード）に、1 から updatedAt の古い順に振り、updatedAt は変えない" \
   "$(jq -r '[(.[] | select(.doc_id=="early") | .data.no), (.[] | select(.doc_id=="late") | .data.no), (map(select(.doc_id != "_seq") | .data | keys | join(",")) | unique | join(";")), (.[] | select(.doc_id=="_seq") | .op + ":" + (.data.lastNo | tostring))] | map(tostring) | join("|")' <<<"$no_legacy")" \
-  "6|7|no|set:7" yes
+  "1|2|no|set:2" yes
 check "item_number_is_not_reused_after_item_removed: 変更に _seq を書くと止まる（lastNo を巻き戻して消えた番号を使い直さない）" \
   "$(echo '{"_seq": {"lastNo": 2}}' | python3 -B "$YT" board writes --board "$NB" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
 NB3="$WORK/no-board-noseq"
 mkdir -p "$NB3"
 echo '{"title":"9","no":9,"column":"you","ask":"?","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB3/n9.json"
 echo '{"title":"10","no":10,"column":"done","ask":"済み","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB3/n10.json"
-check "item_number_is_not_reused_after_item_removed: _seq が無く振る項目も無い回でも、今ある最大の項番を _seq に残す" \
-  "$(echo '{}' | python3 -B "$YT" board writes --board "$NB3" --changes - 2>/dev/null | jq -c '.')" '[{"op":"set","collection":"items","doc_id":"_seq","data":{"lastNo":10}}]' yes
+# 項番の付いた項目があるのに _seq が無い書き出しは、一部だけの書き出し（read_db の get など）と見なす
+partial_out="$(echo '{"n9": {"rank": 3, "rankReason": "下げる"}}' | python3 -B "$YT" board writes --board "$NB3" --changes - 2>/dev/null)"
+check "partial_export_does_not_write_seq: 一部だけの書き出しでは、項目は書くが _seq の set を出さない（小さい lastNo で書き戻さない）" \
+  "$(jq -r '[(map(.doc_id) | join(",")), (map(select(.doc_id == "_seq")) | length)] | map(tostring) | join("|")' <<<"$partial_out")" "n9|0" yes
+NB5="$WORK/no-board-single"
+mkdir -p "$NB5"
+echo '{"title":"1 件だけ","no":204,"column":"you","ask":"?","rank":1,"rankReason":"先","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB5/only.json"
+single_out="$(echo '{"only": {"title": "書き換える"}}' | python3 -B "$YT" board writes --board "$NB5" --changes - --now 2026-12-15T00:00:00Z 2>/dev/null)"
+check "partial_export_does_not_write_seq: 1 件だけの書き出しを渡しても _seq の set が出ない" \
+  "$(jq -r '[(map(.doc_id) | join(",")), (map(select(.doc_id == "_seq")) | length)] | map(tostring) | join("|")' <<<"$single_out")" "only|0" yes
+check "partial_export_stops_numbering: 一部だけの書き出しで新しい項目に項番を振る回は、理由を出して止まる" \
+  "$(echo '{"chat-new": {"title": "新", "ask": "?", "rank": 2, "rankReason": "新"}}' | python3 -B "$YT" board writes --board "$NB5" --changes - 2>&1; echo "exit=$?")" \
+  "一部だけの書き出しと見なした" yes
+check "partial_export_stops_numbering: 止まるときは終了コード 1 で書き込みを出さない" \
+  "$(echo '{"chat-new": {"title": "新", "ask": "?", "rank": 2, "rankReason": "新"}}' | python3 -B "$YT" board writes --board "$NB5" --changes - 2>/dev/null; echo "exit=$?")" \
+  "exit=1" yes
+NB6="$WORK/no-board-lower"
+mkdir -p "$NB6"
+echo '{"lastNo":214}' >"$NB6/_seq.json"
+echo '{"title":"新しめ","no":204,"column":"you","ask":"?","rank":1,"rankReason":"先","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}' >"$NB6/n204.json"
+check "seq_is_never_lowered: _seq の lastNo が今ある最大の項番より大きいときは、lastNo を書かない（下げない）" \
+  "$(echo '{"n204": {"title": "書き換える"}}' | python3 -B "$YT" board writes --board "$NB6" --changes - --now 2026-12-15T00:00:00Z 2>/dev/null | jq -r 'map(select(.doc_id == "_seq")) | length')" "0" yes
 NB4="$WORK/no-board-dup"
 mkdir -p "$NB4"
 echo '{"lastNo":10}' >"$NB4/_seq.json"
