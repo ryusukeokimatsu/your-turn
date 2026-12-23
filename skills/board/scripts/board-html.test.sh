@@ -990,12 +990,11 @@ __assert("hub_lock_shows_processing_and_locks_editing: 窓口の印で PROCESSIN
   [__sepsOf("PROCESSING").length, __buttons(p1Row, "A")[0].disabled, p1Ta.disabled, __buttons(p1Row, "Save reply")[0].disabled, __buttons(p1Row, "Undo reply").length, __sendBtns(/^Release/).length].join("|"),
   "1|true|true|true|0|0");
 __assert("send_count_excludes_processing_items: Send to Claude (N) の件数に処理中の項目を含めない", __sendBtns()[0].textContent, "Send to Claude (1)");
-var againBtns = __sendBtns(/^Send again/);
-var patchesBeforeAgain = __PATCHES.length;
-againBtns[0].trigger("click");
-__assert("processing_send_again_only_signals: PROCESSING の区切りの Send again (N) は処理中の項目の合図を送り直すだけで db に書かない",
-  [againBtns.length, againBtns[0].textContent, __ROOM_SENT[__ROOM_SENT.length - 1].data.items.join(","), __PATCHES.length - patchesBeforeAgain].join("|"),
-  "1|Send again (1)|p-1|0");
+var patchesBeforeResend = __PATCHES.length;
+__sendBtns()[0].trigger("click");
+__assert("processing_has_no_resend_button_and_send_skips_it: PROCESSING の区切りに送り直しのボタンは無く、Send to Claude の合図は REPLIED の項目だけを運び db に書かない",
+  [__sendBtns(/^Send again/).length, __ROOM_SENT[__ROOM_SENT.length - 1].data.items.join(","), __PATCHES.length - patchesBeforeResend].join("|"),
+  "0|p-2|0");
 
 __DOCS["p-1"].handledAt = pRep1;
 __emitSnap();
@@ -1030,11 +1029,11 @@ __assert("onstatus_failed_keeps_replied: onStatus の failed で理由を出し�
   [typeof statusCb, __cState("s-1"), /refused/.test(__BY_ID["status"].textContent)].join("|"), "function|free|0|1|1|false|true");
 __ROOM.sendToClaudeSession = origSend2;
 
-// 旧版のページが付けた印（handled の前に残った sentAt）: PROCESSING に出たまま、Send again で窓口に読み直してもらえる。
+// 旧版のページが付けた印（handled の前に残った sentAt）: PROCESSING に出たまま。窓口の次の回（合図か「答えた」）の pending が読む。
 __DOCS = {"m-1": {title: "旧版の印", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T09:00:00Z", handledAt: "", sentAt: "2026-12-10T09:01:00Z", sentRepliedAt: "2026-12-10T09:00:00Z", updatedAt: pNow}};
 __emitSnap();
-__assert("legacy_page_lock_can_be_resent: 旧版の印が残った項目は PROCESSING に出て、Send again (1) で合図を送り直せる",
-  __sepsOf("PROCESSING").length + "|" + __sendBtns(/^Send again/).map(function(b){ return b.textContent; }).join(","), "1|Send again (1)");
+__assert("legacy_page_lock_shows_processing: 旧版の印が残った項目は PROCESSING に出て、ページは印を消さない",
+  __sepsOf("PROCESSING").length + "|" + __DOCS["m-1"].sentAt, "1|2026-12-10T09:01:00Z");
 
 // Undo reply と Save reply も sentAt・sentRepliedAt を書かない（古い印が残っていても消さず、窓口の mark-sent に任せる）。
 __DOCS = {"w-1": {title: "古い印つき", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A", "B"], reply: "B", replyId: "rb", repliedAt: "2026-12-10T10:05:00Z", handledAt: "2026-12-10T10:00:00Z", sentAt: "2026-12-10T10:00:30Z", sentRepliedAt: "2026-12-10T10:00:00Z", updatedAt: pNow,

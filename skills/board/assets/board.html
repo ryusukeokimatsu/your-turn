@@ -183,7 +183,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   残らなければ、reply と replyNote と replyId を空にし、repliedAt を handledAt（無ければ空）にそろえる。
   // 窓口が scripts/yt.py board mark-sent で書く欄（ページも Claude も直接は書かない）:
   //   sentAt・sentRepliedAt: 窓口が返事 1 回分の処理を始めた日時と、そのとき読んだ repliedAt。handledAt か forwardedAt が追いつくまで PROCESSING に出して編集と取り消しを止める。
-  //                          旧版のページが「Send to Claude」で付けた印が残っていることがある。窓口の次の回の board pending がその返事も読むので、そのまま進む。
+  //                          旧版のページが「Send to Claude」で付けた印や、途中で止まった回の印が残っていることがある。窓口の次の回（合図か会話の「答えた」）の board pending がその返事も読むので、そのまま進む。
   // 返事の状態と書き手（正本。状態ごとに書き手を 1 つにし、その事実を知っている側だけが書く）:
   //   | 状態       | 書き手 | どの事実で書くか                          | 書く欄                                   |
   //   | REPLIED    | ページ | ユーザーが返事を保存した                  | reply・replyNote・repliedAt・replyId・replies |
@@ -201,7 +201,6 @@ body.dragging .drop.over{border-color:var(--you)}
   // ページを公開し直すときは、capabilities に {"db": {}, "user": {}, "room": {}} を渡す前に、組み込みの artifact-capabilities スキルを読む。
   // REPLIED の「Send to Claude (N)」は、room の sendToClaudeSession で窓口に {kind: "your-turn-replied", items: [項目の ID]} を送る。運ぶのは「返事を読んで」の合図だけで、
   // db には何も書かない。承認の根拠は db に保存した返事のまま（窓口は合図を受けたら board mark-sent で PROCESSING にし、board pending で保存済みの返事を読む）。
-  // PROCESSING の区切りの「Send again (N)」も同じ合図を送る（窓口の処理が途中で止まったときや、旧版の印が残ったときに、もう一度読んでもらう）。
   // 送れない表示ではボタンの代わりに「チャットで『答えた』と送る」案内を出す。
   var COLS = ["you", "waiting", "done"];
   var statusEl = document.getElementById("status");
@@ -1040,14 +1039,13 @@ body.dragging .drop.over{border-color:var(--you)}
       if(!list.length && !(c === "waiting" && dispatched.length)) ul.appendChild(text("li", c === "you" ? "Nothing for you right now." : "None", "empty"));
       if(replied.length){
         var sep = document.createElement("li"); sep.className = "sep"; sep.appendChild(text("span", "REPLIED", "label")); sep.appendChild(document.createTextNode(String(replied.length)));
-        if(roomCan) sep.appendChild(sendButton("Send to Claude", replied.length, function(cur){ return !isProcessing(cur); }));
+        if(roomCan) sep.appendChild(sendButton(replied.length));
         else { var sh = text("span", "Saved — send \"答えた\" (or \"Replied\") in chat", "send-hint"); sh.setAttribute("data-room-state", roomState); sep.appendChild(sh); }
         ul.appendChild(sep);
         replied.forEach(function(p){ put(ul, "you", p); });
       }
       if(processing.length){
         var psep = document.createElement("li"); psep.className = "sep"; psep.appendChild(text("span", "PROCESSING", "label")); psep.appendChild(document.createTextNode(String(processing.length)));
-        if(roomCan) psep.appendChild(sendButton("Send again", processing.length, isProcessing));
         ul.appendChild(psep);
         processing.forEach(function(p){ put(ul, "you", p); });
       }
@@ -1056,16 +1054,16 @@ body.dragging .drop.over{border-color:var(--you)}
   }
 
   // 窓口への合図。db には何も書かない（PROCESSING にするのは処理を始めた窓口の mark-sent）。確認ダイアログで Cancel しても状態は変わらないので、送ったあともボタンを戻して何度でも送れる。
-  // which(cur) は、合図の items に入れる項目（REPLIED なら未ロック、PROCESSING ならロック済み）。窓口は items を目安にするだけで、未処理の返事を全部読む。
-  function sendButton(label, n, which){
-    var b = text("button", label + " (" + n + ")", "send");
+  // 合図の items は REPLIED（未ロック）の項目。窓口は items を目安にするだけで、PROCESSING のまま止まった項目も含めて未処理の返事を全部読む。
+  function sendButton(n){
+    var b = text("button", "Send to Claude (" + n + ")", "send");
     b.type = "button";
     b.addEventListener("click", function(){
       if(!room || !items) return;
       var targets = Object.keys(items).filter(function(k){
         if(k.charAt(0) === "_") return false;
         var cur = items[k];
-        return waitingForClaude(cur) && !isDispatched(cur) && which(cur);
+        return waitingForClaude(cur) && !isDispatched(cur) && !isProcessing(cur);
       });
       if(!targets.length){ refresh(); return; }
       b.disabled = true;
