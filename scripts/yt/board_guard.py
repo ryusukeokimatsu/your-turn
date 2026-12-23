@@ -237,6 +237,26 @@ def _has_delete_tombstone_recursive(val: Any) -> bool:
     return False
 
 
+def user_action_problem(item: Dict[str, Any]) -> str:
+    """人が行う操作（userAction）が残る項目の置き方の誤りを 1 文で返す（問題が無ければ空文字）。
+
+    ユーザーはボードの TODO だけを見るため、人の操作が残る項目は TODO に置き、ask にその操作をそのまま書く。
+    """
+    action = item.get("userAction")
+    if action is None or action == "":
+        return ""
+    if not isinstance(action, str):
+        return "userAction は文字列で書く（済んだら空文字にする）"
+    action = action.strip()
+    if not action:
+        return ""
+    if (item.get("column") or "you") != "you":
+        return f"ユーザーが行う操作（userAction: {action}）が残る項目は TODO に置く（済んだと返事が来たら userAction を空文字にしてから移す）"
+    if action not in str(item.get("ask") or ""):
+        return f"ユーザーが行う操作（userAction: {action}）が残る項目は、ask にその操作をそのまま書く"
+    return ""
+
+
 def apply_update_patch(old_item: Optional[Dict[str, Any]], patch: Dict[str, Any]) -> Dict[str, Any]:
     """Artifact write_db(op=update) の再帰的辞書マージと {"__delete__": true} キー削除を再現する。"""
     out: Dict[str, Any] = dict(old_item) if isinstance(old_item, dict) else {}
@@ -908,6 +928,10 @@ def validate_write_docs(
         problem = _missing_todo_rank(doc_id, entry["op"], d, old_item, eff_item)
         if problem:
             hard_problems.append(problem)
+        if any(k in d for k in ("userAction", "column", "ask")):
+            ua_problem = user_action_problem(eff_item)
+            if ua_problem:
+                hard_problems.append(f"- {doc_id}: {ua_problem}")
         if "choiceBindings" in d and not is_delete_tombstone(d["choiceBindings"]):
             hard_problems.append(f"- {doc_id}: choiceBindings は v5.0.0 で廃止されました（domain と stopReason を指定してください）")
         m_pr_id = PR_ID_NUM_RE.match(doc_id)

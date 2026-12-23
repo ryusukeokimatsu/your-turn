@@ -408,4 +408,10 @@ check "v5.0.3: 未対応 db_op (str_replace)・handledAt 巻き戻し・未処�
   "$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v503-state" run "$Req_STR_REP")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v503-state" run "$Req_ROLLBACK_HND")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v503-state" run "$Req_SWAP_STATE")")" \
   "deny|deny|deny"
 
+# 直接 write_db で人の操作（userAction）を残したまま WAITING に置く書き込みを止める
+D_UA_WAIT="{\"column\":\"waiting\",\"ask\":\"マージ待ち\",\"waitFor\":\"CI\",\"userAction\":\"スレッドを resolve する\",\"handledAt\":\"$PAST\",\"updatedAt\":\"$PAST\"}"
+D_UA_TODO="{\"column\":\"you\",\"ask\":\"スレッドを resolve する\",\"userAction\":\"スレッドを resolve する\",\"rank\":1,\"rankReason\":\"r\",\"handledAt\":\"$PAST\",\"updatedAt\":\"$PAST\"}"
+check "userAction を残したまま WAITING に置く直接書き込みを止める" "$(decision "$(run "$(call s-ua1 "$(one set "$D_UA_WAIT")")")")" deny
+check "userAction を ask に書いた TODO の直接書き込みは通す" "$(decision "$(run "$(call s-ua2 "$(one set "$D_UA_TODO")")")")" none
+
 exit "$FAILED"

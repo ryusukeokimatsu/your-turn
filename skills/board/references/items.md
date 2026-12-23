@@ -25,7 +25,7 @@
 ## 列を移すとき
 
 - 列か `ask` を変えるときは、`title`・`ask`・`detail`・`choices`・`links` を今の状態に合わせ、引き続き使う欄は変更に含める（TODO に置くなら `rank`・`rankReason` も書き直す）。
-- WAITING に移すのは、ユーザーがする手順が残っていないときだけにする。ユーザー自身が行う操作は、済んだと返事が来るまで TODO に置く。
+- WAITING に移すのは、ユーザーがする手順が残っていないときだけにする。ユーザー自身が行う操作（スレッドの resolve など）は `userAction` に書き、`ask` にもその操作をそのまま書いて、済んだと返事が来るまで TODO に置く。済んだら `userAction` を空文字にしてから移す（`board writes`・`board-guard` は、`userAction` が残る項目を TODO 以外に置く書き込みと `ask` に操作が無い書き込みを止め、`check missing` は書き込み後の漏れを出す）。
 - WAITING の `waitFor` には、待つ対象（PR・Issue・文書の URL か ID、作業セッションのリモート ID `session_...`、置き場の無い待ちは日付 `YYYY-MM-DD`）と何が起きたら動かすかを書く。人のレビューを待つときは PR に依頼先が入っていることを確かめてから置く（無ければ誰に頼むかを TODO で聞く）。
 - DONE に移す前（PR マージ後を含む）に、紐づく Issue と PR の本文・チェックボックス・サブ Issue を読み直す。済んだチェックボックスには根拠を添えて印を付ける。未完了のチェックボックスや残作業があれば DONE にせず次の TODO か WAITING にし、完了済み Issue を戻すか別 Issue に切るかは TODO で聞く（選択外のテンプレート項目など意図して残すときだけ `doneReason` に理由を書く）。メモの項目（`note-`）は元のメモの「次にすること」にチェックと理由を添える。
 - 起票によって項目を DONE に移すときは、同じ書き込みで起票した Issue の項目を作る。すぐ始められる Issue（[../playbooks/dispatch.md](../playbooks/dispatch.md)）は `choiceWork` 付きの TODO にし、`blockedBy` が残る Issue は `waitFor` にブロッカーを書いて WAITING に置く。
