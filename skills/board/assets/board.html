@@ -72,6 +72,8 @@ section.done .item{color:var(--sub)}
 .detail .md-h{font-weight:700;color:var(--ink);border-bottom:1px solid var(--line)}
 .detail strong{font-weight:700}
 .detail code{background:var(--code-bg);padding:0 3px}
+/* detail の ``` の囲み。中身は書かれたまま（改行・字下げを保って）出す */
+.detail .md-code{margin:0;padding:6px 8px;background:var(--code-bg);font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-x:auto}
 .detail a,.open{color:var(--link)}
 /* 説明の行の頭（「おすすめ:」「根拠:」など）を色で見分ける */
 .tag{font-weight:700}
@@ -319,8 +321,15 @@ body.dragging .drop.over{border-color:var(--you)}
   function markdown(src){
     var root = document.createElement("div");
     root.className = "detail";
-    var para = null, list = null;
-    src.replace(/\r\n?/g, "\n").split("\n").forEach(function(line){
+    var para = null, list = null, fence = null;
+    // ``` で始まり ``` で閉じる囲みは、中身を書かれたまま 1 つの <pre> で出す。閉じていない囲みは、今までどおり文として出す。
+    src.replace(/\r\n?/g, "\n").split("\n").forEach(function(line, i, lines){
+      if(fence){
+        if(FENCE_CLOSE_RE.test(line)){ root.appendChild(text("pre", fence.join("\n"), "md-code")); fence = null; }
+        else fence.push(line);
+        return;
+      }
+      if(FENCE_OPEN_RE.test(line) && lines.slice(i + 1).some(function(l){ return FENCE_CLOSE_RE.test(l); })){ para = null; list = null; fence = []; return; }
       var h = /^#{1,6}\s+(.*)$/.exec(line);
       var li = /^(\s*)(?:[-*・]|(\d+)[.)])\s+(.*)$/.exec(line);
       if(!line.trim()){ para = null; list = null; return; }
@@ -342,6 +351,7 @@ body.dragging .drop.over{border-color:var(--you)}
     });
     return root;
   }
+  var FENCE_OPEN_RE = /^\s*```[\w+.-]*\s*$/, FENCE_CLOSE_RE = /^\s*```\s*$/;
   function isToday(iso){
     var t = new Date(iso);
     return !isNaN(t) && t.toDateString() === new Date().toDateString();
