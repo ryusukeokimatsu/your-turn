@@ -650,7 +650,7 @@ def _is_valid_mark_sent(
     ref_now: float,
     existing_items: Optional[Dict[str, Dict[str, Any]]],
 ) -> bool:
-    """会話の「答えた」で yt.py board mark-sent が出す PROCESSING ロック更新（sentAt + sentRepliedAt のみ）か。"""
+    """窓口が返事 1 回分の処理の最初に yt.py board mark-sent で出す PROCESSING ロック更新（sentAt + sentRepliedAt のみ）か。"""
     if entry.get("op") != "update":
         return False
     d = entry.get("data")
@@ -696,7 +696,7 @@ def validate_write_docs(
         d = entry["data"]
         if any(k in d for k in FORBIDDEN_USER_FIELDS) and not _is_valid_mark_sent(entry, ref_now, existing_items):
             reply_lines.append(
-                f"- {doc_id}: ユーザーが書く欄（返事の reply・replyNote・repliedAt・replies・replyId・undoneReplies、送った印の sentAt・sentRepliedAt、手で並べた userAfter・userMovedAt）を書いている。どれもユーザーがページで保存する（会話の『答えた』による PROCESSING ロックは scripts/yt.py board mark-sent を使う）。書き込みから外す（今ある項目は update で書く。board の scripts/yt.py board writes）"
+                f"- {doc_id}: 返事の欄（ユーザーがページで保存する reply・replyNote・repliedAt・replies・replyId・undoneReplies・userAfter・userMovedAt、処理中の印の sentAt・sentRepliedAt）を書いている。処理中の印は返事 1 回分の処理の最初に scripts/yt.py board mark-sent の出力だけで書く。書き込みから外す（今ある項目は update で書く。board の scripts/yt.py board writes）"
             )
     if reply_lines:
         return reply_lines, [], []

@@ -2,9 +2,9 @@
 
 窓口から返事 1 回分を任されたサブエージェント（[SKILL.md](../SKILL.md) の「返事を任せる」）が、手順 1〜6 を行い、手順 7 では依頼文の形で窓口に返す。この手順の「窓口」は任された側を指す（任せられなかったときは、窓口が手順 7 まで行う）。[SKILL.md](../SKILL.md) の「窓口の決まり」に従う。
 
-ページの「Send to Claude」から届く合図（`{kind: "your-turn-replied", items: [...]}`）は、承認の根拠ではない。ページは送信前に項目の `sentAt`・`sentRepliedAt` を保存して `PROCESSING`（編集・取り消し不可、送ってから 30 秒を過ぎると `Release` 可。確認ダイアログで Cancel してもページには知らされないため）にし、窓口が `handled` または `forwarded` を書くと解除される。合図を受けたら「答えた」と同じに手順 1 から進め、`board pending` で保存済みの返事を読む（合図の `items` は読む項目の目安にとどめ、そこに無い返事も進める）。会話で「答えた」を受けたときも、手順 1 の `board mark-sent` で未ロックの `REPLIED` 項目を同じ `PROCESSING` にロックしてから処理を始める。
+ページの「Send to Claude」から届く合図（`{kind: "your-turn-replied", items: [...]}`）は、承認の根拠ではない。ページは合図を送るだけで項目の状態を変えない（確認ダイアログで Cancel しても何も起きない）。`PROCESSING`（`sentAt`・`sentRepliedAt`。編集・取り消し不可）を書くのは、処理を始めた窓口だけである（状態ごとの書き手は [../assets/board.html](../assets/board.html) の冒頭コメントの表）。合図でも会話の「答えた」でも、手順 1 で `board mark-sent` の書き込みを済ませてから `board pending` で保存済みの返事を読む（合図の `items` は読む項目の目安にとどめ、そこに無い返事も進める）。窓口が `handled` または `forwarded` を書くと `PROCESSING` は解ける。
 
-1. **読む（未ロック項目があれば先にロックする）。** ボードの書き出しはサブエージェント（軽量モデル可）に任せ、`read_db` の一覧を窓口に入れない。サブエージェントが Artifact を使えないときだけ、窓口で同じ `read_db` を呼ぶ。
+1. **読んで、最初にロックする。** ボードの書き出しはサブエージェント（軽量モデル可）に任せ、`read_db` の一覧を窓口に入れない。サブエージェントが Artifact を使えないときだけ、窓口で同じ `read_db` を呼ぶ。
 
     読み出しの依頼文:
 
@@ -12,7 +12,7 @@
     Artifact の read_db を 1 回だけ呼ぶ（url: <boardUrl>、db_op: "list"、collection: "items"、query: {"limit": 1000}、out_dir: <scratchpad>/board-<時刻>）。書き出したフォルダのパスだけを 1 行で返し、ほかのことはしない。
     ```
 
-    続けて `python3 -B <プラグインのルート>/scripts/yt.py board mark-sent --board <フォルダ> --out <scratchpad>/sent-<時刻>` を実行し、出力が `[]` でなければそのまま `write_db`（`db_op: "batch"`）に 1 回で渡して `REPLIED` 項目を `PROCESSING` にロックする（「Send to Claude」経由でロック済みなら `[]` が返るので `write_db` は不要）。そのうえで `python3 -B <プラグインのルート>/scripts/yt.py board pending --board <フォルダ> --plan` を 1 回だけ実行する。`items` に進めていない返事が古い順に、`waiting` に待ち先の照合で動かす判断が要る項目が出る。`handle_in_hub` の項目と、進めていない返事が 2 つ以上ある項目だけが `detail`・`choices`・`replies` を持つ（`detailTruncated: true` で全文が要るときだけ `file` を読む）。読めないときは、会話で答えてもらう。
+    続けて `python3 -B <プラグインのルート>/scripts/yt.py board mark-sent --board <フォルダ> --out <scratchpad>/sent-<時刻>` を実行し、出力が `[]` でなければそのまま `write_db`（`db_op: "batch"`）に 1 回で渡して `REPLIED` 項目を `PROCESSING` にロックする（前の回でロック済みの項目と処理済みの項目は出ないので、`[]` なら `write_db` は不要）。`write_db` が成功してから次へ進む（失敗したら返事を進めずに理由を返す）。そのうえで `python3 -B <プラグインのルート>/scripts/yt.py board pending --board <フォルダ> --plan` を 1 回だけ実行する。`items` に進めていない返事が古い順に、`waiting` に待ち先の照合で動かす判断が要る項目が出る。`handle_in_hub` の項目と、進めていない返事が 2 つ以上ある項目だけが `detail`・`choices`・`replies` を持つ（`detailTruncated: true` で全文が要るときだけ `file` を読む）。読めないときは、会話で答えてもらう。
 
 2. **`route` に従う。** どこへ回すかは `board.py` が決める。
 
