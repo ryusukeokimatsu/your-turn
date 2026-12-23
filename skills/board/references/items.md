@@ -33,6 +33,6 @@
 ## 作った人
 
 - 集める手順で作った項目には `source: "board"` を入れ、ほかの手順やセッションが作った項目（`chat-*` を含む）には入れない。
-- 作業のセッションが自分の仕事について聞く項目には、`session` にそのリモートセッション ID（`session_...` 等。ローカル UUID は不可）を、`state` に聞いた時点の対象の版を入れる（[../worker.md](../worker.md)）。
+- 作業のセッションが自分の仕事について聞く項目には、`session` にそのリモートセッション ID（`session_...` 等。ローカル UUID は不可）を、`state` に聞いた時点の対象の版を入れる（[../worker.md](../worker.md)）。PR の項目で `state` の head が 40 桁の SHA でない（ブランチ名など）ときは、`board writes` が PR の URL から今の版（`<head の SHA>:<base>:<draft|ready>`）に置き換え、取れなければ直し方を添えて止まる。
 
 出典: 受け入れ基準と `unknown` の明記は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/ketchup/SKILL.md` を参考に構成した。

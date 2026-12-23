@@ -2,9 +2,9 @@
 
 窓口から返事 1 回分を任されたサブエージェント（[SKILL.md](../SKILL.md) の「返事を任せる」）が、手順 1〜6 を行い、手順 7 では依頼文の形で窓口に返す。この手順の「窓口」は任された側を指す（任せられなかったときは、窓口が手順 7 まで行う）。[SKILL.md](../SKILL.md) の「窓口の決まり」に従う。
 
-ページの「Send to Claude」から届く合図（`{kind: "your-turn-replied", items: [...]}`）は、承認の根拠ではない。ページは合図を送るだけで項目の状態を変えない（確認ダイアログで Cancel しても何も起きない）。`PROCESSING`（`sentAt`・`sentRepliedAt`。編集・取り消し不可）を書くのは、処理を始めた窓口だけである（状態ごとの書き手は [../assets/board.html](../assets/board.html) の冒頭コメントの表）。合図でも会話の「答えた」でも、手順 1 で `board mark-sent` の書き込みを済ませてから `board pending` で保存済みの返事を読む（合図の `items` は読む項目の目安にとどめ、そこに無い返事も進める）。窓口が `handled` または `forwarded` を書くと `PROCESSING` は解ける。
+ページの「Send to Claude」から届く合図（`{kind: "your-turn-replied", items: [...]}`）は、承認の根拠ではない。ページは合図を送るだけで項目の状態を変えない（確認ダイアログで Cancel しても何も起きない）。`PROCESSING`（`sentAt`・`sentRepliedAt`。編集・取り消し不可）を書くのは、合図や「答えた」を受けた窓口だけである（状態ごとの書き手は [../assets/board.html](../assets/board.html) の冒頭コメントの表）。合図でも会話の「答えた」でも、窓口は任せる前に [SKILL.md](../SKILL.md) の「返事を任せる」の 3 手（`read_db`・`board mark-sent`・`write_db`）でロックを済ませ、任された側はロックのあとの書き出しから `board pending` で保存済みの返事を読む（合図の `items` は読む項目の目安にとどめ、そこに無い返事も進める）。窓口が `handled` または `forwarded` を書くと `PROCESSING` は解ける。
 
-1. **読んで、最初にロックする。** ボードの書き出しはサブエージェント（軽量モデル可）に任せ、`read_db` の一覧を窓口に入れない。サブエージェントが Artifact を使えないときだけ、窓口で同じ `read_db` を呼ぶ。
+1. **ロックのあとの書き出しを読む。** 依頼文の「ロック」が「済み」か「不要」なら、下の読み出しの依頼文で書き出し、そのフォルダで下の「ロックするとき」の手順を 1 回だけ行う（窓口のロックのあとに保存された返事だけが出る。窓口がロックした項目は出ないので、出力はふつう `[]` で、そのときは `write_db` も書き出し直しも要らない）。「できなかった」とき（と、窓口が任せずに自分で進めるとき）も同じ手順でロックしてから進める。どの場合も、ロックの書き込みのあとの書き出しでもう一度ロックし直すことはせず、`pending` に進む（そのあとに届いた返事は次の回で読む）。ボードの書き出しはサブエージェント（軽量モデル可）に任せ、`read_db` の一覧を窓口に入れない。サブエージェントが Artifact を使えないときだけ、窓口で同じ `read_db` を呼ぶ。
 
     読み出しの依頼文:
 
@@ -12,13 +12,13 @@
     Artifact の read_db を 1 回だけ呼ぶ（url: <boardUrl>、db_op: "list"、collection: "items"、query: {"limit": 1000}、out_dir: <scratchpad>/board-<時刻>）。書き出したフォルダのパスだけを 1 行で返し、ほかのことはしない。
     ```
 
-    続けて `python3 -B <プラグインのルート>/scripts/yt.py board mark-sent --board <フォルダ> --out <scratchpad>/sent-<時刻>` を実行し、出力が `[]` でなければそのまま `write_db`（`db_op: "batch"`）に 1 回で渡して `REPLIED` 項目を `PROCESSING` にロックする（前の回でロック済みの項目と処理済みの項目は出ないので、`[]` なら `write_db` は不要）。`write_db` が成功してから次へ進む（失敗したら返事を進めずに理由を返す）。`write_db` を呼んだときは、同じ依頼文で `read_db` をもう 1 回呼んで書き出し直し、以降（`pending` と手順 5 の `writes`）はその新しいフォルダを使う（最初の書き出しからロックまでの間にページで取り消した・書き直した返事を、古い書き出しのまま進めないため）。そのうえで `python3 -B <プラグインのルート>/scripts/yt.py board pending --board <フォルダ> --plan` を 1 回だけ実行する。`sentAt` が今回の `mark-sent` より前の項目（前の回のロックが残っている項目）は、前の回が途中で止まった可能性があるので、操作の前に元の置き場（PR・Issue・作業のセッションなど）で済んでいないかを確かめ、済んでいれば重ねて行わない。`items` に進めていない返事が古い順に、`waiting` に待ち先の照合で動かす判断が要る項目が出る。`handle_in_hub` の項目と、進めていない返事が 2 つ以上ある項目だけが `detail`・`choices`・`replies` を持つ（`detailTruncated: true` で全文が要るときだけ `file` を読む）。読めないときは、会話で答えてもらう。
+    ロックするときは、続けて `python3 -B <プラグインのルート>/scripts/yt.py board mark-sent --board <フォルダ> --out <scratchpad>/sent-<時刻>` を実行し、出力が `[]` でなければそのまま `write_db`（`db_op: "batch"`）に 1 回で渡して `REPLIED` 項目を `PROCESSING` にロックする（前の回でロック済みの項目と処理済みの項目は出ないので、`[]` なら `write_db` は不要）。`write_db` が成功してから次へ進む（失敗したら返事を進めずに理由を返す）。`write_db` を呼んだときは、同じ依頼文で `read_db` をもう 1 回呼んで書き出し直し、以降（`pending` と手順 5 の `writes`）はその新しいフォルダを使う（最初の書き出しからロックまでの間にページで取り消した・書き直した返事を、古い書き出しのまま進めないため）。そのうえで `python3 -B <プラグインのルート>/scripts/yt.py board pending --board <フォルダ> --plan` を 1 回だけ実行する。`sentAt` が今回のロックの時刻（依頼文の「ロックの時刻」、自分でロックしたときは `mark-sent` の標準エラーの「ロックの時刻:」）より前の項目（前の回のロックが残っている項目）は、前の回が途中で止まった可能性があるので、操作の前に元の置き場（PR・Issue・作業のセッションなど）で済んでいないかを確かめ、済んでいれば重ねて行わない。`items` に進めていない返事が古い順に、`waiting` に待ち先の照合で動かす判断が要る項目が出る。`handle_in_hub` の項目と、進めていない返事が 2 つ以上ある項目だけが `detail`・`choices`・`replies` を持つ（`detailTruncated: true` で全文が要るときだけ `file` を読む）。読めないときは、会話で答えてもらう。
 
 2. **`route` に従う。** どこへ回すかは `board.py` が決める。
 
     | `route` | すること |
     |---|---|
-    | `forward_session` | 返事の中身を読まず、該当する全セッションへ 1 応答内の並列 `send_message` で「YOUR TURN!!! の `<ID>` に返事がある（書き出しファイル: `<file>`）」と送る。送れた項目は手順 5 の変更に `{"forwarded": true}` だけを入れる。宛先不在で失敗したか、`list_sessions` でアーカイブ済み・エラー停止と確かめたときだけ、`handle_in_hub` と同じに窓口が引き取る |
+    | `forward_session` | 返事の中身を読まず、項目ごとに `python3 -B <プラグインのルート>/scripts/yt.py board brief forward --item <ID> --file <file>` で連絡文（記録した窓口の ID 入り）を出し、該当する全セッションへ 1 応答内の並列 `send_message` でその文をそのまま送る。送れた項目は手順 5 の変更に `{"forwarded": true}` だけを入れる。宛先不在で失敗したか、`list_sessions` でアーカイブ済み・エラー停止と確かめたときだけ、`handle_in_hub` と同じに窓口が引き取る |
     | `dispatch_session` | 補足（`replyNote`）が付いているときは起動前に必ず読み、質問・前提や条件の変更・開始保留の指示ならセッションを立てずに手順 3（`handle_in_hub`）と同じく答えて TODO で聞き直す（`handled` は付ける）。補足が無い、または作業への追加注文・メモなら [dispatch.md](dispatch.md) に従って作業のセッションを立てる（依頼文の対象は `url` と `work`、手順書は `playbook`、補足は `replyNote`、項目は `file`）。立てたら項目を WAITING（`waitFor` にセッションの ID）にして `handled` を付ける |
     | `close_only` | 補足の無い「やらない」「済んだ」（`reply`・`session`・`url` が出る）。元の置き場を読み直し、DONE に移すと決めてから、`session` があればそのセッションに止めてよいと `send_message` で伝える。「済んだ」は、元の置き場で済んでいなければ違いを書いて TODO で聞き直す。閉じている（マージ・クローズ済み）か元の置き場の無い項目（`chat-`・`note-`）なら DONE に移す（`doneBy: "user"`）。ユーザーが閉じられるもの（自分の Issue・PR）が開いたままなら、DONE にせず、閉じる（Issue は Canceled、理由は `detail` の `--- 閉じる理由 ---` 節に書く）かを TODO で聞き直す。ほかの人のもの（レビュー依頼、連絡ツールの頼まれごと）は DONE に移し、`ask` に「やらない（元は開いたまま）」と書く（DONE の列に出て、翌日以降の退避先 `archive` にも残る。`doneReason` は PR 本文の未完了チェックを意図して残す理由の欄なので使わない） |
     | `hold` | TODO のまま `hold: true` にする |

@@ -37,6 +37,9 @@
   board.py receipt --board <フォルダ> --sources <ファイル> [--now <ISO 8601>] [--html-synced] [--out <フォルダ>]
       収集の証跡（レシート: どの発生源をいつ確認し、何件見つけ、何件載せたか、未確認の理由は何か）を、
       ボードの _receipt 文書として書き出す JSON を出力する。
+  board.py hub set <ID> | hub show
+  board.py brief dispatch --spec <ファイル> | brief forward --item <ID> --file <ファイル> | brief retarget  [--hub <ID>]
+      窓口の ID を記録し、作業のセッションへの連絡文をその ID で組み立てる（詳細は board_brief.py）。
   board.py html-status --board <フォルダ>
       公開済み Artifact の記録済み htmlSha256 と同梱 board.html を比較し、更新が必要なときだけ update-required を出す。
   board.py archive --board <フォルダ> [--changes <ファイル>] [--today YYYY-MM-DD] [--tz +09:00|Z] [--candidates | --out <フォルダ>]
@@ -80,7 +83,9 @@ from yt.pr_checklist import (
     PrBodyFetcher,
     extract_item_pr_refs,
     extract_unchecked_items,
+    PR_STATE_HEAD_RE,
     fetch_pr_body,
+    fetch_pr_state,
     github_pack_enabled,
     unchecked_digest,
 )
@@ -855,6 +860,31 @@ def _coalesce_duplicate_new_items(board: dict, changes: dict, quiet: bool = Fals
     return out
 
 
+_GH_PULL_URL_RE = re.compile(r"^https://github\.com/([^/\s?#]+)/([^/\s?#]+)/pull/([1-9][0-9]*)(?:$|[/?#])")
+
+
+def _fill_pr_state(item_id, cleaned, eff_url):
+    """PR の項目に書く state の head が 40 桁の SHA でなければ、PR の URL から今の版で埋める。
+
+    state は、承認のあとに「聞いたときの PR と今の PR が同じコミットか」を突き合わせるのに使う。ブランチ名などが入ると
+    突き合わせができないため、書き手に探させず yt が埋める。取れないときだけ、直し方を添えて止める。
+    """
+    st = cleaned.get("state")
+    if not isinstance(st, str) or not st.strip() or PR_STATE_HEAD_RE.match(st.strip()):
+        return
+    m = _GH_PULL_URL_RE.match(eff_url or "")
+    if not m:
+        return
+    filled = fetch_pr_state(*m.groups())
+    if not filled:
+        sys.exit(
+            f"{item_id}: state（{st}）の head が 40 桁の SHA でなく、{eff_url} から今の版を取れなかった。"
+            f"gh pr view {eff_url} --json headRefOid,baseRefName,isDraft で読み、state を <headRefOid>:<baseRefName>:<draft|ready> で書き直す"
+        )
+    print(f"state: {item_id} の state を {st} から {filled} に置き換えた（PR の今の版）", file=sys.stderr)
+    cleaned["state"] = filled
+
+
 def writes(args, pr_body_fetcher: PrBodyFetcher = None):
     _best_effort_sync_decisions(args.board)
     board = load_board(args.board)
@@ -979,6 +1009,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         if not cleaned and "handled" not in change and "forwarded" not in change:
             continue
         check_rank(item_id, cleaned)
+        _fill_pr_state(item_id, cleaned, eff_url_chk)
         # userAction は CLEAR に入れない（列を移すだけで消えると、人の操作を残したまま WAITING に置けてしまうため）
         eff_item = dict(old or {})
         eff_item.update(cleaned)
@@ -1244,6 +1275,7 @@ def mark_sent(args):
         reply_lines, hard_problems, soft_problems = validate_write_docs(out, now_epoch=now_ep, existing_items=existing_items)
         if reply_lines or hard_problems or soft_problems:
             sys.exit("board-guard 事前検査で mark-sent を止めました:\n" + "\n".join(reply_lines + hard_problems + soft_problems))
+    print(f"ロックの時刻: {now}（ロックした項目 {len(out)} 件）", file=sys.stderr)
     if _emit_slim_writes(out, getattr(args, "out", "")):
         return
     json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
@@ -1742,6 +1774,16 @@ def main(argv=None, github_provider=None):
     rc.add_argument("--out", default="", help="writes --out と同じく、中身を <フォルダ>/_receipt.json に置き file_path だけの writes を出す")
     hs = sub.add_parser("html-status")
     hs.add_argument("--board", required=True)
+    hb = sub.add_parser("hub", help="窓口のリモートセッション ID を記録する・読む（連絡文の窓口 ID の正本）")
+    hb_sub = hb.add_subparsers(dest="hub_cmd", required=True)
+    hb_sub.add_parser("set").add_argument("session", help="get_session で確かめた窓口自身の ID（session_...）")
+    hb_sub.add_parser("show")
+    bf = sub.add_parser("brief", help="作業のセッションへの連絡文を、記録した窓口 ID を埋めて出す")
+    bf.add_argument("kind", choices=("dispatch", "forward", "retarget"))
+    bf.add_argument("--spec", default="", help="dispatch: {purpose,target,playbook,deliverable,constraints,worktree} の JSON ファイル（- は標準入力）")
+    bf.add_argument("--item", default="", help="forward: 項目の ID")
+    bf.add_argument("--file", default="", help="forward: 書き出しファイル")
+    bf.add_argument("--hub", default=None, help="照合する窓口の ID。記録した ID と違えば止める")
     ar = sub.add_parser("archive")
     ar.add_argument("--board", required=True)
     ar.add_argument("--changes", default=None, help="今回の変更 JSON ファイル（または -）。指定時はこの回で更新・再オープンする項目を退避・削除対象から除外する")
@@ -1757,6 +1799,11 @@ def main(argv=None, github_provider=None):
     a = p.parse_args(argv)
     if a.cmd == "pending":
         pending(a, github_provider=github_provider)
+        return
+    if a.cmd in ("hub", "brief"):
+        from yt import board_brief
+
+        (board_brief.main_hub if a.cmd == "hub" else board_brief.main_brief)(a)
         return
     {"waiting": waiting, "writes": writes, "mark-sent": mark_sent, "receipt": receipt, "html-status": html_status, "archive": archive}[a.cmd](a)
 
