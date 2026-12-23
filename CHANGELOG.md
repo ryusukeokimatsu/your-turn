@@ -2,6 +2,20 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [7.0.5] - 2026-12-23
+
+### 修正・改善
+- **窓口は、合図や「答えた」を受けたらすぐ返事を PROCESSING にするようにしました**（[#297](https://github.com/ryusukeokimatsu/your-turn/pull/297)・`skills/board/SKILL.md`・`skills/board/playbooks/answer.md`・`scripts/yt/board.py`）:
+  - 窓口は、サブエージェントに任せる前に、`read_db`・`yt.py board mark-sent`・`write_db` の 3 手でロックします。これまでのように、サブエージェントが立ち上がるまで REPLIED のまま残り、送り直せてしまうことはありません。
+  - `mark-sent` はロックの時刻を標準エラーに出します。窓口はその値を依頼文に写します。
+  - 窓口のロックのあとに保存された返事は、任された側が追加でロックします。
+- **作業のセッションへの連絡文に入れる窓口の ID は、yt が埋めるようにしました**（[#297](https://github.com/ryusukeokimatsu/your-turn/pull/297)・`scripts/yt/board_brief.py`・`skills/board/playbooks/dispatch.md`・`skills/board/playbooks/switch.md`）:
+  - 窓口は、セッションごとに `yt.py board hub set <ID>` で自分の ID を記録します。
+  - `yt.py board brief dispatch|forward|retarget` が、記録した ID を埋めた連絡文を出します。dispatch では `worker.md` の箇条書きも埋めます。`--hub` を付けると、その ID が記録と違うときに止まります。
+- **PR の項目の `state` に、ブランチ名などコミットの SHA でない値が入らないようにしました**（[#297](https://github.com/ryusukeokimatsu/your-turn/pull/297)・`scripts/yt/board.py`）:
+  - `state` の head が 40 桁の SHA でないとき、`board writes` が PR の URL から今の版に置き換えます。
+  - 今の版を取れないときだけ、直し方を添えて止まります。
+
 ## [7.0.4] - 2026-12-23
 
 ### 修正・改善
