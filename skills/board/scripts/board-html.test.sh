@@ -1208,6 +1208,42 @@ if(typeof process !== "undefined" && process.stdout){ process.stdout.write(__R.j
 JS
 } >"$WORK/runner-mermaid.js"
 
+# detail の ``` の囲み: 中身を書かれたまま 1 つの <pre> で出す・HTML は要素にしない・閉じていない囲みは文のまま・mermaid の囲みも図にできるまではコードとして出す
+{ cat "$WORK/harness.js" "$WORK/script.js"; cat <<'JS'
+var __R = [];
+// 結果は 1 行 1 件のタブ区切りで渡すので、値の改行は \n と書いて比べる。
+function __a(name, actual, expected){ var a = String(actual).replace(/\n/g, "\\n"), e = String(expected).replace(/\n/g, "\\n"); __R.push((a === e ? "OK\t" : "NG\t") + name + "\t" + a + "\t" + e); }
+function __rowWith(label){
+  return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && /\bitem\b/.test(x.className || "") && x.textContent.indexOf(label) >= 0; })[0];
+}
+function __pres(row){ return __walk(row, function(x){ return x.tagName === "PRE"; }); }
+var now = new Date().toISOString();
+__DOCS = {
+  "f-js": {title: "囲みあり", column: "you", ask: "?", choices: ["A"], rank: 1, updatedAt: now,
+    detail: "おすすめ: A\n```js\nif(x){\n  - not a list\n  **not bold** <img src=x onerror=alert(1)>\n}\n```\n根拠: 囲みの下の文"},
+  "f-plain": {title: "言語なし", column: "you", ask: "?", choices: ["A"], rank: 2, updatedAt: now, detail: "```\n$ bash scripts/test.sh\n\nok all\n```"},
+  "f-mm": {title: "図の囲み", column: "you", ask: "?", choices: ["A"], rank: 3, updatedAt: now, detail: "```mermaid\nflowchart LR\n  A --> B\n```"},
+  "f-open": {title: "閉じない囲み", column: "you", ask: "?", choices: ["A"], rank: 4, updatedAt: now, detail: "```js\n- item"}
+};
+__emitSnap();
+var jsRow = __rowWith("囲みあり"), jsPre = __pres(jsRow);
+__a("code_fence_becomes_pre: ``` の囲みは中身を書かれたまま（字下げ・記号を保って）1 つの <pre class=\"md-code\"> で出し、前後の文はそのまま出す",
+  [jsPre.length, jsPre[0] && jsPre[0].className, jsPre[0] && jsPre[0].textContent, jsRow.textContent.indexOf("根拠: 囲みの下の文") >= 0].join("|"),
+  "1|md-code|if(x){\n  - not a list\n  **not bold** <img src=x onerror=alert(1)>\n}|true");
+__a("code_fence_no_markup: 囲みの中は箇条書き・太字・HTML として解かない（要素を作らない）",
+  __walk(jsPre[0], function(x){ return x.tagName !== "#TEXT" && x !== jsPre[0]; }).length, "0");
+__a("code_fence_keeps_blank_lines: 言語を書かない囲みも <pre> で出し、空行も中身として残す",
+  __pres(__rowWith("言語なし")).map(function(x){ return x.textContent; }).join(""), "$ bash scripts/test.sh\n\nok all");
+__a("code_fence_mermaid_as_code: mermaid の囲みも、図に描けるまでは同じ <pre> のコードとして出す",
+  __pres(__rowWith("図の囲み")).map(function(x){ return x.textContent; }).join(""), "flowchart LR\n  A --> B");
+var opRow = __rowWith("閉じない囲み");
+__a("code_fence_unclosed_is_text: 閉じていない囲みは <pre> にせず、今までどおり文と箇条書きで出す",
+  __pres(opRow).length + "|" + (opRow.textContent.indexOf("```js") >= 0) + "|" + __walk(opRow, function(x){ return x.tagName === "LI" && x.textContent === "item"; }).length, "0|true|1");
+__R.push("DONE\tcompleted\tyes\tyes");
+if(typeof process !== "undefined" && process.stdout){ process.stdout.write(__R.join("\n") + "\n"); } else { __R.join("\n"); }
+JS
+} >"$WORK/runner-fence.js"
+
 # URL の #<項番> で開くと、その項目の区分と行を開いて送る（前の日の DONE でも出す）
 { echo 'var __HASH = "#3";'; cat "$WORK/harness.js" "$WORK/script.js"; cat <<'JS'
 var __R = [];
@@ -1319,6 +1355,8 @@ if command -v node >/dev/null 2>&1; then
   run_js_suite "node(polling)" "${poll_out:-}"
   mermaid_out="$(node "$WORK/runner-mermaid.js")" || FAILED=1
   run_js_suite "node(mermaid)" "${mermaid_out:-}"
+  fence_out="$(node "$WORK/runner-fence.js")" || FAILED=1
+  run_js_suite "node(囲み)" "${fence_out:-}"
 fi
 if command -v osascript >/dev/null 2>&1; then
   ran_any=1
@@ -1332,6 +1370,8 @@ if command -v osascript >/dev/null 2>&1; then
   run_js_suite "osascript(polling)" "${jxa_poll:-}"
   jxa_mermaid="$(osascript -l JavaScript "$WORK/runner-mermaid.js")" || FAILED=1
   run_js_suite "osascript(mermaid)" "${jxa_mermaid:-}"
+  jxa_fence="$(osascript -l JavaScript "$WORK/runner-fence.js")" || FAILED=1
+  run_js_suite "osascript(囲み)" "${jxa_fence:-}"
 fi
 if [ "$ran_any" -eq 0 ]; then
   if [ "${CI:-}" = "true" ]; then

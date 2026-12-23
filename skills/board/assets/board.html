@@ -72,7 +72,7 @@ section.done .item{color:var(--sub)}
 .detail .md-h{font-weight:700;color:var(--ink);border-bottom:1px solid var(--line)}
 .detail strong{font-weight:700}
 .detail code{background:var(--code-bg);padding:0 3px}
-/* detail の ```mermaid の囲み。描けるまで（描けないときも）元のコードを出し、描けたら図に置き換える。図の色は明暗のテーマに合わせて描き分ける */
+/* detail の ``` の囲みは、中身を書かれたまま出す。```mermaid は、描けるまで（描けないときも）元のコードを出し、描けたら図に置き換える。図の色は明暗のテーマに合わせて描き分ける */
 .detail .md-code{margin:0;padding:6px 8px;background:var(--code-bg);font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-x:auto}
 .detail .md-diagram{overflow-x:auto}
 .detail .md-diagram.drawn>.md-code{display:none}
@@ -321,7 +321,7 @@ body.dragging .drop.over{border-color:var(--you)}
     }
     el.appendChild(document.createTextNode(s.slice(last)));
   }
-  // ```mermaid から ``` までは図の元として取っておき、render() の最後の drawDiagrams() が図に描く。閉じていない囲みは、今までどおり文として出す。
+  // ```mermaid から ``` までは図の元として取っておき、render() の最後の drawDiagrams() が図に描く。ほかの ``` の囲みは、中身を書かれたまま 1 つの <pre> で出す。閉じていない囲みは、今までどおり文として出す。
   function markdown(src){
     var root = document.createElement("div");
     root.className = "detail";
@@ -358,11 +358,21 @@ body.dragging .drop.over{border-color:var(--you)}
           continue;
         }
       }
+      if(FENCE_OPEN_RE.test(lines[i])){
+        var close = i + 1;
+        while(close < lines.length && !FENCE_CLOSE_RE.test(lines[close])) close++;
+        if(close < lines.length){
+          para = null; list = null;
+          root.appendChild(text("pre", lines.slice(i + 1, close).join("\n"), "md-code"));
+          i = close;
+          continue;
+        }
+      }
       addLine(lines[i]);
     }
     return root;
   }
-  var MERMAID_OPEN_RE = /^\s*```\s*mermaid\s*$/i, FENCE_CLOSE_RE = /^\s*```\s*$/;
+  var MERMAID_OPEN_RE = /^\s*```\s*mermaid\s*$/i, FENCE_OPEN_RE = /^\s*```[\w+.-]*\s*$/, FENCE_CLOSE_RE = /^\s*```\s*$/;
 
   // mermaid の図。Artifact の表示に mermaid があればそれを使い、無ければ版を固定した cdnjs の mermaid を、図が初めて要るときに 1 回だけ読む。
   // 項目は届くたびに作り直すので、描いた図（SVG の文字列）を元のコードと明暗ごとに覚えておき、作り直しの中ですぐ置き直す（描き直しで図が消えたり、ちらついたりしないように）。
