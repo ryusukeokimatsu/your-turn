@@ -30,6 +30,8 @@
       --board に渡す（あとから書き出し直すと、そのあいだに届いた返事を、進めたものと取り違える）。
       項番（no）は、新しい項目と、項番の無い既存の項目（updatedAt の古い順）にだけ、_seq の lastNo と今ある最大の項番の
       大きいほうの次から振り、_seq の lastNo も書く（振らない回でも、lastNo が今ある最大の項番より小さければ書く）。
+      lastNo を今の値より小さくは書かない。項番の付いた項目があるのに _seq が無い書き出しは一部だけの書き出しと見なし、
+      _seq を書かず、項番を振る項目があれば止める（全件を書き出し直してからやり直す）。
       同じ項番が 2 つ以上の項目にあれば、ID の順で最初の項目に残し、ほかは振り直す。変更に書いた no は書き込みに入れない。振った項番は標準エラーに
       「項番: <ID>=#<番号>, ...」で出す。
   board.py mark-sent --board <フォルダ> [--now <ISO 8601>] [--out <フォルダ>]
@@ -131,7 +133,30 @@ def _assign_numbers(board, out):
     既存の項目は updatedAt の古い順、新しく作る項目は変更に書いた順に振る。2 つのセッションが同じ番号を振って重なった
     項目は、ID の順で最初の 1 つに番号を残し、ほかは振り直す（重なった番号のリンクがどれを開くか定まらないため）。
     _seq の lastNo は、今ある最大の項番より小さければ、振らない回でも書き直す（消えた項目の番号を使い直さないため）。
+
+    項番の付いた項目があるのに _seq が無い書き出しは、一部だけの書き出し（read_db の get や絞った書き出し）と見なす。
+    項番は _seq と同じ書き込みでしか振られないため、全件の書き出しなら _seq もある。一部だけの書き出しでは、
+    今ある最大の項番が分からないので、_seq を書かず、項番を振る必要があれば止める（小さい lastNo で書き戻し、
+    使った番号を振り直さないため）。
     """
+    if SEQ_ID not in board and any(
+        isinstance(item, dict) and _valid_no(item.get("no"))
+        for iid, item in board.items() if not str(iid).startswith("_")
+    ):
+        new = [e["doc_id"] for e in out if e["op"] == "set" and not str(e["doc_id"]).startswith("_")]
+        unnumbered = sorted(
+            iid for iid, item in board.items()
+            if not str(iid).startswith("_") and isinstance(item, dict) and not _valid_no(item.get("no"))
+        )
+        if new or unnumbered:
+            sys.exit(
+                f"書き出しに {SEQ_ID} が無いのに項番の付いた項目があるため、一部だけの書き出しと見なした。"
+                f"項番を振る項目（{', '.join(new + unnumbered)}）があるが、今ある最大の項番が分からず、使った番号と重なる。"
+                f"read_db（limit {READ_DB_EXPORT_CAP}）で全件を書き出し直してから board writes をやり直す"
+                f"（全件でも {SEQ_ID} が無いときは、write_db で {SEQ_ID} に lastNo［今ある最大の項番以上］を set してからやり直す）"
+            )
+        # 重なった項番の振り直しも、全体の最大が分からないので行わない（一部だけでは重なりを判定できない）。
+        return {}
     seq = board.get(SEQ_ID) if isinstance(board.get(SEQ_ID), dict) else {}
     seq_last = seq.get("lastNo") if _valid_no(seq.get("lastNo")) else 0
     last = seq_last
