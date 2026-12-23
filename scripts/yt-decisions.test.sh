@@ -26,7 +26,7 @@ check() {
 
 check "yt.py --version が plugin.json の版番号を返す" \
   "$(python3 -B "$YT" --version)" \
-  "your-turn 7.0.5"
+  "your-turn 7.0.6"
 
 cat >"$WORK/board/pr-o-r-1.json" <<'EOF'
 {
