@@ -1086,6 +1086,128 @@ if(typeof process !== "undefined" && process.stdout){ process.stdout.write(hidde
 JS
 } >"$WORK/runner-noroom.js"
 
+# detail の ```mermaid の囲み: 図の要素に変わる・描き直しでも消えない・構文の誤りはコードのまま残りほかの項目に響かない・明暗で描き分ける
+{ cat "$WORK/harness.js" "$WORK/script.js"; cat <<'JS'
+var __R = [];
+// 結果は 1 行 1 件のタブ区切りで渡すので、値の改行は \n と書いて比べる。
+function __a(name, actual, expected){ var a = String(actual).replace(/\n/g, "\\n"), e = String(expected).replace(/\n/g, "\\n"); __R.push((a === e ? "OK\t" : "NG\t") + name + "\t" + a + "\t" + e); }
+// mermaid の代役。"BROKEN" を含むと構文の誤り、"THROWS" を含むと描く途中で失敗する。
+var __MM = {inits: [], renders: [], parses: 0};
+var __FAKE_MERMAID = {
+  initialize: function(cfg){ __MM.inits.push(cfg); },
+  parse: function(code){ __MM.parses++; return new __SyncThen(code.indexOf("BROKEN") < 0); },
+  render: function(id, code){
+    __MM.renders.push(code);
+    if(code.indexOf("THROWS") >= 0) return new __SyncThen(null, new Error("render failed"), true);
+    return new __SyncThen({svg: "<svg id=\"" + id + "\">" + code + "</svg>"});
+  }
+};
+__GLOBAL.DOMParser = function(){
+  this.parseFromString = function(s){ var el = new __El("svg"); el.nodeName = "svg"; el._src = s; el.setAttribute("viewBox", "0 0 1000 50"); return {documentElement: el, getElementsByTagName: function(){ return []; }}; };
+};
+document.importNode = function(n){ return n; };
+// 読み込めなかった script を外すのを確かめるため、この実行だけ親子の付け外しを持たせる。
+var __append = __El.prototype.appendChild;
+__El.prototype.appendChild = function(c){ c.parentNode = this; return __append.call(this, c); };
+__El.prototype.removeChild = function(c){ this.children = this.children.filter(function(x){ return x !== c; }); c.parentNode = null; return c; };
+var __ROOT_EL = __mk("html", "");
+document.documentElement = __ROOT_EL;
+
+function __rowWith(label){
+  return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && /\bitem\b/.test(x.className || "") && x.textContent.indexOf(label) >= 0; })[0];
+}
+function __diagramsIn(row){ return __walk(row, function(x){ return /\bmd-diagram\b/.test(x.className || ""); }); }
+function __svgsIn(row){ return __walk(row, function(x){ return x.tagName === "SVG"; }); }
+function __codesIn(row){ return __walk(row, function(x){ return x.tagName === "PRE" && /\bmd-code\b/.test(x.className || ""); }).map(function(x){ return x.textContent; }); }
+function __scripts(){ return __walk(__BODY, function(x){ return x.tagName === "SCRIPT"; }); }
+
+var now = new Date().toISOString();
+var flow = "flowchart LR\n  A[窓口] -->|依頼| B[作業]\n  B --> C{CI}";
+__DOCS = {
+  "mm-ok": {title: "図あり", column: "you", ask: "?", detail: "おすすめ: A\n```mermaid\n" + flow + "\n```\n根拠: 図の下の文", choices: ["A"], rank: 1, updatedAt: now},
+  "mm-bad": {title: "誤った図", column: "you", ask: "?", detail: "```mermaid\nflowchart LR\n  A -->BROKEN\n```", choices: ["A"], rank: 2, updatedAt: now},
+  "mm-throw": {title: "描けない図", column: "you", ask: "?", detail: "```mermaid\nTHROWS\n```", choices: ["A"], rank: 3, updatedAt: now},
+  "mm-open": {title: "閉じない囲み", column: "you", ask: "?", detail: "```mermaid\nflowchart LR", choices: ["A"], rank: 4, updatedAt: now},
+  "mm-none": {title: "図なし", column: "you", ask: "?", detail: "- 箇条書き\n- `code`", choices: ["A"], rank: 5, updatedAt: now}
+};
+__emitSnap();
+
+// 1. ライブラリを読む前は、どの囲みもコードのまま出し、固定の版の mermaid を 1 回だけ読みに行く。
+var sc = __scripts();
+__a("mermaid_loads_pinned_once: 図が要るときに、版を固定し integrity 付きの cdnjs の mermaid を 1 回だけ読む",
+  sc.length + "|" + (sc[0] && sc[0].src) + "|" + (sc[0] && /^sha512-/.test(sc[0].integrity)) + "|" + (sc[0] && sc[0].crossOrigin),
+  "1|https://cdnjs.cloudflare.com/ajax/libs/mermaid/13.0.0/mermaid.min.js|true|anonymous");
+__a("mermaid_code_until_loaded: 読み込みの前は、図の囲みを元のコードのまま出す",
+  __codesIn(__rowWith("図あり")).join("") === flow && __svgsIn(__rowWith("図あり")).length === 0, "true");
+
+// 読み込めなかったら、その場はコードのまま。1 分たつまでは読み直さず、たったら次に描くときに読み直す。
+var __realNow = Date.now, __clock = __realNow();
+Date.now = function(){ return __clock; };
+sc[0].onerror();
+__emitSnap();
+var retryEarly = __scripts().length;
+__clock += 61000;
+__emitSnap();
+var scRetry = __scripts();
+__a("mermaid_retries_after_load_failure: 読み込めなかったら、コードのまま出し、1 分たってから次に描くときに読み直す",
+  retryEarly + "|" + scRetry.length + "|" + __codesIn(__rowWith("図あり")).join("") + "|" + __svgsIn(__rowWith("図あり")).length, "0|1|" + flow + "|0");
+Date.now = __realNow;
+sc = scRetry;
+
+window.mermaid = __FAKE_MERMAID;
+sc[0].onload();
+
+// 2. 図の要素に変わる。誤り・失敗・閉じない囲みは、その囲みだけ元のまま。
+var okRow = __rowWith("図あり");
+__a("mermaid_block_becomes_svg: ```mermaid の囲みが図（svg）の要素に変わり、前後の文はそのまま出す",
+  [__svgsIn(okRow).length, /\bdrawn\b/.test(__diagramsIn(okRow)[0].className), __svgsIn(okRow)[0] && __svgsIn(okRow)[0]._src.indexOf(flow) >= 0, okRow.textContent.indexOf("根拠: 図の下の文") >= 0].join("|"),
+  "1|true|true|true");
+var okSvg = __svgsIn(okRow)[0];
+__a("mermaid_wide_diagram_scrolls: 横長の図は、元の幅を上限・字が 7 割を下回らない幅を下限にし、はみ出す分は横にスクロールさせる",
+  okSvg.style.width + "|" + okSvg.style.maxWidth + "|" + okSvg.style.minWidth, "100%|1000px|700px");
+__a("mermaid_strict_and_light: 図は securityLevel strict・明るいテーマで描く",
+  __MM.inits.length + "|" + __MM.inits[0].securityLevel + "|" + __MM.inits[0].theme + "|" + __MM.inits[0].startOnLoad, "1|strict|default|false");
+var badRow = __rowWith("誤った図");
+__a("mermaid_syntax_error_keeps_code: 構文が誤った囲みは図にせず、元のコードのまま残す",
+  [__svgsIn(badRow).length, /\bdrawn\b/.test(__diagramsIn(badRow)[0].className), __codesIn(badRow).join("")].join("|"),
+  "0|false|flowchart LR\n  A -->BROKEN");
+var thRow = __rowWith("描けない図");
+__a("mermaid_render_failure_keeps_code: 描く途中で失敗した囲みも、元のコードのまま残す",
+  __svgsIn(thRow).length + "|" + __codesIn(thRow).join(""), "0|THROWS");
+var opRow = __rowWith("閉じない囲み");
+__a("mermaid_unclosed_fence_is_text: 閉じていない囲みは図にせず、今までどおり文として出す",
+  __diagramsIn(opRow).length + "|" + (opRow.textContent.indexOf("```mermaid") >= 0), "0|true");
+__a("mermaid_errors_do_not_break_others: 誤りや失敗があっても、ほかの項目は出る",
+  __BY_ID["n-you"].textContent + "|" + (__rowWith("図なし").textContent.indexOf("箇条書き") >= 0), "5|true");
+
+// 3. データが更新されて作り直しても、図は覚えたものをすぐ置き直す（描き直さない）。誤りは何度でもコードのまま。
+var rendersBefore = __MM.renders.length;
+__DOCS["mm-none"].ask = "更新した";
+__DOCS["mm-none"].updatedAt = new Date().toISOString();
+__emitSnap();
+var okRow2 = __rowWith("図あり");
+__a("mermaid_survives_rerender: データの更新で行を作り直しても、新しい行に図がすぐ出る（同じ図は描き直さない）",
+  [okRow2 !== okRow, __svgsIn(okRow2).length, __MM.renders.length - rendersBefore, __svgsIn(__rowWith("誤った図")).length, __scripts().length].join("|"),
+  "true|1|0|0|1");
+
+// 4. 図の中身が変わったら、その図だけ描き直す。
+__DOCS["mm-ok"].detail = "```mermaid\nflowchart TD\n  X --> Y\n```";
+__emitSnap();
+__a("mermaid_redraws_changed_code: 図の中身が変わったら、新しい中身で描く",
+  __MM.renders[__MM.renders.length - 1] + "|" + __svgsIn(__rowWith("図あり")).length, "flowchart TD\n  X --> Y|1");
+
+// 5. 暗いテーマに切り替えると、暗い色で描き直す。
+__ROOT_EL.setAttribute("data-theme", "dark");
+var rendersDark = __MM.renders.length;
+__emitSnap();
+__a("mermaid_dark_theme: 暗いテーマでは theme dark で描き直し、図を出す",
+  __MM.inits[__MM.inits.length - 1].theme + "|" + (__MM.renders.length - rendersDark) + "|" + __svgsIn(__rowWith("図あり")).length, "dark|2|1");
+
+__R.push("DONE\tcompleted\tyes\tyes");
+if(typeof process !== "undefined" && process.stdout){ process.stdout.write(__R.join("\n") + "\n"); } else { __R.join("\n"); }
+JS
+} >"$WORK/runner-mermaid.js"
+
 # URL の #<項番> で開くと、その項目の区分と行を開いて送る（前の日の DONE でも出す）
 { echo 'var __HASH = "#3";'; cat "$WORK/harness.js" "$WORK/script.js"; cat <<'JS'
 var __R = [];
@@ -1195,6 +1317,8 @@ if command -v node >/dev/null 2>&1; then
   run_js_suite "node(#項番)" "${hash_out:-}"
   poll_out="$(node "$WORK/runner-poll.js")" || FAILED=1
   run_js_suite "node(polling)" "${poll_out:-}"
+  mermaid_out="$(node "$WORK/runner-mermaid.js")" || FAILED=1
+  run_js_suite "node(mermaid)" "${mermaid_out:-}"
 fi
 if command -v osascript >/dev/null 2>&1; then
   ran_any=1
@@ -1206,6 +1330,8 @@ if command -v osascript >/dev/null 2>&1; then
   run_js_suite "osascript(#項番)" "${jxa_hash:-}"
   jxa_poll="$(osascript -l JavaScript "$WORK/runner-poll.js")" || FAILED=1
   run_js_suite "osascript(polling)" "${jxa_poll:-}"
+  jxa_mermaid="$(osascript -l JavaScript "$WORK/runner-mermaid.js")" || FAILED=1
+  run_js_suite "osascript(mermaid)" "${jxa_mermaid:-}"
 fi
 if [ "$ran_any" -eq 0 ]; then
   if [ "${CI:-}" = "true" ]; then
