@@ -2,6 +2,18 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [7.0.7] - 2026-12-24
+
+### 修正・改善
+- **ボードの項目の説明（`detail`）に書いた mermaid の図を、図として描くようにしました**（[#305](https://github.com/ryusukeokimatsu/your-turn/pull/305)・`skills/board/assets/board.html`）:
+  - 言語に `mermaid` を指定したコードの囲みを、SVG の図として出します。表示側に mermaid が無いときは、版を固定した cdnjs の mermaid 13.0.0 を、図が要るときだけ 1 回読みます（SRI 付き・`securityLevel: "strict"`）。
+  - 項目がデータの更新で描き直されても、図はすぐ出たままです。明暗のテーマに合わせて色を描き分け、狭い画面では横にスクロールします。
+  - 構文が誤っている図や、読み込めなかった図は、その囲みだけコードのまま出します。ほかの項目の表示は止めません。
+- **作業のセッションは、流れ・分岐・前後関係・構成のように図にすると判断が速い内容を、`detail` に mermaid の図で載せるようにしました**（[#305](https://github.com/ryusukeokimatsu/your-turn/pull/305)・`skills/board/references/items.md`・`skills/board/worker.md`）。文章の箇条書きで足りるものまで図にはしません。
+- **`detail` のコードの囲みを、書かれたまま整形して出すようにしました**（[#306](https://github.com/ryusukeokimatsu/your-turn/pull/306)・`skills/board/assets/board.html`）:
+  - これまでは、mermaid 以外のコードの囲みが文として出ていました。そのため、改行と字下げが崩れ、中の `-` や `**` が箇条書きや太字として扱われていました。
+  - 閉じた囲みは、中身を 1 つの整形済みの枠にそのまま出します。閉じていない囲みは、今までどおり文として出します。
+
 ## [7.0.6] - 2026-12-23
 
 ### 修正・改善
