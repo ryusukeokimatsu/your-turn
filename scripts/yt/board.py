@@ -33,7 +33,7 @@
       同じ項番が 2 つ以上の項目にあれば、ID の順で最初の項目に残し、ほかは振り直す。変更に書いた no は書き込みに入れない。振った項番は標準エラーに
       「項番: <ID>=#<番号>, ...」で出す。
   board.py mark-sent --board <フォルダ> [--now <ISO 8601>] [--out <フォルダ>]
-      会話で「答えた」を受けたとき、未処理かつ未ロックの REPLIED 項目を PROCESSING にロックする writes を出す。
+      返事 1 回分の処理の最初に（「Send to Claude」の合図でも会話の「答えた」でも）、未処理かつ未ロックの REPLIED 項目を PROCESSING にロックする writes を出す。
   board.py receipt --board <フォルダ> --sources <ファイル> [--now <ISO 8601>] [--html-synced] [--out <フォルダ>]
       収集の証跡（レシート: どの発生源をいつ確認し、何件見つけ、何件載せたか、未確認の理由は何か）を、
       ボードの _receipt 文書として書き出す JSON を出力する。
@@ -1207,11 +1207,13 @@ def _emit_slim_writes(out, out_dir):
     return True
 
 
-RELEASE_LOCK_SECONDS = 900
-
-
 def mark_sent(args):
-    """会話で「答えた」を受けたとき、未処理かつ未ロックの REPLIED 項目を PROCESSING にする writes を出す。"""
+    """返事 1 回分の処理の最初に、未処理かつ未ロックの REPLIED 項目を PROCESSING にする writes を出す。
+
+    PROCESSING（sentAt・sentRepliedAt）の書き手は窓口だけである（ページの「Send to Claude」は合図だけで書かない）。
+    合図でも会話の「答えた」でも、この writes を write_db で書いてから pending に進む。
+    sentRepliedAt は書き出し時点の repliedAt。書き出しのあとに書き直した返事は sentRepliedAt より新しいので PROCESSING にならず、次の回で読む。
+    """
     board = load_board(args.board)
     now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     now_ep = _parse_iso_epoch(now)

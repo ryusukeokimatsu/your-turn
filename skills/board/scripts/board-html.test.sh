@@ -101,6 +101,10 @@ print("clear_contract=" + ("ok" if clear_contract_ok else "ng"))
 print("rank_contract=" + ("ok" if rank_contract_ok else "ng"))
 print("rec_contract=" + ("ok" if rec_contract_ok else "ng"))
 print("help_html=" + ("ok" if help_html_ok else "ng"))
+# PROCESSING の欄（sentAt・sentRepliedAt）は窓口の board mark-sent だけが書く。ページのコードでは読むだけにする（キーとして書く・代入する行を置かない）
+js_code = "\n".join(l for l in js.splitlines() if not l.strip().startswith("//"))
+hub_writes = re.findall(r"""(?:["']?\b(?:sentAt|sentRepliedAt)\b["']?\s*:(?!:)|\.(?:sentAt|sentRepliedAt)\s*=(?!=)|\[\s*["'](?:sentAt|sentRepliedAt)["']\s*\]\s*=(?!=))""", js_code)
+print("hub_field_writes=" + str(len(hub_writes)))
 PY
 )"
 
@@ -114,6 +118,7 @@ check "聞き方のクリア対象欄が board.py の CLEAR と整合する" "$(
 check "rank・rankReason が board.py の CLEAR に、userAfter・userMovedAt が FORBIDDEN にあり、JS 側でも使われている" "$(val_of rank_contract)" "ok"
 check "おすすめ見出し語が decisions.py と一致する" "$(val_of rec_contract)" "ok"
 check "実 HTML の Help ドロワー初期属性（hidden・aria-expanded・aria-controls）が正しい" "$(val_of help_html)" "ok"
+check "ページのコードは PROCESSING の欄（sentAt・sentRepliedAt）を書かない（窓口の board mark-sent だけが書く）" "$(val_of hub_field_writes)" "0"
 
 # --- 2. ミニ DOM ハーネスによるデータ変換・状態遷移の実働検証
 cat >"$WORK/harness.js" <<'JS'
@@ -951,7 +956,10 @@ __buttons(noRecRow, "OK")[0].trigger("click");
 var noRecChips = __walk(noRecRow, function(x){ return /\breason-chips\b/.test(x.className || ""); });
 __assert("おすすめが無い項目では選択肢押下後も理由チップを作らない", noRecChips.length, "0");
 
-// --- #36 & #47: Send to Claude 後の PROCESSING 表示・操作ロック・30 秒 Release・順序レース防止 ---
+// --- #291: Send to Claude は合図だけで状態を変えない。PROCESSING は窓口の mark-sent（sentAt・sentRepliedAt）だけで出る ---
+function __sepsOf(label){ return __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf(label) >= 0; }); }
+function __sendBtns(re){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && (re || /^Send to Claude/).test(x.textContent); }); }
+function __rowWith(label){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf(label) >= 0; })[0]; }
 var pNow = new Date().toISOString();
 var pRep1 = "2026-12-10T01:00:00Z";
 var pRep2 = "2026-12-10T01:05:00Z";
@@ -960,170 +968,88 @@ __DOCS = {
   "p-2": {title: "送る項目 2", column: "you", rank: 2, rankReason: "r", ask: "?", choices: ["X"], reply: "X", repliedAt: pRep2, handledAt: "", updatedAt: pNow, replies: [{repliedAt: pRep2, reply: "X", replyNote: ""}]}
 };
 __emitSnap();
-var sb0 = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0];
-sb0.trigger("click");
+var patchesBeforeSend = __PATCHES.length;
+var sentBefore = __ROOM_SENT.length;
+__sendBtns()[0].trigger("click");
+var sendSay = __BY_ID["status"].textContent;
 __emitSnap();
-var pSeps = __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf("PROCESSING") >= 0; });
-var rSepsAfter = __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf("REPLIED") >= 0; });
-__assert("sent_item_shows_processing_after_rerender: 送ったあと再描画しても PROCESSING に出て REPLIED は消える",
-  pSeps.length + "|" + rSepsAfter.length, "1|0");
+var sendMsg = __ROOM_SENT[__ROOM_SENT.length - 1];
+__assert("send_only_signals: Send to Claude は合図（items に REPLIED の ID）を送るだけで db に書かず、REPLIED のまま、ボタンもまた押せる",
+  [__ROOM_SENT.length - sentBefore, sendMsg.data.kind, sendMsg.data.items.join(","), __PATCHES.length - patchesBeforeSend, __sepsOf("REPLIED").length, __sepsOf("PROCESSING").length, __sendBtns()[0].disabled, !!__DOCS["p-1"].sentAt].join("|"),
+  "1|your-turn-replied|p-1,p-2|0|1|0|false|false");
+__assert("send_message_says_claude_moves_to_processing: 送ったあとの表示は、窓口が始めたら PROCESSING に移ると案内する",
+  /PROCESSING when it starts/.test(sendSay), "true");
 
-var p1Row = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("送る項目 1") >= 0; })[0];
+// 窓口が mark-sent で p-1 をロックした。
+__DOCS["p-1"].sentAt = pNow;
+__DOCS["p-1"].sentRepliedAt = pRep1;
+__emitSnap();
+var p1Row = __rowWith("送る項目 1");
 var p1Ta = __walk(p1Row, function(x){ return x.tagName === "TEXTAREA"; })[0];
-var p1Save = __buttons(p1Row, "Save reply")[0];
-var p1Undo = __buttons(p1Row, "Undo reply");
-var p1ChoiceA = __buttons(p1Row, "A")[0];
-var p1RelEarly = __buttons(p1Row, "Release");
-__assert("processing_item_disables_reply_undo_and_send: 処理中は選択肢・補足・Save reply が無効で Undo reply も 30 秒前の Release も出ない",
-  [p1ChoiceA.disabled, p1Ta.disabled, p1Save.disabled, p1Undo.length, p1RelEarly.length].join("|"), "true|true|true|0|0");
+__assert("hub_lock_shows_processing_and_locks_editing: 窓口の印で PROCESSING に出て、選択肢・補足・Save reply が無効、Undo reply も Release も出ない",
+  [__sepsOf("PROCESSING").length, __buttons(p1Row, "A")[0].disabled, p1Ta.disabled, __buttons(p1Row, "Save reply")[0].disabled, __buttons(p1Row, "Undo reply").length, __sendBtns(/^Release/).length].join("|"),
+  "1|true|true|true|0|0");
+__assert("send_count_excludes_processing_items: Send to Claude (N) の件数に処理中の項目を含めない", __sendBtns()[0].textContent, "Send to Claude (1)");
+var patchesBeforeResend = __PATCHES.length;
+__sendBtns()[0].trigger("click");
+__assert("processing_has_no_resend_button_and_send_skips_it: PROCESSING の区切りに送り直しのボタンは無く、Send to Claude の合図は REPLIED の項目だけを運び db に書かない",
+  [__sendBtns(/^Send again/).length, __ROOM_SENT[__ROOM_SENT.length - 1].data.items.join(","), __PATCHES.length - patchesBeforeResend].join("|"),
+  "0|p-2|0");
 
-__DOCS["p-3"] = {title: "追加返事 3", column: "you", rank: 3, rankReason: "r", ask: "?", choices: ["Y"], reply: "Y", repliedAt: "2026-12-10T01:10:00Z", handledAt: "", updatedAt: pNow};
+__DOCS["p-1"].handledAt = pRep1;
 __emitSnap();
-var sb1 = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0];
-__assert("send_count_excludes_processing_items: Send to Claude (N) の件数に処理中の項目を含めない", sb1.textContent, "Send to Claude (1)");
+__assert("handled_releases_processing: 窓口が handledAt を進めると PROCESSING から抜けて操作できる",
+  [__sepsOf("PROCESSING").length, __buttons(__rowWith("送る項目 1"), "Save reply")[0].disabled].join("|"), "0|false");
 
-__DOCS["p-1"].sentAt = new Date(Date.now() - 16 * 60 * 1000).toISOString();
-__emitSnap();
-var p1RowStuck = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("送る項目 1") >= 0; })[0];
-__buttons(p1RowStuck, "Release")[0].trigger("click");
-var sbAfterRel = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0];
-__assert("stuck_processing_can_be_released: 30 秒超過で Release が出現し、押すと REPLIED に戻って送信件数に入る",
-  [__DOCS["p-1"].sentAt, sbAfterRel.textContent].join("|"), "|Send to Claude (2)");
-
-__DOCS["p-2"].handledAt = pRep2;
-__emitSnap();
-var p2RowUnlocked = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("送る項目 2") >= 0; })[0];
-__assert("handled_releases_processing: 窓口が handledAt を進めると PROCESSING から通常 TODO に戻り操作可能になる",
-  __buttons(p2RowUnlocked, "Save reply")[0].disabled, "false");
-
-// #47-3: send_after_undo_marks_saved_reply（返事 A → 返事 B → B を Undo → Send で印が A の repliedAt になる）
-__DOCS = {
-  "u-1": {title: "Undo直後送信", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A", "B"], reply: "B", replyId: "rb", repliedAt: "2026-12-10T02:05:00Z", handledAt: "", updatedAt: pNow,
-    replies: [{replyId: "ra", repliedAt: "2026-12-10T02:00:00Z", reply: "A", replyNote: ""}, {replyId: "rb", repliedAt: "2026-12-10T02:05:00Z", reply: "B", replyNote: ""}]}
-};
-__emitSnap();
-var u1Row = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("Undo直後送信") >= 0; })[0];
-__buttons(u1Row, "Undo reply")[0].trigger("click");
-var sbAfterUndo = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0];
-sbAfterUndo.trigger("click");
-__DOCS["u-1"].handledAt = "2026-12-10T02:00:00Z";
-__emitSnap();
-var pSepsAfterUndoHandle = __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf("PROCESSING") >= 0; });
-__assert("send_after_undo_marks_saved_reply: B を Undo した直後に送っても印は残った A になり、窓口が A を handled にすればロックが解ける",
-  [__DOCS["u-1"].sentRepliedAt, pSepsAfterUndoHandle.length].join("|"), "2026-12-10T02:00:00Z|0");
-
-// #47-4: mark_save_failure_does_not_allow_resend（db への印の保存に失敗したら合図自体を送らない）
-__DOCS = {
-  "f-1": {title: "保存失敗送信", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T03:00:00Z", handledAt: "", updatedAt: pNow}
-};
-__emitSnap();
-var roomBeforeFail = __ROOM_SENT.length;
-__FAIL_NEXT_UPDATE = true;
-__walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0].trigger("click");
-__assert("mark_save_failure_does_not_allow_resend: 印の db 保存に失敗したら窓口へ合図を送らない",
-  __ROOM_SENT.length - roomBeforeFail, "0");
-
-// #47-2: late_send_success_keeps_newer_send（1 回目の送信完了通知が Release ＆再送の後に遅れて返っても新しい sentAt を巻き戻さない）
-var deferredRoomOk = null;
-var origSendFn = __ROOM.sendToClaudeSession;
-__ROOM.sendToClaudeSession = function(data, opts){
-  __ROOM_SENT.push({data: data, opts: opts});
-  if(!deferredRoomOk){
-    return {then: function(ok){ deferredRoomOk = ok; }};
-  }
-  return new __SyncThen(true);
-};
-__DOCS = {
-  "l-1": {title: "遅延応答", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T04:00:00Z", handledAt: "", updatedAt: pNow}
-};
-__emitSnap();
-__walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0].trigger("click");
-__DOCS["l-1"].sentAt = new Date(Date.now() - 16 * 60 * 1000).toISOString();
-__emitSnap();
-var l1Row = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("遅延応答") >= 0; })[0];
-__buttons(l1Row, "Release")[0].trigger("click");
-__walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); })[0].trigger("click");
-var newerSentAt = __DOCS["l-1"].sentAt;
-if(deferredRoomOk) deferredRoomOk(true);
-__ROOM.sendToClaudeSession = origSendFn;
-__assert("late_send_success_keeps_newer_send: 1 回目の送信成功が遅れて届いても Release 後の再送の新しい sentAt を上書きしない",
-  __DOCS["l-1"].sentAt === newerSentAt && !!newerSentAt, "true");
-
-// --- Send to Claude の確認ダイアログで Cancel（resolve するが送られない）・reject・onStatus failed のロック解除 ---
-function __sepsOf(label){ return __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf(label) >= 0; }); }
-function __sendBtns(){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send to Claude/.test(x.textContent); }); }
-function __relBtns(){ return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Release/.test(x.textContent); }); }
-function __cState(id){ return [__DOCS[id].sentAt ? "locked" : "free", __sepsOf("PROCESSING").length, __sepsOf("REPLIED").length, __sendBtns().length, __relBtns().length].join("|"); }
+// 送信の確認ダイアログで Cancel（resolve するが送られない）・reject・onStatus failed: どれも状態は変わらず、もう一度送れる。
 var origSend2 = __ROOM.sendToClaudeSession;
-var lastOpts = null;
-
-// 1. Cancel 相当: {to: "pane"} で resolve し、onStatus は呼ばれない。
-__ROOM.sendToClaudeSession = function(data, opts){ lastOpts = opts; __ROOM_SENT.push({data: data}); return new __SyncThen({to: "pane"}); };
+function __cState(id){ return [__DOCS[id].sentAt ? "locked" : "free", __sepsOf("PROCESSING").length, __sepsOf("REPLIED").length, __sendBtns().length, __sendBtns().length ? __sendBtns()[0].disabled : "-"].join("|"); }
+__ROOM.sendToClaudeSession = function(data, opts){ __ROOM_SENT.push({data: data}); return new __SyncThen({to: "pane"}); };
 __DOCS = {"c-1": {title: "取り消し送信", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T05:00:00Z", handledAt: "", updatedAt: pNow}};
 __emitSnap();
 __sendBtns()[0].trigger("click");
-var cancelSay = __BY_ID["status"].textContent;
 __emitSnap();
-var cancelLocked = __cState("c-1");
-__assert("cancel_resolve_keeps_processing: Cancel 相当で resolve すると PROCESSING になり、30 秒たつまで Release も送信ボタンも出ない",
-  cancelLocked, "locked|1|0|0|0");
-var cancelRowHint = /if you cancelled, Release appears/.test(__walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("取り消し送信") >= 0; })[0].textContent);
-__assert("cancel_resolve_message_mentions_release: resolve 後の表示と PROCESSING の行は Cancel の場合も正しい（Release を案内する）",
-  /cancelled, use Release/.test(cancelSay) + "|" + cancelRowHint, "true|true");
-__DOCS["c-1"].sentAt = new Date(Date.now() - 31 * 1000).toISOString();
-__emitSnap();
-var cancelReleasable = __cState("c-1");
-__assert("cancel_processing_sep_has_release_after_30s: 30 秒過ぎると PROCESSING の区切りに Release が出る（区切りと行の 2 つ）",
-  cancelReleasable + "|" + __relBtns()[0].textContent, "locked|1|0|0|2|Release (1)");
-__relBtns()[0].trigger("click");
-var cancelReleased = __cState("c-1");
-__assert("cancel_release_returns_to_replied: 区切りの Release を押すと DB の印が消え、REPLIED と送信ボタンに戻る",
-  cancelReleased + "|" + __DOCS["c-1"].sentRepliedAt, "free|0|1|1|0|");
+__assert("cancel_keeps_replied: Cancel 相当で resolve しても REPLIED のままで、送信ボタンをまた押せる", __cState("c-1"), "free|0|1|1|false");
 
-// 2. reject: 自動で REPLIED に戻る。
 __ROOM.sendToClaudeSession = function(data, opts){ return new __SyncThen(null, {code: "claude_unavailable"}, true); };
 __DOCS = {"r-1": {title: "失敗送信", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T06:00:00Z", handledAt: "", updatedAt: pNow}};
 __emitSnap();
 __sendBtns()[0].trigger("click");
-__emitSnap();
-__assert("reject_unlocks_automatically: reject したら DB の印を消して REPLIED と送信ボタンに戻す",
-  __cState("r-1"), "free|0|1|1|0");
+__assert("reject_keeps_replied: reject したら理由を出し、REPLIED のまま送信ボタンを戻す",
+  __cState("r-1") + "|" + /claude_unavailable/.test(__BY_ID["status"].textContent), "free|0|1|1|false|true");
 
-// 3. onStatus の failed: resolve のあとに failed が届いたら自動で戻す。
 var statusCb = null;
 __ROOM.sendToClaudeSession = function(data, opts){ statusCb = opts && opts.onStatus; return new __SyncThen({to: "session", id: "s1"}); };
 __DOCS = {"s-1": {title: "状態失敗送信", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T07:00:00Z", handledAt: "", updatedAt: pNow}};
 __emitSnap();
 __sendBtns()[0].trigger("click");
-__emitSnap();
-var beforeFailed = __cState("s-1");
-statusCb({state: "working"});
 statusCb({state: "sent"});
-__emitSnap();
-var afterSent = __cState("s-1");
 statusCb({state: "failed", reason: "refused"});
-var failedSay = __BY_ID["status"].textContent;
-__emitSnap();
-__assert("onstatus_failed_unlocks_automatically: working・sent では PROCESSING のまま、failed で DB の印を消して REPLIED と送信ボタンに戻す",
-  [typeof statusCb, beforeFailed, afterSent, __cState("s-1"), /refused/.test(failedSay)].join(" "), "function locked|1|0|0|0 locked|1|0|0|0 free|0|1|1|0 true");
-
-// 4. 古い failed は、Release と再送のあとの新しい印を消さない。
-var cbs = [];
-__ROOM.sendToClaudeSession = function(data, opts){ cbs.push(opts.onStatus); return new __SyncThen({to: "session", id: "s" + cbs.length}); };
-__DOCS = {"o-1": {title: "古い失敗", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T08:00:00Z", handledAt: "", updatedAt: pNow}};
-__emitSnap();
-__sendBtns()[0].trigger("click");
-__DOCS["o-1"].sentAt = new Date(Date.now() - 31 * 1000).toISOString();
-__emitSnap();
-__relBtns()[0].trigger("click");
-var __t0 = Date.now(); while(Date.now() === __t0){} // 1 回目と同じミリ秒の印にしない
-__sendBtns()[0].trigger("click");
-var newer = __DOCS["o-1"].sentAt;
-cbs[0]({state: "failed", reason: "unavailable"});
-__emitSnap();
-__assert("stale_onstatus_failed_keeps_newer_send: 1 回目の failed が Release と再送のあとに届いても新しい印を消さない",
-  __DOCS["o-1"].sentAt === newer && !!newer, "true");
+__assert("onstatus_failed_keeps_replied: onStatus の failed で理由を出し、REPLIED のまま送信ボタンを戻す",
+  [typeof statusCb, __cState("s-1"), /refused/.test(__BY_ID["status"].textContent)].join("|"), "function|free|0|1|1|false|true");
 __ROOM.sendToClaudeSession = origSend2;
+
+// 旧版のページが付けた印（handled の前に残った sentAt）: PROCESSING に出たまま。窓口の次の回（合図か「答えた」）の pending が読む。
+__DOCS = {"m-1": {title: "旧版の印", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T09:00:00Z", handledAt: "", sentAt: "2026-12-10T09:01:00Z", sentRepliedAt: "2026-12-10T09:00:00Z", updatedAt: pNow}};
+__emitSnap();
+__assert("legacy_page_lock_shows_processing: 旧版の印が残った項目は PROCESSING に出て、ページは印を消さない",
+  __sepsOf("PROCESSING").length + "|" + __DOCS["m-1"].sentAt, "1|2026-12-10T09:01:00Z");
+
+// Undo reply と Save reply も sentAt・sentRepliedAt を書かない（古い印が残っていても消さず、窓口の mark-sent に任せる）。
+__DOCS = {"w-1": {title: "古い印つき", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A", "B"], reply: "B", replyId: "rb", repliedAt: "2026-12-10T10:05:00Z", handledAt: "2026-12-10T10:00:00Z", sentAt: "2026-12-10T10:00:30Z", sentRepliedAt: "2026-12-10T10:00:00Z", updatedAt: pNow,
+  replies: [{replyId: "ra", repliedAt: "2026-12-10T10:00:00Z", reply: "A", replyNote: ""}, {replyId: "rb", repliedAt: "2026-12-10T10:05:00Z", reply: "B", replyNote: ""}]}};
+__emitSnap();
+__buttons(__rowWith("古い印つき"), "Undo reply")[0].trigger("click");
+var w1Row = __rowWith("古い印つき");
+__buttons(w1Row, "A")[0].trigger("click");
+__buttons(w1Row, "Save reply")[0].trigger("click");
+__assert("undo_and_save_keep_hub_fields: Undo reply と Save reply のあとも古い印はそのままで、新しい返事は PROCESSING にならない",
+  [__DOCS["w-1"].sentAt, __sepsOf("PROCESSING").length, __sepsOf("REPLIED").length].join("|"), "2026-12-10T10:00:30Z|0|1");
+
+// 正本の決まり: ページはどの操作でも sentAt・sentRepliedAt を書かない（このスイートで出た全部の書き込みを見る）。
+var pageWroteHubFields = __PATCHES.filter(function(p){ return "sentAt" in p.patch || "sentRepliedAt" in p.patch; }).map(function(p){ return p.id; });
+__assert("page_never_writes_processing_fields: ページの書き込みに sentAt・sentRepliedAt が 1 件も無い",
+  pageWroteHubFields.length + ":" + pageWroteHubFields.join(","), "0:");
 
 __OUT.push("DONE\tcompleted\tyes\tyes");
 
@@ -1252,7 +1178,8 @@ __walk(__BY_ID["col-you"], function(x){ return x.tagName === "BUTTON" && /^Send 
 if(typeof resolveStaleGet === "function") resolveStaleGet();
 var pollProc = __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf("PROCESSING") >= 0; }).length;
 var pollRep = __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf("REPLIED") >= 0; }).length;
-var pollOut = (pollProc === 1 && pollRep === 0 ? "OK" : "NG") + "\tstale_read_does_not_unlock_processing: 送信前に始めた古い読み直しが遅れて返っても PROCESSING を維持する\t" + pollProc + "|" + pollRep + "\t1|0";
+var pollGot = pollProc + "|" + pollRep + "|" + !!__DOCS["poll-1"].sentAt;
+var pollOut = (pollGot === "0|1|false" ? "OK" : "NG") + "\tpolling_send_keeps_replied: ポーリング表示でも Send to Claude は db に書かず、古い読み直しが遅れて返っても REPLIED のまま\t" + pollGot + "\t0|1|false";
 if(typeof process !== "undefined" && process.stdout){ process.stdout.write(pollOut + "\nDONE\tcompleted\tyes\tyes\n"); } else { pollOut + "\nDONE\tcompleted\tyes\tyes"; }
 JS
 } >"$WORK/runner-poll.js"

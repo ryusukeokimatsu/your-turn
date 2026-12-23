@@ -1329,9 +1329,32 @@ ms_bad_mix="$(jq -nc --arg s "$ms_now" '{session_id:"bms",tool_name:"Artifact",t
 ms_bg_relock="$(BOARD_GUARD_BOARD_ID=bms BOARD_GUARD_STATE_DIR="$WORK/guard-ms" python3 -B "$YT" hook board-guard <<<"$ms_bad_relock" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
 ms_bg_forge="$(BOARD_GUARD_BOARD_ID=bms BOARD_GUARD_STATE_DIR="$WORK/guard-ms" python3 -B "$YT" hook board-guard <<<"$ms_bad_forge" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
 ms_bg_mix="$(BOARD_GUARD_BOARD_ID=bms BOARD_GUARD_STATE_DIR="$WORK/guard-ms" python3 -B "$YT" hook board-guard <<<"$ms_bad_mix" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
-check "mark-sent は未処理・未ロックの REPLIED 項目だけを PROCESSING にロックし（15 分経過済みの既存ロックは延長せず）、偽装 sentRepliedAt・再ロック・他欄混在は deny する" \
+check "mark-sent は未処理・未ロックの REPLIED 項目だけを PROCESSING にロックし（既存のロックは延長せず）、偽装 sentRepliedAt・再ロック・他欄混在は deny する" \
   "$(jq -r '[length, .[0].doc_id, .[0].data.sentRepliedAt] | join("|")' <<<"$ms_out")|${ms_bg}|${ms_bg_relock}|${ms_bg_forge}|${ms_bg_mix}" \
   "1|item-unlocked|2026-12-18T01:00:00Z|none|deny|deny|deny" yes
+
+# --- #291: 合図でも「答えた」でも、窓口は最初に mark-sent でロックし、ロック時点の最新を読む。2 回目の合図は処理済みで飛ばす ---
+R291="$WORK/r291-board"
+mkdir -p "$R291"
+cat >"$R291/item-a.json" <<'EOF'
+{"title":"返事を書き直した項目","column":"you","ask":"進める？","choices":["A","B"],"reply":"B","repliedAt":"2026-12-18T02:05:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-18T02:00:00Z","reply":"A","replyNote":""},{"repliedAt":"2026-12-18T02:05:00Z","reply":"B","replyNote":""}]}
+EOF
+r291_ms="$(python3 -B "$YT" board mark-sent --board "$R291" --now "$ms_now")"
+r291_plan="$(YOUR_TURN_STATE_DIR="$WORK/r291-state" python3 -B "$YT" board pending --board "$R291" --plan)"
+check "#291: 送ってから書き出しまでに書き直した返事は、mark-sent がその最新の repliedAt でロックし、pending も同じ最新を読む" \
+  "$(jq -r '.[0].data.sentRepliedAt' <<<"$r291_ms")|$(jq -r '[.count, .items[0].replies[-1].reply] | join("|")' <<<"$r291_plan")" \
+  "2026-12-18T02:05:00Z|1|B" yes
+# 1 回目の処理が handled まで書いたあとの書き出し（2 回目の合図）
+jq -c '. + {"sentAt":"2026-12-18T02:06:00Z","sentRepliedAt":"2026-12-18T02:05:00Z","handledAt":"2026-12-18T02:05:00Z"}' "$R291/item-a.json" >"$R291/item-a.json.new" && mv "$R291/item-a.json.new" "$R291/item-a.json"
+r291_ms2="$(python3 -B "$YT" board mark-sent --board "$R291" --now "$ms_now")"
+r291_plan2="$(YOUR_TURN_STATE_DIR="$WORK/r291-state" python3 -B "$YT" board pending --board "$R291" --plan)"
+check "#291: 2 回目の合図では mark-sent も pending も処理済みの返事を飛ばす" \
+  "$(jq -r 'length' <<<"$r291_ms2")|$(jq -r '.count' <<<"$r291_plan2")" "0|0" yes
+# 処理中（ロック済み・未 handled）に書き出しより後で書き直された返事は、次の回の mark-sent が新しい repliedAt でロックし直す
+jq -c '. + {"reply":"A","repliedAt":"2026-12-18T02:10:00Z"}' "$R291/item-a.json" >"$R291/item-a.json.new" && mv "$R291/item-a.json.new" "$R291/item-a.json"
+r291_ms3="$(python3 -B "$YT" board mark-sent --board "$R291" --now "$ms_now")"
+check "#291: 前の回のロックより新しい返事は、次の回の mark-sent がその repliedAt でロックし直す" \
+  "$(jq -r '[length, .[0].data.sentRepliedAt] | join("|")' <<<"$r291_ms3")" "1|2026-12-18T02:10:00Z" yes
 
 # --- #265: 同じ書き出しから並行して作った 2 つの board writes の項番・url 衝突遮断と、既存 url 項目の自動統合 ---
 C265_DIR="$WORK/c265-board"
