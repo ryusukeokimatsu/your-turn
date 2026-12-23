@@ -351,4 +351,14 @@ check "Issue#176: 14 日以上動きのない ON HOLD 項目を長期保留と�
 check "Issue#176: 14 日未満の ON HOLD 項目は長期保留に挙げない" "$out176_d" "issue-o-r-177: 2026-12-10 から" no
 check "Issue#176: ON HOLD に紐づくセッション ID を確認対象として挙げる" "$out176_d" "pr-o-r-176: session_hold_176" yes
 
+# 人が行う操作（userAction）が残るのに TODO に無い項目を missing で知らせる
+mkdir -p "$WORK/board-ua"
+echo '{"column":"waiting","title":"ua","ask":"マージ待ち","waitFor":"CI","userAction":"スレッドを resolve する"}' >"$WORK/board-ua/pr-o-r-90.json"
+echo '{"column":"you","title":"ub","ask":"スレッドを resolve する","userAction":"スレッドを resolve する"}' >"$WORK/board-ua/pr-o-r-91.json"
+echo '{"column":"you","title":"uc","ask":"返事を待つ","userAction":"設定を開く"}' >"$WORK/board-ua/pr-o-r-92.json"
+out_ua="$(python3 -B "$YT" check missing --board "$WORK/board-ua" --issues "$WORK/empty-issues.txt")"
+check "userAction が残る WAITING の項目を missing に出す" "$out_ua" "人の操作が TODO に無い: pr-o-r-90" yes
+check "userAction を ask に書いた TODO の項目は出さない" "$out_ua" "pr-o-r-91" no
+check "userAction が ask に無い TODO の項目を missing に出す" "$out_ua" "人の操作が TODO に無い: pr-o-r-92" yes
+
 exit "$FAILED"

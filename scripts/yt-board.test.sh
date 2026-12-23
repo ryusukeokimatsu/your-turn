@@ -1618,4 +1618,34 @@ check "v5.0.6-6: 同PR別質問TODO・waitFor別PR待ち・非DONE削除・番�
   "<$([ "$v506_samepr_rc" -ne 0 ] && echo blocked || echo leaked)|$([ "$v506_waitpr_rc" -ne 0 ] && echo blocked || echo leaked)|${v506_del_act_bg}|${v506_arc2_with_chg:-none}|${v506_arc2_standalone}>" \
   "<blocked|blocked|deny|none|legacy-no-num>" yes
 
+# 人が行う操作（userAction）が残る項目は TODO に置き、ask にその操作を書く（窓口が会話でだけ伝えて WAITING に置く漏れを止める）
+UA="$WORK/board-ua"
+mkdir -p "$UA"
+echo '{"title":"PR UA","column":"waiting","ask":"リリース待ち","waitFor":"https://github.com/o/a/pull/9","url":"https://github.com/o/a/pull/9","handledAt":"","updatedAt":"2026-12-02T05:00:00Z"}' >"$UA/pr-o-a-9.json"
+echo '{"title":"PR UB","column":"you","ask":"スレッドを resolve する","choices":["済んだ"],"userAction":"スレッドを resolve する","rank":1,"rankReason":"リリース順の先頭","url":"https://github.com/o/a/pull/10","handledAt":"","updatedAt":"2026-12-02T05:00:00Z"}' >"$UA/pr-o-a-10.json"
+echo '{"pr-o-a-9": {"userAction": "レビュースレッドを resolve する"}}' >"$WORK/ua-wait.json"
+ua_wait="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-wait.json" --now 2026-12-02T06:00:00Z 2>&1)"; ua_wait_rc=$?
+check "userAction: 人の操作が残るのに WAITING のまま書くと止める" "$ua_wait_rc:$ua_wait" "が残る項目は TODO に置く" yes
+echo '{"chat-ua-new": {"title":"新規","column":"waiting","ask":"待つ","waitFor":"2026-12-24","userAction":"設定を開く"}}' >"$WORK/ua-new-wait.json"
+python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-new-wait.json" >/dev/null 2>&1; ua_new_rc=$?
+check "userAction: 新しい項目でも WAITING に置くと止める" "$ua_new_rc" "0" no
+echo '{"pr-o-a-9": {"column":"you","ask":"マージを待つ","detail":"","choices":["済んだ"],"rank":1,"rankReason":"リリース順の先頭","userAction":"レビュースレッドを resolve する"}}' >"$WORK/ua-ask.json"
+ua_ask="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-ask.json" 2>&1)"; ua_ask_rc=$?
+check "userAction: TODO でも ask にその操作が無ければ止める" "$ua_ask_rc:$ua_ask" "ask にその操作をそのまま書く" yes
+echo '{"pr-o-a-9": {"column":"you","ask":"レビュースレッドを resolve する","detail":"","choices":["済んだ"],"rank":1,"rankReason":"リリース順の先頭","userAction":"レビュースレッドを resolve する"}}' >"$WORK/ua-ok.json"
+ua_ok_err="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-ok.json" 2>&1 >/dev/null)"; ua_ok_rc=$?
+check "userAction: TODO に置き ask に操作を書けば通る" "$ua_ok_rc" "0" yes
+check "userAction: 報告用に残った操作を標準エラーに出す" "$ua_ok_err" "ユーザーの操作: pr-o-a-9=レビュースレッドを resolve する" yes
+echo '{"pr-o-a-10": {"column":"waiting","ask":"マージを待つ","detail":"","waitFor":"https://github.com/o/a/pull/10"}}' >"$WORK/ua-sticky.json"
+python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-sticky.json" >/dev/null 2>&1; ua_sticky_rc=$?
+check "userAction: 列を移すだけでは消えず、空にしないまま WAITING に移すと止める" "$ua_sticky_rc" "0" no
+echo '{"pr-o-a-10": {"column":"waiting","ask":"マージを待つ","detail":"","waitFor":"https://github.com/o/a/pull/10","userAction":""}}' >"$WORK/ua-clear.json"
+python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-clear.json" >/dev/null 2>&1; ua_clear_rc=$?
+check "userAction: 済んで空にすれば WAITING に移せる" "$ua_clear_rc" "0" yes
+
+echo '{"title":"PR UF","column":"you","ask":"スレッドを resolve する","choices":["済んだ"],"userAction":"スレッドを resolve する","rank":1,"rankReason":"r","session":"session_x","url":"https://github.com/o/a/pull/11","reply":"済んだ","replyNote":"対応済み","repliedAt":"2026-12-02T05:30:00Z","handledAt":"","updatedAt":"2026-12-02T05:00:00Z"}' >"$UA/pr-o-a-11.json"
+echo '{"pr-o-a-11": {"forwarded": true}}' >"$WORK/ua-fwd.json"
+ua_fwd_err="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-fwd.json" 2>&1 >/dev/null)"
+check "userAction: 作業のセッションへ中継しただけの書き込みでは、済んだと返した操作を残りとして出さない" "$ua_fwd_err" "ユーザーの操作: pr-o-a-11" no
+
 exit "$FAILED"
