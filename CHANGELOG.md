@@ -2,6 +2,15 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [7.0.4] - 2026-12-23
+
+### 修正・改善
+- **ボードの「Send to Claude」は窓口に合図を送るだけになり、PROCESSING は窓口が処理を始めたときだけ出るようにしました**（[#292](https://github.com/ryusukeokimatsu/your-turn/pull/292)・`skills/board/assets/board.html`・`skills/board/playbooks/answer.md`・`skills/board/SKILL.md`・`skills/board/worker.md`）:
+  - これまではページが送る前に項目を PROCESSING にしていたため、確認ダイアログで Cancel すると PROCESSING のまま残りました。いまは送っても項目の状態は変わらず、Cancel や送信の失敗のあとも REPLIED のまま、もう一度送れます。
+  - `Release` ボタン（行ごとと `Release (N)`）と 30 秒の待ちを外しました。PROCESSING のまま止まった項目（旧版のページが付けた印を含む）は、窓口が次の回で読みます。REPLIED があれば「Send to Claude」、無ければ会話の「答えた」で進みます。
+  - 窓口は、合図でも「答えた」でも、最初に `yt.py board mark-sent` で PROCESSING にしてから返事を読みます。ロックしたあとに書き出し直すので、ロックの直前にページで取り消した返事や書き直した返事を、古い内容のまま進めません。前の回のロックが残る項目は、元の置き場で済んでいないかを確かめてから進めます。
+  - 状態ごとの書き手（REPLIED はページ、PROCESSING・Dispatched・済みは窓口）の表を、`board.html` の冒頭コメントに置きました。
+
 ## [7.0.3] - 2026-12-23
 
 ### 修正・改善
