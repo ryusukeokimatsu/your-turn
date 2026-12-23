@@ -28,10 +28,10 @@ cp ~/.your-turn/state/decisions-*.jsonl ~/your-turn-backup/
 2. `claude plugin uninstall your-turn@your-turn` を実行します（不要なら `claude plugin marketplace remove your-turn` も実行します）。`setup` で `~/.claude/settings.json` に `autoMode.environment` の `**YOUR TURN!!! board**` 行（および `permissions.defaultMode: "auto"`）を追加していた場合は、`~/.claude/settings.json` から該当箇所を削除・復元します。
 3. 手元の設定と状態を削除します。GitHub・Linear・Slack などの連携先にプラグイン固有のデータは残りません。
    - `~/.your-turn/config/`: `config.json` と `profile.md`
-   - `~/.your-turn/state/`: ボード写しと `board-guard` 排他ロック（`board-snapshots/`）、判断履歴（`decisions-*.jsonl`）、`retro-state.json`、`item-snapshots.json`、`.decisions.lock`、未 push 検知状態（`stop-check/`）、停止ログ（`stop-log.jsonl`）
+   - `~/.your-turn/state/`: ボード写しと `board-guard` 排他ロック（`board-snapshots/`）、判断履歴（`decisions-*.jsonl`）、`retro-state.json`、`item-snapshots.json`、`.decisions.lock`、未 push 検知状態（`stop-check/`）、停止ログ（`stop-log.jsonl`）、窓口のセッション ID（`hub.json`）
    - `~/.your-turn/` 配下（`retro/` や `state/retro/` など）に置いた振り返りメモを残して設定と内部状態だけ消すとき:
      ```bash
-     rm -rf ~/.your-turn/config ~/.your-turn/state/board-snapshots ~/.your-turn/state/stop-check ~/.your-turn/state/retro-state.json ~/.your-turn/state/item-snapshots.json ~/.your-turn/state/.decisions.lock ~/.your-turn/state/stop-log.jsonl && find ~/.your-turn/state -maxdepth 1 -name 'decisions-*.jsonl' -delete
+     rm -rf ~/.your-turn/config ~/.your-turn/state/board-snapshots ~/.your-turn/state/stop-check ~/.your-turn/state/retro-state.json ~/.your-turn/state/item-snapshots.json ~/.your-turn/state/.decisions.lock ~/.your-turn/state/stop-log.jsonl ~/.your-turn/state/hub.json && find ~/.your-turn/state -maxdepth 1 -name 'decisions-*.jsonl' -delete
      ```
    - 設定・内部状態・メモも含めてすべて消すとき:
      ```bash

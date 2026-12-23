@@ -37,6 +37,9 @@
   board.py receipt --board <フォルダ> --sources <ファイル> [--now <ISO 8601>] [--html-synced] [--out <フォルダ>]
       収集の証跡（レシート: どの発生源をいつ確認し、何件見つけ、何件載せたか、未確認の理由は何か）を、
       ボードの _receipt 文書として書き出す JSON を出力する。
+  board.py hub set <ID> | hub show
+  board.py brief dispatch --spec <ファイル> | brief forward --item <ID> --file <ファイル> | brief retarget  [--hub <ID>]
+      窓口の ID を記録し、作業のセッションへの連絡文をその ID で組み立てる（詳細は board_brief.py）。
   board.py html-status --board <フォルダ>
       公開済み Artifact の記録済み htmlSha256 と同梱 board.html を比較し、更新が必要なときだけ update-required を出す。
   board.py archive --board <フォルダ> [--changes <ファイル>] [--today YYYY-MM-DD] [--tz +09:00|Z] [--candidates | --out <フォルダ>]
@@ -1742,6 +1745,16 @@ def main(argv=None, github_provider=None):
     rc.add_argument("--out", default="", help="writes --out と同じく、中身を <フォルダ>/_receipt.json に置き file_path だけの writes を出す")
     hs = sub.add_parser("html-status")
     hs.add_argument("--board", required=True)
+    hb = sub.add_parser("hub", help="窓口のリモートセッション ID を記録する・読む（連絡文の窓口 ID の正本）")
+    hb_sub = hb.add_subparsers(dest="hub_cmd", required=True)
+    hb_sub.add_parser("set").add_argument("session", help="get_session で確かめた窓口自身の ID（session_...）")
+    hb_sub.add_parser("show")
+    bf = sub.add_parser("brief", help="作業のセッションへの連絡文を、記録した窓口 ID を埋めて出す")
+    bf.add_argument("kind", choices=("dispatch", "forward", "retarget"))
+    bf.add_argument("--spec", default="", help="dispatch: {purpose,target,playbook,deliverable,constraints,worktree} の JSON ファイル（- は標準入力）")
+    bf.add_argument("--item", default="", help="forward: 項目の ID")
+    bf.add_argument("--file", default="", help="forward: 書き出しファイル")
+    bf.add_argument("--hub", default=None, help="照合する窓口の ID。記録した ID と違えば止める")
     ar = sub.add_parser("archive")
     ar.add_argument("--board", required=True)
     ar.add_argument("--changes", default=None, help="今回の変更 JSON ファイル（または -）。指定時はこの回で更新・再オープンする項目を退避・削除対象から除外する")
@@ -1757,6 +1770,11 @@ def main(argv=None, github_provider=None):
     a = p.parse_args(argv)
     if a.cmd == "pending":
         pending(a, github_provider=github_provider)
+        return
+    if a.cmd in ("hub", "brief"):
+        from yt import board_brief
+
+        (board_brief.main_hub if a.cmd == "hub" else board_brief.main_brief)(a)
         return
     {"waiting": waiting, "writes": writes, "mark-sent": mark_sent, "receipt": receipt, "html-status": html_status, "archive": archive}[a.cmd](a)
 

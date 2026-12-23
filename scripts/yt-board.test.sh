@@ -1671,4 +1671,32 @@ echo '{"pr-o-a-11": {"forwarded": true}}' >"$WORK/ua-fwd.json"
 ua_fwd_err="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-fwd.json" 2>&1 >/dev/null)"
 check "userAction: 作業のセッションへ中継しただけの書き込みでは、済んだと返した操作を残りとして出さない" "$ua_fwd_err" "ユーザーの操作: pr-o-a-11" no
 
+# --- #295: 作業のセッションへの連絡文の窓口 ID は、窓口が記録した値を yt が埋め、手写しの違いを止める ---
+HUB_STATE="$WORK/hub-state"
+HUB_ID="session_01HubExample0000000000AA"
+hub_none="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief forward --item pr-a-1 --file /tmp/x.json 2>&1; echo "rc=$?")"
+check "#295: 窓口の ID を記録していなければ連絡文を出さずに止まる" "$hub_none" "rc=1" yes
+hub_bad_set="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board hub set 0b1c2d3e-local-uuid 2>&1; echo "rc=$?")"
+check "#295: session_ で始まらない ID（ローカル UUID など）は記録しない" "$hub_bad_set" "rc=1" yes
+YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board hub set "$HUB_ID" >/dev/null
+hub_fwd="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief forward --item pr-a-1 --file /tmp/x.json)"
+check "#295: forward の連絡文に記録した窓口の ID と項目・書き出しファイルを埋める" "$hub_fwd" "\`pr-a-1\` に返事がある（書き出しファイル: \`/tmp/x.json\`）。報告の宛先（窓口）は $HUB_ID。" yes
+hub_typo="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief forward --item pr-a-1 --file /tmp/x.json --hub session_01HubExample0000000000AB 2>&1; echo "rc=$?")"
+check "#295: --hub の 1 文字違いは止める" "$hub_typo" "rc=1" yes
+hub_other="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief retarget --hub session_01ABCDEFGHJKLMNPQRSTUVWX 2>&1; echo "rc=$?")"
+check "#295: --hub が別のセッションなら止める" "$hub_other" "rc=1" yes
+hub_shape="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief retarget --hub "sesion_01HubExample0000000000AA" 2>&1; echo "rc=$?")"
+check "#295: --hub の形が違えば止める" "$hub_shape" "rc=1" yes
+hub_rt="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief retarget --hub "$HUB_ID")"
+check "#295: retarget は一致した --hub で記録した ID を埋める" "$hub_rt" "これからの報告の宛先は $HUB_ID" yes
+hub_disp="$(echo '{"purpose":"P","target":"https://example.com/i/1","playbook":"build","deliverable":"PR","constraints":"packs.github: true","worktree":true}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec -)"
+check "#295: dispatch の依頼文に記録した窓口の ID を埋める" "$hub_disp" "窓口: $HUB_ID（" yes
+check "#295: dispatch の依頼文に worker.md の箇条書きを埋める" "$hub_disp" "- **止まる 4 条件。**" yes
+check "#295: dispatch の依頼文に worker.md の出典行は入れない" "$hub_disp" "出典:" no
+hub_bad_pb="$(echo '{"purpose":"P","target":"T","playbook":"ship","deliverable":"PR"}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
+check "#295: dispatch の playbook が build / decide / pr-fix でなければ止める" "$hub_bad_pb" "rc=1" yes
+SKILLS_DIR="$(cd "$(dirname "$0")/../skills/board" && pwd)"
+hub_manual="$(grep -n 'get_session で確かめた窓口\|窓口: <このセッションのリモート ID\|get_session で読む）>' "$SKILLS_DIR/SKILL.md" "$SKILLS_DIR/playbooks/answer.md" "$SKILLS_DIR/playbooks/dispatch.md" "$SKILLS_DIR/playbooks/switch.md")"
+check "#295: 連絡文の窓口 ID を手で書く手順が board の文書に残っていない" "${hub_manual:-none}" "none" yes
+
 exit "$FAILED"

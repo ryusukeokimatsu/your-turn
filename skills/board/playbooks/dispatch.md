@@ -26,23 +26,23 @@ Claude Code のデスクトップアプリでは、`start_session` を使う。
 - 作るのは、ユーザーが始めるよう言った仕事だけにする。
 - 依頼文は、スラッシュコマンドで始められない。スキルを使わせるときは、スキルの名前と、それに従って進めることを文で書く。ユーザーが呼んだときだけ起動するスキル（`disable-model-invocation: true`）は、ユーザーがそのスキルを使うよう言った仕事に限って使わせる。依頼文に、ユーザーがスキルと対象を指定したことと、スキルのファイルを読んで従うことを書く。
 - Issue の仕事では work スキル（作るものが決まっていれば `playbooks/build.md`、決める・確かめる仕事なら `playbooks/decide.md`、push 後のレビュー・CI 対応なら `playbooks/pr-fix.md`）で進めるよう、依頼文に書く。build と decide のどちらかは Issue の中身で決め、決められないときは、始める前にボードで聞く。
-- 依頼文には、終わったときと、質問で止まるときに、止まる前にこのセッションへ `send_message` で知らせることを書く。窓口を切り替えたあとは、新しい窓口が宛先を伝え直す（[switch.md](switch.md)）。`packs.github` が有効（既定 `true`）で PR に push する作業では、push のあとのレビューと CI への対応（work の `playbooks/pr-fix.md`）を終えてから知らせることを書く（`packs.github: false` のときは `pr-fix` や `gh` 操作を指示せず、既存 GitHub 項目の状態を保つ）。このセッションのリモート ID（`session_...` 等。ローカル UUID は不可）は `get_session` で読む。
+- 依頼文には、終わったときと、質問で止まるときに、止まる前にこのセッションへ `send_message` で知らせることを書く。窓口を切り替えたあとは、新しい窓口が宛先を伝え直す（[switch.md](switch.md)）。`packs.github` が有効（既定 `true`）で PR に push する作業では、push のあとのレビューと CI への対応（work の `playbooks/pr-fix.md`）を終えてから知らせることを書く（`packs.github: false` のときは `pr-fix` や `gh` 操作を指示せず、既存 GitHub 項目の状態を保つ）。窓口の ID は下の `board brief dispatch` が記録した値（[SKILL.md](../SKILL.md) の「窓口の決まり」の「窓口の ID を記録する」）から埋めるので、依頼文に手で書かない。
 
 どちらの道具でも、次に従う。
 
-- 作業のセッションに共通の決まり（止まる 4 条件、委任の強さ、知らせ方、マージできる状態で止まること、ボードで聞く手順、窓口からの連絡の扱い、確かめ方）は [../worker.md](../worker.md) にあり、窓口はその箇条書きを依頼文に埋め込んで渡す（ファイルパスの参照だけにしない。理由は worker.md の冒頭）。
-- 依頼文は、次の形で書く。会話の経緯は渡さない。
+- 作業のセッションに共通の決まり（止まる 4 条件、委任の強さ、知らせ方、マージできる状態で止まること、ボードで聞く手順、窓口からの連絡の扱い、確かめ方）は [../worker.md](../worker.md) にあり、依頼文に埋め込んで渡す（ファイルパスの参照だけにしない。理由は worker.md の冒頭）。
+- 依頼文は、`python3 -B <プラグインのルート>/scripts/yt.py board brief dispatch --spec <ファイル>` で組み立て、出た文をそのまま送る（窓口の ID と worker.md の箇条書きは yt が埋める）。spec は `{"purpose": "<何のための仕事か>", "target": "<Issue か PR のリンク>", "playbook": "build | decide | pr-fix", "deliverable": "<終わりの形>", "constraints": "<承認済みの範囲と制約>", "worktree": <true | false>}` の JSON で、各欄は下の形のとおりに書く。会話の経緯は渡さない。出る文の形:
 
     ```text
     目的: <何のための仕事か>
     対象: <Issue か PR のリンク>。work スキル（<build / decide / pr-fix>）に従って進める
     終わりの形: <PR と受け取りの材料、または投稿しない下書き>。文書を作る作業では、その置き場
     承認済みの範囲と制約: <あれば。~/.your-turn/config/config.json の有効パック実効値（packs.github / packs.pair）、profile.md の「委任の強さ」および「優先する規則」（承認後でもユーザー自身が行う操作など）もここに転記する>
-    窓口: <このセッションのリモート ID（session_... 等。get_session で読む）>
+    窓口: <yt が記録した窓口の ID を埋める>
     <同じリポジトリで、ほかの作業のセッションが動いているか、同時に始めるとき> 別の作業ツリーで作業する（EnterWorktree があればそれで、無ければ git worktree で作る）
 
     ## 作業のセッションの決まり
-    <../worker.md の箇条書きをここにそのまま貼る>
+    <yt が ../worker.md の箇条書きをそのまま埋める>
     ```
 
 - 作業のセッションは Artifact を持たず、ボードを読めないことがある。ボードを読む作業を頼むときは、先に `read_db` の `out_dir` で書き出し、依頼文にそのパスを書く。
