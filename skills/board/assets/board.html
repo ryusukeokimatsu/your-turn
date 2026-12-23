@@ -78,6 +78,14 @@ section.done .item{color:var(--sub)}
 .detail .md-diagram.drawn>.md-code{display:none}
 .detail .md-diagram>svg{display:block;height:auto}
 .detail a,.open{color:var(--link)}
+/* 表は枠線で区切り、幅が足りないときは表だけ横にスクロールする。引用は左の線で示す */
+.detail .md-table{overflow-x:auto}
+.detail table{border-collapse:collapse;font-size:12px}
+.detail th,.detail td{border:1px solid var(--line);padding:2px 8px;text-align:left;vertical-align:top}
+.detail th{background:var(--code-bg);font-weight:700}
+.detail blockquote{margin:0;padding-left:1ch;border-left:3px solid var(--line);color:var(--sub)}
+.detail .md-check{color:var(--sub)}
+.detail .md-note{font-size:11px;color:var(--sub)}
 /* 説明の行の頭（「おすすめ:」「根拠:」など）を色で見分ける */
 .tag{font-weight:700}
 .tag.t-ask{color:var(--you)}
@@ -126,7 +134,7 @@ body.dragging .drop.over{border-color:var(--you)}
 </style>
 <main>
 <header>
-  <h1>YOUR TURN!!! <span id="ver" class="ver">v7.0.7</span></h1>
+  <h1>YOUR TURN!!! <span id="ver" class="ver">v7.0.8</span></h1>
   <div class="hdr-right"><span id="status" role="status">Loading...</span><button type="button" id="help-toggle" aria-expanded="false" aria-controls="help-drawer">Help</button></div>
 </header>
 <aside id="help-drawer" class="help-drawer" aria-label="Board help" hidden>
@@ -302,7 +310,7 @@ body.dragging .drop.over{border-color:var(--you)}
     "影響": "note", "つながり": "note", "impact": "note", "related": "note"
   };
   var TAG_RE = new RegExp("^(" + Object.keys(TAGS).join("|") + ")\\s*[:：]", "i");
-  var INLINE_RE = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https:\/\/[^\s)]+)\)|https:\/\/[^\s）」、。)]+/g;
+  var INLINE_RE = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https:\/\/[^\s)]+)\)|~~([^~]+)~~|https:\/\/[^\s）」、。)]+/g;
   function link(url, label){ var a = text("a", label); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; }
   function inline(el, s, first){
     if(first){
@@ -316,6 +324,7 @@ body.dragging .drop.over{border-color:var(--you)}
       if(m[1] !== undefined) el.appendChild(text("strong", m[1]));
       else if(m[2] !== undefined) el.appendChild(text("code", m[2]));
       else if(m[3] !== undefined) el.appendChild(link(m[4], m[3]));
+      else if(m[5] !== undefined) el.appendChild(text("del", m[5]));
       else el.appendChild(link(m[0], m[0]));
       last = m.index + m[0].length;
     }
@@ -339,7 +348,10 @@ body.dragging .drop.over{border-color:var(--you)}
         var item = document.createElement("li");
         // 字下げした箇条書きは、字下げの分だけ右にずらす。
         if(li[1].length >= 2) item.style.marginLeft = Math.min(Math.floor(li[1].length / 2), 4) * 2 + "ch";
-        inline(item, li[3], true);
+        // 「- [ ]」「- [x]」は、押せない印（☐ / ☑）で出す。
+        var chk = /^\[([ xX])\]\s+(.*)$/.exec(li[3]);
+        if(chk){ item.appendChild(text("span", chk[1] === " " ? "\u2610 " : "\u2611 ", "md-check")); inline(item, chk[2], true); }
+        else inline(item, li[3], true);
         list.appendChild(item);
         return;
       }
@@ -368,9 +380,72 @@ body.dragging .drop.over{border-color:var(--you)}
           continue;
         }
       }
+      if(TABLE_ROW_RE.test(lines[i]) && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1]) && lines[i + 1].indexOf("|") >= 0){
+        var head = tableCells(lines[i]), aligns = tableCells(lines[i + 1]).map(function(c){ return /^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : /^:-/.test(c) ? "left" : ""; });
+        if(head.length === aligns.length){
+          var rows = [], r = i + 2;
+          while(r < lines.length && TABLE_ROW_RE.test(lines[r])){ rows.push(tableCells(lines[r])); r++; }
+          para = null; list = null;
+          root.appendChild(table(head, aligns, rows));
+          i = r - 1;
+          continue;
+        }
+      }
+      if(QUOTE_RE.test(lines[i])){
+        var q = document.createElement("blockquote"), qp = null;
+        for(; i < lines.length && QUOTE_RE.test(lines[i]); i++){
+          var body = lines[i].replace(QUOTE_RE, "");
+          if(!body.trim()){ qp = null; continue; }
+          if(qp) qp.appendChild(document.createElement("br"));
+          else { qp = document.createElement("p"); q.appendChild(qp); }
+          inline(qp, body, true);
+        }
+        i--;
+        para = null; list = null;
+        root.appendChild(q);
+        continue;
+      }
       addLine(lines[i]);
     }
     return root;
+  }
+  // 表（GFM の形）。2 行目が「|---|:---:|」のような | を含む区切りの行のときだけ表にし、列の数がそろわないときは今までどおり文として出す（投稿の下書きを囲む「---」の行は表にしない）。
+  // セルの中は太字・コード・リンクなどの行内の記法だけを解く。「\|」はセルの中の | として扱う。
+  var TABLE_ROW_RE = /^\s*\|?.*\|.*$/, TABLE_SEP_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/, QUOTE_RE = /^\s*>\s?/;
+  function tableCells(line){
+    var cells = [], cur = "", code = false, s = line.trim();
+    if(s.charAt(0) === "|") s = s.slice(1);
+    if(s.charAt(s.length - 1) === "|" && s.charAt(s.length - 2) !== "\\") s = s.slice(0, -1);
+    for(var k = 0; k < s.length; k++){
+      var c = s.charAt(k);
+      if(c === "\\" && s.charAt(k + 1) === "|"){ cur += "|"; k++; continue; }
+      if(c === "`") code = !code;
+      if(c === "|" && !code){ cells.push(cur.trim()); cur = ""; continue; }
+      cur += c;
+    }
+    cells.push(cur.trim());
+    return cells;
+  }
+  function table(head, aligns, rows){
+    var wrap = document.createElement("div"), t = document.createElement("table");
+    wrap.className = "md-table";
+    var row = function(cells, tag, parent){
+      var tr = document.createElement("tr");
+      for(var c = 0; c < head.length; c++){
+        var cell = document.createElement(tag);
+        if(aligns[c]) cell.style.textAlign = aligns[c];
+        inline(cell, cells[c] || "", false);
+        tr.appendChild(cell);
+      }
+      parent.appendChild(tr);
+    };
+    var thead = document.createElement("thead"), tbody = document.createElement("tbody");
+    row(head, "th", thead);
+    rows.forEach(function(r){ row(r, "td", tbody); });
+    t.appendChild(thead);
+    if(rows.length) t.appendChild(tbody);
+    wrap.appendChild(t);
+    return wrap;
   }
   var MERMAID_OPEN_RE = /^\s*```\s*mermaid\s*$/i, FENCE_OPEN_RE = /^\s*```[\w+.-]*\s*$/, FENCE_CLOSE_RE = /^\s*```\s*$/;
 
@@ -404,9 +479,9 @@ body.dragging .drop.over{border-color:var(--you)}
       s.src = MERMAID_SRC; s.integrity = MERMAID_SRI; s.crossOrigin = "anonymous"; s.referrerPolicy = "no-referrer";
       s.onload = function(){
         if(window.mermaid && typeof window.mermaid.render === "function"){ mermaidLib = window.mermaid; mermaidState = "ready"; drawDiagrams(); }
-        else markFailed();
+        else { markFailed(); drawDiagrams(); }
       };
-      s.onerror = function(){ markFailed(); if(s.parentNode) s.parentNode.removeChild(s); };
+      s.onerror = function(){ markFailed(); if(s.parentNode) s.parentNode.removeChild(s); drawDiagrams(); };
       (document.head || document.body).appendChild(s);
     } catch(e){ markFailed(); }
     return false;
@@ -418,7 +493,7 @@ body.dragging .drop.over{border-color:var(--you)}
   function drawOne(code, theme){
     var id = "yt-diagram-" + (++diagramSeq);
     var fail = function(){
-      if(drawnTheme === theme) drawnSvg[code] = false;
+      if(drawnTheme === theme){ drawnSvg[code] = false; drawDiagrams(); }
       // 描けなかったときに mermaid が body に残した下書きを消す。
       ["d" + id, id].forEach(function(x){ var e = document.getElementById(x); if(e && e.parentNode) e.parentNode.removeChild(e); });
     };
@@ -442,11 +517,23 @@ body.dragging .drop.over{border-color:var(--you)}
       if(isFinite(w) && w > 0 && svgEl.style){ svgEl.style.width = "100%"; svgEl.style.maxWidth = Math.round(w) + "px"; svgEl.style.minWidth = Math.round(w * 0.7) + "px"; }
       g.wrap.appendChild(svgEl);
       g.wrap.classList.add("drawn");
+      g.wrap.setAttribute("data-diagram", "drawn");
       g.done = true;
     } catch(e){}
   }
+  // 図にできなかった囲みには、その理由を下に小さく出す（ボードで図が描かれないとき、どこで止まったかを見て分かるように）。
+  function noteDiagram(g, state, msg){
+    if(g.noted) return;
+    g.noted = true;
+    g.wrap.setAttribute("data-diagram", state);
+    g.wrap.appendChild(text("div", msg, "md-note"));
+  }
   function drawDiagrams(){
-    if(!diagrams.length || !loadMermaid()) return;
+    if(!diagrams.length) return;
+    if(!loadMermaid()){
+      if(mermaidState === "failed") diagrams.forEach(function(g){ noteDiagram(g, "unavailable", "Diagram not drawn: the mermaid renderer could not load here."); });
+      return;
+    }
     var theme = diagramTheme();
     if(theme !== drawnTheme){
       drawnSvg = {};
@@ -457,6 +544,7 @@ body.dragging .drop.over{border-color:var(--you)}
       if(g.done) return;
       if(!Object.prototype.hasOwnProperty.call(drawnSvg, g.code)){ drawnSvg[g.code] = ""; drawOne(g.code, theme); }
       else if(drawnSvg[g.code]) placeSvg(g, drawnSvg[g.code]);
+      else if(drawnSvg[g.code] === false) noteDiagram(g, "error", "Diagram not drawn: mermaid could not parse or render this block.");
     });
   }
   // 明暗を切り替えたら、その色で描き直す。
