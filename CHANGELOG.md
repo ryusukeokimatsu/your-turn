@@ -2,6 +2,14 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [7.0.3] - 2026-12-23
+
+### 修正・改善
+- **ユーザーが行う操作が残る項目を、TODO 以外に置けないようにしました**（[#287](https://github.com/ryusukeokimatsu/your-turn/pull/287)・`scripts/yt/board.py`・`scripts/yt/board_guard.py`・`scripts/yt/board_check.py`・`skills/board/references/items.md`・`skills/board/worker.md`）:
+  - スレッドの resolve などユーザーの操作が残る項目は、その操作を `userAction` と `ask` に書いて TODO に置きます。`board writes` と `board-guard` は、`userAction` が残る項目を TODO 以外に置く書き込みと、`ask` に操作が無い書き込みを止めます。`check missing` は書き込み後の漏れを出します。
+  - 返事を進めるサブエージェントの報告では、ユーザーに残った操作を `board writes` の「ユーザーの操作:」の行から書きます。
+- **作業セッションが人に出す文面の下書きで、参照の URL を落とさないようにしました**（[#289](https://github.com/ryusukeokimatsu/your-turn/pull/289)・`skills/board/worker.md`・`skills/board/references/items.md`）。
+
 ## [7.0.2] - 2026-12-23
 
 ### 修正・改善
