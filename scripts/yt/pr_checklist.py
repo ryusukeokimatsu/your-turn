@@ -104,3 +104,26 @@ def fetch_pr_body(owner: str, repo: str, num: str, timeout: float = 5.0) -> Opti
 
 
 PrBodyFetcher = Optional[Callable[[str, str, str], Optional[str]]]
+
+
+def fetch_pr_state(owner: str, repo: str, num: str, timeout: float = 5.0) -> Optional[str]:
+    """gh CLI で PR の版（`<40 桁の head SHA>:<base ブランチ名>:<draft|ready>`）を組み立てる。失敗・タイムアウト時は None。"""
+    try:
+        proc = subprocess.run(
+            ["gh", "api", f"repos/{owner}/{repo}/pulls/{num}", "--jq",
+             '[.head.sha, .base.ref, (if .draft then "draft" else "ready" end)] | join(":")'],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    out = proc.stdout.strip()
+    return out if PR_STATE_RE.match(out) else None
+
+
+PR_STATE_RE = re.compile(r"^[0-9a-f]{40}:[^:\s]+:(?:draft|ready)$")
+PR_STATE_HEAD_RE = re.compile(r"^[0-9a-f]{40}(?::|$)")

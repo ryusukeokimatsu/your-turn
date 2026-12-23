@@ -31,7 +31,7 @@ Claude Code のデスクトップアプリでは、`start_session` を使う。
 どちらの道具でも、次に従う。
 
 - 作業のセッションに共通の決まり（止まる 4 条件、委任の強さ、知らせ方、マージできる状態で止まること、ボードで聞く手順、窓口からの連絡の扱い、確かめ方）は [../worker.md](../worker.md) にあり、依頼文に埋め込んで渡す（ファイルパスの参照だけにしない。理由は worker.md の冒頭）。
-- 依頼文は、`python3 -B <プラグインのルート>/scripts/yt.py board brief dispatch --spec <ファイル>` で組み立て、出た文をそのまま送る（窓口の ID と worker.md の箇条書きは yt が埋める）。spec は `{"purpose": "<何のための仕事か>", "target": "<Issue か PR のリンク>", "playbook": "build | decide | pr-fix", "deliverable": "<終わりの形>", "constraints": "<承認済みの範囲と制約>", "worktree": <true | false>}` の JSON で、各欄は下の形のとおりに書く。会話の経緯は渡さない。出る文の形:
+- 依頼文は、`python3 -B <プラグインのルート>/scripts/yt.py board brief dispatch --spec <ファイル>` で組み立て、出た文をそのまま送る（窓口の ID と worker.md の箇条書きは yt が埋める）。spec は `{"purpose": "<何のための仕事か>", "target": "<Issue か PR のリンク>", "playbook": "build | decide | pr-fix", "deliverable": "<終わりの形>", "constraints": "<承認済みの範囲と制約>", "worktree": <true | false>, "notes": "<補足>"}` の JSON で、各欄は下の形のとおりに書く。ほかに渡すこと（返事の補足 `replyNote`、項目の書き出しファイル、ボードの書き出しのパス、やり直すときの前回の要約）は `notes` に書く（知らない欄があると止まる）。会話の経緯は渡さない。出る文の形:
 
     ```text
     目的: <何のための仕事か>
@@ -40,6 +40,7 @@ Claude Code のデスクトップアプリでは、`start_session` を使う。
     承認済みの範囲と制約: <あれば。~/.your-turn/config/config.json の有効パック実効値（packs.github / packs.pair）、profile.md の「委任の強さ」および「優先する規則」（承認後でもユーザー自身が行う操作など）もここに転記する>
     窓口: <yt が記録した窓口の ID を埋める>
     <同じリポジトリで、ほかの作業のセッションが動いているか、同時に始めるとき> 別の作業ツリーで作業する（EnterWorktree があればそれで、無ければ git worktree で作る）
+    補足: <notes があるとき>
 
     ## 作業のセッションの決まり
     <yt が ../worker.md の箇条書きをそのまま埋める>

@@ -83,7 +83,9 @@ from yt.pr_checklist import (
     PrBodyFetcher,
     extract_item_pr_refs,
     extract_unchecked_items,
+    PR_STATE_HEAD_RE,
     fetch_pr_body,
+    fetch_pr_state,
     github_pack_enabled,
     unchecked_digest,
 )
@@ -858,6 +860,31 @@ def _coalesce_duplicate_new_items(board: dict, changes: dict, quiet: bool = Fals
     return out
 
 
+_GH_PULL_URL_RE = re.compile(r"^https://github\.com/([^/\s?#]+)/([^/\s?#]+)/pull/([1-9][0-9]*)(?:$|[/?#])")
+
+
+def _fill_pr_state(item_id, cleaned, eff_url):
+    """PR の項目に書く state の head が 40 桁の SHA でなければ、PR の URL から今の版で埋める。
+
+    state は、承認のあとに「聞いたときの PR と今の PR が同じコミットか」を突き合わせるのに使う。ブランチ名などが入ると
+    突き合わせができないため、書き手に探させず yt が埋める。取れないときだけ、直し方を添えて止める。
+    """
+    st = cleaned.get("state")
+    if not isinstance(st, str) or not st.strip() or PR_STATE_HEAD_RE.match(st.strip()):
+        return
+    m = _GH_PULL_URL_RE.match(eff_url or "")
+    if not m:
+        return
+    filled = fetch_pr_state(*m.groups())
+    if not filled:
+        sys.exit(
+            f"{item_id}: state（{st}）の head が 40 桁の SHA でなく、{eff_url} から今の版を取れなかった。"
+            f"gh pr view {eff_url} --json headRefOid,baseRefName,isDraft で読み、state を <headRefOid>:<baseRefName>:<draft|ready> で書き直す"
+        )
+    print(f"state: {item_id} の state を {st} から {filled} に置き換えた（PR の今の版）", file=sys.stderr)
+    cleaned["state"] = filled
+
+
 def writes(args, pr_body_fetcher: PrBodyFetcher = None):
     _best_effort_sync_decisions(args.board)
     board = load_board(args.board)
@@ -982,6 +1009,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         if not cleaned and "handled" not in change and "forwarded" not in change:
             continue
         check_rank(item_id, cleaned)
+        _fill_pr_state(item_id, cleaned, eff_url_chk)
         # userAction は CLEAR に入れない（列を移すだけで消えると、人の操作を残したまま WAITING に置けてしまうため）
         eff_item = dict(old or {})
         eff_item.update(cleaned)
@@ -1247,6 +1275,7 @@ def mark_sent(args):
         reply_lines, hard_problems, soft_problems = validate_write_docs(out, now_epoch=now_ep, existing_items=existing_items)
         if reply_lines or hard_problems or soft_problems:
             sys.exit("board-guard 事前検査で mark-sent を止めました:\n" + "\n".join(reply_lines + hard_problems + soft_problems))
+    print(f"ロックの時刻: {now}（ロックした項目 {len(out)} 件）", file=sys.stderr)
     if _emit_slim_writes(out, getattr(args, "out", "")):
         return
     json.dump(out, sys.stdout, ensure_ascii=False, indent=1)

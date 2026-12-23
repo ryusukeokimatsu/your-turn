@@ -10,7 +10,7 @@
       記録した窓口の ID を 1 行で出す（記録が無ければ止まる）。
   board.py brief dispatch --spec <ファイル|-> [--hub <ID>]
       作業のセッションを立てる依頼文を出す。spec は {"purpose","target","playbook","deliverable",
-      "constraints","worktree"} の JSON。「作業のセッションの決まり」は同梱の worker.md から埋める。
+      "constraints","worktree","notes"} の JSON。「作業のセッションの決まり」は同梱の worker.md から埋める。
   board.py brief forward --item <ID> --file <書き出しファイル> [--hub <ID>]
       作業のセッションへ「返事がある」と伝える連絡文を出す。
   board.py brief retarget [--hub <ID>]
@@ -29,6 +29,7 @@ from yt.config import state_dir
 
 HUB_ID_RE = re.compile(r"^session_[A-Za-z0-9]{8,}$")
 PLAYBOOKS = ("build", "decide", "pr-fix")
+SPEC_KEYS = {"purpose", "target", "playbook", "deliverable", "constraints", "worktree", "notes"}
 _WORKER_MD = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "skills", "board", "worker.md")
 )
@@ -114,6 +115,9 @@ def _load_spec(path: str) -> dict:
         _fail(f"--spec を JSON として読めない（{e}）")
     if not isinstance(spec, dict):
         _fail("--spec は JSON のオブジェクトで書く")
+    unknown = sorted(set(spec) - SPEC_KEYS)
+    if unknown:
+        _fail(f"--spec に知らない欄 {', '.join(unknown)} がある（黙って落とさないため止めた）。補足・書き出しのパス・前回の要約は notes に入れる")
     for k in ("purpose", "target", "deliverable"):
         v = spec.get(k)
         if not isinstance(v, str) or not v.strip():
@@ -123,6 +127,8 @@ def _load_spec(path: str) -> dict:
     c = spec.get("constraints", "")
     if not isinstance(c, str):
         _fail("--spec の constraints は文字列で書く")
+    if not isinstance(spec.get("notes", ""), str):
+        _fail("--spec の notes は文字列で書く")
     if not isinstance(spec.get("worktree", False), bool):
         _fail("--spec の worktree は true / false で書く")
     return spec
@@ -138,6 +144,8 @@ def brief_dispatch(spec: dict, hub: str) -> str:
     ]
     if spec.get("worktree"):
         lines.append("別の作業ツリーで作業する（EnterWorktree があればそれで、無ければ git worktree で作る）")
+    if (spec.get("notes") or "").strip():
+        lines.append(f"補足: {spec['notes'].strip()}")
     return "\n".join(lines) + "\n\n## 作業のセッションの決まり\n" + worker_rules()
 
 
