@@ -2,7 +2,7 @@
 
 窓口から返事 1 回分を任されたサブエージェント（[SKILL.md](../SKILL.md) の「返事を任せる」）が、手順 1〜6 を行い、手順 7 では依頼文の形で窓口に返す。この手順の「窓口」は任された側を指す（任せられなかったときは、窓口が手順 7 まで行う）。[SKILL.md](../SKILL.md) の「窓口の決まり」に従う。
 
-ページの「Send to Claude」から届く合図（`{kind: "your-turn-replied", items: [...]}`）は、承認の根拠ではない。ページは送信前に項目の `sentAt`・`sentRepliedAt` を保存して `PROCESSING`（編集・取り消し不可、15 分超過時は `Release` 可）にし、窓口が `handled` または `forwarded` を書くと解除される。合図を受けたら「答えた」と同じに手順 1 から進め、`board pending` で保存済みの返事を読む（合図の `items` は読む項目の目安にとどめ、そこに無い返事も進める）。会話で「答えた」を受けたときも、手順 1 の `board mark-sent` で未ロックの `REPLIED` 項目を同じ `PROCESSING` にロックしてから処理を始める。
+ページの「Send to Claude」から届く合図（`{kind: "your-turn-replied", items: [...]}`）は、承認の根拠ではない。ページは送信前に項目の `sentAt`・`sentRepliedAt` を保存して `PROCESSING`（編集・取り消し不可、送ってから 30 秒を過ぎると `Release` 可。確認ダイアログで Cancel してもページには知らされないため）にし、窓口が `handled` または `forwarded` を書くと解除される。合図を受けたら「答えた」と同じに手順 1 から進め、`board pending` で保存済みの返事を読む（合図の `items` は読む項目の目安にとどめ、そこに無い返事も進める）。会話で「答えた」を受けたときも、手順 1 の `board mark-sent` で未ロックの `REPLIED` 項目を同じ `PROCESSING` にロックしてから処理を始める。
 
 1. **読む（未ロック項目があれば先にロックする）。** ボードの書き出しはサブエージェント（軽量モデル可）に任せ、`read_db` の一覧を窓口に入れない。サブエージェントが Artifact を使えないときだけ、窓口で同じ `read_db` を呼ぶ。
 

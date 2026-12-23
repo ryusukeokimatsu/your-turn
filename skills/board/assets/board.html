@@ -130,7 +130,7 @@ body.dragging .drop.over{border-color:var(--you)}
     <dt>Chat prompts</dt>
     <dd><code>さあやるぞ</code> / <code>更新して</code> — collect &amp; refresh &middot; <code>答えた</code> — run saved replies &middot; <code>今どうなってる？</code> — read-only status &middot; <code>整理して</code> — archive prior-day DONE &amp; completed, linked child sessions</dd>
     <dt>On this board</dt>
-    <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong> &rarr; <strong>Send to Claude</strong> (or send <code>答えた</code> in chat on mobile/views without the button; moves to <strong>PROCESSING</strong> and locks editing until handled; <strong>Release</strong> unlocks after 15 min if stuck). <strong>Won't do</strong> / <strong>Already done</strong> are choices too: Claude checks the source before moving to DONE. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts unsent replies.</dd>
+    <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong> &rarr; <strong>Send to Claude</strong> (or send <code>答えた</code> in chat on mobile/views without the button; moves to <strong>PROCESSING</strong> and locks editing until handled; <strong>Release</strong> unlocks after 30 sec, e.g. if you cancelled the send dialog). <strong>Won't do</strong> / <strong>Already done</strong> are choices too: Claude checks the source before moving to DONE. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts unsent replies.</dd>
     <dt>Live status &amp; settings</dt>
     <dd>Run <code>/your-turn:help</code> in Claude Code for live protection level, prerequisites, and config status; <code>/your-turn:setup</code> to change settings. Keys: <code>?</code> toggles help, <code>Esc</code> closes.</dd>
   </dl>
@@ -182,7 +182,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   返事を取り消すと、replies から取り消した返事を外し、undoneReplies [{replyId, repliedAt}] に記録する。進めていない返事が残れば、その最新を reply・replyNote・repliedAt・replyId に戻す。
   //   残らなければ、reply と replyNote と replyId を空にし、repliedAt を handledAt（無ければ空）にそろえる。
   //   sentAt・sentRepliedAt: 「Send to Claude」で送るときにページが先に書くか、会話で「答えた」を受けた窓口が scripts/yt.py board mark-sent で書く処理中の印（送った日時と、その時点の repliedAt）。
-  //                          handledAt か forwardedAt が追いつくまで PROCESSING に出して編集と再送を止め、15 分過ぎたら「Release」で解除できる。
+  //                          handledAt か forwardedAt が追いつくまで PROCESSING に出して編集と再送を止め、30 秒過ぎたら「Release」で解除できる（送信の確認ダイアログで Cancel してもページには知らされないため）。
   // TODO の並びは、rank の小さい順。同じ数と、rank の無い項目どうしは updatedAt の新しい順。rank の無い項目は、ある項目のあとに出す。
   // そのうえで、手で動かした項目を、すぐ上に置いた項目の直後に出す（同じ項目の直後に置いた項目が複数あれば、あとに動かしたほうを上に出す）。
   // Claude が今ある項目を書き換えるときは、返事の欄（reply、replyNote、repliedAt、replyId、sentAt、sentRepliedAt、replies、undoneReplies）と userAfter・userMovedAt を書き込みに入れない（scripts/yt.py board writes）。
@@ -238,7 +238,8 @@ body.dragging .drop.over{border-color:var(--you)}
   var drafts = {}; // 保存する前の返事。ほかの項目が変わって描き直しても、書きかけを残す。
   var pending = false; // 入力の途中に届いた更新。入力を終えたときに描き直す。
   var writeSeq = 0; // 書き込みの世代。ポーリング表示で書き込み前に始めた古い読み直しが後から返っても上書きしない。
-  var RELEASE_MS = 15 * 60 * 1000;
+  // Cancel はページに知らされない（sendToClaudeSession は相手が決める前に resolve する）ので、すぐ戻せる長さにする。
+  var RELEASE_MS = 30 * 1000;
   function allThen(list, onOk, onErr){
     if(!list.length){ onOk(); return; }
     var left = list.length, firstErr = null;
@@ -764,7 +765,8 @@ body.dragging .drop.over{border-color:var(--you)}
       r.appendChild(hb);
     }
     if(isDispatched(d)) r.appendChild(text("small", "Dispatched " + ago(d.forwardedAt) + (d.reply ? ": " + d.reply : "")));
-    else if(processing) r.appendChild(text("small", "Processing (sent " + ago(d.sentAt) + ")" + (d.reply ? ": " + d.reply : "")));
+    // 確認ダイアログの Cancel はページに知らされないので、送った直後の行にも戻し方を出しておく（直後の say は描き直しで消える）。
+    else if(processing) r.appendChild(text("small", "Processing (sent " + ago(d.sentAt) + ")" + (d.reply ? ": " + d.reply : "") + (canRelease(d) ? "" : " — if you cancelled, Release appears 30 sec after sending")));
     else if(unhandled) r.appendChild(text("small", "Replied " + ago(d.repliedAt) + (d.reply ? ": " + d.reply : "")));
     else if(d.updatedAt) r.appendChild(text("span", "Updated " + ago(d.updatedAt), "when"));
     box.appendChild(r);
@@ -1052,11 +1054,45 @@ body.dragging .drop.over{border-color:var(--you)}
       }
       if(processing.length){
         var psep = document.createElement("li"); psep.className = "sep"; psep.appendChild(text("span", "PROCESSING", "label")); psep.appendChild(document.createTextNode(String(processing.length)));
+        var relIds = processing.filter(function(p){ return canRelease(p[1]); }).map(function(p){ return p[0]; });
+        if(relIds.length) psep.appendChild(releaseAllButton(relIds));
         ul.appendChild(psep);
         processing.forEach(function(p){ put(ul, "you", p); });
       }
       document.getElementById("n-" + c).textContent = String(c === "waiting" ? list.length + dispatched.length : list.length);
     });
+  }
+
+  // 送るときに付けた印（sentAt === markAt のものだけ）を外して REPLIED に戻す。Release と再送のあとに届いた古い失敗では、新しい印を消さない。
+  function unlockSent(ids, markAt){
+    var undoIds = ids.filter(function(k){ return items && items[k] && items[k].sentAt === markAt; });
+    if(!undoIds.length) return;
+    ++writeSeq;
+    allThen(undoIds.map(function(k){ return col.doc(k).update({sentAt: "", sentRepliedAt: ""}); }), function(){
+      ++writeSeq;
+      if(typeof col.onSnapshot !== "function"){ undoIds.forEach(function(k){ applyLocalPatch(k, {sentAt: "", sentRepliedAt: ""}); }); refresh(); }
+    }, function(){});
+  }
+
+  // PROCESSING の区切りの「Release (N)」。送信の確認ダイアログで Cancel したときなどに、解除できる項目をまとめて REPLIED に戻す。
+  function releaseAllButton(ids){
+    var b = text("button", "Release (" + ids.length + ")");
+    b.type = "button";
+    b.addEventListener("click", function(){
+      var cur = ids.filter(function(k){ return items && items[k] && canRelease(items[k]); });
+      if(!cur.length){ say("Item was already updated."); refresh(); return; }
+      b.disabled = true;
+      ++writeSeq;
+      allThen(cur.map(function(k){ return col.doc(k).update({sentAt: "", sentRepliedAt: ""}); }), function(){
+        ++writeSeq;
+        if(typeof col.onSnapshot !== "function"){ cur.forEach(function(k){ applyLocalPatch(k, {sentAt: "", sentRepliedAt: ""}); }); refresh(); }
+        say("Released back to REPLIED (" + cur.length + ").");
+      }, function(err){
+        b.disabled = false;
+        say("Could not release (" + ((err && (err.code || err.message)) || "unknown") + ").");
+      });
+    });
+    return b;
   }
 
   // REPLIED の返事を窓口に知らせる合図。先に db に sentAt・sentRepliedAt を保存してロックしてから合図を送る（db 保存に失敗したら送らない）。
@@ -1085,30 +1121,26 @@ body.dragging .drop.over{border-color:var(--you)}
         if(typeof col.onSnapshot !== "function"){
           refresh();
         }
-        room.sendToClaudeSession({kind: "your-turn-replied", items: targets}, {deliver: "send", attachPresence: false})
+        var failedOnce = false;
+        var onStatus = function(st){
+          if(!st || st.state !== "failed" || failedOnce) return;
+          failedOnce = true;
+          unlockSent(targets, markAt);
+          b.disabled = false;
+          say("Could not send (" + (st.reason || "failed") + ").");
+        };
+        room.sendToClaudeSession({kind: "your-turn-replied", items: targets}, {deliver: "send", attachPresence: false, onStatus: onStatus})
           .then(function(){
-            say("Sent to Claude (" + targets.length + ").");
+            if(failedOnce) return;
+            say("Sent (" + targets.length + ") — if you cancelled, use Release on PROCESSING.");
+            setTimeout(refresh, RELEASE_MS + 1000);
           }, function(err){
-            var undoIds = targets.filter(function(k){ return items && items[k] && items[k].sentAt === markAt; });
-            if(undoIds.length){
-              ++writeSeq;
-              allThen(undoIds.map(function(k){ return col.doc(k).update({sentAt: "", sentRepliedAt: ""}); }), function(){
-                ++writeSeq;
-                if(typeof col.onSnapshot !== "function"){ undoIds.forEach(function(k){ applyLocalPatch(k, {sentAt: "", sentRepliedAt: ""}); }); refresh(); }
-              }, function(){});
-            }
+            unlockSent(targets, markAt);
             b.disabled = false;
             say("Could not send (" + ((err && (err.code || err.message)) || "unknown") + ").");
           });
       }, function(err){
-        var rb = savedIds.filter(function(k){ return items && items[k] && items[k].sentAt === markAt; });
-        if(rb.length){
-          ++writeSeq;
-          allThen(rb.map(function(k){ return col.doc(k).update({sentAt: "", sentRepliedAt: ""}); }), function(){
-            ++writeSeq;
-            if(typeof col.onSnapshot !== "function"){ rb.forEach(function(k){ applyLocalPatch(k, {sentAt: "", sentRepliedAt: ""}); }); refresh(); }
-          }, function(){});
-        }
+        unlockSent(savedIds, markAt);
         b.disabled = false;
         say("Could not save (" + ((err && (err.code || err.message)) || "unknown") + ").");
       });
