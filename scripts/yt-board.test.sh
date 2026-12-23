@@ -1643,4 +1643,9 @@ echo '{"pr-o-a-10": {"column":"waiting","ask":"マージを待つ","detail":"","
 python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-clear.json" >/dev/null 2>&1; ua_clear_rc=$?
 check "userAction: 済んで空にすれば WAITING に移せる" "$ua_clear_rc" "0" yes
 
+echo '{"title":"PR UF","column":"you","ask":"スレッドを resolve する","choices":["済んだ"],"userAction":"スレッドを resolve する","rank":1,"rankReason":"r","session":"session_x","url":"https://github.com/o/a/pull/11","reply":"済んだ","replyNote":"対応済み","repliedAt":"2026-12-02T05:30:00Z","handledAt":"","updatedAt":"2026-12-02T05:00:00Z"}' >"$UA/pr-o-a-11.json"
+echo '{"pr-o-a-11": {"forwarded": true}}' >"$WORK/ua-fwd.json"
+ua_fwd_err="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-fwd.json" 2>&1 >/dev/null)"
+check "userAction: 作業のセッションへ中継しただけの書き込みでは、済んだと返した操作を残りとして出さない" "$ua_fwd_err" "ユーザーの操作: pr-o-a-11" no
+
 exit "$FAILED"

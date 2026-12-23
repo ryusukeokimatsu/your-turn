@@ -988,7 +988,8 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         ua_problem = user_action_problem(eff_item)
         if ua_problem:
             sys.exit(f"{item_id}: {ua_problem}")
-        if str(eff_item.get("userAction") or "").strip():
+        # 作業のセッションへ中継しただけの書き込み（forwarded）は、ユーザーが済んだと返した操作を残りとして出さない
+        if str(eff_item.get("userAction") or "").strip() and "forwarded" not in change:
             user_actions[item_id] = str(eff_item["userAction"]).strip()
         if "stopReason" in cleaned:
             sr_val = cleaned["stopReason"]
