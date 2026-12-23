@@ -1146,6 +1146,9 @@ Date.now = function(){ return __clock; };
 sc[0].onerror();
 __emitSnap();
 var retryEarly = __scripts().length;
+var unavailNotes = __walk(__rowWith("図あり"), function(x){ return /\bmd-note\b/.test(x.className || ""); });
+__a("mermaid_load_failure_note: 読み込めなかったときは、コードの下に読み込めなかった理由を出し、data-diagram を unavailable にする",
+  unavailNotes.length + "|" + (unavailNotes[0] && unavailNotes[0].textContent.indexOf("could not load") >= 0) + "|" + __diagramsIn(__rowWith("図あり"))[0].getAttribute("data-diagram"), "1|true|unavailable");
 __clock += 61000;
 __emitSnap();
 var scRetry = __scripts();
@@ -1171,6 +1174,9 @@ var badRow = __rowWith("誤った図");
 __a("mermaid_syntax_error_keeps_code: 構文が誤った囲みは図にせず、元のコードのまま残す",
   [__svgsIn(badRow).length, /\bdrawn\b/.test(__diagramsIn(badRow)[0].className), __codesIn(badRow).join("")].join("|"),
   "0|false|flowchart LR\n  A -->BROKEN");
+__a("mermaid_error_note: 構文の誤りの囲みには理由を出し、data-diagram を error にする。描けた図には理由を出さず drawn にする",
+  __walk(badRow, function(x){ return /\bmd-note\b/.test(x.className || ""); }).map(function(x){ return x.textContent; }).join("") + "|" + __diagramsIn(badRow)[0].getAttribute("data-diagram") + "|" + __walk(okRow, function(x){ return /\bmd-note\b/.test(x.className || ""); }).length + "|" + __diagramsIn(okRow)[0].getAttribute("data-diagram"),
+  "Diagram not drawn: mermaid could not parse or render this block.|error|0|drawn");
 var thRow = __rowWith("描けない図");
 __a("mermaid_render_failure_keeps_code: 描く途中で失敗した囲みも、元のコードのまま残す",
   __svgsIn(thRow).length + "|" + __codesIn(thRow).join(""), "0|THROWS");
@@ -1243,6 +1249,55 @@ __R.push("DONE\tcompleted\tyes\tyes");
 if(typeof process !== "undefined" && process.stdout){ process.stdout.write(__R.join("\n") + "\n"); } else { __R.join("\n"); }
 JS
 } >"$WORK/runner-fence.js"
+
+# detail の markdown: 表・引用・取り消し線・チェックの印を要素にし、HTML は要素にしない。区切りの「---」や列のそろわない表は今までどおり文
+{ cat "$WORK/harness.js" "$WORK/script.js"; cat <<'JS'
+var __R = [];
+function __a(name, actual, expected){ var a = String(actual).replace(/\n/g, "\\n"), e = String(expected).replace(/\n/g, "\\n"); __R.push((a === e ? "OK\t" : "NG\t") + name + "\t" + a + "\t" + e); }
+function __rowWith(label){
+  return __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && /\bitem\b/.test(x.className || "") && x.textContent.indexOf(label) >= 0; })[0];
+}
+function __tags(row, tag){ return __walk(row, function(x){ return x.tagName === tag; }); }
+var now = new Date().toISOString();
+__DOCS = {
+  "m-table": {title: "表あり", column: "you", ask: "?", choices: ["A"], rank: 1, updatedAt: now,
+    detail: "おすすめ: A\n| 案 | 費用 | 備考 |\n|:---|---:|:---:|\n| A | 10 | `a|b` と **太字** |\n| B | 20 | x \\| y <img src=x onerror=alert(1)> |\n根拠: 表の下の文"},
+  "m-ragged": {title: "列ずれ", column: "you", ask: "?", choices: ["A"], rank: 2, updatedAt: now, detail: "a | b\n|---|---|---|"},
+  "m-draft": {title: "下書き", column: "you", ask: "?", choices: ["A"], rank: 3, updatedAt: now, detail: "--- 投稿する文面 ---\nA | B の比較です\n---"},
+  "m-quote": {title: "引用あり", column: "you", ask: "?", choices: ["A"], rank: 4, updatedAt: now, detail: "> 1 行目 **強調**\n> 2 行目\n>\n> 別の段落\n引用の外"},
+  "m-misc": {title: "その他", column: "you", ask: "?", choices: ["A"], rank: 5, updatedAt: now, detail: "- [ ] まだ\n- [x] 済み ~~古い案~~\n  1. 入れ子の番号"}
+};
+__emitSnap();
+
+var tRow = __rowWith("表あり"), tables = __tags(tRow, "TABLE");
+var ths = __tags(tRow, "TH").map(function(x){ return x.textContent + ":" + (x.style.textAlign || ""); }).join(",");
+var tds = __tags(tRow, "TD").map(function(x){ return x.textContent; });
+__a("md_table: 区切りの行がある表は <table> になり、見出し・揃え・セルの中身を出す",
+  [tables.length, ths, tds.length, tds[0], tds[1], tds[3]].join("|"), "1|案:left,費用:right,備考:center|6|A|10|B");
+var cell3 = __tags(tRow, "TD")[2];
+__a("md_table_inline: セルの中の行内コードの | はセルを分けず、太字・コードは要素にする",
+  cell3.textContent + "|" + __tags(cell3, "CODE").length + "|" + __tags(cell3, "STRONG").length, "a|b と 太字|1|1");
+__a("md_table_escape_and_no_html: 「\\|」はセルの中の | として出し、HTML のタグは要素にしない",
+  tds[5] + "|" + __tags(tRow, "IMG").length, "x | y <img src=x onerror=alert(1)>|0");
+__a("md_table_keeps_text_around: 表の前後の行と、行頭の「おすすめ:」「根拠:」の色付けはそのまま",
+  __walk(tRow, function(x){ return /\bt-ok\b/.test(x.className || "") || /\bt-src\b/.test(x.className || ""); }).length + "|" + (tRow.textContent.indexOf("表の下の文") >= 0), "2|true");
+__a("md_table_ragged_is_text: 見出しと区切りの列の数がそろわないときは表にせず、文のまま出す",
+  __tags(__rowWith("列ずれ"), "TABLE").length + "|" + (__rowWith("列ずれ").textContent.indexOf("|---|---|---|") >= 0), "0|true");
+__a("md_draft_delimiters_stay_text: 投稿の下書きを囲む「---」の行は、表にも線にもせず文のまま出す",
+  __tags(__rowWith("下書き"), "TABLE").length + "|" + __tags(__rowWith("下書き"), "HR").length + "|" + (__rowWith("下書き").textContent.indexOf("--- 投稿する文面 ---A | B の比較です---") >= 0), "0|0|true");
+var qRow = __rowWith("引用あり"), bq = __tags(qRow, "BLOCKQUOTE");
+__a("md_blockquote: 「>」の行は 1 つの引用にまとめ、空の「>」で段落を分け、引用の外の行は外に出す",
+  [bq.length, bq[0] && __tags(bq[0], "P").length, bq[0] && __tags(bq[0], "STRONG").length, bq[0] && bq[0].textContent.indexOf("引用の外") < 0, qRow.textContent.indexOf("引用の外") >= 0].join("|"), "1|2|1|true|true");
+var mRow = __rowWith("その他");
+__a("md_checkbox_and_strike: 「- [ ]」「- [x]」は押せない印で出し、~~ ~~ は取り消し線にする",
+  __walk(mRow, function(x){ return /\bmd-check\b/.test(x.className || ""); }).map(function(x){ return x.textContent; }).join("") + "|" + __tags(mRow, "INPUT").length + "|" + __tags(mRow, "DEL").map(function(x){ return x.textContent; }).join(""),
+  "\u2610 \u2611 |0|古い案");
+__a("md_nested_ordered: 字下げした番号付きの項目は、番号付きの一覧として右にずらして出す",
+  __tags(mRow, "OL").length + "|" + (__tags(__tags(mRow, "OL")[0], "LI")[0].style.marginLeft || ""), "1|2ch");
+__R.push("DONE\tcompleted\tyes\tyes");
+if(typeof process !== "undefined" && process.stdout){ process.stdout.write(__R.join("\n") + "\n"); } else { __R.join("\n"); }
+JS
+} >"$WORK/runner-markdown.js"
 
 # URL の #<項番> で開くと、その項目の区分と行を開いて送る（前の日の DONE でも出す）
 { echo 'var __HASH = "#3";'; cat "$WORK/harness.js" "$WORK/script.js"; cat <<'JS'
@@ -1357,6 +1412,8 @@ if command -v node >/dev/null 2>&1; then
   run_js_suite "node(mermaid)" "${mermaid_out:-}"
   fence_out="$(node "$WORK/runner-fence.js")" || FAILED=1
   run_js_suite "node(囲み)" "${fence_out:-}"
+  md_out="$(node "$WORK/runner-markdown.js")" || FAILED=1
+  run_js_suite "node(markdown)" "${md_out:-}"
 fi
 if command -v osascript >/dev/null 2>&1; then
   ran_any=1
@@ -1372,6 +1429,8 @@ if command -v osascript >/dev/null 2>&1; then
   run_js_suite "osascript(mermaid)" "${jxa_mermaid:-}"
   jxa_fence="$(osascript -l JavaScript "$WORK/runner-fence.js")" || FAILED=1
   run_js_suite "osascript(囲み)" "${jxa_fence:-}"
+  jxa_md="$(osascript -l JavaScript "$WORK/runner-markdown.js")" || FAILED=1
+  run_js_suite "osascript(markdown)" "${jxa_md:-}"
 fi
 if [ "$ran_any" -eq 0 ]; then
   if [ "${CI:-}" = "true" ]; then
