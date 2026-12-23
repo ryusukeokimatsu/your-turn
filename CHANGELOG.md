@@ -2,6 +2,13 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [7.0.2] - 2026-12-23
+
+### 修正・改善
+- **ボードの「Send to Claude」を確認ダイアログで Cancel しても、PROCESSING からすぐ戻せるようにしました**（[#284](https://github.com/ryusukeokimatsu/your-turn/pull/284)・`skills/board/assets/board.html`・`skills/board/playbooks/answer.md`）:
+  - Cancel はページに知らされないため、これまでは項目が PROCESSING のまま 15 分戻らず、送信ボタンも消えていました。`Release` が出るまでを 30 秒に縮め、PROCESSING の区切りにも `Release (N)` を置きました。送信後の表示と PROCESSING の行で、Cancel したときの戻し方を案内します。
+  - 送信の状態通知（`onStatus`）で失敗が届いたときも、送信が失敗したときと同じくロックを自動で外します。
+
 ## [7.0.1] - 2026-12-22
 
 ### 修正・改善
