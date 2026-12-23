@@ -72,6 +72,11 @@ section.done .item{color:var(--sub)}
 .detail .md-h{font-weight:700;color:var(--ink);border-bottom:1px solid var(--line)}
 .detail strong{font-weight:700}
 .detail code{background:var(--code-bg);padding:0 3px}
+/* detail の ```mermaid の囲み。描けるまで（描けないときも）元のコードを出し、描けたら図に置き換える。図の色は明暗のテーマに合わせて描き分ける */
+.detail .md-code{margin:0;padding:6px 8px;background:var(--code-bg);font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-x:auto}
+.detail .md-diagram{overflow-x:auto}
+.detail .md-diagram.drawn>.md-code{display:none}
+.detail .md-diagram>svg{display:block;height:auto}
 .detail a,.open{color:var(--link)}
 /* 説明の行の頭（「おすすめ:」「根拠:」など）を色で見分ける */
 .tag{font-weight:700}
@@ -316,11 +321,13 @@ body.dragging .drop.over{border-color:var(--you)}
     }
     el.appendChild(document.createTextNode(s.slice(last)));
   }
+  // ```mermaid から ``` までは図の元として取っておき、render() の最後の drawDiagrams() が図に描く。閉じていない囲みは、今までどおり文として出す。
   function markdown(src){
     var root = document.createElement("div");
     root.className = "detail";
     var para = null, list = null;
-    src.replace(/\r\n?/g, "\n").split("\n").forEach(function(line){
+    var lines = src.replace(/\r\n?/g, "\n").split("\n");
+    function addLine(line){
       var h = /^#{1,6}\s+(.*)$/.exec(line);
       var li = /^(\s*)(?:[-*・]|(\d+)[.)])\s+(.*)$/.exec(line);
       if(!line.trim()){ para = null; list = null; return; }
@@ -339,9 +346,115 @@ body.dragging .drop.over{border-color:var(--you)}
       list = null;
       if(para){ para.appendChild(document.createElement("br")); inline(para, line, true); }
       else { para = document.createElement("p"); inline(para, line, true); root.appendChild(para); }
-    });
+    }
+    for(var i = 0; i < lines.length; i++){
+      if(MERMAID_OPEN_RE.test(lines[i])){
+        var end = i + 1;
+        while(end < lines.length && !FENCE_CLOSE_RE.test(lines[end])) end++;
+        if(end < lines.length){
+          para = null; list = null;
+          root.appendChild(diagramBlock(lines.slice(i + 1, end).join("\n")));
+          i = end;
+          continue;
+        }
+      }
+      addLine(lines[i]);
+    }
     return root;
   }
+  var MERMAID_OPEN_RE = /^\s*```\s*mermaid\s*$/i, FENCE_CLOSE_RE = /^\s*```\s*$/;
+
+  // mermaid の図。Artifact の表示に mermaid があればそれを使い、無ければ版を固定した cdnjs の mermaid を、図が初めて要るときに 1 回だけ読む。
+  // 項目は届くたびに作り直すので、描いた図（SVG の文字列）を元のコードと明暗ごとに覚えておき、作り直しの中ですぐ置き直す（描き直しで図が消えたり、ちらついたりしないように）。
+  // 描けない（構文の誤り、読み込めない）ときは、その囲みだけ元のコードのまま残し、ほかの項目の表示は止めない。
+  var MERMAID_SRC = "https://cdnjs.cloudflare.com/ajax/libs/mermaid/13.0.0/mermaid.min.js";
+  var MERMAID_SRI = "sha512-1CXjhZlK8c2kR3ygJyS7kRfsph7/QS4sHFmGRAFgC0KF9PlGjwnp8XXU3EfsIKeomLdmU2hfrZ9fwMsOIMfhSw==";
+  var diagrams = [], drawnSvg = {}, drawnTheme = "", mermaidState = "", mermaidLib = null, diagramSeq = 0, mermaidFailedAt = 0;
+  var MERMAID_RETRY_MS = 60000;
+  function diagramBlock(code){
+    var wrap = document.createElement("div");
+    wrap.className = "md-diagram";
+    wrap.appendChild(text("pre", code, "md-code"));
+    diagrams.push({wrap: wrap, code: code});
+    return wrap;
+  }
+  function diagramTheme(){
+    var de = document.documentElement, t = de && de.getAttribute ? de.getAttribute("data-theme") : null;
+    if(t === "dark" || t === "light") return t;
+    try { return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; } catch(e){ return "light"; }
+  }
+  // 読み込めなかったときは、その場は元のコードのまま出し、1 分たってから次に描くときに読み直す（回線が一時切れていただけなら、開き直さなくても図に戻る）。
+  function loadMermaid(){
+    if(mermaidState === "failed" && Date.now() - mermaidFailedAt >= MERMAID_RETRY_MS) mermaidState = "";
+    if(mermaidState) return mermaidState === "ready";
+    if(window.mermaid && typeof window.mermaid.render === "function"){ mermaidLib = window.mermaid; mermaidState = "ready"; return true; }
+    mermaidState = "loading";
+    try {
+      var s = document.createElement("script");
+      s.src = MERMAID_SRC; s.integrity = MERMAID_SRI; s.crossOrigin = "anonymous"; s.referrerPolicy = "no-referrer";
+      s.onload = function(){
+        if(window.mermaid && typeof window.mermaid.render === "function"){ mermaidLib = window.mermaid; mermaidState = "ready"; drawDiagrams(); }
+        else markFailed();
+      };
+      s.onerror = function(){ markFailed(); if(s.parentNode) s.parentNode.removeChild(s); };
+      (document.head || document.body).appendChild(s);
+    } catch(e){ markFailed(); }
+    return false;
+  }
+  function markFailed(){ mermaidState = "failed"; mermaidFailedAt = Date.now(); }
+  function settle(v, ok, ng){
+    try { if(v && typeof v.then === "function") v.then(ok, ng); else ok(v); } catch(e){ ng(e); }
+  }
+  function drawOne(code, theme){
+    var id = "yt-diagram-" + (++diagramSeq);
+    var fail = function(){
+      if(drawnTheme === theme) drawnSvg[code] = false;
+      // 描けなかったときに mermaid が body に残した下書きを消す。
+      ["d" + id, id].forEach(function(x){ var e = document.getElementById(x); if(e && e.parentNode) e.parentNode.removeChild(e); });
+    };
+    settle(mermaidLib.parse(code, {suppressErrors: true}), function(ok){
+      if(!ok) return fail();
+      settle(mermaidLib.render(id, code), function(out){
+        if(drawnTheme !== theme) return;
+        drawnSvg[code] = out && typeof out.svg === "string" && out.svg ? out.svg : false;
+        drawDiagrams();
+      }, fail);
+    }, fail);
+  }
+  function placeSvg(g, svg){
+    try {
+      var doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+      var el = doc && doc.documentElement;
+      if(!el || String(el.nodeName).toLowerCase() !== "svg" || doc.getElementsByTagName("parsererror").length) return;
+      var svgEl = document.importNode(el, true);
+      // 横長の図は、幅いっぱいに縮めると狭い画面で字が読めない。字が元の 7 割より小さくならない幅を下限にし、はみ出す分は横にスクロールさせる。
+      var vb = String(svgEl.getAttribute && svgEl.getAttribute("viewBox") || "").split(/[\s,]+/), w = parseFloat(vb[2]);
+      if(isFinite(w) && w > 0 && svgEl.style){ svgEl.style.width = "100%"; svgEl.style.maxWidth = Math.round(w) + "px"; svgEl.style.minWidth = Math.round(w * 0.7) + "px"; }
+      g.wrap.appendChild(svgEl);
+      g.wrap.classList.add("drawn");
+      g.done = true;
+    } catch(e){}
+  }
+  function drawDiagrams(){
+    if(!diagrams.length || !loadMermaid()) return;
+    var theme = diagramTheme();
+    if(theme !== drawnTheme){
+      drawnSvg = {};
+      drawnTheme = theme;
+      try { mermaidLib.initialize({startOnLoad: false, securityLevel: "strict", theme: theme === "dark" ? "dark" : "default", suppressErrorRendering: true}); } catch(e){ markFailed(); return; }
+    }
+    diagrams.forEach(function(g){
+      if(g.done) return;
+      if(!Object.prototype.hasOwnProperty.call(drawnSvg, g.code)){ drawnSvg[g.code] = ""; drawOne(g.code, theme); }
+      else if(drawnSvg[g.code]) placeSvg(g, drawnSvg[g.code]);
+    });
+  }
+  // 明暗を切り替えたら、その色で描き直す。
+  try {
+    var darkMq = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
+    if(darkMq && darkMq.addEventListener) darkMq.addEventListener("change", function(){ if(items && diagrams.length) refresh(); });
+    if(typeof MutationObserver === "function" && document.documentElement) new MutationObserver(function(){ if(items && diagrams.length) refresh(); }).observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
+  } catch(e){}
   function isToday(iso){
     var t = new Date(iso);
     return !isNaN(t) && t.toDateString() === new Date().toDateString();
@@ -976,6 +1089,7 @@ body.dragging .drop.over{border-color:var(--you)}
   function render(){
     renderReceipt();
     rowAt = {};
+    diagrams = [];
     // URL の # が指す項目は、前の日に済みにした DONE でも出す（報告のリンクから開けるように）。
     var focus = targetId(hashKey());
     var groups = {you: [], waiting: [], done: []};
@@ -1051,6 +1165,7 @@ body.dragging .drop.over{border-color:var(--you)}
       }
       document.getElementById("n-" + c).textContent = String(c === "waiting" ? list.length + dispatched.length : list.length);
     });
+    drawDiagrams();
   }
 
   // 窓口への合図。db には何も書かない（PROCESSING にするのは処理を始めた窓口の mark-sent）。確認ダイアログで Cancel しても状態は変わらないので、送ったあともボタンを戻して何度でも送れる。
