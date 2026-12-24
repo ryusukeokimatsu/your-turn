@@ -327,7 +327,39 @@ console.log(res.join("|"));
 ' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
   check "Issue#125: board.html の isDispatched が壊れた handledAt==forwardedAt でも Dispatched 扱いしクリア後/DONE/再返事で適切に切り替わる" \
     "$html_check" "true|true|false|false|false|true" yes
+
+  # 配送した返事を進めたあと（handledAt >= forwardedAt）に作業のセッションが forwardedAt を残したまま問いを書き換えた項目は、
+  # 新しい問いとして TODO に出す（Dispatched として WAITING に隠さない）。進めていない配送・問いが同じ項目は Dispatched のまま。
+  reask_check="$(node -e '
+const fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const m = html.match(/function colOf[\s\S]*?function hasActiveDispatch[^\n]+/);
+if (!m) { console.error("extract failed"); process.exit(1); }
+const COLS = ["you", "waiting", "done"];
+const fn = new Function("COLS", m[0] + "; return {isDispatched};")(COLS);
+const T1 = "2026-12-24T17:30:42.401Z";
+const rep = [{repliedAt: T1, askVersion: "v-old"}];
+console.log([
+  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:T1, askVersion:"v-new", replies:rep}),
+  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:T1, askVersion:"", replies:rep}),
+  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:T1, askVersion:"v-old", replies:rep}),
+  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:"", askVersion:"v-new", replies:rep}),
+  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:T1, askVersion:"v-new"}),
+].join("|"));
+' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
+  check "board.html の isDispatched が配送した返事を進めたあとに問いが変わった項目を Dispatched にしない" \
+    "$reask_check" "false|false|true|true|true" yes
 fi
+
+# 境界: handledAt == forwardedAt の項目で、handled を付けずに問いだけ書き換える writes も配送印を消す
+mkdir -p "$WORK/reask-board"
+cat >"$WORK/reask-board/issue-reask-1.json" <<'EOF'
+{"title":"聞き直し","column":"you","ask":"前の問い","reply":"A","repliedAt":"2026-12-24T17:30:42.401Z","handledAt":"2026-12-24T17:30:42.401Z","forwardedAt":"2026-12-24T17:30:42.401Z","askVersion":"v-old","rank":1,"rankReason":"期限が 12/25"}
+EOF
+echo '{"issue-reask-1": {"ask": "新しい問い", "rank": 1, "rankReason": "期限が 12/25"}}' >"$WORK/reask-no-handled.json"
+check "handledAt == forwardedAt の項目を handled なしで聞き直す writes でも forwardedAt を空にする" \
+  "$(python3 -B "$YT" board writes --board "$WORK/reask-board" --changes "$WORK/reask-no-handled.json" 2>/dev/null | jq -r '.[0].data | "\(.handledAt)|\(.forwardedAt)"')" \
+  "2026-12-24T17:30:42.401Z|" yes
 
 echo '{"pr-acme-1": {"detail": "補足追記のみ"}}' >"$WORK/fwd-detail-only.json"
 check "Issue#117: 配送済み項目でも column/ask/choices を変えない detail 追記は handled 無しで通る" \
