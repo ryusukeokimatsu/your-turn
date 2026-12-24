@@ -179,7 +179,7 @@ body.dragging .drop.over{border-color:var(--you)}
   // scripts/yt.py board writes が書く欄（Claude は直接書かない）:
   //   no: 項番（1 からの整数）。窓口の board writes だけが、新しい項目と、項番の無い項目にだけ振り、項目が消えるまで変えない（作業のセッションは書かない）。振った最後の番号は文書 _seq の lastNo に残し、消えた項目の番号は使い直さない。
   //       行の頭に「#<項番>」で出す。ページを URL の #<項番>（または #<項目の ID>）で開くと、その項目の区分と行を開いて、そこまで送る。
-  //   forwardedAt: 返事を作業のセッションへ送った時刻（変更に forwarded: true を入れると、そのときの repliedAt を写す）。forwardedAt が repliedAt 以降のあいだは「Dispatched」と出す。
+  //   forwardedAt: 返事を作業のセッションへ送った時刻（変更に forwarded: true を入れると、そのときの repliedAt を写す）。forwardedAt が repliedAt 以降のあいだは「Dispatched」と出す（配送した返事を進めたあとに askVersion が変わった項目は除く）。
   //   askVersion: 聞き方（detail・choices）の版。ページは、返事を保存する直前に版が変わっていないかを確かめ、replies にも写す。
   //   holdAt: ON HOLD にした時刻。ページで出し入れしたときはページが書く。
   // ユーザーが画面で書く欄（Claude は書かない。書くと scripts/yt.py hook board-guard が止める）:
@@ -618,7 +618,18 @@ body.dragging .drop.over{border-color:var(--you)}
   function waitingForClaude(d){ return !!(d.repliedAt && (!d.handledAt || isoCmp(d.handledAt, d.repliedAt) < 0)); }
   // 返事を窓口が作業セッションへ配送し、実行・報告を待っている項目。
   // forwardedAt >= repliedAt の間は、誤って handledAt が付いていても done に移るまで未回答 TODO に戻さず Dispatched として出す。
-  function isDispatched(d){ return colOf(d) !== "done" && !!(d.forwardedAt && d.repliedAt && isoCmp(d.forwardedAt, d.repliedAt) >= 0); }
+  // ただし配送した返事を進めた（handledAt >= forwardedAt）あとに聞き方（askVersion）が変わった項目は、新しい問いなので Dispatched にしない。
+  // 作業のセッションが forwardedAt: "" を付けずに問いを書き換えると、前の配送の forwardedAt が残り、新しい問いが WAITING に隠れるため。
+  function askChangedAfterDispatch(d){
+    if(!d.handledAt || isoCmp(d.handledAt, d.forwardedAt) < 0) return false;
+    var rs = Array.isArray(d.replies) ? d.replies : [];
+    for(var i = rs.length - 1; i >= 0; i--){
+      var r = rs[i];
+      if(r && r.repliedAt && isoCmp(r.repliedAt, d.forwardedAt) === 0) return String(r.askVersion || "") !== String(d.askVersion || "");
+    }
+    return false;
+  }
+  function isDispatched(d){ return colOf(d) !== "done" && !!(d.forwardedAt && d.repliedAt && isoCmp(d.forwardedAt, d.repliedAt) >= 0) && !askChangedAfterDispatch(d); }
   // 未完了の配送（forwardedAt > handledAt）が進行中かどうか。上書き返信後も Undo で実行中の配送を消せないようにする。
   function hasActiveDispatch(d){ return !!(d.forwardedAt && (!d.handledAt || isoCmp(d.forwardedAt, d.handledAt) > 0)); }
   // 窓口が mark-sent で処理を始め、まだ handled / forwarded を書いていない項目。
