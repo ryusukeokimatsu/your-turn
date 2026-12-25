@@ -422,4 +422,6 @@ check "#315: 改行を含む ask の直接書き込みを止める" "$(decision 
 check "#315: 区切り行の無い表を含む detail の直接書き込みを止める" "$(decision "$(run "$(call s-hl2 "$(one set "$D_HL_TBL")")")")" deny
 check "#315: 短い ask と区切り行のある表の直接書き込みは通す" "$(decision "$(run "$(call s-hl3 "$(one set "$D_HL_OK")")")")" none
 
+D_HL_UPD="{\"ask\":\"https://example.com/x を開く\",\"handledAt\":\"$PAST\"}"
+check "#315: 手元に書き出しが無い update でも、URL を含む ask の直接書き込みを止める" "$(decision "$(run "$(call s-hl4 "$(one update "$D_HL_UPD")")")")" deny
 exit "$FAILED"

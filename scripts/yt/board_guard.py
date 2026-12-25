@@ -269,7 +269,7 @@ def headline_problem(key: str, val: Any) -> str:
         return ""
     s = val.strip()
     reasons = []
-    if "\n" in s or "\r" in s:
+    if "\n" in val or "\r" in val:
         reasons.append("改行")
     if re.search(r"(?i)https?://", s):
         reasons.append("URL")
@@ -288,13 +288,13 @@ def headline_problem(key: str, val: Any) -> str:
 def field_changed(op: str, d: Dict[str, Any], old_item: Optional[Dict[str, Any]], key: str) -> bool:
     """この書き込みが key を新しく書くか書き換えるか。既存の値をそのまま書き直すだけの書き込みは含めない。
 
-    op=update で既存の項目が分からないときは、書き換えかを判定できないため含めない。
+    op=update で既存の項目が分からない（手元に書き出しが無い）ときは、書き換えとして扱う。
     """
     if key not in d or is_delete_tombstone(d.get(key)):
         return False
     if isinstance(old_item, dict):
         return d[key] != old_item.get(key)
-    return op == "set"
+    return True
 
 
 _TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
@@ -329,37 +329,51 @@ def _table_cells(line: str) -> List[str]:
     return cells
 
 
+def _row_shape(line: Optional[str]) -> Tuple[int, bool]:
+    """表の行に見える行の (セルの数, 両端が | か) を返す。表の行に見えない行は (0, False)。"""
+    if line is None or "|" not in line or _QUOTE_PIPE_ROW_RE.match(line):
+        return 0, False
+    if re.match(r"^\s*(?:[-*+・]|\d+[.)]|#{1,6})\s", line):
+        return 0, False
+    n = len(_table_cells(line))
+    return (n, bool(_PIPE_ROW_RE.match(line))) if n >= 2 else (0, False)
+
+
 def detail_table_problem(detail: Any) -> str:
     """detail の表のつもりの行が、ボード（board.html の markdown()）で表にならない形なら、直し方を 1 文で返す。
 
-    ボードは推測で表にしない。表と見なすのは、| で始まり | で終わる見出しの行の直後に、列の数が同じ区切り行（|---|---|）があるときだけ。
+    ボードは推測で表にしない。表と見なすのは、| を含む見出しの行の直後に、列の数が同じ区切り行（|---|---|）があるときだけ。
+    表になった見出し・区切り行に続く | を含む行は、ボードと同じく表の本文として読み飛ばす。
     """
-    if not isinstance(detail, str) or "|" not in detail and "｜" not in detail:
+    if not isinstance(detail, str) or ("|" not in detail and "｜" not in detail):
         return ""
     tracker = FenceTracker(allow_indent=True)
     lines: List[Optional[str]] = []
     for raw in detail.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         lines.append(None if tracker.feed(raw) else raw)
     fix = "表は「| 見出し | 見出し |」の行の直後に、同じ列の数の区切り行「|---|---|」を置き、表の行は引用（>）に入れず、半角の | と - で書く（board の「項目の書き方」）"
-    for i, line in enumerate(lines):
+    i = 0
+    while i < len(lines):
+        line = lines[i]
         nxt = lines[i + 1] if i + 1 < len(lines) else None
-        prev = lines[i - 1] if i > 0 else None
         if line is None or nxt is None:
+            i += 1
             continue
-        for row_re, label in ((_QUOTE_PIPE_ROW_RE, "引用（>）の中の表"), (_FULLWIDTH_PIPE_ROW_RE, "全角の ｜ で書いた表")):
-            if row_re.match(line) and row_re.match(nxt) and not (prev is not None and row_re.match(prev)):
-                return f"detail の{label}はボードで表にならない（{line.strip()[:40]}）。{fix}"
-        if not _PIPE_ROW_RE.match(line) or _TABLE_SEP_RE.match(line) or len(_table_cells(line)) < 2:
-            continue
-        if prev is not None and _PIPE_ROW_RE.match(prev):
-            continue
-        if _TABLE_SEP_RE.match(nxt) and "|" in nxt:
+        if "|" in line and "|" in nxt and _TABLE_SEP_RE.match(nxt) and not _TABLE_SEP_RE.match(line):
             head_n, sep_n = len(_table_cells(line)), len(_table_cells(nxt))
             if head_n != sep_n:
                 return f"detail の表の見出し（{head_n} 列）と区切り行（{sep_n} 列）の列の数が違い、ボードで表にならない（{line.strip()[:40]}）。{fix}"
+            i += 2
+            while i < len(lines) and lines[i] is not None and "|" in lines[i]:
+                i += 1
             continue
-        if _PIPE_ROW_RE.match(nxt):
+        for row_re, label in ((_QUOTE_PIPE_ROW_RE, "引用（>）の中の表"), (_FULLWIDTH_PIPE_ROW_RE, "全角の ｜ で書いた表")):
+            if row_re.match(line) and row_re.match(nxt):
+                return f"detail の{label}はボードで表にならない（{line.strip()[:40]}）。{fix}"
+        (n1, outer1), (n2, outer2) = _row_shape(line), _row_shape(nxt)
+        if n1 and n2 and not _TABLE_SEP_RE.match(line) and ((outer1 and outer2) or n1 == n2):
             return f"detail の表に区切り行が無い（または「- -」「—」のような区切り行になっている）ため、ボードで表にならない（{line.strip()[:40]}）。{fix}"
+        i += 1
     return ""
 
 

@@ -1754,6 +1754,12 @@ hl_out="$(hl_writes '{"chat-hl-old": {"detail":"| a | b |\n|---|---|---|\n| 1 | 
 check "#315: 見出しと区切り行の列の数が違う表を止める" "$hl_rc:$hl_out" "列の数が違い" yes
 hl_out="$(hl_writes '{"chat-hl-old": {"detail":"> | a | b |\n> |---|---|"}}')"; hl_rc=$?
 check "#315: 引用の中の表を止める" "$hl_rc:$hl_out" "引用（>）の中の表" yes
+hl_out="$(hl_writes '{"chat-hl-old": {"detail":"項目 | 状況\n認証 | 完了\n決済 | 対応中"}}')"; hl_rc=$?
+check "#315: 外側の | を省いた区切り行の無い表も止める" "$hl_rc:$hl_out" "detail の表に区切り行が無い" yes
+hl_out="$(hl_writes '{"chat-hl-old": {"detail":"| 項目 | 状況 |\n--- | ---\n| 認証 | 完了 |\n| 決済 | 対応中 |"}}')"; hl_rc=$?
+check "#315: 外側の | を省いた区切り行でボードが表にできる表は通す" "$hl_rc" "0" yes
+hl_out="$(hl_writes '{"chat-hl-new": {"title":"新規","ask":"\nレビューする","detail":"","choices":["済んだ"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
+check "#315: 先頭に改行のある ask も止める" "$hl_rc:$hl_out" "ask に改行がある" yes
 hl_out="$(hl_writes '{"chat-hl-old": {"detail":"例:\n```\n| a | b |\n| 1 | 2 |\n```\nパイプ a | b は文"}}')"; hl_rc=$?
 check "#315: コードの囲みの中の表と、| を含む文は止めない" "$hl_rc" "0" yes
 
@@ -1783,11 +1789,12 @@ const cases = [
   "| a | b |\n|—|—|",
   "| a | b |\n| - - | - - |",
   "- | a | b |\n|---|---|",
+  "| 項目 | 状況 |\n--- | ---\n| 認証 | 完了 |",
 ];
 console.log(cases.map(isTable).join("|"));
 ' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
   check "#315: board.html の markdown() は区切り行のある表だけを表にし、区切り行の無い表・列の数の違う区切り行・引用・全角・崩れた区切り行・箇条書きの行は表にしない" \
-    "$md_table_chk" "true|true|true|false|false|false|false|false|false|false" yes
+    "$md_table_chk" "true|true|true|false|false|false|false|false|false|false|true" yes
 fi
 
 # --- #295: 作業のセッションへの連絡文の窓口 ID は、窓口が記録した値を yt が埋め、手写しの違いを止める ---
