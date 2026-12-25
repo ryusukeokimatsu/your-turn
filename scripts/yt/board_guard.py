@@ -13,6 +13,7 @@ import time
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from yt.config import board_claims_cache_path, board_handled_cache_path, board_items_cache_path, decide_pair_mode, resolve_board_id
+from yt.markdown_util import FenceTracker
 
 
 def is_literal_delete_marker(val: object) -> bool:
@@ -254,6 +255,111 @@ def user_action_problem(item: Dict[str, Any]) -> str:
         return f"ユーザーが行う操作（userAction: {action}）が残る項目は TODO に置く（済んだと返事が来たら userAction を空文字にしてから移す）"
     if action not in str(item.get("ask") or ""):
         return f"ユーザーが行う操作（userAction: {action}）が残る項目は、ask にその操作をそのまま書く"
+    return ""
+
+
+# ask・userAction はボードの見出しの行に 1 行で出すため、短い 1 文に限る（手順・URL・コマンドは detail、URL は links に置く）。
+HEADLINE_MAX_CHARS = 120
+HEADLINE_FIELDS = ("ask", "userAction")
+
+
+def headline_problem(key: str, val: Any) -> str:
+    """ask・userAction の文字列が見出しの行に出せない形なら、直し方を 1 文で返す（問題が無ければ空文字）。"""
+    if not isinstance(val, str):
+        return ""
+    s = val.strip()
+    reasons = []
+    if "\n" in s or "\r" in s:
+        reasons.append("改行")
+    if re.search(r"(?i)https?://", s):
+        reasons.append("URL")
+    if "`" in s:
+        reasons.append("コード（`）")
+    if len(s) > HEADLINE_MAX_CHARS:
+        reasons.append(f"{HEADLINE_MAX_CHARS} 字を超える長さ（{len(s)} 字）")
+    if not reasons:
+        return ""
+    return (
+        f"{key} に{'・'.join(reasons)}がある。{key} は見出しの行に出すため、{HEADLINE_MAX_CHARS} 字以内の短い 1 文にし、"
+        "改行・URL・コードを入れない。手順・コマンドは detail に、URL は links（または detail）に書く（board の「項目の書き方」）"
+    )
+
+
+def field_changed(op: str, d: Dict[str, Any], old_item: Optional[Dict[str, Any]], key: str) -> bool:
+    """この書き込みが key を新しく書くか書き換えるか。既存の値をそのまま書き直すだけの書き込みは含めない。
+
+    op=update で既存の項目が分からないときは、書き換えかを判定できないため含めない。
+    """
+    if key not in d or is_delete_tombstone(d.get(key)):
+        return False
+    if isinstance(old_item, dict):
+        return d[key] != old_item.get(key)
+    return op == "set"
+
+
+_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
+_PIPE_ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
+_QUOTE_PIPE_ROW_RE = re.compile(r"^\s*>\s?\s*\|.*\|\s*$")
+_FULLWIDTH_PIPE_ROW_RE = re.compile(r"^\s*｜.*｜\s*$")
+
+
+def _table_cells(line: str) -> List[str]:
+    """board.html の tableCells と同じ規則でセルに分ける（「\\|」とコードの中の | は区切りにしない）。"""
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith("\\|"):
+        s = s[:-1]
+    cells, cur, code, k = [], "", False, 0
+    while k < len(s):
+        c = s[k]
+        if c == "\\" and s[k + 1:k + 2] == "|":
+            cur += "|"
+            k += 2
+            continue
+        if c == "`":
+            code = not code
+        if c == "|" and not code:
+            cells.append(cur.strip())
+            cur = ""
+        else:
+            cur += c
+        k += 1
+    cells.append(cur.strip())
+    return cells
+
+
+def detail_table_problem(detail: Any) -> str:
+    """detail の表のつもりの行が、ボード（board.html の markdown()）で表にならない形なら、直し方を 1 文で返す。
+
+    ボードは推測で表にしない。表と見なすのは、| で始まり | で終わる見出しの行の直後に、列の数が同じ区切り行（|---|---|）があるときだけ。
+    """
+    if not isinstance(detail, str) or "|" not in detail and "｜" not in detail:
+        return ""
+    tracker = FenceTracker(allow_indent=True)
+    lines: List[Optional[str]] = []
+    for raw in detail.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        lines.append(None if tracker.feed(raw) else raw)
+    fix = "表は「| 見出し | 見出し |」の行の直後に、同じ列の数の区切り行「|---|---|」を置き、表の行は引用（>）に入れず、半角の | と - で書く（board の「項目の書き方」）"
+    for i, line in enumerate(lines):
+        nxt = lines[i + 1] if i + 1 < len(lines) else None
+        prev = lines[i - 1] if i > 0 else None
+        if line is None or nxt is None:
+            continue
+        for row_re, label in ((_QUOTE_PIPE_ROW_RE, "引用（>）の中の表"), (_FULLWIDTH_PIPE_ROW_RE, "全角の ｜ で書いた表")):
+            if row_re.match(line) and row_re.match(nxt) and not (prev is not None and row_re.match(prev)):
+                return f"detail の{label}はボードで表にならない（{line.strip()[:40]}）。{fix}"
+        if not _PIPE_ROW_RE.match(line) or _TABLE_SEP_RE.match(line) or len(_table_cells(line)) < 2:
+            continue
+        if prev is not None and _PIPE_ROW_RE.match(prev):
+            continue
+        if _TABLE_SEP_RE.match(nxt) and "|" in nxt:
+            head_n, sep_n = len(_table_cells(line)), len(_table_cells(nxt))
+            if head_n != sep_n:
+                return f"detail の表の見出し（{head_n} 列）と区切り行（{sep_n} 列）の列の数が違い、ボードで表にならない（{line.strip()[:40]}）。{fix}"
+            continue
+        if _PIPE_ROW_RE.match(nxt):
+            return f"detail の表に区切り行が無い（または「- -」「—」のような区切り行になっている）ため、ボードで表にならない（{line.strip()[:40]}）。{fix}"
     return ""
 
 
@@ -932,6 +1038,15 @@ def validate_write_docs(
             ua_problem = user_action_problem(eff_item)
             if ua_problem:
                 hard_problems.append(f"- {doc_id}: {ua_problem}")
+        for hl_key in HEADLINE_FIELDS:
+            if field_changed(entry["op"], d, old_item, hl_key):
+                hl_problem = headline_problem(hl_key, d[hl_key])
+                if hl_problem:
+                    hard_problems.append(f"- {doc_id}: {hl_problem}")
+        if field_changed(entry["op"], d, old_item, "detail"):
+            tbl_problem = detail_table_problem(d["detail"])
+            if tbl_problem:
+                hard_problems.append(f"- {doc_id}: {tbl_problem}")
         if "choiceBindings" in d and not is_delete_tombstone(d["choiceBindings"]):
             hard_problems.append(f"- {doc_id}: choiceBindings は v5.0.0 で廃止されました（domain と stopReason を指定してください）")
         m_pr_id = PR_ID_NUM_RE.match(doc_id)

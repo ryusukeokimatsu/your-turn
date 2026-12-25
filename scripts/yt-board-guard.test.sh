@@ -414,4 +414,12 @@ D_UA_TODO="{\"column\":\"you\",\"ask\":\"スレッドを resolve する\",\"user
 check "userAction を残したまま WAITING に置く直接書き込みを止める" "$(decision "$(run "$(call s-ua1 "$(one set "$D_UA_WAIT")")")")" deny
 check "userAction を ask に書いた TODO の直接書き込みは通す" "$(decision "$(run "$(call s-ua2 "$(one set "$D_UA_TODO")")")")" none
 
+# #315: 直接 write_db でも、見出しの行に出せない ask（改行・URL・コード・120 字超え）と、区切り行の無い表の detail を止める
+D_HL_NL="{\"column\":\"you\",\"ask\":\"手順:\\n1. 開く\",\"rank\":1,\"rankReason\":\"r\",\"handledAt\":\"$PAST\",\"updatedAt\":\"$PAST\"}"
+D_HL_TBL="{\"column\":\"you\",\"ask\":\"表を確かめる\",\"detail\":\"| a | b |\\n| 1 | 2 |\",\"rank\":1,\"rankReason\":\"r\",\"handledAt\":\"$PAST\",\"updatedAt\":\"$PAST\"}"
+D_HL_OK="{\"column\":\"you\",\"ask\":\"表を確かめる\",\"detail\":\"| a | b |\\n|---|---|\\n| 1 | 2 |\",\"rank\":1,\"rankReason\":\"r\",\"handledAt\":\"$PAST\",\"updatedAt\":\"$PAST\"}"
+check "#315: 改行を含む ask の直接書き込みを止める" "$(decision "$(run "$(call s-hl1 "$(one set "$D_HL_NL")")")")" deny
+check "#315: 区切り行の無い表を含む detail の直接書き込みを止める" "$(decision "$(run "$(call s-hl2 "$(one set "$D_HL_TBL")")")")" deny
+check "#315: 短い ask と区切り行のある表の直接書き込みは通す" "$(decision "$(run "$(call s-hl3 "$(one set "$D_HL_OK")")")")" none
+
 exit "$FAILED"
