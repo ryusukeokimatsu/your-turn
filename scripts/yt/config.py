@@ -121,15 +121,25 @@ def profile_routine_post_ops(profile_path: Optional[str] = None) -> List[str]:
         return []
     out: List[str] = []
     capturing = False
+    in_rules = False
     try:
         with open(path, encoding="utf-8", errors="ignore") as f:
             for _, raw_ln in iter_non_fenced_lines(f):
                 s = raw_ln.rstrip("\r\n")
                 if capturing:
-                    if s.strip() and (s.startswith((" ", "\t"))):
+                    if not s.strip():
+                        continue
+                    if s.startswith((" ", "\t")):
                         out.append(re.sub(r"^[-*][ \t]+", "", s.strip()))
                         continue
                     capturing = False
+                hm = re.match(r"^#{1,6}[ \t]+(.*?)[ \t]*$", s)
+                if hm:
+                    # 「優先する規則」の節の中だけを読む（案・メモの節に書いた同じキーを有効な規則にしない）
+                    in_rules = hm.group(1).strip() == "優先する規則"
+                    continue
+                if not in_rules:
+                    continue
                 m = re.match(r"^-[ \t]*(?:\*\*)?([^:：*]+)(?:\*\*)?[ \t]*[:：][ \t]*(.*)$", s)
                 if not m or m.group(1).strip() != ROUTINE_POST_OPS_KEY:
                     continue

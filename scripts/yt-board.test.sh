@@ -1835,7 +1835,7 @@ check "#295: dispatch の知らない欄は黙って落とさず、notes に入�
 RP_NONE="$WORK/rp-none"; RP_WITH="$WORK/rp-with"
 mkdir -p "$RP_NONE" "$RP_WITH"
 printf '## 優先する規則\n- 委任の強さ: 標準\n' >"$RP_NONE/profile.md"
-printf '## 優先する規則\n- 委任の強さ: 標準\n- 定型の投稿操作: リリース手順のなかで、告知への完了リアクションと次の担当者への定型の通知は AI が行う\n  - 定型の空き通知（手順の雛形どおり）\n- 会話の口調: なし\n' >"$RP_WITH/profile.md"
+printf '## 優先する規則\n- 委任の強さ: 標準\n- 定型の投稿操作: リリース手順のなかで、告知への完了リアクションと次の担当者への定型の通知は AI が行う\n  - 定型の空き通知（手順の雛形どおり）\n\n  - ただし手順の雛形の文面に限る\n- 会話の口調: なし\n\n## 運用案（未承認）\n- 定型の投稿操作: 未承認の案\n' >"$RP_WITH/profile.md"
 rp_spec='{"purpose":"P","target":"T","playbook":"build","deliverable":"D"}'
 rp_base="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$WORK/rp-missing" python3 -B "$YT" board brief dispatch --spec -)"
 rp_none="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_NONE" python3 -B "$YT" board brief dispatch --spec -)"
@@ -1846,6 +1846,15 @@ check "#313: 優先規則に定型の投稿操作があれば、ユーザーが�
 check "#313: 優先規則の該当箇所をそのまま埋める" "$rp_with" "    - リリース手順のなかで、告知への完了リアクションと次の担当者への定型の通知は AI が行う" yes
 check "#313: 優先規則の字下げした続きの行も埋める" "$rp_with" "    - 定型の空き通知（手順の雛形どおり）" yes
 check "#313: 定型の投稿操作の次のキーは埋めない" "$rp_with" "会話の口調" no
+check "#313: 空行を挟んだ字下げの続き（制約）も落とさない" "$rp_with" "    - ただし手順の雛形の文面に限る" yes
+check "#313: 優先する規則の節の外にある同じキーは埋めない" "$rp_with" "未承認の案" no
+# DONE に移しても domain を残し、check done が反映済みの後始末を見られる
+RD="$WORK/board-rd"; mkdir -p "$RD"
+echo '{"title":"反映","column":"you","ask":"反映する","domain":"release_deploy","stopReason":"irreversible","detail":"d","choices":["反映する"],"rank":1,"rankReason":"r","handledAt":"","updatedAt":"2026-12-25T00:00:00Z"}' >"$RD/chat-rd.json"
+echo '{"chat-rd": {"column":"done","ask":"反映済み","detail":"本番反映済み"}}' >"$WORK/rd-chg.json"
+rd_out="$(python3 -B "$YT" board writes --board "$RD" --changes "$WORK/rd-chg.json" 2>&1)"
+check "#313: DONE に移す writes は元の domain を消さない" "$rd_out" '"domain": ""' no
+check "#313: DONE に移す writes は列を DONE にする" "$rd_out" '"column": "done"' yes
 ms_lock_err="$(python3 -B "$YT" board mark-sent --board "$MS_DIR" --now "$ms_now" 2>&1 >/dev/null)"
 check "#294: mark-sent はロックの時刻を標準エラーに出す（窓口が依頼文に写す）" "$ms_lock_err" "ロックの時刻: $ms_now" yes
 

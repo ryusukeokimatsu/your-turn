@@ -96,10 +96,12 @@ PATH_ONLY_DETAIL_RE = re.compile(
 )
 # 投稿する文面を囲む区切り節の開きの行（例: 「--- 投稿する文面 ---」「--- 返信 1 ---」）。閉じは「---」だけの行
 POST_SECTION_OPEN_RE = re.compile(r"^[ \t]*-{3,}[ \t]*(\S.*?)[ \t]*-{3,}[ \t]*$")
-POST_SECTION_LINE_RE = re.compile(r"^[ \t]*-{3,}")
+POST_SECTION_CLOSE_RE = re.compile(r"^[ \t]*-{3,}[ \t]*$")
 # 本文なしの approve は区切り節を置かない（items.md）。本文・コメント付きの approve は文面を求める
 APPROVE_ONLY_RE = re.compile(r"(?i)(?<![A-Za-z])approve(?![A-Za-z])|アプルーブ")
-APPROVE_WITH_BODY_RE = re.compile(r"コメント|本文|文面|返信|comment|body|message", re.I)
+APPROVE_WITH_BODY_RE = re.compile(r"コメント|本文(?!なし|無し)|文面|返信|comment|body|message", re.I)
+# 返事や投稿を「待つ」かの判断は、送る判断ではない
+WAIT_DECISION_RE = re.compile(r"待つ|待ち|待って|[Ww]ait")
 POST_SECTION_FIX = (
     "送る文面は、detail に「--- 投稿する文面 ---」の行・全文・「---」の行の順で囲んで入れる"
     "（クローズ理由は「--- 閉じる理由 ---」、複数件は「--- 返信 1 ---」のように見出し付きで順に囲む。"
@@ -290,29 +292,31 @@ def _send_decision_texts(item: Dict[str, Any]) -> List[str]:
 
 def asks_send_decision(item: Dict[str, Any]) -> bool:
     """ask・userAction・choices のどれかが、文面を送るかの判断を求めるか（bot の指摘への対応と、本文なしの approve は除く）。"""
-    texts = _send_decision_texts(item)
-    hits = [t for t in texts if POST_ASK_RE.search(t) and not BOT_REPLY_ASK_RE.search(t)]
-    if not hits:
-        return False
-    joined = "\n".join(texts)
-    if APPROVE_ONLY_RE.search(joined) and not APPROVE_WITH_BODY_RE.search(joined):
-        return False
-    return True
+    for t in _send_decision_texts(item):
+        if not POST_ASK_RE.search(t) or BOT_REPLY_ASK_RE.search(t) or WAIT_DECISION_RE.search(t):
+            continue
+        if APPROVE_ONLY_RE.search(t) and not APPROVE_WITH_BODY_RE.search(t):
+            continue
+        return True
+    return False
 
 
 def has_post_body_section(detail: Any) -> bool:
-    """detail に、見出し付きの区切り行（--- 見出し ---）で始まり、空でない本文を囲む節があるか。"""
+    """detail に、見出し付きの区切り行（--- 見出し ---）で始まり、空でない本文を「---」だけの行で閉じる節があるか。"""
     if not isinstance(detail, str):
         return False
     lines = detail.splitlines()
     for i, ln in enumerate(lines):
         if not POST_SECTION_OPEN_RE.match(ln):
             continue
+        has_body = False
         for body_ln in lines[i + 1:]:
-            if POST_SECTION_LINE_RE.match(body_ln):
+            if POST_SECTION_CLOSE_RE.match(body_ln) or POST_SECTION_OPEN_RE.match(body_ln):
+                if has_body and POST_SECTION_CLOSE_RE.match(body_ln):
+                    return True
                 break
             if body_ln.strip():
-                return True
+                has_body = True
     return False
 
 
@@ -1256,7 +1260,7 @@ def validate_write_docs(
             if (
                 col not in ("waiting", "done")
                 and not implied_waiting_update
-                and any(k in d for k in ("ask", "userAction", "choices"))
+                and "detail" in d
                 and asks_send_decision(d)
                 and not has_post_body_section(d.get("detail"))
             ):

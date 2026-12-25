@@ -369,11 +369,15 @@ echo '{"column":"done","domain":"release_deploy","detail":"反映済み"}' >"$WO
 echo '{"column":"done","domain":"release_deploy","detail":"反映済み\n定型操作: 済み"}' >"$WORK/board313/chat-rel-done.json"
 echo '{"column":"done","domain":"release_deploy","doneBy":"user","detail":"反映済み"}' >"$WORK/board313/chat-rel-user.json"
 echo '{"column":"done","domain":"pr_merge","detail":"マージ済み"}' >"$WORK/board313/chat-merge.json"
+echo '{"column":"done","domain":"release_deploy","detail":"リリース中止\n定型操作: 不要"}' >"$WORK/board313/chat-rel-skip.json"
+echo '{"column":"done","domain":"release_deploy","detail":"「定型操作: 済み」はまだ書けない。通知に失敗"}' >"$WORK/board313/chat-rel-fail.json"
 out313="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg313-with" python3 -B "$YT" check done --board "$WORK/board313" --today 2026-12-25)"
 check "#313: 定型操作が未実施の反映済み項目を出す" "$out313" "- chat-rel-todo: 反映済みなのに定型の投稿操作（リリース手順の完了リアクションと定型の通知）" yes
 check "#313: 「定型操作: 済み」がある項目は出さない" "$out313" "chat-rel-done" no
 check "#313: ユーザーが DONE にした項目は出さない" "$out313" "chat-rel-user" no
 check "#313: 反映でない項目は出さない" "$out313" "chat-merge" no
+check "#313: 「定型操作: 不要」と書いた項目は出さない" "$out313" "chat-rel-skip" no
+check "#313: 文中に印の文字列があるだけの項目は出す" "$out313" "- chat-rel-fail:" yes
 out313_none="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg313-none" python3 -B "$YT" check done --board "$WORK/board313" --today 2026-12-25)"
 check "#313: 優先規則に定型の投稿操作が無ければ見出しごと出さない（今と同じ出力）" "$out313_none" "定型の投稿操作" no
 

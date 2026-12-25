@@ -69,7 +69,7 @@ BOARD_ITEM_ID = re.compile(r"(?<![^\s,、。()（）「」『』\[\]\"'`])((?:pr
 SESSION_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(session_[A-Za-z0-9_-]+)(?![A-Za-z0-9_-])")
 SESSION_WAIT_RE = re.compile(r"セッション|session", re.I)
 # 作業のセッションが定型の投稿操作を済ませたときに報告・detail に書く印（board brief dispatch の依頼文と同じ文言）
-ROUTINE_DONE_RE = re.compile(r"定型操作[:：]\s*済み")
+ROUTINE_DONE_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?定型操作[:：][ \t]*(?:済み|不要)[ \t]*$", re.M)
 
 
 def canonical_source_key(name):

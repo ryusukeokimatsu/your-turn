@@ -166,6 +166,10 @@ D_POST_CHOICE_NO_SECTION='{"column":"you","handledAt":"","ask":"どう進める�
 D_POST_MULTI_OK='{"column":"you","handledAt":"","ask":"bot 以外の 2 スレッドに返信して","detail":"--- 返信 1 ---\n直しました。\n---\n--- 返信 2 ---\n対象外です。\n---"}'
 D_POST_EMPTY_SECTION='{"column":"you","handledAt":"","ask":"PR にコメントを投稿して","detail":"--- 投稿する文面 ---\n---"}'
 D_APPROVE_ONLY='{"column":"you","handledAt":"","ask":"approve のレビューを出す","choices":["approve する","やらない"],"detail":"CI 緑、差分 3 行"}'
+D_APPROVE_NOBODY='{"column":"you","handledAt":"","ask":"本文なしの approve のレビューを出す","detail":"CI 通過"}'
+D_WAIT_REPLY='{"column":"you","handledAt":"","ask":"Slack の返信を待つか決める","choices":["待つ","調べる"],"detail":"相手は休暇中"}'
+D_POST_DIFF_OK='{"column":"you","handledAt":"","ask":"PR にコメントを投稿して","detail":"--- 投稿する文面 ---\n--- a/app.py\n+++ b/app.py\n-x\n+y\n---"}'
+D_POST_UNCLOSED='{"column":"you","handledAt":"","ask":"PR にコメントを投稿して","detail":"--- 投稿する文面 ---\n確認しました"}'
 D_NO_SEND='{"column":"you","handledAt":"","ask":"マージするか決める","choices":["マージする","やらない"],"detail":"CI 緑"}'
 check "投稿承認項目で detail がファイルパスだけなら止める" "$(decision "$(run "$(call s14 "$(one update "$D_POST_NOPATH")")")")" deny
 check "投稿承認項目で detail がファイルパスだけなら再送しても止め続ける" "$(decision "$(run "$(call s14 "$(one update "$D_POST_NOPATH")")")")" deny
@@ -191,6 +195,10 @@ check "#314: choices が送信を求め区切り節が無ければ止める" "$(
 check "#314: 見出しだけで本文が空の区切り節は止める" "$(decision "$(run "$(call s14 "$(one update "$D_POST_EMPTY_SECTION")")")")" deny
 check "#314: 見出し付きで複数件を順に囲んだ detail は通す" "$(decision "$(run "$(call s14 "$(one update "$D_POST_MULTI_OK")")")")" none
 check "#314: 本文なしの approve は区切り節が無くても通す" "$(decision "$(run "$(call s14 "$(one update "$D_APPROVE_ONLY")")")")" none
+check "#314: 「本文なしの approve」と書いた項目は区切り節が無くても通す" "$(decision "$(run "$(call s14 "$(one update "$D_APPROVE_NOBODY")")")")" none
+check "#314: 返信を待つかの判断は送信判断として止めない" "$(decision "$(run "$(call s14 "$(one update "$D_WAIT_REPLY")")")")" none
+check "#314: 区切り節の本文に差分（--- a/…）があっても通す" "$(decision "$(run "$(call s14 "$(one update "$D_POST_DIFF_OK")")")")" none
+check "#314: 閉じの --- の無い区切り節は止める" "$(decision "$(run "$(call s14 "$(one update "$D_POST_UNCLOSED")")")")" deny
 check "#314: 送信判断を求めない項目は区切り節が無くても通す" "$(decision "$(run "$(call s14 "$(one update "$D_NO_SEND")")")")" none
 check "おすすめ: detail に読んだものと具体的根拠があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_SRC")")")")" none
 check "おすすめ: links だけで detail に根拠が無い TODO は止める（URL アリバイ防止）" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK")")")")" deny
