@@ -1758,6 +1758,11 @@ hl_out="$(hl_writes '{"chat-hl-old": {"detail":"項目 | 状況\n認証 | 完了
 check "#315: 外側の | を省いた区切り行の無い表も止める" "$hl_rc:$hl_out" "detail の表に区切り行が無い" yes
 hl_out="$(hl_writes '{"chat-hl-old": {"detail":"| 項目 | 状況 |\n--- | ---\n| 認証 | 完了 |\n| 決済 | 対応中 |"}}')"; hl_rc=$?
 check "#315: 外側の | を省いた区切り行でボードが表にできる表は通す" "$hl_rc" "0" yes
+# --- #314: 文面の送信判断を求める項目は、detail に文面の区切り節を要る（board writes も board-guard と同じ検査） ---
+hl_out="$(hl_writes '{"chat-hl-post": {"title":"返信","ask":"Slack に返信してよいか","detail":"文面は作業のセッションの報告にある","choices":["送る","やらない"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
+check "#314: 「報告にある」とだけ書いた送信判断の writes を止める" "$hl_rc:$hl_out" "detail に文面の区切り節が無い" yes
+hl_out="$(hl_writes '{"chat-hl-post": {"title":"返信","ask":"Slack に返信してよいか","detail":"--- 投稿する文面 ---\n確認しました。\n---","choices":["送る","やらない"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
+check "#314: 区切り節に全文を入れた送信判断の writes は通す" "$hl_rc" "0" yes
 hl_out="$(hl_writes '{"chat-hl-new": {"title":"新規","ask":"\nレビューする","detail":"","choices":["済んだ"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
 check "#315: 先頭に改行のある ask も止める" "$hl_rc:$hl_out" "ask に改行がある" yes
 hl_out="$(hl_writes '{"chat-hl-old": {"detail":"例:\n```\n| a | b |\n| 1 | 2 |\n```\nパイプ a | b は文"}}')"; hl_rc=$?
@@ -1826,6 +1831,21 @@ hub_notes="$(echo '{"purpose":"P","target":"T","playbook":"decide","deliverable"
 check "#295: dispatch の notes（補足・書き出しのパス）を依頼文に入れる" "$hub_notes" "補足: replyNote: 先に A を確かめる" yes
 hub_unknown="$(echo '{"purpose":"P","target":"T","playbook":"build","deliverable":"D","replyNote":"落とすと困る"}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
 check "#295: dispatch の知らない欄は黙って落とさず、notes に入れるよう言って止める" "$hub_unknown" "notes に入れる" yes
+# --- #313: 優先規則が許す定型の投稿操作は、依頼文で人への投稿の禁止の対象外と書く（無ければ今と同じ出力） ---
+RP_NONE="$WORK/rp-none"; RP_WITH="$WORK/rp-with"
+mkdir -p "$RP_NONE" "$RP_WITH"
+printf '## 優先する規則\n- 委任の強さ: 標準\n' >"$RP_NONE/profile.md"
+printf '## 優先する規則\n- 委任の強さ: 標準\n- 定型の投稿操作: リリース手順のなかで、告知への完了リアクションと次の担当者への定型の通知は AI が行う\n  - 定型の空き通知（手順の雛形どおり）\n- 会話の口調: なし\n' >"$RP_WITH/profile.md"
+rp_spec='{"purpose":"P","target":"T","playbook":"build","deliverable":"D"}'
+rp_base="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$WORK/rp-missing" python3 -B "$YT" board brief dispatch --spec -)"
+rp_none="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_NONE" python3 -B "$YT" board brief dispatch --spec -)"
+rp_with="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_WITH" python3 -B "$YT" board brief dispatch --spec -)"
+check "#313: 優先規則に定型の投稿操作が無ければ、依頼文は profile.md が無いときと同じ" "$([ "$rp_none" = "$rp_base" ] && echo same || echo diff)" "same" yes
+check "#313: 優先規則に定型の投稿操作が無ければ、例外の行を出さない" "$rp_none" "定型の投稿操作" no
+check "#313: 優先規則に定型の投稿操作があれば、ユーザーが決める操作に代えて禁止の対象外と書く" "$rp_with" "定型の投稿操作（作業のセッションの決まりの「ユーザーが決める操作」に代えて" yes
+check "#313: 優先規則の該当箇所をそのまま埋める" "$rp_with" "    - リリース手順のなかで、告知への完了リアクションと次の担当者への定型の通知は AI が行う" yes
+check "#313: 優先規則の字下げした続きの行も埋める" "$rp_with" "    - 定型の空き通知（手順の雛形どおり）" yes
+check "#313: 定型の投稿操作の次のキーは埋めない" "$rp_with" "会話の口調" no
 ms_lock_err="$(python3 -B "$YT" board mark-sent --board "$MS_DIR" --now "$ms_now" 2>&1 >/dev/null)"
 check "#294: mark-sent はロックの時刻を標準エラーに出す（窓口が依頼文に写す）" "$ms_lock_err" "ロックの時刻: $ms_now" yes
 

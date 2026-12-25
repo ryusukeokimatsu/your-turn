@@ -25,7 +25,7 @@ import re
 import sys
 from typing import Optional
 
-from yt.config import state_dir
+from yt.config import ROUTINE_POST_OPS_KEY, profile_routine_post_ops, state_dir
 
 HUB_ID_RE = re.compile(r"^session_[A-Za-z0-9]{8,}$")
 PLAYBOOKS = ("build", "decide", "pr-fix")
@@ -142,6 +142,14 @@ def brief_dispatch(spec: dict, hub: str) -> str:
         f"承認済みの範囲と制約: {(spec.get('constraints') or '').strip() or 'なし'}",
         f"窓口: {hub}（終わったとき・質問で止まるとき・ユーザーの判断が要るようになったときは、止まる前にこの ID へ send_message で知らせる）",
     ]
+    routine_ops = profile_routine_post_ops()
+    if routine_ops:
+        # 「人への投稿」の一律禁止で、優先規則が AI 実行を許した定型操作まで落とさないため、該当箇所をそのまま埋める
+        lines.append(
+            f"{ROUTINE_POST_OPS_KEY}（作業のセッションの決まりの「ユーザーが決める操作」に代えて、次の操作は人への投稿の禁止の対象外とし、"
+            "定めた手順のなかで承認を待たずに行う。行ったら報告に「定型操作: 済み」と、行えなかったら理由を書く。これ以外の投稿は今までどおり止まる）:"
+        )
+        lines.extend(f"    - {op}" for op in routine_ops)
     if spec.get("worktree"):
         lines.append("別の作業ツリーで作業する（EnterWorktree があればそれで、無ければ git worktree で作る）")
     if (spec.get("notes") or "").strip():

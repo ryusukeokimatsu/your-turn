@@ -106,6 +106,45 @@ def parse_profile_external_pair(profile_path: str) -> Tuple[bool, str]:
     return enabled, pair_raw
 
 
+ROUTINE_POST_OPS_KEY = "定型の投稿操作"
+_EMPTY_PROFILE_VALUES = ("", "なし", "無し", "none", "n/a", "-")
+
+
+def profile_routine_post_ops(profile_path: Optional[str] = None) -> List[str]:
+    """profile.md の `- 定型の投稿操作:` を、行の値と直下の字下げした行のまま返す（無い・なし・<…> なら []）。
+
+    優先規則が AI 実行を許した定型の投稿操作（手順に定められたリアクション・定型の通知）を、作業のセッションへの依頼文と
+    集める回の検査が同じ文言で使うため、要約せずそのまま返す。
+    """
+    path = profile_path or config_paths()[2]
+    if not path or not os.path.isfile(path):
+        return []
+    out: List[str] = []
+    capturing = False
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            for _, raw_ln in iter_non_fenced_lines(f):
+                s = raw_ln.rstrip("\r\n")
+                if capturing:
+                    if s.strip() and (s.startswith((" ", "\t"))):
+                        out.append(re.sub(r"^[-*][ \t]+", "", s.strip()))
+                        continue
+                    capturing = False
+                m = re.match(r"^-[ \t]*(?:\*\*)?([^:：*]+)(?:\*\*)?[ \t]*[:：][ \t]*(.*)$", s)
+                if not m or m.group(1).strip() != ROUTINE_POST_OPS_KEY:
+                    continue
+                val = m.group(2).strip()
+                out = []
+                if val.startswith("<") and val.endswith(">"):
+                    continue
+                if val.lower() not in _EMPTY_PROFILE_VALUES:
+                    out.append(val)
+                capturing = True
+    except OSError:
+        return []
+    return out
+
+
 def external_pair_enabled(config_file: Optional[str] = None) -> bool:
     """外部モデル（pair）が有効か返す（packs.pair 真偽値が最優先、未指定時は profile.md を参照、既定 False）。"""
     explicit = pack_explicit("pair", config_file=config_file)
