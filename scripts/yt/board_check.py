@@ -19,6 +19,8 @@
       - waitFor が CI を待っており、対象 PR の全チェックが通過したもの
       - waitFor に書いた別のボード項目 ID が DONE またはアーカイブ済み（ボード不在）のもの
       - waitFor または session 欄でセッション完了を待っており、MCP での状態確認が必要なもの
+      - profile.md に `- 定型の投稿操作:` があるときだけ、DONE の release_deploy 項目で、detail に「定型操作: 済み」が無いもの
+        （反映は済んだのに、優先規則が AI 実行を許した定型のリアクション・通知が落ちて次の人を待たせないため）
 
 <フォルダ> は、Artifact の read_db（collection items）に out_dir を付けて書き出したフォルダである。
 中の .json を 1 件 1 項目として読み、ファイル名を項目の ID とする。
@@ -41,6 +43,7 @@ import re
 import sys
 
 from yt.board_guard import apply_update_patch, user_action_problem
+from yt.config import profile_routine_post_ops
 from yt.decisions import load_retro_state
 from yt.pr_checklist import extract_item_pr_refs, extract_unchecked_items, unchecked_digest
 
@@ -65,6 +68,8 @@ CI_WAIT = re.compile(r"(?:^|[^A-Za-z])CI(?:$|[^A-Za-z])|必須チェック|ス�
 BOARD_ITEM_ID = re.compile(r"(?<![^\s,、。()（）「」『』\[\]\"'`])((?:pr|issue|chat|note|slack|chatwork|discord|teams)-[^\s,、。()（）「」『』\[\]\"'`]+)")
 SESSION_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(session_[A-Za-z0-9_-]+)(?![A-Za-z0-9_-])")
 SESSION_WAIT_RE = re.compile(r"セッション|session", re.I)
+# 作業のセッションが定型の投稿操作を済ませたときに報告・detail に書く印（board brief dispatch の依頼文と同じ文言）
+ROUTINE_DONE_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?定型操作[:：][ \t]*(?:済み|不要)[ \t]*$", re.M)
 
 
 def canonical_source_key(name):
@@ -547,8 +552,14 @@ def done(args, github_provider=None):
     _print_sections(done_sections(load_board(args.board), args.today, github_provider, getattr(args, "hold_stale_days", 14)))
 
 
-def done_sections(board, today="", github_provider=None, hold_stale_days=14):
-    """[(見出し, 行の一覧)]。済んだ待ち・だれも動かない待ち・見直す ON HOLD と、取得できなかったもの。"""
+def done_sections(board, today="", github_provider=None, hold_stale_days=14, routine_ops=None):
+    """[(見出し, 行の一覧)]。済んだ待ち・だれも動かない待ち・見直す ON HOLD と、取得できなかったもの。
+
+    routine_ops（既定は profile.md の `- 定型の投稿操作:`）があるときだけ、反映済み（DONE の release_deploy）なのに
+    detail に「定型操作: 済み」が無い項目の見出しを足す。無ければ見出しごと出さず、今までの出力を変えない。
+    """
+    if routine_ops is None:
+        routine_ops = profile_routine_post_ops()
     today = (today or "").strip() or datetime.date.today().isoformat()
     try:
         today_date = datetime.date.fromisoformat(today)
@@ -556,10 +567,20 @@ def done_sections(board, today="", github_provider=None, hold_stale_days=14):
         sys.exit(f"--today は有効な YYYY-MM-DD で指定してください（{today!r}）")
     hold_stale_days = int(hold_stale_days or 14)
     found, dated, unassigned, ci_passed, item_done, session_check, done_unchecked, failed = [], [], [], [], [], [], [], []
-    hold_closed, hold_stale, hold_sessions = [], [], []
+    hold_closed, hold_stale, hold_sessions, routine_missing = [], [], [], []
     cache, ci_cache, issue_cache = {}, {}, {}
     for item_id, (item, _) in sorted(board.items()):
         col = item.get("column") or "you"
+        if (
+            routine_ops
+            and col == "done"
+            and item.get("doneBy") != "user"
+            and str(item.get("domain") or "") == "release_deploy"
+            and not ROUTINE_DONE_RE.search(str(item.get("detail") or ""))
+        ):
+            routine_missing.append(
+                f"- {item_id}: 反映済みなのに定型の投稿操作（{'／'.join(routine_ops)}）を済ませた記録（detail の「定型操作: 済み」）が無い"
+            )
         if col == "done":
             if github_provider is None or item.get("doneBy") == "user":
                 continue
@@ -672,7 +693,7 @@ def done_sections(board, today="", github_provider=None, hold_stale_days=14):
                     if ci_cache[key] is True:
                         ci_passed.append(f"- {item_id}: {url} の CI が通過（{wait_for}）")
 
-    return [
+    sections = [
         ("PR が閉じた待ちの項目", found),
         ("日付を過ぎた待ちの項目", dated),
         ("レビューの依頼先が無い待ちの項目", unassigned),
@@ -683,8 +704,11 @@ def done_sections(board, today="", github_provider=None, hold_stale_days=14):
         ("対象が閉じた ON HOLD の項目", hold_closed),
         ("長期保留（見直し対象）の ON HOLD の項目", hold_stale),
         ("セッション状態の確認が必要な ON HOLD の項目", hold_sessions),
-        ("取得できなかったもの", failed),
     ]
+    if routine_ops:
+        sections.append(("反映済みで定型の投稿操作が未実施の DONE 項目", routine_missing))
+    sections.append(("取得できなかったもの", failed))
+    return sections
 
 
 def main(argv=None, github_provider=None) -> int:

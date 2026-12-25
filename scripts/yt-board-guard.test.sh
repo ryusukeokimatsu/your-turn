@@ -158,7 +158,19 @@ D_REC_WAIT='{"column":"waiting","handledAt":"","waitFor":"owner/repo#3","detail"
 check "おすすめ: 原典も links も無い TODO を止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_NG")")")")" deny
 check "おすすめ: 原典の無い TODO は再送しても止め続ける" "$(decision "$(run "$(call s14 "$(one update "$D_REC_NG")")")")" deny
 D_POST_NOPATH='{"column":"you","handledAt":"","ask":"PR にレビューを投稿してよいか","detail":"/tmp/draft.md"}'
-D_POST_FULL='{"column":"you","handledAt":"","ask":"PR にレビューを投稿してよいか","detail":"LGTM です！CI 通過を確認しました。"}'
+D_POST_FULL='{"column":"you","handledAt":"","ask":"PR にレビューを投稿してよいか","detail":"--- 投稿する文面 ---\nLGTM です！CI 通過を確認しました。\n---"}'
+D_POST_REF_ONLY='{"column":"you","handledAt":"","ask":"Slack に返信してよいか","detail":"文面は作業のセッションの報告にある"}'
+D_POST_NO_SECTION='{"column":"you","handledAt":"","ask":"PR にレビューを投稿してよいか","detail":"LGTM です！CI 通過を確認しました。"}'
+D_POST_UA_NO_SECTION='{"column":"you","handledAt":"","ask":"どう進めるか決める","userAction":"Slack に返信して","detail":"お疲れさまです。確認しました。"}'
+D_POST_CHOICE_NO_SECTION='{"column":"you","handledAt":"","ask":"どう進めるか決める","choices":["この文面を送信して","やらない"],"detail":"お疲れさまです。確認しました。"}'
+D_POST_MULTI_OK='{"column":"you","handledAt":"","ask":"bot 以外の 2 スレッドに返信して","detail":"--- 返信 1 ---\n直しました。\n---\n--- 返信 2 ---\n対象外です。\n---"}'
+D_POST_EMPTY_SECTION='{"column":"you","handledAt":"","ask":"PR にコメントを投稿して","detail":"--- 投稿する文面 ---\n---"}'
+D_APPROVE_ONLY='{"column":"you","handledAt":"","ask":"approve のレビューを出す","choices":["approve する","やらない"],"detail":"CI 緑、差分 3 行"}'
+D_APPROVE_NOBODY='{"column":"you","handledAt":"","ask":"本文なしの approve のレビューを出す","detail":"CI 通過"}'
+D_WAIT_REPLY='{"column":"you","handledAt":"","ask":"Slack の返信を待つか決める","choices":["待つ","調べる"],"detail":"相手は休暇中"}'
+D_POST_DIFF_OK='{"column":"you","handledAt":"","ask":"PR にコメントを投稿して","detail":"--- 投稿する文面 ---\n--- a/app.py\n+++ b/app.py\n-x\n+y\n---"}'
+D_POST_UNCLOSED='{"column":"you","handledAt":"","ask":"PR にコメントを投稿して","detail":"--- 投稿する文面 ---\n確認しました"}'
+D_NO_SEND='{"column":"you","handledAt":"","ask":"マージするか決める","choices":["マージする","やらない"],"detail":"CI 緑"}'
 check "投稿承認項目で detail がファイルパスだけなら止める" "$(decision "$(run "$(call s14 "$(one update "$D_POST_NOPATH")")")")" deny
 check "投稿承認項目で detail がファイルパスだけなら再送しても止め続ける" "$(decision "$(run "$(call s14 "$(one update "$D_POST_NOPATH")")")")" deny
 D_POST_NODETAIL='{"column":"you","rank":1,"rankReason":"r","handledAt":"","ask":"PR にレビューを投稿してよいか"}'
@@ -176,6 +188,18 @@ batch_offset="$(jq -nc --arg u "$BOARD" '{action: "write_db", url: $u, db_op: "b
   {op: "update", collection: "items", doc_id: "badrec", data: {column: "you", handledAt: "", detail: "おすすめ: 進める"}}]}')"
 check "batch 内に +09:00 日時があっても他項目の原典なきおすすめを止められる" "$(decision "$(run "$(call s14 "$batch_offset")")")" deny
 check "投稿承認項目で detail に投稿文面があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_POST_FULL")")")")" none
+check "#314: 送信判断の項目で「報告にある」とだけ書いた detail は止める" "$(decision "$(run "$(call s14 "$(one update "$D_POST_REF_ONLY")")")")" deny
+check "#314: 送信判断の項目で区切り節の無い detail は止め、区切り節の書き方を示す" "$(decision "$(run "$(call s14 "$(one update "$D_POST_NO_SECTION")")")")|$(run "$(call s14 "$(one update "$D_POST_NO_SECTION")")" | grep -q -- '--- 投稿する文面 ---' && echo hint)" "deny|hint"
+check "#314: userAction が送信を求め区切り節が無ければ止める" "$(decision "$(run "$(call s14 "$(one update "$D_POST_UA_NO_SECTION")")")")" deny
+check "#314: choices が送信を求め区切り節が無ければ止める" "$(decision "$(run "$(call s14 "$(one update "$D_POST_CHOICE_NO_SECTION")")")")" deny
+check "#314: 見出しだけで本文が空の区切り節は止める" "$(decision "$(run "$(call s14 "$(one update "$D_POST_EMPTY_SECTION")")")")" deny
+check "#314: 見出し付きで複数件を順に囲んだ detail は通す" "$(decision "$(run "$(call s14 "$(one update "$D_POST_MULTI_OK")")")")" none
+check "#314: 本文なしの approve は区切り節が無くても通す" "$(decision "$(run "$(call s14 "$(one update "$D_APPROVE_ONLY")")")")" none
+check "#314: 「本文なしの approve」と書いた項目は区切り節が無くても通す" "$(decision "$(run "$(call s14 "$(one update "$D_APPROVE_NOBODY")")")")" none
+check "#314: 返信を待つかの判断は送信判断として止めない" "$(decision "$(run "$(call s14 "$(one update "$D_WAIT_REPLY")")")")" none
+check "#314: 区切り節の本文に差分（--- a/…）があっても通す" "$(decision "$(run "$(call s14 "$(one update "$D_POST_DIFF_OK")")")")" none
+check "#314: 閉じの --- の無い区切り節は止める" "$(decision "$(run "$(call s14 "$(one update "$D_POST_UNCLOSED")")")")" deny
+check "#314: 送信判断を求めない項目は区切り節が無くても通す" "$(decision "$(run "$(call s14 "$(one update "$D_NO_SEND")")")")" none
 check "おすすめ: detail に読んだものと具体的根拠があれば通す" "$(decision "$(run "$(call s14 "$(one update "$D_REC_SRC")")")")" none
 check "おすすめ: links だけで detail に根拠が無い TODO は止める（URL アリバイ防止）" "$(decision "$(run "$(call s14 "$(one update "$D_REC_LNK")")")")" deny
 D_REC_LNK_EV='{"column":"you","handledAt":"","detail":"おすすめ: マージする\n根拠: PR #3 の CI 4件緑・diff 確認済み","links":[{"label":"PR","url":"https://github.com/o/r/pull/3"}]}'
@@ -363,7 +387,7 @@ check "v5.0.0: domain=external_post で detail がパスのみ（waitFor 残存�
 
 mkdir -p "$WORK/snap-board/items" "$WORK/snap-state"
 cat >"$WORK/snap-board/items/pr-acme-app-50.json" <<'EOF'
-{"column":"you","url":"https://github.com/acme/app/pull/50","domain":"external_post","stopReason":"external","ask":"PR にコメントを投稿してよいか","choices":["旧案","やらない"],"detail":"元の投稿文全文です。","handledAt":""}
+{"column":"you","url":"https://github.com/acme/app/pull/50","domain":"external_post","stopReason":"external","ask":"PR にコメントを投稿してよいか","choices":["旧案","やらない"],"detail":"--- 投稿する文面 ---\n元の投稿文全文です。\n---","handledAt":""}
 EOF
 cat >"$WORK/snap-board/items/pr-acme-app-51.json" <<'EOF'
 {"column":"you","url":"https://github.com/acme/app/pull/51","domain":"pr_review","stopReason":"external","ask":"どう進める？","choices":["送信する","やらない"],"detail":"おすすめ: 送信する\n根拠: PR #51\n読んだもの: https://github.com/acme/app/pull/51\n--- 返信文 ---\n元の返信文\n---","reply":"送信する","repliedAt":"2026-12-16T01:00:00Z","handledAt":""}

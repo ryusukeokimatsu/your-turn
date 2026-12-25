@@ -94,6 +94,19 @@ BOT_REPLY_ASK_RE = re.compile(r"bot[の\s]*(?:コメント|指摘).*対応")
 PATH_ONLY_DETAIL_RE = re.compile(
     r"^(?:[^\n]{0,24}[:：][ \t]*)?(?:(?:~|\./|\.\./|/[A-Za-z0-9._-]+/)[ A-Za-z0-9._/-]*|[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+\.(?:md|txt|json|ya?ml|html))$"
 )
+# 投稿する文面を囲む区切り節の開きの行（例: 「--- 投稿する文面 ---」「--- 返信 1 ---」）。閉じは「---」だけの行
+POST_SECTION_OPEN_RE = re.compile(r"^[ \t]*-{3,}[ \t]*(\S.*?)[ \t]*-{3,}[ \t]*$")
+POST_SECTION_CLOSE_RE = re.compile(r"^[ \t]*-{3,}[ \t]*$")
+# 本文なしの approve は区切り節を置かない（items.md）。本文・コメント付きの approve は文面を求める
+APPROVE_ONLY_RE = re.compile(r"(?i)(?<![A-Za-z])approve(?![A-Za-z])|アプルーブ")
+APPROVE_WITH_BODY_RE = re.compile(r"コメント|本文(?!なし|無し)|文面|返信|comment|body|message", re.I)
+# 返事や投稿を「待つ」かの判断は、送る判断ではない
+WAIT_DECISION_RE = re.compile(r"待つ|待ち|待って|[Ww]ait")
+POST_SECTION_FIX = (
+    "送る文面は、detail に「--- 投稿する文面 ---」の行・全文・「---」の行の順で囲んで入れる"
+    "（クローズ理由は「--- 閉じる理由 ---」、複数件は「--- 返信 1 ---」のように見出し付きで順に囲む。"
+    "「報告にある」のような参照だけでは、ユーザーがボードから文面を読めない。board の「項目の書き方」）"
+)
 FRAC_SEC_RE = re.compile(r"\.([0-9]+)")
 NAIVE_ISO_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?$")
 
@@ -261,6 +274,50 @@ def user_action_problem(item: Dict[str, Any]) -> str:
 # ask・userAction はボードの見出しの行に 1 行で出すため、短い 1 文に限る（手順・URL・コマンドは detail、URL は links に置く）。
 HEADLINE_MAX_CHARS = 120
 HEADLINE_FIELDS = ("ask", "userAction")
+
+
+def _send_decision_texts(item: Dict[str, Any]) -> List[str]:
+    texts: List[str] = []
+    for key in ("ask", "userAction"):
+        v = item.get(key)
+        if isinstance(v, str) and v.strip():
+            texts.append(v)
+    ch = item.get("choices")
+    if isinstance(ch, list):
+        texts.extend(c for c in ch if isinstance(c, str) and c.strip())
+    elif isinstance(ch, str) and ch.strip():
+        texts.append(ch)
+    return texts
+
+
+def asks_send_decision(item: Dict[str, Any]) -> bool:
+    """ask・userAction・choices のどれかが、文面を送るかの判断を求めるか（bot の指摘への対応と、本文なしの approve は除く）。"""
+    for t in _send_decision_texts(item):
+        if not POST_ASK_RE.search(t) or BOT_REPLY_ASK_RE.search(t) or WAIT_DECISION_RE.search(t):
+            continue
+        if APPROVE_ONLY_RE.search(t) and not APPROVE_WITH_BODY_RE.search(t):
+            continue
+        return True
+    return False
+
+
+def has_post_body_section(detail: Any) -> bool:
+    """detail に、見出し付きの区切り行（--- 見出し ---）で始まり、空でない本文を「---」だけの行で閉じる節があるか。"""
+    if not isinstance(detail, str):
+        return False
+    lines = detail.splitlines()
+    for i, ln in enumerate(lines):
+        if not POST_SECTION_OPEN_RE.match(ln):
+            continue
+        has_body = False
+        for body_ln in lines[i + 1:]:
+            if POST_SECTION_CLOSE_RE.match(body_ln) or POST_SECTION_OPEN_RE.match(body_ln):
+                if has_body and POST_SECTION_CLOSE_RE.match(body_ln):
+                    return True
+                break
+            if body_ln.strip():
+                has_body = True
+    return False
 
 
 def headline_problem(key: str, val: Any) -> str:
@@ -1176,6 +1233,14 @@ def validate_write_docs(
                     hard_problems.append(
                         f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（board の「項目の書き方」）"
                     )
+            touches_send = any(k in d for k in ("ask", "userAction", "choices", "detail", "column"))
+            if (
+                touches_send
+                and eff_col_post not in ("waiting", "done")
+                and asks_send_decision(eff_item)
+                and not has_post_body_section(eff_item.get("detail"))
+            ):
+                hard_problems.append(f"- {doc_id}: 文面を送るかの判断を求める項目なのに、detail に文面の区切り節が無い。{POST_SECTION_FIX}")
         else:
             ask = d.get("ask")
             is_post_ask = (
@@ -1192,6 +1257,14 @@ def validate_write_docs(
                     hard_problems.append(
                         f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（board の「項目の書き方」）"
                     )
+            if (
+                col not in ("waiting", "done")
+                and not implied_waiting_update
+                and "detail" in d
+                and asks_send_decision(d)
+                and not has_post_body_section(d.get("detail"))
+            ):
+                hard_problems.append(f"- {doc_id}: 文面を送るかの判断を求める項目なのに、detail に文面の区切り節が無い。{POST_SECTION_FIX}")
         if working_existing is not None:
             working_existing[doc_id] = eff_item
 

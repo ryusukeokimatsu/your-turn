@@ -15,7 +15,8 @@
       source・state・work・url・title は、書き込みに入れないので、いまの値のまま残る（書き出したあとに届いた
       返事を消さないため）。column か ask が書き出しの値から変わるときは、CLEAR の欄（choices、links、waitFor、
       detail、hold、doneBy、rank、rankReason）を、変更に書かなければ空にする（前の聞き方の欄を残さないため）。ただし、
-      column も waitFor も書かなければ、waitFor は書き込まない（今の値が残る）。column も ask も変わらなければ、
+      column も waitFor も書かなければ、waitFor は書き込まない（今の値が残る）。DONE に移すときは、domain を書かなければ今の値を残す
+      （check done が反映済みの項目の後始末を見るため）。column も ask も変わらなければ、
       変更に書いた欄だけを書き込む。書き出しに無い ID は、set で新しく作る。
       updatedAt は --now（無ければ今の時刻）。ただし、既存の項目に rank と rankReason（TODO の並べる順と、その理由）
       だけを書く変更では、updatedAt を書き込まない（並べ直しで、待っている長さの目安を消さないため）。
@@ -1090,6 +1091,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 cleaned["recommendedChoice"] = ""
         keep_updated_at = is_order_only_input
         data = dict(CLEAR) if moved else {}
+        if moved and cleaned.get("column") == "done" and "domain" not in cleaned and (old or {}).get("domain"):
+            # DONE に移しても何の項目だったか（release_deploy など）を残し、check done が反映済みの後始末を見られるようにする
+            data["domain"] = old["domain"]
         data.update(cleaned)
         old = old or {}
         if change.get("hold") is True and not old.get("hold") and "holdAt" not in cleaned:
