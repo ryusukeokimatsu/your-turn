@@ -46,6 +46,8 @@ button[disabled]{opacity:.5;cursor:default}
 .item>details>summary::before{content:">";color:var(--sub)}
 .item>details[open]>summary::before{content:"v"}
 .what,.ask{overflow-wrap:anywhere}
+/* 問いは文を選んでコピーできるようにし、改行を残す（前の決まりで書かれた複数行の問いのため） */
+.ask{white-space:pre-line;cursor:text;user-select:text;-webkit-user-select:text}
 .what{font-size:12px;color:var(--sub)}
 .badge,.label{font-size:11px;font-weight:700;color:var(--label-ink);background:var(--label-bg);padding:0 6px;margin-left:8px;white-space:nowrap}
 .label{margin-left:0;margin-right:8px}
@@ -738,7 +740,19 @@ body.dragging .drop.over{border-color:var(--you)}
     // 項番を押すと URL が #<項番> になる（窓口の報告のリンクと同じ）。summary の中のリンクなので、押しても行は開閉しない。
     if(isNo(d.no)){ var no = text("a", "#" + d.no, "no"); no.href = "#" + d.no; what.appendChild(no); }
     what.appendChild(document.createTextNode(d.title || d.work || id));
-    var ask = text("div", d.ask || "", "ask");
+    // 問いは、説明と同じ行内の記法（リンク・コード）で出す。見出しの行はドラッグで並べ替えるため、問いの上ではドラッグを止めて文を選べるようにし、
+    // 文を選んだあとの押下では行を開閉しない。
+    var ask = document.createElement("div");
+    ask.className = "ask";
+    inline(ask, String(d.ask || ""), false);
+    if(sum.draggable){
+      ask.addEventListener("mouseenter", function(){ sum.draggable = false; });
+      ask.addEventListener("mouseleave", function(){ sum.draggable = true; });
+    }
+    ask.addEventListener("click", function(e){
+      var sel = window.getSelection ? window.getSelection() : null;
+      if(sel && String(sel) && ask.contains(sel.anchorNode)) e.preventDefault();
+    });
     if(waitingForClaude(d) && !isDispatched(d)) ask.appendChild(text("span", isProcessing(d) ? "PROCESSING" : "REPLIED", "badge"));
     // TODO は、することを大きく出す。ほかの列は、対象の名前を先に出す。
     if(isYou){ head.appendChild(what); head.appendChild(ask); var why = whyLine(d); if(why) head.appendChild(why); }

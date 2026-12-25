@@ -1725,6 +1725,78 @@ echo '{"pr-o-a-11": {"forwarded": true}}' >"$WORK/ua-fwd.json"
 ua_fwd_err="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-fwd.json" 2>&1 >/dev/null)"
 check "userAction: 作業のセッションへ中継しただけの書き込みでは、済んだと返した操作を残りとして出さない" "$ua_fwd_err" "ユーザーの操作: pr-o-a-11" no
 
+# --- #315: ask・userAction は見出しの行に出す短い 1 文に限り、detail の表は区切り行のある形に限る（書き換える書き込みだけを止める） ---
+HL="$WORK/board-hl"
+mkdir -p "$HL"
+long_ask="$(python3 -c 'print("あ" * 121)')"
+jq -nc --arg a "$long_ask" '{title:"既存", column:"you", ask:$a, detail:"| a | b |\n| 1 | 2 |", choices:["済んだ"], rank:1, rankReason:"r", handledAt:"", updatedAt:"2026-12-02T05:00:00Z"}' >"$HL/chat-hl-old.json"
+hl_writes() { echo "$1" >"$WORK/hl-chg.json"; python3 -B "$YT" board writes --board "$HL" --changes "$WORK/hl-chg.json" 2>&1 >/dev/null; }
+hl_out="$(hl_writes '{"chat-hl-new": {"title":"新規","ask":"手順: 1. 開く\n2. 押す","detail":"","choices":["済んだ"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
+check "#315: 改行を含む ask を新しく書く writes を止める" "$hl_rc:$hl_out" "ask に改行がある" yes
+hl_out="$(hl_writes '{"chat-hl-new": {"title":"新規","ask":"https://example.com/x を開いて確かめる","detail":"","choices":["済んだ"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
+check "#315: URL を含む ask を止める" "$hl_rc:$hl_out" "ask にURLがある" yes
+hl_out="$(hl_writes '{"chat-hl-new": {"title":"新規","ask":"`yt.py board writes` を流す","detail":"","choices":["済んだ"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
+check "#315: コードを含む ask を止める" "$hl_rc:$hl_out" "ask にコード（\`）がある" yes
+hl_out="$(hl_writes "$(jq -nc --arg a "$long_ask" '{"chat-hl-new": {title:"新規", ask:$a, detail:"", choices:["済んだ"], rank:2, rankReason:"r"}}')")"; hl_rc=$?
+check "#315: 120 字を超える ask を止める" "$hl_rc:$hl_out" "120 字を超える長さ（121 字）" yes
+hl_ua="$(python3 -c 'print("設定を開く" * 25)')"
+hl_out="$(hl_writes "$(jq -nc --arg a "$hl_ua" '{"chat-hl-new": {title:"新規", ask:$a, userAction:$a, detail:"", choices:["済んだ"], rank:2, rankReason:"r"}}')")"; hl_rc=$?
+check "#315: 120 字を超える userAction を止める" "$hl_rc:$hl_out" "userAction に120 字を超える長さ" yes
+hl_out="$(hl_writes '{"chat-hl-new": {"title":"新規","ask":"設定を開く","userAction":"設定を開く","detail":"手順:\n1. 設定を開く\n2. https://example.com/x を確かめる","choices":["済んだ"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
+check "#315: 短い ask・userAction と、手順・URL を detail に書いた writes は通す" "$hl_rc" "0" yes
+hl_out="$(hl_writes '{"chat-hl-old": {"rank":3,"rankReason":"r2"}}')"; hl_rc=$?
+check "#315: 既存の長い ask と区切り行の無い表は、ask・detail を書き換えない writes では止めない" "$hl_rc" "0" yes
+hl_out="$(hl_writes '{"chat-hl-old": {"ask":"確かめる","detail":"| a | b |\n|---|---|\n| 1 | 2 |","choices":["済んだ"],"rank":1,"rankReason":"r"}}')"; hl_rc=$?
+check "#315: 既存の長い ask を短く書き直す writes は通す" "$hl_rc" "0" yes
+hl_out="$(hl_writes '{"chat-hl-old": {"detail":"| x | y |\n| 1 | 2 |"}}')"; hl_rc=$?
+check "#315: 区切り行の無い表を書く detail の writes を止める" "$hl_rc:$hl_out" "detail の表に区切り行が無い" yes
+hl_out="$(hl_writes '{"chat-hl-old": {"detail":"| a | b |\n|---|---|---|\n| 1 | 2 |"}}')"; hl_rc=$?
+check "#315: 見出しと区切り行の列の数が違う表を止める" "$hl_rc:$hl_out" "列の数が違い" yes
+hl_out="$(hl_writes '{"chat-hl-old": {"detail":"> | a | b |\n> |---|---|"}}')"; hl_rc=$?
+check "#315: 引用の中の表を止める" "$hl_rc:$hl_out" "引用（>）の中の表" yes
+hl_out="$(hl_writes '{"chat-hl-old": {"detail":"項目 | 状況\n認証 | 完了\n決済 | 対応中"}}')"; hl_rc=$?
+check "#315: 外側の | を省いた区切り行の無い表も止める" "$hl_rc:$hl_out" "detail の表に区切り行が無い" yes
+hl_out="$(hl_writes '{"chat-hl-old": {"detail":"| 項目 | 状況 |\n--- | ---\n| 認証 | 完了 |\n| 決済 | 対応中 |"}}')"; hl_rc=$?
+check "#315: 外側の | を省いた区切り行でボードが表にできる表は通す" "$hl_rc" "0" yes
+hl_out="$(hl_writes '{"chat-hl-new": {"title":"新規","ask":"\nレビューする","detail":"","choices":["済んだ"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
+check "#315: 先頭に改行のある ask も止める" "$hl_rc:$hl_out" "ask に改行がある" yes
+hl_out="$(hl_writes '{"chat-hl-old": {"detail":"例:\n```\n| a | b |\n| 1 | 2 |\n```\nパイプ a | b は文"}}')"; hl_rc=$?
+check "#315: コードの囲みの中の表と、| を含む文は止めない" "$hl_rc" "0" yes
+
+if command -v node >/dev/null 2>&1; then
+  # board.html の markdown() が表にする形・しない形（#315）。書き込み時の検査（board_guard.detail_table_problem）が止める形は、ここで表にならない形とそろえる。
+  md_table_chk="$(node -e '
+const fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const a = html.indexOf("  var TAGS = {"), b = html.indexOf("  var MERMAID_SRC");
+if (a < 0 || b < 0) { console.error("extract failed"); process.exit(1); }
+function El(tag){ this.tagName = String(tag).toUpperCase(); this.children = []; this.style = {}; this.className = ""; this._t = ""; }
+El.prototype.appendChild = function(c){ this.children.push(c); return c; };
+Object.defineProperty(El.prototype, "textContent", { set(v){ this._t = String(v); }, get(){ return this._t + this.children.map(c => c.textContent).join(""); } });
+const document = { createElement: t => new El(t), createTextNode: s => { const e = new El("#text"); e._t = String(s); return e; } };
+function text(tag, s, cls){ const e = document.createElement(tag); e.textContent = s; if(cls) e.className = cls; return e; }
+function diagramBlock(){ return new El("div"); }
+const markdown = new Function("document", "text", "diagramBlock", html.slice(a, b) + "; return markdown;")(document, text, diagramBlock);
+const isTable = src => markdown(src).children.some(c => c.className === "md-table");
+const cases = [
+  "| a | b |\n|---|---|\n| 1 | 2 |",
+  "a | b\n--|--\n1 | 2",
+  "文\n| a | b |\n|:--|--:|",
+  "| a | b |\n| 1 | 2 |",
+  "| a | b |\n|---|---|---|",
+  "> | a | b |\n> |---|---|",
+  "｜a｜b｜\n｜---｜---｜",
+  "| a | b |\n|—|—|",
+  "| a | b |\n| - - | - - |",
+  "- | a | b |\n|---|---|",
+  "| 項目 | 状況 |\n--- | ---\n| 認証 | 完了 |",
+];
+console.log(cases.map(isTable).join("|"));
+' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
+  check "#315: board.html の markdown() は区切り行のある表だけを表にし、区切り行の無い表・列の数の違う区切り行・引用・全角・崩れた区切り行・箇条書きの行は表にしない" \
+    "$md_table_chk" "true|true|true|false|false|false|false|false|false|false|true" yes
+fi
+
 # --- #295: 作業のセッションへの連絡文の窓口 ID は、窓口が記録した値を yt が埋め、手写しの違いを止める ---
 HUB_STATE="$WORK/hub-state"
 HUB_ID="session_01HubExample0000000000AA"
