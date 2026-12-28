@@ -131,7 +131,7 @@ printf '{"boardUrl":"","maxWorkSessions":3}\n' >"$WORK/legacy-prof/config.json"
 printf '# profile\n## 集める所\n- 課題の置き場: なし\n\n## 優先する規則\n- 委任の強さ: 最小委任\n' >"$WORK/legacy-prof/profile.md"
 out_legacy="$(run_check "$WORK/legacy-prof")"
 check "profile.md に読まなくなった「優先する規則」の節が残っていれば、NG にせず WARN で書き直しを促す" \
-  "$(grep -c '^\[WARN\].*`## 優先する規則`.*`## 止まる所`' <<<"$out_legacy")-$(grep -c '^\[NG\]' <<<"$out_legacy")-$(tail -n 1 <<<"$out_legacy")" "1-0-rc=0"
+  "$(grep -c '^\[WARN\].*読まなくなった書き方が残っている（`## 優先する規則`、`- 委任の強さ:`）.*`## 止まる所`.*maxWorkSessions' <<<"$out_legacy")-$(grep -c '^\[NG\]' <<<"$out_legacy")-$(tail -n 1 <<<"$out_legacy")" "1-0-rc=0"
 for bad_mws in '0' '"3"' 'true' '2.5'; do
   mkdir -p "$WORK/bad-mws"
   printf '{"boardUrl":"","maxWorkSessions":%s}\n' "$bad_mws" >"$WORK/bad-mws/config.json"

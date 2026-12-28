@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from typing import Any, List, Optional
 
-from yt.config import config_paths, pack_enabled, profile_has_legacy_rules
+from yt.config import config_paths, pack_enabled, profile_legacy_notice
 from yt.markdown_util import iter_non_fenced_lines
 
 PREREQ_REQUIRED_CMDS = ("python3",)
@@ -207,8 +207,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         ng(f"プロフィールが空です: {profile_file}")
     else:
         ok(f"プロフィール（AI・人間用）: {profile_file}")
-        if profile_has_legacy_rules(profile_file):
-            warn("profile.md に、読まなくなった `## 優先する規則` の節が残っています（止まる所の足し引きは `## 止まる所` に書き直してください。書き方: docs/configuration.md）")
+        legacy = profile_legacy_notice(profile_file)
+        if legacy:
+            warn(legacy)
 
     # 3. ボード設定
     if cfg_valid:

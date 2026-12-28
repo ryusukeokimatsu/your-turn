@@ -167,6 +167,10 @@ if [ -f "$YT" ]; then
   out_floor="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
   check "SessionStart が、同梱 4 条件を既定として profile.md で足し引きすることを注入する" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_floor" 2>/dev/null | grep -c '同梱の 4 条件を既定とし、profile\.md の「止まる所」で足し引きする')" "1"
+  printf '# profile\n## 優先する規則\n- 委任の強さ: 慎重\n' >"$WORK/cfg/profile.md"
+  out_legacy="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
+  check "SessionStart が、profile.md に読まなくなった書き方が残っていれば、書き直すまで外部に残る書き込みの前に聞かせる" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_legacy" 2>/dev/null | grep -c -e '読まなくなった書き方が残っている（`## 優先する規則`、`- 委任の強さ:`）' -e '書き直すまでは、外部に残る書き込みの前に聞く')" "1"
 fi
 
 # --- CI と仕様文の整合検査

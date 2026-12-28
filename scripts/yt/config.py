@@ -78,11 +78,16 @@ def pack_enabled(name: str, default: bool = True, config_file: Optional[str] = N
 
 STOP_SECTION = "止まる所"
 LEGACY_RULES_SECTION = "優先する規則"
+LEGACY_PROFILE_KEYS = ("委任の強さ", "優先する規則", "聞かずに進めてよい操作", "同時作業セッション上限", "作業の進め方")
 _EMPTY_PROFILE_VALUES = ("", "なし", "無し", "none", "n/a", "-")
+_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*$")
 
 
 def _profile_section_lines(heading: str, profile_path: Optional[str] = None) -> List[str]:
-    """profile.md の `## <heading>` の節にある行を、字下げのまま返す（空行と、節の外の行は返さない）。"""
+    """profile.md の `## <heading>` の節にある行を、字下げのまま返す（空行・見出しの行・節の外の行は返さない）。
+
+    節は `##` の見出しで始まり、次の `#`・`##` の見出しで終わる。節の中の小見出し（`###` 以下）の下の行も節に含める。
+    """
     path = profile_path or config_paths()[2]
     if not path or not os.path.isfile(path):
         return []
@@ -92,9 +97,10 @@ def _profile_section_lines(heading: str, profile_path: Optional[str] = None) -> 
         with open(path, encoding="utf-8", errors="ignore") as f:
             for _, raw_ln in iter_non_fenced_lines(f):
                 s = raw_ln.rstrip("\r\n")
-                hm = re.match(r"^#{1,6}[ \t]+(.*?)[ \t]*$", s)
+                hm = _HEADING_RE.match(s)
                 if hm:
-                    in_section = hm.group(1).strip() == heading
+                    if len(hm.group(1)) <= 2:
+                        in_section = len(hm.group(1)) == 2 and hm.group(2).strip() == heading
                     continue
                 if in_section and s.strip():
                     out.append(s.rstrip())
@@ -117,20 +123,43 @@ def profile_stop_lines(profile_path: Optional[str] = None) -> List[str]:
     return out
 
 
-def profile_has_legacy_rules(profile_path: Optional[str] = None) -> bool:
-    """profile.md に、読まなくなった `## 優先する規則` の節が残っているか。"""
+def profile_legacy_marks(profile_path: Optional[str] = None) -> List[str]:
+    """profile.md に残っている、読まなくなった書き方（`## 優先する規則` の節と、その節にあったキー）を返す。
+
+    古い書き方のまま使うと、厳しくしていた止まり方（委任の強さ）が黙って効かなくなるので、見つけた側が止めて知らせる。
+    """
     path = profile_path or config_paths()[2]
     if not path or not os.path.isfile(path):
-        return False
+        return []
+    found: List[str] = []
     try:
         with open(path, encoding="utf-8", errors="ignore") as f:
             for _, raw_ln in iter_non_fenced_lines(f):
-                hm = re.match(r"^#{1,6}[ \t]+(.*?)[ \t]*$", raw_ln.rstrip("\r\n"))
-                if hm and hm.group(1).strip() == LEGACY_RULES_SECTION:
-                    return True
+                s = raw_ln.rstrip("\r\n")
+                hm = _HEADING_RE.match(s)
+                if hm:
+                    mark = f"`## {LEGACY_RULES_SECTION}`" if hm.group(2).strip() == LEGACY_RULES_SECTION else ""
+                else:
+                    km = re.match(r"^[ \t]*[-*][ \t]*(?:\*\*)?([^:：*]+?)(?:\*\*)?[ \t]*[:：]", s)
+                    mark = f"`- {km.group(1).strip()}:`" if km and km.group(1).strip() in LEGACY_PROFILE_KEYS else ""
+                if mark and mark not in found:
+                    found.append(mark)
     except OSError:
-        pass
-    return False
+        return []
+    return found
+
+
+def profile_legacy_notice(profile_path: Optional[str] = None) -> str:
+    """読まなくなった書き方が残っているときの知らせ（無ければ空文字）。"""
+    marks = profile_legacy_marks(profile_path)
+    if not marks:
+        return ""
+    return (
+        f"profile.md に、読まなくなった書き方が残っている（{'、'.join(marks)}）。"
+        "止まる所の足し引きは `## 止まる所` に `- 聞かずに進める: <操作と範囲>`・`- 先に聞く: <操作と範囲>` で、"
+        "同時に動かす作業セッションの数は config.json の `maxWorkSessions` に書き直す"
+        f"（置き換え方: {os.path.join(plugin_root(), 'CHANGELOG.md')} の 11.0.0）"
+    )
 
 
 def board_items_cache_path(board_id: str = "") -> str:

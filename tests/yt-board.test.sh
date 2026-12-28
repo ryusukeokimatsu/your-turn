@@ -1639,11 +1639,19 @@ check "止まる所の足し引きに、迷う操作は聞くと書く" "$na_wit
 check "埋めた決まりのマージ前の停止と承認待ちが、聞かずに進める操作を除外している" "$(grep -c -e '依頼文の「聞かずに進める」に当たるマージは、そこで止まらずに行う' -e '依頼文の「聞かずに進める」に当たるものを除き、下の「ボードで聞く」でユーザーが承認したときだけ行う' <<<"$na_with")" "2" yes
 check "止まる所の行を、字下げした続きも含めてそのまま埋める" "$(grep -c -e '^    - 聞かずに進める: acme/app の、CI が通った依存更新 PR のマージ$' -e '^      - 上の行の続き$' -e '^    - 先に聞く: PR の draft 解除$' <<<"$na_with")" "3" yes
 check "止まる所の節の外に書いた行は埋めない" "$(grep -c '節の外の案' <<<"$na_with")" "0" yes
+NA_SUB="$WORK/na-sub"
+mkdir -p "$NA_SUB"
+printf '## 集める所\n### 止まる所\n- 聞かずに進める: 小見出しの許可\n\n## 止まる所\n### GitHub\n- 先に聞く: PR の draft 解除\n\n# メモ\n- 先に聞く: 節のあとの案\n' >"$NA_SUB/profile.md"
+na_sub="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$NA_SUB" python3 -B "$YT" board brief dispatch --spec -)"
+check "止まる所の節の中の小見出しの下の行は埋め、ほかの節の同じ名前の小見出しと、次の見出しのあとの行は埋めない" "$(grep -c '^    - 先に聞く: PR の draft 解除$' <<<"$na_sub")-$(grep -c -e '小見出しの許可' -e '節のあとの案' -e '### GitHub' <<<"$na_sub")" "1-0" yes
 RP_OLD="$WORK/rp-old"
 mkdir -p "$RP_OLD"
 printf '## 優先する規則\n- 委任の強さ: 最小委任\n' >"$RP_OLD/profile.md"
 rp_old="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_OLD" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
-check "profile.md に読まなくなった「優先する規則」の節が残っていれば、依頼文を出さずに書き直しを促して止まる" "$(grep -c -e '`## 止まる所` に書き直してから' -e '^rc=1$' <<<"$rp_old")-$(grep -c '^目的:' <<<"$rp_old")" "2-0" yes
+check "profile.md に読まなくなった「優先する規則」の節が残っていれば、依頼文を出さずに書き直しを促して止まる" "$(grep -c -e '読まなくなった書き方が残っている（`## 優先する規則`、`- 委任の強さ:`）' -e '^rc=1$' <<<"$rp_old")-$(grep -c '^目的:' <<<"$rp_old")" "2-0" yes
+printf '## 止まる所\n- 委任の強さ: 慎重\n' >"$RP_OLD/profile.md"
+rp_old_key="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_OLD" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
+check "見出しだけ書き換えて古いキーが残っていても、依頼文を出さずに止まる" "$(grep -c -e '読まなくなった書き方が残っている（`- 委任の強さ:`）' -e '^rc=1$' <<<"$rp_old_key")-$(grep -c '^目的:' <<<"$rp_old_key")" "2-0" yes
 # DONE に移しても domain を残し、pending --plan の waiting が反映済みの後始末を見られる
 RD="$WORK/board-rd"; mkdir -p "$RD"
 echo '{"title":"反映","column":"you","ask":"反映する","domain":"release_deploy","stopReason":"irreversible","detail":"d","choices":["反映する"],"rank":1,"rankReason":"r","handledAt":"","updatedAt":"2026-12-25T00:00:00Z"}' >"$RD/chat-rd.json"

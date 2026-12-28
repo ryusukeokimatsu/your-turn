@@ -24,7 +24,7 @@ import re
 import sys
 from typing import Optional
 
-from yt.config import profile_has_legacy_rules, profile_stop_lines, state_dir
+from yt.config import profile_legacy_notice, profile_stop_lines, state_dir
 from yt.util import save_json_atomic
 
 HUB_ID_RE = re.compile(r"^session_[A-Za-z0-9]{8,}$")
@@ -149,8 +149,9 @@ def brief_dispatch(spec: dict, hub: str) -> str:
         f"承認済みの範囲と制約: {(spec.get('constraints') or '').strip() or 'なし'}",
         f"窓口: {hub}（終わったとき・質問で止まるとき・ユーザーの判断が要るようになったときは、止まる前にこの ID へ send_message で知らせる）",
     ]
-    if profile_has_legacy_rules():
-        _fail("profile.md の `## 優先する規則` は読まなくなった。止まる所の足し引きを `## 止まる所` に書き直してから、もう一度実行する（書き方: docs/configuration.md）")
+    legacy = profile_legacy_notice()
+    if legacy:
+        _fail(f"{legacy}。書き直してから、もう一度実行する")
     stop_lines = profile_stop_lines()
     if stop_lines:
         # 利用者が決めた止まる所の足し引きを、子セッションが既定の決まりで止まり直さない・進めすぎないよう、そのまま埋める
