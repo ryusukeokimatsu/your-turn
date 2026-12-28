@@ -1,51 +1,11 @@
 """GitHub 連携パック（gh CLI 呼び出し・PR の一括照会・ボード照会プロバイダ）。"""
 import hashlib
 import json
-import os
 import re
 import subprocess
 from typing import Any, Dict, List, Optional, Tuple
 
 from yt.util import iso_gt
-
-FULL_HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
-
-
-GIT_PURE_PREFIX = [
-    "git",
-    "--no-replace-objects",
-    "-c",
-    "core.attributesFile=/dev/null",
-    "-c",
-    "attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-    "-c",
-    "merge.renormalize=false",
-    "-c",
-    "merge.directoryRenames=false",
-]
-
-
-def _pure_git_env() -> Dict[str, str]:
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k
-        not in (
-            "GIT_CONFIG",
-            "GIT_CONFIG_PARAMETERS",
-            "GIT_CONFIG_GLOBAL",
-            "GIT_CONFIG_SYSTEM",
-            "GIT_CONFIG_COUNT",
-            "GIT_ATTR_NOSYSTEM",
-            "GIT_ATTR_SOURCE",
-        )
-        and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
-    }
-    env["GIT_CONFIG_NOSYSTEM"] = "1"
-    env["GIT_CONFIG_GLOBAL"] = "/dev/null"
-    env["GIT_CONFIG_COUNT"] = "0"
-    env["GIT_ATTR_NOSYSTEM"] = "1"
-    return env
 
 
 def gh(args: List[str], timeout: float = 120.0) -> Optional[str]:
@@ -260,36 +220,16 @@ def _summarize_rollup(rollup: Any) -> Dict[str, Any]:
     }
 
 
-def _compute_pr_diff_hashes(owner: str, repo: str, num: str, timeout: float = 60.0) -> Tuple[str, str, str]:
-    """gh pr diff の生 SHA-256（diffSha256）と git patch-id --stable の結果を (patch_id, diff_sha256, error) で返す。"""
+def _pr_diff_sha256(owner: str, repo: str, num: str, timeout: float = 60.0) -> Tuple[str, str]:
+    """gh pr diff の生 SHA-256 を (diff_sha256, error) で返す。差分が空なら diff_sha256 は空文字。"""
     diff = gh(["pr", "diff", str(num), "-R", f"{owner}/{repo}"], timeout=timeout)
     if diff is None:
-        return "", "", "gh pr diff failed"
-    diff_sha256 = hashlib.sha256(diff.encode("utf-8")).hexdigest() if diff.strip() else ""
-    try:
-        r = subprocess.run(
-            GIT_PURE_PREFIX + ["patch-id", "--stable"],
-            input=diff,
-            capture_output=True,
-            text=True,
-            timeout=30.0,
-            env=_pure_git_env(),
-        )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return "", diff_sha256, f"git patch-id failed: {e}"
-    if r.returncode != 0:
-        return "", diff_sha256, f"git patch-id exited {r.returncode}"
-    first = (r.stdout or "").strip().splitlines()
-    if not first:
-        return "", diff_sha256, "empty patch-id"
-    pid = first[0].split()[0].strip().lower()
-    if not FULL_HEX_OID_RE.fullmatch(pid):
-        return "", diff_sha256, "invalid patch-id"
-    return pid, diff_sha256, ""
+        return "", "gh pr diff failed"
+    return (hashlib.sha256(diff.encode("utf-8")).hexdigest() if diff.strip() else ""), ""
 
 
 def inspect_pr(ref: str) -> Dict[str, Any]:
-    """PR の版・CI・レビュー・diffSha256・patch-id を 1 回の照会でまとめて返す。"""
+    """PR の版・CI・レビュー・diffSha256 を 1 回の照会でまとめて返す。"""
     parsed = parse_pr_ref(ref)
     if parsed is None:
         return {"ref": ref, "error": f"PR 参照の形式が不正です: {ref}"}
@@ -306,7 +246,7 @@ def inspect_pr(ref: str) -> Dict[str, Any]:
     if not isinstance(data, dict):
         return {"ref": ref, "owner": owner, "repo": repo, "number": int(num), "url": url, "error": "unexpected response"}
 
-    patch_id, diff_sha256, patch_err = _compute_pr_diff_hashes(owner, repo, num)
+    diff_sha256, diff_err = _pr_diff_sha256(owner, repo, num)
 
     res: Dict[str, Any] = {
         "ref": ref,
@@ -325,9 +265,8 @@ def inspect_pr(ref: str) -> Dict[str, Any]:
         "checks": _summarize_rollup(data.get("statusCheckRollup")),
     }
     res["diffSha256"] = diff_sha256
-    res["patchId"] = patch_id
-    if patch_err:
-        res["patchIdError"] = patch_err
+    if diff_err:
+        res["diffError"] = diff_err
     return res
 
 
@@ -336,7 +275,7 @@ def main_github(argv: Optional[List[str]] = None) -> int:
 
     p = argparse.ArgumentParser(prog="yt github")
     sub = p.add_subparsers(dest="cmd", required=True)
-    ip = sub.add_parser("inspect-pr", help="PR の版・CI・レビュー・patch-id を一括取得")
+    ip = sub.add_parser("inspect-pr", help="PR の版・CI・レビュー・diffSha256 を一括取得")
     ip.add_argument("prs", nargs="+", help="PR URL または owner/repo#番号（複数可）")
     args = p.parse_args(argv)
     if args.cmd == "inspect-pr":
