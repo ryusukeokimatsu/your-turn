@@ -1172,7 +1172,7 @@ var now = new Date().toISOString();
 __DOCS = {
   "f-js": {title: "囲みあり", column: "you", ask: "?", choices: ["A"], rank: 1, updatedAt: now,
     detail: "おすすめ: A\n```js\nif(x){\n  - not a list\n  **not bold** <img src=x onerror=alert(1)>\n}\n```\n根拠: 囲みの下の文"},
-  "f-plain": {title: "言語なし", column: "you", ask: "?", choices: ["A"], rank: 2, updatedAt: now, detail: "```\n$ bash scripts/test.sh\n\nok all\n```"},
+  "f-plain": {title: "言語なし", column: "you", ask: "?", choices: ["A"], rank: 2, updatedAt: now, detail: "```\n$ bash tests/test.sh\n\nok all\n```"},
   "f-mm": {title: "図の囲み", column: "you", ask: "?", choices: ["A"], rank: 3, updatedAt: now, detail: "```mermaid\nflowchart LR\n  A --> B\n```"},
   "f-open": {title: "閉じない囲み", column: "you", ask: "?", choices: ["A"], rank: 4, updatedAt: now, detail: "```js\n- item"}
 };
@@ -1184,7 +1184,7 @@ __a("code_fence_becomes_pre: ``` の囲みは中身を書かれたまま（字�
 __a("code_fence_no_markup: 囲みの中は箇条書き・太字・HTML として解かない（要素を作らない）",
   __walk(jsPre[0], function(x){ return x.tagName !== "#TEXT" && x !== jsPre[0]; }).length, "0");
 __a("code_fence_keeps_blank_lines: 言語を書かない囲みも <pre> で出し、空行も中身として残す",
-  __pres(__rowWith("言語なし")).map(function(x){ return x.textContent; }).join(""), "$ bash scripts/test.sh\n\nok all");
+  __pres(__rowWith("言語なし")).map(function(x){ return x.textContent; }).join(""), "$ bash tests/test.sh\n\nok all");
 __a("code_fence_mermaid_as_code: mermaid の囲みも、図に描けるまでは同じ <pre> のコードとして出す",
   __pres(__rowWith("図の囲み")).map(function(x){ return x.textContent; }).join(""), "flowchart LR\n  A --> B");
 var opRow = __rowWith("閉じない囲み");
