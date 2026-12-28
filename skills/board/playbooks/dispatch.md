@@ -30,7 +30,7 @@ Claude Code のデスクトップアプリでは、`start_session` を使う。
 どちらの道具でも、次に従う。
 
 - 作業のセッションに共通の決まり（止まる 4 条件、委任の強さ、知らせ方、マージできる状態で止まること、ボードで聞く手順、窓口からの連絡の扱い）は [../worker.md](../worker.md) にあり、依頼文に埋め込んで渡す（ファイルパスの参照だけにしない。理由は worker.md の冒頭）。
-- `profile.md` に作業の進め方の指定（使うスキルや手順の名前）があれば、その名前を下の spec の `playbook` と、項目の `choiceWork` の値に書く。無ければ `playbook` を省き、`choiceWork` の値は空文字にする。
+- `profile.md` に `- 作業の進め方:`（使うスキルや手順の名前）があれば、その名前を下の spec の `playbook` と、項目の `choiceWork` の値に書く。無ければ `playbook` を省き、`choiceWork` の値は空文字にする。
 - 依頼文は、`python3 -B <プラグインのルート>/scripts/yt.py board brief dispatch --spec <ファイル>` で組み立て、出た文をそのまま送る（窓口の ID と worker.md の箇条書きは yt が埋める）。spec は `{"purpose": "<何のための仕事か>", "target": "<Issue か PR のリンク>", "playbook": "<手順の名前。無ければ省く>", "deliverable": "<終わりの形>", "constraints": "<承認済みの範囲と制約>", "worktree": <true | false>, "notes": "<補足>"}` の JSON で、各欄は下の形のとおりに書く。ほかに渡すこと（返事の補足 `replyNote`、項目の書き出しファイル、ボードの書き出しのパス、やり直すときの前回の要約）は `notes` に書く（知らない欄があると止まる）。会話の経緯は渡さない。出る文の形:
 
     ```text
