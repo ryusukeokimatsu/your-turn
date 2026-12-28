@@ -38,7 +38,7 @@ license: MIT
      1. **対象リポジトリや開発組織の構造・型・CI・Rulesets・Environments・lint・`CODEOWNERS` への PR**
      2. **テスト、または Claude Code の `permissions` / `autoMode` / 個人フック**
      3. **機械化できない判断だけ文書**
-   - 追加したガードレールや文書ルールは `yt.py retro watch add --id <ID> --label <説明>`（フックは `--signal stop-log:<hook>`、それ以外は既定の `manual`、`--target <置き場>` 付き）で台帳に登録する。過去実例で失敗を検証してから入れ、一時例外には理由・期限（`YYYY-MM-DD`）・人の承認を必須として `waitFor` に期限を置く。
+   - 追加したガードレールや文書ルールは `yt.py retro watch add --id <ID> --label <説明>`（同梱の `board-guard`・`stop-check` と、止めた記録を `~/.your-turn/state/stop-log.jsonl` に追記するフックは `--signal stop-log:<hook>`、追記しないフックとそれ以外は既定の `manual`、`--target <置き場>` 付き）で台帳に登録する。過去実例で失敗を検証してから入れ、一時例外には理由・期限（`YYYY-MM-DD`）・人の承認を必須として `waitFor` に期限を置く。
    - 発火ゼロのフック・陳腐化したガードレール・不要文書は、足す案より先に外す・まとめる案を出す。
    - 承認境界を広げる案には、該当 `domain` の `failed_autonomy` が 0 件であることと、失敗を検出する方法（CI・テスト・lint など）を添える。人が直した返事の件数は参考として添え、率にはしない。承認された案は、`profile.md` の `- 聞かずに進めてよい操作:` に、操作と範囲が分かる 1 行として書く。
 

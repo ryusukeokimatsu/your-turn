@@ -16,8 +16,8 @@ from yt.markdown_util import iter_non_fenced_lines
 
 PREREQ_REQUIRED_CMDS = ("python3",)
 PREREQ_REQUIRED_AUTH_CMDS = ("gh",)
-PREREQ_GITHUB_CMDS = ("git",)  # packs.github 有効時だけ必須
-# v9.0.0 で廃止した設定キー（残っていても無視する）
+PREREQ_GITHUB_CMDS = ("git",)  # packs.github 有効時だけ点検する（stop-check の未 push 検知は packs.github によらず git を使う）
+# 廃止済みの設定キー（残っていても無視し、WARN で知らせる）
 REMOVED_CONFIG_KEYS = ("personalRepos", "execPreflight", "requiredSkills", "decidePairReview")
 
 
@@ -124,10 +124,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         for gcmd in PREREQ_GITHUB_CMDS:
             if shutil.which(gcmd) is not None:
-                ok(f"必須コマンド ({gcmd}): 利用可能（packs.github 有効時の未 push 確認と PR・ブランチ操作が使う）")
+                ok(f"必須コマンド ({gcmd}): 利用可能（stop-check フックの未 push 確認と、PR・ブランチ操作が使う）")
                 continue
             ng(
-                f"必須コマンド ({gcmd}): 未導入 — packs.github が有効なとき、stop-check フックが未 push のコミットと remote を確かめるのに必要です。"
+                f"必須コマンド ({gcmd}): 未導入 — stop-check フックが未 push のコミットと remote を確かめるのと、PR・ブランチ操作に必要です。"
                 f"直し方: [承認後実行可] {_pkg_install_hint(gcmd)}"
             )
         for auth_cmd in PREREQ_REQUIRED_AUTH_CMDS:
