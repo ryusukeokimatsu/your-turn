@@ -41,7 +41,7 @@ check "人が打った発言だけを書き出す（道具の結果・自動の�
   "$(jq -r '.messagesCount' <<<"$out_json")|$(jq -r '[.before, .text, .session] | join("|")' "$WORK/msgs.jsonl")" \
   "1|前の返答|答えた！|p/s1.jsonl"
 
-check "書き出したファイルは本人だけが読める" "$(stat -f '%Lp' "$WORK/msgs.jsonl" 2>/dev/null || stat -c '%a' "$WORK/msgs.jsonl")" "600"
+check "書き出したファイルは本人だけが読める" "$(python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777)[2:])' "$WORK/msgs.jsonl")" "600"
 
 all_json="$(python3 -B "$YT" retro messages --tz Z --projects "$WORK/proj" --out "$WORK/all.jsonl")"
 check "--since を省くと全期間を時刻順に書き出す" \
