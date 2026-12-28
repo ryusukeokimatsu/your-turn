@@ -12,15 +12,6 @@ A Claude Code plugin that gathers the decisions waiting on you onto one personal
 - **One hub**: A single hub session collects items, reads your replies, and starts worker sessions.
 - **A record you can reread**: Replies, agreements, and failed autonomous runs stay in your local decision history ([examples](docs/output-usage.md) / [production decision-log study on Zenn (JA)](https://zenn.dev/ryskokmt/articles/db91969413acf9)).
 
-Each item moves through four steps:
-
-1. **Collect**: The hub reads your connected tools and worker sessions, and writes items to TODO.
-2. **Check writes**: A bundled hook checks every write to the board and blocks writes that would overwrite your unhandled replies, as well as any AI write to the reply fields.
-3. **Act on replies**: Pick an option on the board and press "Send to Claude"; the hub acts on your reply or starts a worker session.
-4. **Record**: Replies stay in your decision history, and `/your-turn:retro` rereads them.
-
-Where the AI stops to ask starts from four bundled default conditions; you add to or subtract from them in `profile.md`.
-
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! board view"></p>
 
 ## Install
@@ -32,7 +23,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-After installing, run `/your-turn:setup` in the Claude Code desktop app. It walks you through connectors, stop conditions, and the board.
+After installing, run `/your-turn:setup` in the Claude Code desktop app.
 
 ## Docs
 
