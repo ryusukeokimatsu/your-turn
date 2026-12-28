@@ -12,7 +12,6 @@ ng() { echo "NG $*"; failed=1; }
 
 [ -f "$root/board/references/stop-rules.md" ] || ng "skills/board/references/stop-rules.md が無い"
 [ -f "$root/setup/SKILL.md" ] || ng "skills/setup/SKILL.md が無い"
-[ -f "$root/help/SKILL.md" ] || ng "skills/help/SKILL.md が無い"
 
 names=""
 for dir in "$root"/*/; do
@@ -27,11 +26,11 @@ for dir in "$root"/*/; do
   [ "$(printf '%s\n' "$front" | sed -n 's/^name: //p')" = "$name" ] || ng "$skill: name がフォルダの名前（${name}）と違う"
   desc="$(printf '%s\n' "$front" | sed -n 's/^description: //p')"
   [ -n "$desc" ] || ng "$skill: description が無い"
-  [ "$(printf '%s' "$desc" | wc -m)" -le 1536 ] || ng "$skill: description が 1,536 文字を超える"
+  [ "$(printf '%s' "$desc" | wc -m)" -le 1024 ] || ng "$skill: description が 1,024 文字を超える"
   [ "$(printf '%s\n' "$front" | sed -n 's/^license: //p')" = "MIT" ] || ng "$skill: license: MIT が無い"
 
   grep -m1 '^# ' "$skill" | grep -q "^# ${name}（.*）\$" || ng "$skill: 見出しが「# ${name}（何をするか）」で始まっていない"
-  case "$name" in board|work|retro|review|setup|help) grep -q '^## 手順$' "$skill" || ng "$skill: 「## 手順」が無い" ;; esac
+  case "$name" in board|retro|setup) grep -q '^## 手順$' "$skill" || ng "$skill: 「## 手順」が無い" ;; esac
 
 
   # 相対リンクの先があるか、かつスキルフォルダの外へ ../ で出ていないか

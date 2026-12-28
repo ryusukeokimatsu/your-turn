@@ -8,7 +8,8 @@
       窓口になったセッションが、get_session で確かめた自分の ID を <状態フォルダ>/hub.json に記録する。
   board.py brief dispatch --spec <ファイル|-> [--hub <ID>]
       作業のセッションを立てる依頼文を出す。spec は {"purpose","target","playbook","deliverable",
-      "constraints","worktree","notes"} の JSON。「作業のセッションの決まり」は同梱の worker.md から埋める。
+      "constraints","worktree","notes"} の JSON。playbook（作業のセッションに渡す手順の名前。1 行）は省ける。
+      「作業のセッションの決まり」は同梱の worker.md から埋める。
   board.py brief forward --item <ID> --file <書き出しファイル> [--hub <ID>]
       作業のセッションへ「返事がある」と伝える連絡文を出す。
   board.py brief retarget [--hub <ID>]
@@ -27,7 +28,6 @@ from yt.config import NO_ASK_OPS_KEY, profile_no_ask_ops, state_dir
 from yt.util import save_json_atomic
 
 HUB_ID_RE = re.compile(r"^session_[A-Za-z0-9]{8,}$")
-PLAYBOOKS = ("build", "decide", "pr-fix")
 SPEC_KEYS = {"purpose", "target", "playbook", "deliverable", "constraints", "worktree", "notes"}
 _WORKER_MD = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "skills", "board", "worker.md")
@@ -123,8 +123,9 @@ def _load_spec(path: str) -> dict:
         v = spec.get(k)
         if not isinstance(v, str) or not v.strip():
             _fail(f"--spec の {k} を空でない文字列で書く")
-    if spec.get("playbook") not in PLAYBOOKS:
-        _fail(f"--spec の playbook は {' / '.join(PLAYBOOKS)} のどれかで書く（{spec.get('playbook')!r}）")
+    pb = spec.get("playbook", "")
+    if not isinstance(pb, str) or "\n" in pb or "\r" in pb:
+        _fail(f"--spec の playbook は、作業のセッションに渡す手順の名前を改行の無い 1 行の文字列で書く（{pb!r}）")
     c = spec.get("constraints", "")
     if not isinstance(c, str):
         _fail("--spec の constraints は文字列で書く")
@@ -138,7 +139,12 @@ def _load_spec(path: str) -> dict:
 def brief_dispatch(spec: dict, hub: str) -> str:
     lines = [
         f"目的: {spec['purpose'].strip()}",
-        f"対象: {spec['target'].strip()}。work スキル（{spec['playbook']}）に従って進める",
+        f"対象: {spec['target'].strip()}",
+    ]
+    playbook = (spec.get("playbook") or "").strip()
+    if playbook:
+        lines.append(f"手順: {playbook} に従って進める")
+    lines += [
         f"終わりの形: {spec['deliverable'].strip()}",
         f"承認済みの範囲と制約: {(spec.get('constraints') or '').strip() or 'なし'}",
         f"窓口: {hub}（終わったとき・質問で止まるとき・ユーザーの判断が要るようになったときは、止まる前にこの ID へ send_message で知らせる）",

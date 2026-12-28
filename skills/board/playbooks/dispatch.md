@@ -25,18 +25,19 @@ Claude Code のデスクトップアプリでは、`start_session` を使う。
 
 - 作るのは、ユーザーが始めるよう言った仕事だけにする。
 - 依頼文は、スラッシュコマンドで始められない。スキルを使わせるときは、スキルの名前と、それに従って進めることを文で書く。ユーザーが呼んだときだけ起動するスキル（`disable-model-invocation: true`）は、ユーザーがそのスキルを使うよう言った仕事に限って使わせる。依頼文に、ユーザーがスキルと対象を指定したことと、スキルのファイルを読んで従うことを書く。
-- Issue の仕事では work スキル（作るものが決まっていれば `playbooks/build.md`、決める・確かめる仕事なら `playbooks/decide.md`、push 後のレビュー・CI 対応なら `playbooks/pr-fix.md`）で進めるよう、依頼文に書く。build と decide のどちらかは Issue の中身で決め、決められないときは、始める前にボードで聞く。
-- 依頼文には、終わったときと、質問で止まるときに、止まる前にこのセッションへ `send_message` で知らせることを書く。窓口を切り替えたあとは、新しい窓口が宛先を伝え直す（[switch.md](switch.md)）。`packs.github` が有効（既定 `true`）で PR に push する作業では、push のあとのレビューと CI への対応（work の `playbooks/pr-fix.md`）を終えてから知らせることを書く（`packs.github: false` のときは `pr-fix` や `gh` 操作を指示せず、既存 GitHub 項目の状態を保つ）。窓口の ID は下の `board brief dispatch` が記録した値（[SKILL.md](../SKILL.md) の「窓口の決まり」の「窓口の ID を記録する」）から埋めるので、依頼文に手で書かない。
+- 依頼文には、終わったときと、質問で止まるときに、止まる前にこのセッションへ `send_message` で知らせることを書く。窓口を切り替えたあとは、新しい窓口が宛先を伝え直す（[switch.md](switch.md)）。窓口の ID は下の `board brief dispatch` が記録した値（[SKILL.md](../SKILL.md) の「窓口の決まり」の「窓口の ID を記録する」）から埋めるので、依頼文に手で書かない。
 
 どちらの道具でも、次に従う。
 
 - 作業のセッションに共通の決まり（止まる 4 条件、委任の強さ、知らせ方、マージできる状態で止まること、ボードで聞く手順、窓口からの連絡の扱い、確かめ方）は [../worker.md](../worker.md) にあり、依頼文に埋め込んで渡す（ファイルパスの参照だけにしない。理由は worker.md の冒頭）。
-- 依頼文は、`python3 -B <プラグインのルート>/scripts/yt.py board brief dispatch --spec <ファイル>` で組み立て、出た文をそのまま送る（窓口の ID と worker.md の箇条書きは yt が埋める）。spec は `{"purpose": "<何のための仕事か>", "target": "<Issue か PR のリンク>", "playbook": "build | decide | pr-fix", "deliverable": "<終わりの形>", "constraints": "<承認済みの範囲と制約>", "worktree": <true | false>, "notes": "<補足>"}` の JSON で、各欄は下の形のとおりに書く。ほかに渡すこと（返事の補足 `replyNote`、項目の書き出しファイル、ボードの書き出しのパス、やり直すときの前回の要約）は `notes` に書く（知らない欄があると止まる）。会話の経緯は渡さない。出る文の形:
+- `profile.md` に作業の進め方の指定（使うスキルや手順の名前）があれば、その名前を下の spec の `playbook` と、項目の `choiceWork` の値に書く。無ければ `playbook` を省き、`choiceWork` の値は空文字にする。
+- 依頼文は、`python3 -B <プラグインのルート>/scripts/yt.py board brief dispatch --spec <ファイル>` で組み立て、出た文をそのまま送る（窓口の ID と worker.md の箇条書きは yt が埋める）。spec は `{"purpose": "<何のための仕事か>", "target": "<Issue か PR のリンク>", "playbook": "<手順の名前。無ければ省く>", "deliverable": "<終わりの形>", "constraints": "<承認済みの範囲と制約>", "worktree": <true | false>, "notes": "<補足>"}` の JSON で、各欄は下の形のとおりに書く。ほかに渡すこと（返事の補足 `replyNote`、項目の書き出しファイル、ボードの書き出しのパス、やり直すときの前回の要約）は `notes` に書く（知らない欄があると止まる）。会話の経緯は渡さない。出る文の形:
 
     ```text
     目的: <何のための仕事か>
-    対象: <Issue か PR のリンク>。work スキル（<build / decide / pr-fix>）に従って進める
-    終わりの形: <PR と受け取りの材料、または投稿しない下書き>。文書を作る作業では、その置き場
+    対象: <Issue か PR のリンク>
+    <playbook があるとき> 手順: <手順の名前> に従って進める
+    終わりの形: <PR と報告、または投稿しない下書き>。文書を作る作業では、その置き場
     承認済みの範囲と制約: <あれば。~/.your-turn/config/config.json の有効パック実効値（packs.github）、profile.md の「委任の強さ」および「優先する規則」（承認後でもユーザー自身が行う操作など）もここに転記する>
     窓口: <yt が記録した窓口の ID を埋める>
     <profile.md の優先規則に `- 聞かずに進めてよい操作:` があるとき> 聞かずに進めてよい操作（作業のセッションの決まりの「止まる 4 条件」「PR に push する作業」「ユーザーが決める操作」に代えて、次の操作に限り、聞かずに行って行ったことを報告する。…）:

@@ -146,8 +146,8 @@ body.dragging .drop.over{border-color:var(--you)}
     <dd><code>さあやるぞ</code> / <code>更新して</code> — collect &amp; refresh &middot; <code>答えた</code> — run saved replies &middot; <code>今どうなってる？</code> — read-only status &middot; <code>整理して</code> — archive prior-day DONE &amp; completed, linked child sessions</dd>
     <dt>On this board</dt>
     <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong> &rarr; <strong>Send to Claude</strong> (or send <code>答えた</code> in chat on mobile/views without the button). Sending only notifies Claude; if you cancel the send dialog, nothing changes. Claude moves the replies to <strong>PROCESSING</strong> when it starts on them, which locks editing until handled. <strong>Won't do</strong> / <strong>Already done</strong> are choices too: Claude checks the source before moving to DONE. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts unsent replies.</dd>
-    <dt>Live status &amp; settings</dt>
-    <dd>Run <code>/your-turn:help</code> in Claude Code for live protection level, prerequisites, and config status; <code>/your-turn:setup</code> to change settings. Keys: <code>?</code> toggles help, <code>Esc</code> closes.</dd>
+    <dt>Settings</dt>
+    <dd>Run <code>/your-turn:setup</code> in Claude Code to check prerequisites and change settings. Keys: <code>?</code> toggles help, <code>Esc</code> closes.</dd>
   </dl>
 </aside>
 <div id="receipt" class="receipt" hidden></div>
@@ -166,7 +166,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //           行の頭の「おすすめ:」「判断:」「根拠:」「読んだもの:」「リスク:」「影響:」「つながり:」（英語の Recommended: / Decision: / Evidence: / Risk: 等も可）などは、色を付けて出す。
   //   choices: 選べる答え（文字列の配列）。recommendedChoice: おすすめの答え（choices の 1 つ）。
   //   stopReason: 止めた理由の区分（"irreversible" | "external" | "policy" | "scope" | "routine"）。
-  //   choiceWork: 選ぶと作業のセッションで進める選択肢と、work スキルの手順書（{"<選択肢>": "build" | "decide" | "pr-fix"}）。ページは使わない。
+  //   choiceWork: 選ぶと作業のセッションで進める選択肢と、そのセッションに渡す手順の名前（{"<選択肢>": "<手順の名前>"}。名前は改行の無い 1 行で、渡す手順が無ければ空文字）。ページは使わない。
   //   state: 項目を書いたときの対象の版。PR は「40 桁の head コミット SHA:base のブランチ名:draft か ready」（あわせて headRefOid・baseRefName・diffSha256 も可）、
   //          Issue は updatedAt、Slack は問いかけの発言の ts。
   //   waitFor: 待ちの項目で、待つ対象（URL、Issue の ID、セッションの ID、日付）と、それに何が起きたら動かすか。

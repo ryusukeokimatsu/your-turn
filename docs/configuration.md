@@ -118,7 +118,7 @@
    - **Antigravity**: リンク先は `~/.gemini/config/skills/`、`AGENTS.md` は `~/.gemini/config/AGENTS.md`
    - **`gh skill`**: 下のコマンドでも入れられます。スキルのファイルだけが入るので、`scripts/yt.py` を使うスキルのためにクローンも残します。
      ```bash
-     for s in setup help board work retro review; do
+     for s in setup board retro; do
        gh skill install ryusukeokimatsu/your-turn "$s" --agent <対象エージェント> --scope user
      done
      ```

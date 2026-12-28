@@ -889,9 +889,29 @@ check "pending --plan は作業のセッションへ回すだけの項目に det
 check "pending --plan が待ち先の照合で、参照先が DONE になった WAITING の項目を返す" \
   "$(jq -r '.waiting[] | select(.section=="参照先の項目が終わった待ちの項目") | .items[0]' <<<"$lt_plan")" "chat-wait-dep: 参照先 chat-done-dep が DONE" yes
 
-echo '{"issue-acme-20": {"choices": ["始める", "やらない"], "choiceWork": {"始める": "deploy"}}}' >"$WORK/cw-bad.json"
-check "board writes が choiceWork に build / decide / pr-fix 以外を書くと止まる" \
-  "$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/cw-bad.json" --max-age-minutes 0 2>&1; echo "exit=$?")" "exit=1" yes
+# choiceWork の値は、作業のセッションに渡す手順の名前（改行の無い 1 行。渡す手順が無ければ空文字）
+LTN="$WORK/light-board-names"
+mkdir -p "$LTN"
+cat >"$LTN/issue-acme-30.json" <<'EOF'
+{"title":"Issue #30","no":30,"column":"you","url":"https://github.com/acme/app/issues/30","ask":"始めるか","choices":["始める","調べる","やらない"],"choiceWork":{"始める":"team-implement","調べる":""},"reply":"始める","repliedAt":"2026-12-10T01:00:00Z","handledAt":""}
+EOF
+cat >"$LTN/issue-acme-31.json" <<'EOF'
+{"title":"Issue #31","no":31,"column":"you","url":"https://github.com/acme/app/issues/31","ask":"始めるか","choices":["始める","やらない"],"choiceWork":{"始める":""},"reply":"始める","repliedAt":"2026-12-10T01:00:00Z","handledAt":""}
+EOF
+cat >"$LTN/issue-acme-32.json" <<'EOF'
+{"title":"Issue #32","no":32,"column":"you","url":"https://github.com/acme/app/issues/32","ask":"直すか","choices":["直す","やらない"],"choiceWork":{"直す":"pr-fix"},"reply":"直す","repliedAt":"2026-12-10T01:00:00Z","handledAt":""}
+EOF
+ltn_plan="$(YOUR_TURN_STATE_DIR="$WORK/ltn-state" python3 -B "$YT" board pending --board "$LTN" --plan)"
+check "pending --plan は choiceWork の値が任意の 1 行の名前・空文字・既存の値（pr-fix）のどれでも dispatch_session にし、playbook にその値を返す" \
+  "$(jq -r '[.items[] | "\(.id):\(.route):\(.playbook)"] | join("|")' <<<"$ltn_plan")" \
+  "issue-acme-30:dispatch_session:team-implement|issue-acme-31:dispatch_session:|issue-acme-32:dispatch_session:pr-fix" yes
+cw_new() { printf '%s\n' "{\"issue-acme-33\": {\"title\": \"Issue #33\", \"column\": \"you\", \"ask\": \"始めるか\", \"rank\": 1, \"choices\": [\"始める\", \"調べる\"], \"choiceWork\": $1}}"; }
+check "board writes は choiceWork に任意の 1 行の名前と空文字を書ける" \
+  "$(cw_new '{"始める": "team-implement", "調べる": ""}' | python3 -B "$YT" board writes --board "$LT" --changes - --max-age-minutes 0 2>/dev/null | jq -r '.[] | select(.doc_id=="issue-acme-33") | .data.choiceWork | [.["始める"], .["調べる"]] | join("|")')" "team-implement|" yes
+for cw_bad in '"a\nb"' '1' '["build"]'; do
+  check "board writes は choiceWork の値が改行の無い 1 行の文字列でなければ止まる（$cw_bad）" \
+    "$(cw_new "{\"始める\": $cw_bad}" | python3 -B "$YT" board writes --board "$LT" --changes - --max-age-minutes 0 2>&1; echo "exit=$?")" "改行の無い 1 行の文字列で書く" yes
+done
 
 echo '{"issue-acme-20": {"column": "waiting", "ask": "作業のセッションが進める", "waitFor": "session_w20 の報告", "detail": "", "handled": true}, "chat-new-1": {"title": "新規", "column": "you", "ask": "?", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/lt-changes.json"
 lt_full="$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/lt-changes.json" --now 2026-12-10T02:00:00Z --max-age-minutes 0)"
@@ -1557,8 +1577,19 @@ hub_disp="$(echo '{"purpose":"P","target":"https://example.com/i/1","playbook":"
 check "#295: dispatch の依頼文に記録した窓口の ID を埋める" "$hub_disp" "窓口: $HUB_ID（" yes
 check "#295: dispatch の依頼文に worker.md の箇条書きを埋める" "$hub_disp" "- **止まる 4 条件。**" yes
 check "#295: dispatch の依頼文に worker.md の出典行は入れない" "$hub_disp" "出典:" no
-hub_bad_pb="$(echo '{"purpose":"P","target":"T","playbook":"ship","deliverable":"PR"}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
-check "#295: dispatch の playbook が build / decide / pr-fix でなければ止める" "$hub_bad_pb" "rc=1" yes
+check "dispatch の playbook は、対象の次の行に「手順: <名前> に従って進める」で入れる" \
+  "$(sed -n '2,3p' <<<"$hub_disp" | tr '\n' '|')" "対象: https://example.com/i/1|手順: build に従って進める|" yes
+hub_any_pb="$(echo '{"purpose":"P","target":"T","playbook":"team-implement","deliverable":"PR"}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec -)"
+check "dispatch の playbook は任意の 1 行の名前を受ける" "$hub_any_pb" "手順: team-implement に従って進める" yes
+for no_pb in '{"purpose":"P","target":"T","deliverable":"PR"}' '{"purpose":"P","target":"T","playbook":"","deliverable":"PR"}'; do
+  hub_no_pb="$(echo "$no_pb" | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
+  check "dispatch の playbook が無い（または空）ときは、手順の文を入れずに依頼文を出す" \
+    "$(sed -n '2,3p' <<<"$hub_no_pb" | tr '\n' '|')$(grep -c '^手順:' <<<"$hub_no_pb")|$(tail -1 <<<"$hub_no_pb")" "対象: T|終わりの形: PR|0|rc=0" yes
+done
+for bad_pb in '"a\nb"' '1'; do
+  hub_bad_pb="$(echo "{\"purpose\":\"P\",\"target\":\"T\",\"playbook\":$bad_pb,\"deliverable\":\"PR\"}" | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
+  check "dispatch の playbook が改行の無い 1 行の文字列でなければ止める（$bad_pb）" "$hub_bad_pb" "rc=1" yes
+done
 hub_notes="$(echo '{"purpose":"P","target":"T","playbook":"decide","deliverable":"D","notes":"replyNote: 先に A を確かめる"}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec -)"
 check "#295: dispatch の notes（補足・書き出しのパス）を依頼文に入れる" "$hub_notes" "補足: replyNote: 先に A を確かめる" yes
 hub_unknown="$(echo '{"purpose":"P","target":"T","playbook":"build","deliverable":"D","replyNote":"落とすと困る"}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"

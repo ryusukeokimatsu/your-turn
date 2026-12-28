@@ -11,10 +11,7 @@ This repository includes content adapted from the following third-party project:
   - `skills/board/references/items.md`
   - `skills/board/references/stop-rules.md`
   - `skills/board/worker.md`
-  - `skills/help/SKILL.md`
   - `skills/retro/SKILL.md`
   - `skills/setup/SKILL.md`
-  - `skills/work/playbooks/build.md`
-  - `skills/work/playbooks/decide.md`
 
 The full license text is included at [skills/board/references/pstack-LICENSE.txt](skills/board/references/pstack-LICENSE.txt).

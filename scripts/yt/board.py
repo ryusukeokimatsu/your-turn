@@ -78,9 +78,8 @@ from yt.util import iso_ge, iso_gt, iter_board_docs, json_files, parse_iso_epoch
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "holdAt": "", "doneBy": "",
          "rank": None, "rankReason": "",
          "stopReason": "", "choiceWork": None, "recommendedChoice": "", "askVersion": ""}
-# choiceWork: 選ぶと作業のセッションで work スキルの手順書を進める選択肢（{"<選択肢>": "build" | "decide" | "pr-fix"}）。
+# choiceWork: 選ぶと作業のセッションで進める選択肢と、そのセッションに渡す手順の名前（{"<選択肢>": "<手順の名前>"}。名前は改行の無い 1 行で、渡す手順が無ければ空文字）。
 # push のあとにレビュー・CI の往復がある作業を、窓口やサブエージェントで途切れさせないため（pending --plan の dispatch_session）。
-WORK_PLAYBOOKS = ("build", "decide", "pr-fix")
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
 FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "undoneReplies", "sentAt", "sentRepliedAt", "askVersion", "userAfter", "userMovedAt", "no"}
 # no: 項目の項番。board writes が新しい項目（と項番の無い既存の項目）にだけ振り、変更からは書かない（並べ替えや書き換えで変わらないため）。
@@ -243,15 +242,19 @@ def _best_effort_sync_decisions(board_dir: str) -> None:
         pass
 
 
+def _is_playbook_name(v):
+    return isinstance(v, str) and "\n" not in v and "\r" not in v
+
+
 def _dispatch_playbook(item, reply, reply_state=None):
-    """返事が choiceWork の選択肢で、返事のときと対象の版が同じなら、その手順書。"""
+    """返事が choiceWork の選択肢で、返事のときと対象の版が同じなら、作業のセッションに渡す手順の名前（無ければ空文字）。当たらなければ None。"""
     cw = item.get("choiceWork")
     pb = cw.get(reply) if isinstance(cw, dict) and reply else None
-    if pb not in WORK_PLAYBOOKS:
-        return ""
+    if not _is_playbook_name(pb):
+        return None
     if reply_state is not None and str(reply_state) != str(item.get("state") or ""):
-        return ""
-    return pb
+        return None
+    return pb.strip()
 
 
 CLOSE_WORDS = ("やらない", "済んだ")
@@ -266,7 +269,7 @@ def _classify_route(item, pending_replies):
         return "close_only"
     if str(item.get("session") or "").strip():
         return "forward_session"
-    if _dispatch_playbook(item, rep, latest.get("state") if "state" in latest else None):
+    if _dispatch_playbook(item, rep, latest.get("state") if "state" in latest else None) is not None:
         return "dispatch_session"
     if rep == "あとで" and not note:
         return "hold"
@@ -277,13 +280,13 @@ def _validate_choice_work(item_id, cw, choices):
     if cw is None:
         return
     if not isinstance(cw, dict) or not cw:
-        sys.exit(f"{item_id}: choiceWork は {{\"<選択肢>\": \"build\" | \"decide\" | \"pr-fix\"}} の形（消すときは null）で書く")
+        sys.exit(f"{item_id}: choiceWork は {{\"<選択肢>\": \"<作業のセッションに渡す手順の名前>\"}} の形（消すときは null）で書く")
     valid = {str(c) for c in (choices or []) if isinstance(c, str)}
     for k, v in cw.items():
         if isinstance(v, dict) and v.get("__delete__") is True:
             continue
-        if v not in WORK_PLAYBOOKS:
-            sys.exit(f"{item_id}: choiceWork の {k!r} は build / decide / pr-fix のどれかで書く（{v!r}）")
+        if not _is_playbook_name(v):
+            sys.exit(f"{item_id}: choiceWork の {k!r} は、作業のセッションに渡す手順の名前を改行の無い 1 行の文字列で書く（{v!r}）")
         if k not in valid:
             sys.exit(f"{item_id}: choiceWork の {k!r} が choices に無い。choices の文字列をそのまま書く")
 
@@ -373,7 +376,7 @@ def pending(args, github_provider=None):
             if route == "forward_session":
                 slim["session"] = str(item.get("session") or "")
             elif route == "dispatch_session":
-                slim.update({"playbook": _dispatch_playbook(item, str(latest.get("reply") or "").strip(), latest.get("state") if "state" in latest else None),
+                slim.update({"playbook": _dispatch_playbook(item, str(latest.get("reply") or "").strip(), latest.get("state") if "state" in latest else None) or "",
                              "title": str(item.get("title") or ""), "url": str(item.get("url") or ""),
                              "work": str(item.get("work") or ""), "state": str(item.get("state") or ""),
                              "reply": str(latest.get("reply") or ""), "replyNote": str(latest.get("replyNote") or "")})
@@ -424,7 +427,7 @@ def pending(args, github_provider=None):
         if not full_detail and len(detail_full) > detail_limit:
             plan_entry["detailTruncated"] = True
         if route == "dispatch_session":
-            plan_entry["playbook"] = _dispatch_playbook(item, str(latest.get("reply") or "").strip(), latest.get("state") if "state" in latest else None)
+            plan_entry["playbook"] = _dispatch_playbook(item, str(latest.get("reply") or "").strip(), latest.get("state") if "state" in latest else None) or ""
         plan_items.append(plan_entry)
     plan_items.sort(key=lambda x: (_iso_sort_key(x["firstRepliedAt"]), x["id"]))
     for entry in plan_items:

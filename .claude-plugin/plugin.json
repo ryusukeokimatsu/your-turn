@@ -1,6 +1,6 @@
 {
   "name": "your-turn",
-  "description": "AI agents drive multiple workstreams in parallel while humans make only the key decisions on a single YOUR TURN!!! board.",
+  "description": "Gathers the decisions waiting on you onto one personal YOUR TURN!!! board: a single hub session collects items, runs your replies, starts worker sessions, and keeps a decision history you can reread.",
   "version": "9.1.0",
   "author": {
     "name": "ryusukeokimatsu",

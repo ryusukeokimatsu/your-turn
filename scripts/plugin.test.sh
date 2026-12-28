@@ -180,7 +180,7 @@ RETRO="$ROOT/skills/retro/SKILL.md"
 check "retro が、承認境界を広げる案に failed_autonomy 0 件と失敗の検出方法を求めている" \
   "$(grep -c '`failed_autonomy` が 0 件であることと、失敗を検出する方法' "$RETRO" 2>/dev/null)" "1"
 skills_list="$(python3 -B -c 'import os, sys; root=os.path.join(sys.argv[1],"skills"); print(" ".join(sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root,d)))))' "$ROOT")"
-check "同梱スキル一覧が 6 スキルである" "$skills_list" "board help retro review setup work"
+check "同梱スキル一覧が 3 スキルである" "$skills_list" "board retro setup"
 check "retro に disable-model-invocation: true がある" \
   "$(awk '/^---$/{n++; next} n==1' "$RETRO" | grep -c '^disable-model-invocation: true$')" "1"
 missing_doc_refs="$(python3 - "$ROOT" <<'PY'
@@ -403,14 +403,10 @@ root_dir = sys.argv[1]
 errs = []
 
 setup_txt = open(os.path.join(root_dir, "skills", "setup", "SKILL.md"), encoding="utf-8").read()
-help_txt = open(os.path.join(root_dir, "skills", "help", "SKILL.md"), encoding="utf-8").read()
 
-# A-1: setup / help の保護レベル可視化（同梱フックの有無、autoMode 等の実行境界分担、Codex・Antigravity 単体フック不在）
-for name, txt in (("setup", setup_txt), ("help", help_txt)):
-    if not ("保護レベル" in txt and "autoMode" in txt and "Codex" in txt and "Antigravity" in txt):
-        errs.append(f"{name}:missing-protection-level-ja")
-if not ("protection level" in help_txt.lower() and "automode" in help_txt.lower() and "codex" in help_txt.lower() and "antigravity" in help_txt.lower()):
-    errs.append("help:missing-protection-level-en")
+# A-1: setup の保護レベル可視化（同梱フックの有無、autoMode 等の実行境界分担、Codex・Antigravity 単体フック不在）
+if not ("保護レベル" in setup_txt and "autoMode" in setup_txt and "Codex" in setup_txt and "Antigravity" in setup_txt):
+    errs.append("setup:missing-protection-level-ja")
 
 # A-2: setup 手順 1 の既存フック一覧・干渉候補（deny・承認系）指摘
 if not ("既存フック" in setup_txt and "deny" in setup_txt):

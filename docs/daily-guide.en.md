@@ -30,7 +30,7 @@ The top section lists only the items you decide. Click an item to open:
 
 - Check waiting items without refreshing the page: "What's the status?"
 - Have Claude inspect a message or document: Paste the URL and say "Check this"
-- Show usage and current settings: "How do I use YOUR TURN?" (pressing `Help` or `?` on your Decision Page opens the quick operation guide)
+- Check how to operate the page: Press `Help` or `?` on your Decision Page
 
 ## Tips: Operating from Your Phone
 
