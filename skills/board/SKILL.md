@@ -36,6 +36,7 @@ license: MIT
 
 - `~/.your-turn/config/config.json` の `boardUrl` のボードを使う。無ければ setup スキルで用意する。Artifact を使えない環境では、同じ分け方で会話に出す。
 - 項目は collection `items` に、対象 1 つにつき 1 文書を置く。
+- `config.json` に `boardStore`（手元のフォルダ）があるときは、正本はそのフォルダにあり、Artifact は使わない。このスキルの手順の `read_db`（`out_dir`）は `yt.py board export --out <フォルダ>`（`archive` は `--collection archive`）、`write_db` は writes をファイルに保存して `yt.py board apply --writes <ファイル>` に読み替える（`board-guard` と同じ検査を `apply` が行う）。ページは `yt.py board serve` が配り、公開と差し替えはしない。合図（`your-turn-replied`）は届かないので、返事は会話の「答えた」で受ける。
 
 ## 返事を任せる
 

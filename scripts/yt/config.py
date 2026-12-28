@@ -179,6 +179,13 @@ def board_claims_cache_path(board_id: str = "") -> str:
     return p[:-5] + ".claims.json"
 
 
+def board_store_dir() -> str:
+    """config.json の boardStore（ボードの正本を置く手元のフォルダ）を返す。無ければ空文字。"""
+    cfg = load_config() or {}
+    store = cfg.get("boardStore")
+    return os.path.expanduser(store.strip()) if isinstance(store, str) and store.strip() else ""
+
+
 def _board_id_from_url(url: str) -> str:
     u = (url or "").split("#", 1)[0].split("?", 1)[0].rstrip("/")
     return u.rsplit("/", 1)[-1] if u else ""

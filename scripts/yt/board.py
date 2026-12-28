@@ -43,9 +43,9 @@
       公開済み Artifact の記録済み htmlSha256 と同梱 board.html を比較し、更新が必要なときだけ update-required を出す。
   yt board archive --board <フォルダ> [--changes <ファイル>] [--today YYYY-MM-DD] [--tz +09:00|Z] [--candidates | --out <フォルダ>]
       前日以前に DONE になった退避対象項目の ID 抽出（--candidates）または set(archive) + delete(items) バッチ出力を行う。
-  yt board export --store <置き場> --out <フォルダ> | apply --store <置き場> --writes <ファイル>
+  yt board export [--store <置き場>] --out <フォルダ> | apply [--store <置き場>] --writes <ファイル>
       手元に置いた正本を書き出し、上のコマンドが出した writes を検査して正本に書く（詳細は board_store.py）。
-  yt board serve --store <置き場> [--port <番号>] [--allow-host <ホスト名>]...
+  yt board serve [--store <置き場>] [--port <番号>] [--allow-host <ホスト名>]...
       手元に置いた正本を、ボードのページで開けるように、このマシンの中だけに配る（詳細は board_serve.py）。
 
 <フォルダ> は、Artifact の read_db（collection items）に out_dir を付けて書き出したフォルダである。
@@ -75,7 +75,7 @@ from yt.board_guard import (
     specific_target_url,
     validate_write_docs,
 )
-from yt.config import config_paths, plugin_version, resolve_board_id
+from yt.config import board_store_dir, config_paths, plugin_version, resolve_board_id
 from yt.decisions import compute_ask_version, sync_board_decisions
 from yt.util import iso_ge, iso_gt, iter_board_docs, json_files, parse_iso_epoch
 
@@ -1122,17 +1122,21 @@ def main(argv=None, github_provider=None):
     ar.add_argument("--candidates", action="store_true", help="退避対象となる項目 ID を 1 行 1 件で出すだけにする（0 件なら空）")
     ar.add_argument("--out", default="", help="archive 文書を <フォルダ>/archive/<ID>.json に書き、file_path 付きの set(archive) + delete(items) バッチを出す")
     ex = sub.add_parser("export", help="手元の正本を <フォルダ>/<collection>/<項目の ID>.json に書き出す（read_db に当たる）")
-    ex.add_argument("--store", required=True, help="正本の置き場（items/ と archive/ を持つフォルダ）")
+    ex.add_argument("--store", default="", help="正本の置き場（items/ と archive/ を持つフォルダ）。省くと config.json の boardStore")
     ex.add_argument("--out", required=True)
     ex.add_argument("--collection", choices=("items", "archive"), default="items")
     ap = sub.add_parser("apply", help="writes を検査して手元の正本に書く（write_db と board-guard に当たる）")
-    ap.add_argument("--store", required=True, help="正本の置き場（items/ と archive/ を持つフォルダ）")
+    ap.add_argument("--store", default="", help="正本の置き場（items/ と archive/ を持つフォルダ）。省くと config.json の boardStore")
     ap.add_argument("--writes", required=True, help="board writes・mark-sent・receipt・archive が出した writes のファイル（- は標準入力）")
     sv = sub.add_parser("serve", help="手元の正本を、ボードのページで開けるように 127.0.0.1 で配る")
-    sv.add_argument("--store", required=True, help="正本の置き場（items/ と archive/ を持つフォルダ）")
+    sv.add_argument("--store", default="", help="正本の置き場（items/ と archive/ を持つフォルダ）。省くと config.json の boardStore")
     sv.add_argument("--port", type=int, default=8787, help="待ち受けるポート（既定 8787。0 は空いている番号）")
     sv.add_argument("--allow-host", action="append", default=[], help="ほかの端末から開く経路でのホスト名（例: mypc.example.net。ポートは書かない）。何度でも書ける")
     a = p.parse_args(argv)
+    if a.cmd in ("export", "apply", "serve"):
+        a.store = a.store or board_store_dir()
+        if not a.store:
+            sys.exit(f"board {a.cmd}: 正本の置き場が無い（--store で渡すか、config.json の boardStore に書く）")
     if a.cmd == "serve":
         from yt import board_serve
 
