@@ -164,19 +164,18 @@ body.dragging .drop.over{border-color:var(--you)}
   //   ask: ユーザーが次にすること。待ちの項目では、いまの状態。
   //   detail: 開いたときに出す説明（改行つきの文）。簡単なマークダウン（# 見出し、- と 1. の箇条書き、**太字**、`コード`、[文字](https://...)）で描く。
   //           行の頭の「おすすめ:」「判断:」「根拠:」「読んだもの:」「リスク:」「影響:」「つながり:」（英語の Recommended: / Decision: / Evidence: / Risk: 等も可）などは、色を付けて出す。
-  //   choices: 選べる答え（文字列の配列）。recommendedChoice: おすすめの答え（choices の 1 つ）。無ければ detail の「おすすめ:」の行から読む。
+  //   choices: 選べる答え（文字列の配列）。recommendedChoice: おすすめの答え（choices の 1 つ）。
   //   stopReason: 止めた理由の区分（"irreversible" | "external" | "policy" | "scope" | "routine"）。
-  //   domain: 判断領域の区分（"pr_merge" | "pr_review" | "external_post" | "issue_triage" | "design_policy" | "release_deploy" | "other"）。
   //   choiceWork: 選ぶと作業のセッションで進める選択肢と、work スキルの手順書（{"<選択肢>": "build" | "decide" | "pr-fix"}）。ページは使わない。
   //   state: 項目を書いたときの対象の版。PR は「40 桁の head コミット SHA:base のブランチ名:draft か ready」（あわせて headRefOid・baseRefName・diffSha256 も可）、
   //          Issue は updatedAt、Slack は問いかけの発言の ts。
   //   waitFor: 待ちの項目で、待つ対象（URL、Issue の ID、セッションの ID、日付）と、それに何が起きたら動かすか。
   //   hold: TODO の項目を ON HOLD に出すときは true。ユーザーも画面で切り替える（ドラッグか、ボタン）。
-  //   rank: TODO の中のおすすめの順番（数。小さいほど上）。付け方は board スキルの playbooks/collect/rank.md（新しく置く項目と、前後関係が変わる項目に付ける）。付けない項目は、順番のある項目のあとに updatedAt の新しい順で出す。
-  //   rankReason: その順番にした理由を、どの事実で上にしたかで 1 行（改行なし）。することの下に薄く出す。rank を書くときは必ず書く。
+  //   rank: TODO の中のおすすめの順番（数。小さいほど上）。付け方は board スキルの playbooks/collect/rank.md。付けない項目は、順番のある項目のあとに updatedAt の新しい順で出す。
+  //   rankReason: その順番にした理由を、どの事実で上にしたかで 1 行（改行なし）。することの下に薄く出す。
   //   source: 集める手順で作った項目では "board"。ほかの手順とセッションが作った項目では入れない。session: 作業のセッションが自分の仕事について聞く項目では、そのセッションの ID（返事はそのセッションが読む）。doneBy: ユーザーの返事で済みにした項目では "user"。
   //   doneReason: 紐づく PR の本文に未チェックの確認項目を意図して残したまま DONE にする理由。ページは使わない。
-  //   userAction: ユーザー自身が行う操作を 1 文で。残っているあいだは TODO に置く。ページは使わない。
+  //   userAction: ユーザー自身が行う操作を 1 文で。ページは使わない。
   //   handledAt: 進めた返事の repliedAt の値。updatedAt: 書いた日時（ISO 8601）。
   // scripts/yt.py board writes が書く欄（Claude は直接書かない）:
   //   no: 項番（1 からの整数）。窓口の board writes だけが、新しい項目と、項番の無い項目にだけ振り、項目が消えるまで変えない（作業のセッションは書かない）。振った最後の番号は文書 _seq の lastNo に残し、消えた項目の番号は使い直さない。
@@ -192,7 +191,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //             すぐ上に置いた項目が TODO に出ていないときは使わず、Claude の順番に戻す。並べ替えでは、動かした項目に書く。動かした項目を
   //             すぐ上に置いていた項目には、動かす前のすぐ上の項目を書き直す（いっしょに動かないため）。並べ替えでは updatedAt を変えない。
   //             「Use Claude's order」で、全部の項目の 2 つを空（null）に戻す。Claude は書かない。
-  //   replies: 返事の履歴 [{replyId, askVersion, repliedAt, reply, replyNote, state, diffSha256, detail, choices, links, recommendedChoice, stopReason, domain}]。保存のたびに末尾に足し、上書きしない。state・detail・choices 等は、返事をしたときの項目の値である
+  //   replies: 返事の履歴 [{replyId, askVersion, repliedAt, reply, replyNote, state, diffSha256, detail, choices, links, recommendedChoice, stopReason}]。保存のたびに末尾に足し、上書きしない。state・detail・choices 等は、返事をしたときの項目の値である
   //            （項目の detail と choices は列を移すと書き換わるので、そのとき出ていたおすすめと選べる答えは、ここにだけ残る。retro が読む）。
   //   返事を取り消すと、replies から取り消した返事を外し、undoneReplies [{replyId, repliedAt}] に記録する。進めていない返事が残れば、その最新を reply・replyNote・repliedAt・replyId に戻す。
   //   残らなければ、reply と replyNote と replyId を空にし、repliedAt を handledAt（無ければ空）にそろえる。
@@ -806,28 +805,6 @@ body.dragging .drop.over{border-color:var(--you)}
   // 行を描いて ul に足し、どの区分（fold）に出したかを覚える。
   function put(ul, fold, p){ var li = row(p[0], p[1]); rowAt[p[0]].fold = fold; ul.appendChild(li); }
 
-  var REC_LINE_RE = /^[ \t\x1f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\-*]*(?:おすすめ|推奨|Recommended|Recommendation)[* \t\x1f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*[:：]/i;
-  function recommendedChoice(detail, choices){
-    if(typeof detail !== "string" || !detail || !Array.isArray(choices) || !choices.length) return "";
-    var lines = detail.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/);
-    for(var i = 0; i < lines.length; i++){
-      var m = REC_LINE_RE.exec(lines[i]);
-      if(!m) continue;
-      var rest = lines[i].slice(m[0].length);
-      var best = null;
-      for(var j = 0; j < choices.length; j++){
-        var c = choices[j];
-        if(typeof c !== "string" || !c) continue;
-        var pos = rest.indexOf(c);
-        if(pos < 0) continue;
-        if(!best || pos < best.pos || (pos === best.pos && c.length > best.choice.length)){
-          best = {pos: pos, choice: c};
-        }
-      }
-      if(best) return best.choice;
-    }
-    return "";
-  }
   var DEFAULT_NOTE_PLACEHOLDER = "Write a reply or a question (optional)";
   var WAITING_NOTE_PLACEHOLDER = "Note for Claude about this item (a question, new info, or what to do next)";
   var OVERRIDE_NOTE_PLACEHOLDER = "Optional: why a different choice? (helps improve future recommendations)";
@@ -870,7 +847,7 @@ body.dragging .drop.over{border-color:var(--you)}
       : (draft.reply !== undefined ? draft.reply : (showReply ? (d.reply || "") : ""));
     var rec = noteOnly ? "" : (typeof d.recommendedChoice === "string" && d.recommendedChoice && Array.isArray(d.choices) && d.choices.indexOf(d.recommendedChoice) >= 0)
       ? d.recommendedChoice
-      : recommendedChoice(d.detail, d.choices);
+      : "";
     var ta = document.createElement("textarea");
     var chipBox = null;
     var chipButtons = [];
@@ -1050,8 +1027,7 @@ body.dragging .drop.over{border-color:var(--you)}
       choices: Array.isArray(cur.choices) ? cur.choices : [],
       links: Array.isArray(cur.links) ? cur.links : [],
       recommendedChoice: cur.recommendedChoice || "",
-      stopReason: cur.stopReason || "",
-      domain: cur.domain || ""};
+      stopReason: cur.stopReason || ""};
     var patch = {reply: reply, replyNote: note, repliedAt: at, replyId: rid,
       replies: history(cur).concat([entry])};
     delete drafts[id];

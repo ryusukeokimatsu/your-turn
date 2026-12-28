@@ -139,8 +139,6 @@ d="$(jq -r '.hookSpecificOutput.permissionDecision // "none"' <<<"$g_out")"
 check "rank を書く書き込みを board-guard が通す" "${g_rc}:${d:-none}" "0:none" yes
 echo '{"pr-a-1": {"column": "waiting", "ask": "リリース待ち", "waitFor": "https://github.com/o/a/pull/1", "handled": "2026-12-02T02:00:00Z"}}' >"$WORK/rank-move.json"
 check "列か ask が変わるときは、書かなかった rank と rankReason を空にする" "$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/rank-move.json" | jq -c '.[0].data | {rank, rankReason}')" '{"rank":null,"rankReason":""}' yes
-echo '{"pr-a-1": {"rank": 1}}' >"$WORK/rank-noreason.json"
-check "rank を書くのに rankReason が無ければ止まる" "$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/rank-noreason.json" 2>&1; echo "exit=$?")" 'exit=1' yes
 echo '{"pr-a-1": {"rank": "1", "rankReason": "x"}}' >"$WORK/rank-str.json"
 check "rank が数でなければ止まる" "$(python3 -B "$YT" board writes --board "$B" --changes "$WORK/rank-str.json" 2>&1; echo "exit=$?")" 'exit=1' yes
 echo '{"pr-a-1": {"rank": 1, "rankReason": "1 行目\n2 行目"}}' >"$WORK/rank-nl.json"
@@ -463,10 +461,6 @@ check "Issue#122: DONE のまま ask だけ変えても doneReason/doneUnchecked
   "false|false|false" yes
 
 # --- P1: board writes の board-guard 事前検査・check missing --changes・github inspect-pr ---
-echo '{"pr-99": {"title": "テスト", "column": "you", "ask": "どうする？", "detail": "おすすめ: A", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/preguard-fail.json"
-pg_fail="$(python3 -B "$YT" board writes --board "$PR_E2E" --changes "$WORK/preguard-fail.json" 2>&1; echo "exit=$?")"
-check "P1: board writes が原典・根拠なしのおすすめを Artifact 前に事前停止する" "$pg_fail" "exit=1" yes
-
 echo '{"pr-99": {"title": "テスト", "column": "you", "ask": "どうする？", "detail": "おすすめ: A\n読んだもの: app.py\n根拠: app.py:10 で確認", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/preguard-ok.json"
 check "P1: 原典・根拠ありのおすすめは board writes を通過する" \
   "$(python3 -B "$YT" board writes --board "$PR_E2E" --changes "$WORK/preguard-ok.json" | jq -r '.[0].doc_id')" \
@@ -569,18 +563,18 @@ check "P1 R2: --receipt 無しではボード上の古い unverified _receipt �
 rcpt_fresh="$(python3 -B "$YT" check missing --board "$WAIT_BOARD" --receipt "$WORK/fresh-receipt.json" --expected-sources "GitHub" 2>&1)"
 check "P1 R2: --receipt 指定時は今回の ok レシートが優先され未確認誤検知しない" "$rcpt_fresh" "未確認の発生源: GitHub" no
 
-# --- v5.0.0: domain と stopReason (scope / release_deploy 含む) の保存 ---
+# --- v5.0.0: stopReason (scope 含む) の保存。使わない欄（domain）が変更にあっても止めない ---
 V5_DOM_DIR="$WORK/v5-dom-board"
 mkdir -p "$V5_DOM_DIR"
 v5_dom_out="$(python3 -B "$YT" board writes --board "$V5_DOM_DIR" --changes - <<'EOF'
 {"rel-acme-1": {"column": "you", "title": "本番デプロイ", "ask": "反映する？", "detail": "おすすめ: 反映する\n根拠: `a.py:1`\n読んだもの: a.py", "choices": ["反映する", "待つ"], "domain": "release_deploy", "stopReason": "scope", "rank": 1, "rankReason": "r"}}
 EOF
 )"
-check "v5.0.0: board writes が domain (release_deploy) と stopReason (scope) を書き込みに含める" \
-  "$(jq -r '.[0].data | "\(.domain)|\(.stopReason)"' <<<"$v5_dom_out")" "release_deploy|scope" yes
+check "v5.0.0: board writes が stopReason (scope) を書き込みに含める" \
+  "$(jq -r '.[0].data.stopReason' <<<"$v5_dom_out")" "scope" yes
 
 v5_bad_dom="$(echo '{"rel-acme-2": {"column": "you", "title": "不正dom", "ask": "?", "domain": "unknown_dom", "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$V5_DOM_DIR" --changes - 2>&1; echo "exit=$?")"
-check "v5.0.0: 不正な domain は board writes で exit 1 になる" "$v5_bad_dom" "exit=1" yes
+check "使わない欄（domain）に未知の値が書かれていても board writes は止めない" "$v5_bad_dom" "exit=0" yes
 
 
 echo '{"issue-P1": {"ask": "新質問", "detail": "新本文", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/ask-change.json"
@@ -668,17 +662,14 @@ echo '{"issue-P4-RC2": {"column": "you", "title": "RC不正", "ask": "?", "choic
 check "優先度4: choices に含まれない recommendedChoice は board writes で exit 1 になる" \
   "$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/p4-rc-bad.json" 2>&1; echo "exit=$?")" "exit=1" yes
 
-# Step 1 回帰: detail のみ更新したときに古い recommendedChoice が残留せず新 detail から再解決されること
+# detail を書き換えておすすめを書き直さなければ、古い recommendedChoice を残さない
 mkdir -p "$WORK/rc-upd-board/items"
 cat >"$WORK/rc-upd-board/items/issue-RC-UPD.json" <<'EOF'
 {"column":"you","title":"再出題","ask":"どれにする？","choices":["案A","案B"],"recommendedChoice":"案A","detail":"おすすめ: 案A\n根拠: `a.py:1`\n読んだもの: a.py","handledAt":""}
 EOF
 echo '{"issue-RC-UPD": {"detail": "おすすめ: 案B\n根拠: `a.py:2`\n読んだもの: a.py"}}' >"$WORK/rc-upd-b.json"
-check "Step1: detail 更新でおすすめが案Bへ変わると recommendedChoice も案Bへ自動更新される" \
-  "$(python3 -B "$YT" board writes --board "$WORK/rc-upd-board" --changes "$WORK/rc-upd-b.json" | jq -r '.[0].data.recommendedChoice')" "案B" yes
-echo '{"issue-RC-UPD": {"detail": "おすすめ: 曖昧表現\n根拠: `a.py:2`\n読んだもの: a.py"}}' >"$WORK/rc-upd-ambig.json"
-check "Step1: detail 更新でおすすめが曖昧になると旧 recommendedChoice を引き継がず exit 1 で止める" \
-  "$(python3 -B "$YT" board writes --board "$WORK/rc-upd-board" --changes "$WORK/rc-upd-ambig.json" 2>&1; echo "exit=$?")" "exit=1" yes
+check "detail を書き換えて recommendedChoice を書かなければ、前の recommendedChoice を空にする" \
+  "$(python3 -B "$YT" board writes --board "$WORK/rc-upd-board" --changes "$WORK/rc-upd-b.json" | jq -c '.[0].data.recommendedChoice')" '""' yes
 
 # Step 2: board pending --plan の 1発集約欄（external_post は長い detail でも切り詰めない）、board writes/receipt の stdin ("-") 対応
 mkdir -p "$WORK/s2-board/items"
@@ -708,9 +699,9 @@ cat >"$WORK/s2-session.jsonl" <<'EOF'
 {"type":"system","subtype":"compact_boundary"}
 EOF
 s2_plan="$(python3 -B "$YT" board pending --board "$WORK/s2-board" --plan)"
-check "Step2: board pending --plan が state/choices/domain/stopReason/detailTruncated を返し external_post 下書きは全文保持する（#244・v5.0.0）" \
-  "$(jq -r '[.items[0].state, .items[0].recommendedChoice, .items[0].domain, .items[0].stopReason, .items[0].detailTruncated, (.items[1].detailTruncated // false), (.items[1].detail | length > 700), has("sessionHealth")] | join("|")' <<<"$s2_plan")" \
-  "sha1234|マージする|pr_merge|irreversible|true|false|true|false" yes
+check "Step2: board pending --plan が state/choices/stopReason/detailTruncated を返し、文面の節（---）のある detail は全文保持する（#244・v5.0.0）" \
+  "$(jq -r '[.items[0].state, .items[0].recommendedChoice, .items[0].stopReason, .items[0].detailTruncated, (.items[1].detailTruncated // false), (.items[1].detail | length > 700), has("sessionHealth")] | join("|")' <<<"$s2_plan")" \
+  "sha1234|マージする|irreversible|true|false|true|false" yes
 s2_stdin_w="$(printf '%s\n' '{"issue-STDIN-1": {"column": "you", "title": "stdin", "ask": "?", "rank": 1, "rankReason": "期限が 12/10"}}' | python3 -B "$YT" board writes --board "$WORK/s2-board" --changes - | jq -r '.[0].doc_id')"
 s2_stdin_r="$(printf '%s\n' '[{"name":"github","status":"ok","found":1,"placed":1}]' | python3 -B "$YT" board receipt --board "$WORK/s2-board" --sources - | jq -r '.[0].doc_id')"
 check "Step2: board writes --changes - と board receipt --sources - が標準入力から JSON を受け取る" \
@@ -746,12 +737,6 @@ EOF
 )"
 check "v5.0.0: 別 PR 番号への url 相乗りを board writes が上流で拒否する" "$v340_piggy" "exit=1" yes
 
-v340_ext_nodraft="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF' 2>&1; echo "exit=$?"
-{"pr-acme-app-12": {"column": "you", "url": "https://github.com/acme/app/pull/12", "title": "PR 12", "ask": "どう進める？", "choices": ["コメントする", "やらない"], "domain": "external_post", "stopReason": "external", "detail": "/tmp/draft.md", "rank": 1, "rankReason": "期限が 12/10"}}
-EOF
-)"
-check "v5.0.0: ask に投稿語が無くても domain=external_post で detail がパスのみなら board writes が拒否する" "$v340_ext_nodraft" "exit=1" yes
-
 python3 -c '
 import json, sys
 with open(sys.argv[1], "w", encoding="utf-8") as f:
@@ -774,7 +759,7 @@ console.log(String(hasLinksInSave));
     "$html_links_chk" "true" yes
 fi
 
-# --- v3.4.2: 疎ランク自動維持・No-Op 差分除去（60 件 TODO ボードでの書き込み圧縮・手並べ保全・レガシー補完・check missing 互換） ---
+# --- v3.4.2: No-Op 差分除去（60 件 TODO ボードでの書き込み圧縮・手並べ保全・askVersion 補完・check missing 互換） ---
 SPARSE_DIR="$WORK/sparse-board/items"
 mkdir -p "$SPARSE_DIR"
 python3 -B - "$YT" "$SPARSE_DIR" "$WORK/sparse-changes.json" "$WORK/sparse-diffonly.json" <<'PY'
@@ -860,9 +845,9 @@ PY
 echo '{"lastNo":60}' >"$SPARSE_DIR/_seq.json"  # 全件の書き出しには _seq がある（無いと一部だけの書き出しと見なして項番を振らない）
 
 sparse_out="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --changes "$WORK/sparse-changes.json" --now 2026-12-15T00:00:00Z)"
-check "v3.4.2: 63 件全渡しでも未変更 59 件は No-Op 除外され新規 3 件 + 順位移動 1 件の計 4 件のみ出力される" \
-  "$(jq -r 'map(select(.doc_id != "_seq")) | [length, (map(.doc_id) | sort | join(",")), (.[] | select(.doc_id == "todo-50") | .data | [has("updatedAt"), has("detail"), .rank] | join(":"))] | join("|")' <<<"$sparse_out")" \
-  "4|new-mid-1,new-top-1,new-top-2,todo-50|false:false:2.5" yes
+check "v3.4.2: 63 件全渡しでは、順番だけが変わる既存項目に rank だけを書き、updatedAt と detail を入れない" \
+  "$(jq -r 'map(select(.doc_id != "_seq")) | [length, (.[] | select(.doc_id == "todo-50") | .data | [has("updatedAt"), has("detail"), .rank] | join(":")), (.[] | select(.doc_id == "todo-01") | .data | keys | join(","))] | join("|")' <<<"$sparse_out")" \
+  "63|false:false:5|rank" yes
 
 if command -v node >/dev/null 2>&1; then
   sparse_sort_chk="$(node -e '
@@ -897,11 +882,11 @@ fi
 diffonly_out="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --changes "$WORK/sparse-diffonly.json" --now 2026-12-15T00:00:00Z)"
 printf '%s\n' "APP-777 新規案件" >"$WORK/sparse-issues.txt"
 diffonly_miss="$(python3 -B "$YT" check missing --board "$WORK/sparse-board" --changes "$WORK/sparse-diffonly.json" --issues "$WORK/sparse-issues.txt" 2>&1)"
-check "v3.4.2: 差分のみ changes でも既存 rank=1 と衝突しない 0.5 が採番され check missing --changes も通過する" \
+check "v3.4.2: 差分のみ changes の rank はそのまま書き、check missing --changes も通過する" \
   "$(jq -r 'map(select(.doc_id != "_seq")) | [length, .[0].data.rank] | join("|")' <<<"$diffonly_out")|$(grep -c 'APP-777' <<<"$diffonly_miss")" \
-  "1|0.5|0" yes
+  "1|1|0" yes
 
-# 完全同一内容の単体 update は [] になり、askVersion/recommendedChoice 未設定の旧項目はバックフィルされる
+# 完全同一内容の単体 update は [] になり、askVersion 未設定の旧項目はバックフィルされる
 cat >"$SPARSE_DIR/legacy-todo.json" <<'EOF'
 {"column":"you","title":"旧形式","no":61,"ask":"確認","detail":"おすすめ: 進める\n根拠: `a.py:1`\n読んだもの: a.py","choices":["進める","待つ"],"handledAt":""}
 EOF
@@ -924,14 +909,14 @@ noop_and_backfill="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" 
 }
 EOF
 )"
-check "v3.4.2: 完全同一項目は 0 件に除外しつつ、recommendedChoice/askVersion 欠落の旧項目はバックフィルする" \
-  "$(jq -r 'map(select(.doc_id != "_seq")) | [length, .[0].doc_id, .[0].data.recommendedChoice, ((.[0].data.askVersion | length) == 12)] | join("|")' <<<"$noop_and_backfill")" \
-  "1|legacy-todo|進める|true" yes
+check "v3.4.2: 完全同一項目は 0 件に除外しつつ、askVersion 欠落の旧項目はバックフィルする" \
+  "$(jq -r 'map(select(.doc_id != "_seq")) | [length, .[0].doc_id, ((.[0].data.askVersion | length) == 12)] | join("|")' <<<"$noop_and_backfill")" \
+  "1|legacy-todo|true" yes
 
 # Codex レビュー回帰:
 # 1) 差分入力で既存項目の rank だけを 0.5 に動かす更新が No-Op で消えないこと
 # 2) 旧項目への ORDER_ONLY 更新で updatedAt を進めず userMovedAt を壊さないこと
-# 3) 既存 links に原典 URL を持つ項目で同じ links + 新しい detail を渡しても No-Op 除去後に board-guard が誤拒否しないこと
+# 3) 既存 links を持つ項目で同じ links + 新しい detail を渡しても、変わらない links を書き込みに入れないこと
 cat >"$SPARSE_DIR/legacy-manual.json" <<'EOF'
 {"column":"you","title":"旧手並べ","no":62,"ask":"確認","detail":"おすすめ: 進める\n根拠: `a.py:1`\n読んだもの: a.py","choices":["進める","待つ"],"rank":90,"rankReason":"旧理由","userAfter":"todo-01","userMovedAt":"2026-12-11T00:00:00Z","updatedAt":"2026-12-10T00:00:00Z","handledAt":""}
 EOF
@@ -951,27 +936,9 @@ codex_reg_out="$(python3 -B "$YT" board writes --board "$WORK/sparse-board" --no
 }
 EOF
 )"
-check "v3.4.2 Codex回帰: 差分複数区間挿入(X<1<2<Y<3)・既存順位移動(0.25)・旧項目ORDER_ONLYのupdatedAt非更新・既存links原典保持更新が通る" \
-  "$(jq -r 'map(select(.doc_id != "_seq")) | [length, (.[] | select(.doc_id=="todo-03") | .data.rank), ((.[] | select(.doc_id=="new-slot-1") | .data.rank) < 1), (((.[] | select(.doc_id=="new-slot-3") | .data.rank) > 2) and ((.[] | select(.doc_id=="new-slot-3") | .data.rank) < 4)), (.[] | select(.doc_id=="legacy-manual") | (.data | has("updatedAt"))), (.[] | select(.doc_id=="links-source-only") | (.data | has("links")))] | join("|")' <<<"$codex_reg_out")" \
-  "5|0.25|true|true|false|false" yes
-
-mkdir -p "$WORK/respace-board/items"
-cat >"$WORK/respace-board/items/u1.json" <<'EOF'
-{"column":"you","title":"旧件名","ask":"?","rank":1e-6,"rankReason":"先頭","repliedAt":"2026-12-15T01:00:00Z","handledAt":""}
-EOF
-cat >"$WORK/respace-board/items/u2.json" <<'EOF'
-{"column":"you","title":"2番手","ask":"?","rank":2e-6,"rankReason":"次点","handledAt":""}
-EOF
-respace_out="$(python3 -B "$YT" board writes --board "$WORK/respace-board" --now 2026-12-15T02:00:00Z --changes - <<'EOF'
-{
-  "u1": {"title": "更新後件名", "forwarded": true},
-  "mid": {"column": "you", "title": "極小間隔挿入", "ask": "?", "rank": 2e-6, "rankReason": "間"}
-}
-EOF
-)"
-check "v3.4.2 Round3回帰: 全体再採番(need_respace)発生時も同一バッチのtitle変更とforwardedAtを捨てずに重ねる" \
-  "$(jq -r '[(.[] | select(.doc_id=="u1") | .data.rank), (.[] | select(.doc_id=="u1") | .data.title), (.[] | select(.doc_id=="u1") | .data.forwardedAt), (.[] | select(.doc_id=="mid") | .data.rank), (.[] | select(.doc_id=="u2") | .data.rank)] | join("|")' <<<"$respace_out")" \
-  "1000|更新後件名|2026-12-15T01:00:00Z|2000|3000" yes
+check "v3.4.2 Codex回帰: 既存項目の rank だけの更新・旧項目 ORDER_ONLY の updatedAt 非更新・同じ links の除外が通る" \
+  "$(jq -r 'map(select(.doc_id != "_seq")) | [length, (.[] | select(.doc_id=="todo-03") | .data.rank), (.[] | select(.doc_id=="legacy-manual") | (.data | has("updatedAt"))), (.[] | select(.doc_id=="links-source-only") | (.data | has("links")))] | join("|")' <<<"$codex_reg_out")" \
+  "5|0.5|false|false" yes
 
 # --- 窓口を軽くする: dispatch_session（#187）・判断の要る項目だけ詳しく返す・待ち先の照合・writes --out ---
 LT="$WORK/light-board"
@@ -1081,54 +1048,24 @@ check "board writes は WAITING の項目の返事を進めただけでは updat
   "$(echo '{"pr-acme-app-50": {"handled": true}}' | python3 -B "$YT" board writes --board "$WR" --changes - 2>/dev/null | jq -r '.[0].data | [has("handledAt"), has("updatedAt")] | map(tostring) | join("|")')" \
   "true|false" yes
 
-# TODO に置く項目の rank と rankReason（人を止めている項目を、rank の無い項目として一番下に埋もれさせない）
+# TODO に置く項目の rank は任意（付けない項目も書ける）
 RQ="$WORK/rank-required"
 mkdir -p "$RQ"
-echo '{"title":"待ち","column":"waiting","ask":"レビュー待ち","waitFor":"https://github.com/o/a/pull/9","repliedAt":"2026-12-02T01:00:00Z","handledAt":"","reply":"戻す","replyNote":"","updatedAt":"2026-12-02T00:00:00Z"}' >"$RQ/pr-w-9.json"
 echo '{"title":"TODO","column":"you","ask":"直すか","detail":"d","choices":["直す"],"rank":1,"rankReason":"期限が 12/10","repliedAt":"2026-12-02T01:00:00Z","handledAt":"","reply":"直す","replyNote":"","updatedAt":"2026-12-02T00:00:00Z"}' >"$RQ/pr-t-1.json"
-echo '{"title":"保留","column":"you","ask":"直すか","hold":true,"holdAt":"2026-12-02T00:00:00Z","updatedAt":"2026-12-02T00:00:00Z"}' >"$RQ/pr-h-8.json"
 echo '{"title":"順位なし","column":"you","ask":"直すか","repliedAt":"2026-12-02T01:00:00Z","handledAt":"","reply":"直す","replyNote":"","updatedAt":"2026-12-02T00:00:00Z"}' >"$RQ/pr-u-2.json"
-echo '{"title":"待ち","column":"waiting","ask":"CI 待ち","waitFor":"https://github.com/o/a/pull/11","repliedAt":"2026-12-02T01:00:00Z","handledAt":"","reply":"戻す","replyNote":"","replies":[{"repliedAt":"2026-12-02T00:30:00Z","reply":"待つ","replyNote":""},{"repliedAt":"2026-12-02T01:00:00Z","reply":"戻す","replyNote":""}],"updatedAt":"2026-12-02T00:00:00Z"}' >"$RQ/pr-w-11.json"
-echo '{"title":"列の無い古い項目","ask":"直すか","rank":1,"rankReason":"期限が 12/10","updatedAt":"2026-12-02T00:00:00Z"}' >"$RQ/pr-l-3.json"
 rq() { python3 -B "$YT" board writes --board "$RQ" --changes - --now 2026-12-02T06:00:00Z 2>&1; echo "exit=$?"; }
-check "WAITING から TODO に戻した項目に rank が無いと止まる" \
-  "$(echo '{"pr-w-9": {"column": "you", "ask": "レビュー待ち", "detail": "", "handled": true}}' | rq)" "exit=1" yes
-check "WAITING から TODO に戻した項目に rank と rankReason があれば通る" \
-  "$(echo '{"pr-w-9": {"column": "you", "ask": "レビュー待ち", "choices": ["確認する"], "detail": "", "handled": true, "rank": 1, "rankReason": "#9 のマージ待ちで、リリースが止まっている"}}' | rq)" "exit=0" yes
-check "TODO に新しく置いた項目に rankReason が無いと止まる" \
-  "$(echo '{"issue-n-1": {"title": "新規", "column": "you", "ask": "始めるか", "rank": 1}}' | rq)" "exit=1" yes
-check "TODO に新しく置いた項目に rank も rankReason も無いと止まる" \
-  "$(echo '{"issue-n-1": {"title": "新規", "column": "you", "ask": "始めるか"}}' | rq)" "playbooks/collect/rank.md" yes
-check "列を書かずに新しく置いた項目も TODO なので、rank が無いと止まる" \
-  "$(echo '{"issue-n-2": {"title": "新規", "ask": "始めるか"}}' | rq)" "exit=1" yes
-check "TODO の項目の ask を変える書き込みに rank が無いと止まる" \
-  "$(echo '{"pr-t-1": {"ask": "マージするか", "detail": "", "handled": true}}' | rq)" "exit=1" yes
+check "TODO に新しく置いた項目は rank も rankReason も無くても通る" \
+  "$(echo '{"issue-n-1": {"title": "新規", "column": "you", "ask": "始めるか"}}' | rq)" "exit=0" yes
 check "返事を処理するだけの書き込みは通る" \
   "$(echo '{"pr-t-1": {"handled": true}}' | rq)" "exit=0" yes
 check "rank の無い TODO の項目でも、返事を処理するだけの書き込みは通って handledAt が進む" \
   "$(echo '{"pr-u-2": {"handled": true}}' | rq)" '"handledAt": "2026-12-02T01:00:00Z"' yes
-check "進めていない返事が残っていても、TODO に戻すなら rank が無いと止まる" \
-  "$(echo '{"pr-w-11": {"column": "you", "ask": "CI 待ち", "detail": "", "handled": "2026-12-02T00:30:00Z"}}' | rq)" "exit=1" yes
-check "保留を外して TODO に戻す書き込みに rank が無いと止まる" \
-  "$(echo '{"pr-h-8": {"hold": false}}' | rq)" "exit=1" yes
-check "保留を外して TODO に戻す書き込みも、rank と rankReason があれば通る" \
-  "$(echo '{"pr-h-8": {"hold": false, "rank": 1, "rankReason": "保留から 14 日たった"}}' | rq)" "exit=0" yes
-check "列の無い古い項目に you を書いて rank が消える書き込みは止まる" \
-  "$(echo '{"pr-l-3": {"column": "you", "ask": "直すか"}}' | rq)" "exit=1" yes
 check "DONE に移す書き込みは通る" \
   "$(echo '{"pr-t-1": {"column": "done", "ask": "直した", "doneBy": "user", "handled": true}}' | rq)" "exit=0" yes
 check "WAITING に新しく置く書き込みは rank が無くても通る" \
   "$(echo '{"pr-w-10": {"title": "待ち", "column": "waiting", "ask": "CI 待ち", "waitFor": "https://github.com/o/a/pull/10"}}' | rq)" "exit=0" yes
 check "既に rank がある TODO の項目の、ask を変えない書き込みは通る" \
   "$(echo '{"pr-t-1": {"detail": "CI が通った", "handled": true}}' | rq)" "exit=0" yes
-check "保留のままでも、TODO の項目の ask を変える書き込みに rank が無いと止まる" \
-  "$(echo '{"pr-h-8": {"ask": "あとで直すか", "detail": "", "hold": true}}' | rq)" "exit=1" yes
-check "保留のまま WAITING から TODO に戻す書き込みに rank が無いと止まる" \
-  "$(echo '{"pr-w-9": {"column": "you", "ask": "レビュー待ち", "detail": "", "handled": true, "hold": true}}' | rq)" "exit=1" yes
-check "保留のまま TODO に新しく置く書き込みに rank が無いと止まる" \
-  "$(echo '{"issue-n-3": {"title": "新規", "column": "you", "ask": "始めるか", "hold": true}}' | rq)" "exit=1" yes
-check "保留のまま TODO に置く書き込みも、rank と rankReason があれば通る" \
-  "$(echo '{"issue-n-3": {"title": "新規", "column": "you", "ask": "始めるか", "hold": true, "rank": 1, "rankReason": "期限が 12/10"}}' | rq)" "exit=0" yes
 
 # --- 項番（no）。board writes が振り、項目が消えるまで変えない。振った最後の番号は _seq の lastNo に残す
 NB="$WORK/no-board"
@@ -1626,81 +1563,23 @@ check "v5.0.6-6: 同PR別質問TODO・waitFor別PR待ち・非DONE削除・番�
   "<$([ "$v506_samepr_rc" -ne 0 ] && echo blocked || echo leaked)|$([ "$v506_waitpr_rc" -ne 0 ] && echo blocked || echo leaked)|${v506_del_act_bg}|${v506_arc2_with_chg:-none}|${v506_arc2_standalone}>" \
   "<blocked|blocked|deny|none|legacy-no-num>" yes
 
-# 人が行う操作（userAction）が残る項目は TODO に置き、ask にその操作を書く（窓口が会話でだけ伝えて WAITING に置く漏れを止める）
+# 人が行う操作（userAction）が残る項目は、board writes が報告用に標準エラーへ出す
 UA="$WORK/board-ua"
 mkdir -p "$UA"
 echo '{"title":"PR UA","column":"waiting","ask":"リリース待ち","waitFor":"https://github.com/o/a/pull/9","url":"https://github.com/o/a/pull/9","handledAt":"","updatedAt":"2026-12-02T05:00:00Z"}' >"$UA/pr-o-a-9.json"
 echo '{"title":"PR UB","column":"you","ask":"スレッドを resolve する","choices":["済んだ"],"userAction":"スレッドを resolve する","rank":1,"rankReason":"リリース順の先頭","url":"https://github.com/o/a/pull/10","handledAt":"","updatedAt":"2026-12-02T05:00:00Z"}' >"$UA/pr-o-a-10.json"
-echo '{"pr-o-a-9": {"userAction": "レビュースレッドを resolve する"}}' >"$WORK/ua-wait.json"
-ua_wait="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-wait.json" --now 2026-12-02T06:00:00Z 2>&1)"; ua_wait_rc=$?
-check "userAction: 人の操作が残るのに WAITING のまま書くと止める" "$ua_wait_rc:$ua_wait" "が残る項目は TODO に置く" yes
-echo '{"chat-ua-new": {"title":"新規","column":"waiting","ask":"待つ","waitFor":"2026-12-24","userAction":"設定を開く"}}' >"$WORK/ua-new-wait.json"
-python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-new-wait.json" >/dev/null 2>&1; ua_new_rc=$?
-check "userAction: 新しい項目でも WAITING に置くと止める" "$ua_new_rc" "0" no
-echo '{"pr-o-a-9": {"column":"you","ask":"マージを待つ","detail":"","choices":["済んだ"],"rank":1,"rankReason":"リリース順の先頭","userAction":"レビュースレッドを resolve する"}}' >"$WORK/ua-ask.json"
-ua_ask="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-ask.json" 2>&1)"; ua_ask_rc=$?
-check "userAction: TODO でも ask にその操作が無ければ止める" "$ua_ask_rc:$ua_ask" "ask にその操作をそのまま書く" yes
 echo '{"pr-o-a-9": {"column":"you","ask":"レビュースレッドを resolve する","detail":"","choices":["済んだ"],"rank":1,"rankReason":"リリース順の先頭","userAction":"レビュースレッドを resolve する"}}' >"$WORK/ua-ok.json"
 ua_ok_err="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-ok.json" 2>&1 >/dev/null)"; ua_ok_rc=$?
 check "userAction: TODO に置き ask に操作を書けば通る" "$ua_ok_rc" "0" yes
 check "userAction: 報告用に残った操作を標準エラーに出す" "$ua_ok_err" "ユーザーの操作: pr-o-a-9=レビュースレッドを resolve する" yes
-echo '{"pr-o-a-10": {"column":"waiting","ask":"マージを待つ","detail":"","waitFor":"https://github.com/o/a/pull/10"}}' >"$WORK/ua-sticky.json"
-python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-sticky.json" >/dev/null 2>&1; ua_sticky_rc=$?
-check "userAction: 列を移すだけでは消えず、空にしないまま WAITING に移すと止める" "$ua_sticky_rc" "0" no
-echo '{"pr-o-a-10": {"column":"waiting","ask":"マージを待つ","detail":"","waitFor":"https://github.com/o/a/pull/10","userAction":""}}' >"$WORK/ua-clear.json"
-python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-clear.json" >/dev/null 2>&1; ua_clear_rc=$?
-check "userAction: 済んで空にすれば WAITING に移せる" "$ua_clear_rc" "0" yes
 
 echo '{"title":"PR UF","column":"you","ask":"スレッドを resolve する","choices":["済んだ"],"userAction":"スレッドを resolve する","rank":1,"rankReason":"r","session":"session_x","url":"https://github.com/o/a/pull/11","reply":"済んだ","replyNote":"対応済み","repliedAt":"2026-12-02T05:30:00Z","handledAt":"","updatedAt":"2026-12-02T05:00:00Z"}' >"$UA/pr-o-a-11.json"
 echo '{"pr-o-a-11": {"forwarded": true}}' >"$WORK/ua-fwd.json"
 ua_fwd_err="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-fwd.json" 2>&1 >/dev/null)"
 check "userAction: 作業のセッションへ中継しただけの書き込みでは、済んだと返した操作を残りとして出さない" "$ua_fwd_err" "ユーザーの操作: pr-o-a-11" no
 
-# --- #315: ask・userAction は見出しの行に出す短い 1 文に限り、detail の表は区切り行のある形に限る（書き換える書き込みだけを止める） ---
-HL="$WORK/board-hl"
-mkdir -p "$HL"
-long_ask="$(python3 -c 'print("あ" * 121)')"
-jq -nc --arg a "$long_ask" '{title:"既存", column:"you", ask:$a, detail:"| a | b |\n| 1 | 2 |", choices:["済んだ"], rank:1, rankReason:"r", handledAt:"", updatedAt:"2026-12-02T05:00:00Z"}' >"$HL/chat-hl-old.json"
-hl_writes() { echo "$1" >"$WORK/hl-chg.json"; python3 -B "$YT" board writes --board "$HL" --changes "$WORK/hl-chg.json" 2>&1 >/dev/null; }
-hl_out="$(hl_writes '{"chat-hl-new": {"title":"新規","ask":"手順: 1. 開く\n2. 押す","detail":"","choices":["済んだ"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
-check "#315: 改行を含む ask を新しく書く writes を止める" "$hl_rc:$hl_out" "ask に改行がある" yes
-hl_out="$(hl_writes '{"chat-hl-new": {"title":"新規","ask":"https://example.com/x を開いて確かめる","detail":"","choices":["済んだ"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
-check "#315: URL を含む ask を止める" "$hl_rc:$hl_out" "ask にURLがある" yes
-hl_out="$(hl_writes '{"chat-hl-new": {"title":"新規","ask":"`yt.py board writes` を流す","detail":"","choices":["済んだ"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
-check "#315: コードを含む ask を止める" "$hl_rc:$hl_out" "ask にコード（\`）がある" yes
-hl_out="$(hl_writes "$(jq -nc --arg a "$long_ask" '{"chat-hl-new": {title:"新規", ask:$a, detail:"", choices:["済んだ"], rank:2, rankReason:"r"}}')")"; hl_rc=$?
-check "#315: 120 字を超える ask を止める" "$hl_rc:$hl_out" "120 字を超える長さ（121 字）" yes
-hl_ua="$(python3 -c 'print("設定を開く" * 25)')"
-hl_out="$(hl_writes "$(jq -nc --arg a "$hl_ua" '{"chat-hl-new": {title:"新規", ask:$a, userAction:$a, detail:"", choices:["済んだ"], rank:2, rankReason:"r"}}')")"; hl_rc=$?
-check "#315: 120 字を超える userAction を止める" "$hl_rc:$hl_out" "userAction に120 字を超える長さ" yes
-hl_out="$(hl_writes '{"chat-hl-new": {"title":"新規","ask":"設定を開く","userAction":"設定を開く","detail":"手順:\n1. 設定を開く\n2. https://example.com/x を確かめる","choices":["済んだ"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
-check "#315: 短い ask・userAction と、手順・URL を detail に書いた writes は通す" "$hl_rc" "0" yes
-hl_out="$(hl_writes '{"chat-hl-old": {"rank":3,"rankReason":"r2"}}')"; hl_rc=$?
-check "#315: 既存の長い ask と区切り行の無い表は、ask・detail を書き換えない writes では止めない" "$hl_rc" "0" yes
-hl_out="$(hl_writes '{"chat-hl-old": {"ask":"確かめる","detail":"| a | b |\n|---|---|\n| 1 | 2 |","choices":["済んだ"],"rank":1,"rankReason":"r"}}')"; hl_rc=$?
-check "#315: 既存の長い ask を短く書き直す writes は通す" "$hl_rc" "0" yes
-hl_out="$(hl_writes '{"chat-hl-old": {"detail":"| x | y |\n| 1 | 2 |"}}')"; hl_rc=$?
-check "#315: 区切り行の無い表を書く detail の writes を止める" "$hl_rc:$hl_out" "detail の表に区切り行が無い" yes
-hl_out="$(hl_writes '{"chat-hl-old": {"detail":"| a | b |\n|---|---|---|\n| 1 | 2 |"}}')"; hl_rc=$?
-check "#315: 見出しと区切り行の列の数が違う表を止める" "$hl_rc:$hl_out" "列の数が違い" yes
-hl_out="$(hl_writes '{"chat-hl-old": {"detail":"> | a | b |\n> |---|---|"}}')"; hl_rc=$?
-check "#315: 引用の中の表を止める" "$hl_rc:$hl_out" "引用（>）の中の表" yes
-hl_out="$(hl_writes '{"chat-hl-old": {"detail":"項目 | 状況\n認証 | 完了\n決済 | 対応中"}}')"; hl_rc=$?
-check "#315: 外側の | を省いた区切り行の無い表も止める" "$hl_rc:$hl_out" "detail の表に区切り行が無い" yes
-hl_out="$(hl_writes '{"chat-hl-old": {"detail":"| 項目 | 状況 |\n--- | ---\n| 認証 | 完了 |\n| 決済 | 対応中 |"}}')"; hl_rc=$?
-check "#315: 外側の | を省いた区切り行でボードが表にできる表は通す" "$hl_rc" "0" yes
-# --- #314: 文面の送信判断を求める項目は、detail に文面の区切り節を要る（board writes も board-guard と同じ検査） ---
-hl_out="$(hl_writes '{"chat-hl-post": {"title":"返信","ask":"Slack に返信してよいか","detail":"文面は作業のセッションの報告にある","choices":["送る","やらない"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
-check "#314: 「報告にある」とだけ書いた送信判断の writes を止める" "$hl_rc:$hl_out" "detail に文面の区切り節が無い" yes
-hl_out="$(hl_writes '{"chat-hl-post": {"title":"返信","ask":"Slack に返信してよいか","detail":"--- 投稿する文面 ---\n確認しました。\n---","choices":["送る","やらない"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
-check "#314: 区切り節に全文を入れた送信判断の writes は通す" "$hl_rc" "0" yes
-hl_out="$(hl_writes '{"chat-hl-new": {"title":"新規","ask":"\nレビューする","detail":"","choices":["済んだ"],"rank":2,"rankReason":"r"}}')"; hl_rc=$?
-check "#315: 先頭に改行のある ask も止める" "$hl_rc:$hl_out" "ask に改行がある" yes
-hl_out="$(hl_writes '{"chat-hl-old": {"detail":"例:\n```\n| a | b |\n| 1 | 2 |\n```\nパイプ a | b は文"}}')"; hl_rc=$?
-check "#315: コードの囲みの中の表と、| を含む文は止めない" "$hl_rc" "0" yes
-
 if command -v node >/dev/null 2>&1; then
-  # board.html の markdown() が表にする形・しない形（#315）。書き込み時の検査（board_guard.detail_table_problem）が止める形は、ここで表にならない形とそろえる。
+  # board.html の markdown() が表にする形・しない形（#315）。
   md_table_chk="$(node -e '
 const fs = require("fs");
 const html = fs.readFileSync(process.argv[1], "utf8");

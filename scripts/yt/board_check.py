@@ -44,7 +44,7 @@ import os
 import re
 import sys
 
-from yt.board_guard import apply_update_patch, user_action_problem
+from yt.board_guard import apply_update_patch
 from yt.config import profile_routine_post_ops
 from yt.decisions import load_retro_state
 from yt.pr_checklist import extract_item_pr_refs, extract_unchecked_items, unchecked_digest
@@ -354,9 +354,6 @@ def missing(args, github_provider=None):
                     active_watch_ids.add(wid)
 
     for item_id, (item, _) in sorted(board.items()):
-        ua_problem = user_action_problem(item)
-        if ua_problem:
-            found.append(f"- 人の操作が TODO に無い: {item_id}（{ua_problem}）")
         col = item.get("column") or "you"
         if col == "done":
             continue
