@@ -756,7 +756,7 @@ def validate_write_docs(
                 if not isinstance(wf, str) or not WAIT_TARGET_RE.search(wf):
                     wf_disp = "" if wf is None else str(wf)
                     problems.append(
-                        f"- {doc_id}: waitFor に読み直せる対象が無い（{wf_disp}）。待つ PR・Issue の URL か ID、作業のセッションの ID、会議や計測日なら日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く。レビューを待つなら、PR に依頼先が入っていることを確かめる（board の「項目の書き方」）"
+                        f"- {doc_id}: waitFor に読み直せる対象が無い（{wf_disp}）。待つ PR・Issue の URL か ID、作業のセッションの ID、会議などの日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く。レビューを待つなら、PR に依頼先が入っていることを確かめる（board の「項目の書き方」）"
                     )
                 elif USER_WAIT_RE.search(wf) and not BOARD_TODO_ID_RE.search(wf):
                     problems.append(

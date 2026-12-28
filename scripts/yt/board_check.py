@@ -15,7 +15,7 @@
   done_sections
       待ちの項目のうち、次のものを挙げる。済んだ待ち・だれも動かない待ちを、AI が覚えていなくても動かせるようにするため。
       - 待つ対象（url と waitFor）に書いた PR（URL、または PR 文脈での owner/repo#N）がマージされたか、マージされずに閉じたもの。links と detail の PR は見ない
-      - waitFor に書いた日付（YYYY-MM-DD）がすべて今日より前のもの（会議や振り返り、効きを数える日を待つ項目）
+      - waitFor に書いた日付（YYYY-MM-DD）がすべて今日より前のもの
       - waitFor が人のレビューを待つのに、項目に書いた開いている PR にレビューの依頼先（人もチームも）が無いもの。
         bot（CodeRabbit、Copilot など）が自動で始めるレビューを待つ項目は見ない
       - waitFor が CI を待っており、対象 PR の全チェックが通過したもの
@@ -46,7 +46,6 @@ import sys
 
 from yt.board_guard import apply_update_patch
 from yt.config import profile_routine_post_ops
-from yt.decisions import load_retro_state
 from yt.util import iter_board_docs, parse_iso
 
 PR_URL = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/pull/(\d+)")
@@ -65,7 +64,6 @@ LINEAR_ID = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
 GH_ISSUE_ID = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#\d+(?![A-Za-z0-9])")
 PR_SLUG_REF = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9_.-]+)#(\d+)(?![A-Za-z0-9])")
 PR_CONTEXT_RE = re.compile(r"(?:^|[^A-Za-z])(?:PR|pull|merge|review|approve|CI)(?:$|[^A-Za-z])|マージ|レビュー|承認", re.I)
-RETRO_WAIT = re.compile(r"flow-retro|(?:^|[^A-Za-z])retro(?:[^A-Za-z]|$)|数える|計測日|効果測定", re.I)
 CI_WAIT = re.compile(r"(?:^|[^A-Za-z])CI(?:$|[^A-Za-z])|必須チェック|ステータスチェック|gh\s+pr\s+checks", re.I)
 BOARD_ITEM_ID = re.compile(r"(?<![^\s,、。()（）「」『』\[\]\"'`])((?:pr|issue|chat|note|slack|chatwork|discord|teams)-[^\s,、。()（）「」『』\[\]\"'`]+)")
 SESSION_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(session_[A-Za-z0-9_-]+)(?![A-Za-z0-9_-])")
@@ -300,78 +298,6 @@ def missing(args, github_provider=None):
             msg = f"未確認の発生源: {exp}（収集レシートに記録なし）"
             found.append(f"- {msg}")
             failed.append(msg)
-
-    # W3: 計測日が到来したのに retro 未実施（または個別計測未了）の項目を missing に混ぜる
-    today_str = (args.today or "").strip() or datetime.date.today().isoformat()
-    try:
-        datetime.date.fromisoformat(today_str)
-    except ValueError:
-        sys.exit(f"--today は有効な YYYY-MM-DD で指定してください（{today_str!r}）")
-    latest_retro_end = ""
-    measured_by_item = {}
-
-    def _norm_local_date(raw_val):
-        s = str(raw_val or "").strip()
-        if not s:
-            return ""
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
-            return s
-        dt_v = parse_iso(s)
-        if dt_v is not None:
-            return dt_v.astimezone().date().isoformat()
-        return s[:10] if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", s) else ""
-
-    def _record_measured(key, val):
-        k = str(key or "").strip()
-        d = _norm_local_date(val)
-        if k and d and d > measured_by_item.get(k, ""):
-            measured_by_item[k] = d
-
-    rs = load_retro_state()
-    active_watch_ids = set()
-    if isinstance(rs, dict):
-        last_run = _norm_local_date(rs.get("last_run_at"))
-        if last_run and last_run > latest_retro_end:
-            latest_retro_end = last_run
-        if isinstance(rs.get("measuredItems"), dict):
-            for mk, mv in rs["measuredItems"].items():
-                _record_measured(mk, mv)
-        if isinstance(rs.get("watches"), list):
-            for w in rs["watches"]:
-                if not isinstance(w, dict):
-                    continue
-                wid = str(w.get("id") or "").strip()
-                if not wid:
-                    continue
-                if str(w.get("status") or "").strip().lower() == "closed":
-                    if w.get("closedAt"):
-                        _record_measured(wid, w.get("closedAt"))
-                else:
-                    active_watch_ids.add(wid)
-
-    for item_id, (item, _) in sorted(board.items()):
-        col = item.get("column") or "you"
-        if col == "done":
-            continue
-        wait_for = str(item.get("waitFor") or "")
-        ask_detail = f"{item.get('ask', '')} {item.get('detail', '')} {wait_for}"
-        dates = DATE.findall(wait_for)
-        if dates and max(dates) <= today_str and RETRO_WAIT.search(ask_detail):
-            due_d = max(dates)
-            watch_id = str(item.get("watchId") or "").strip()
-            item_measured = max(
-                _norm_local_date(item.get("measuredAt")),
-                measured_by_item.get(item_id, ""),
-                measured_by_item.get(watch_id, "") if watch_id else "",
-            )
-            # watchId や個別計測記録（measuredAt / measuredItems）がある場合は全体 last_run_at だけで消さず個別判定する
-            if watch_id or item_measured:
-                if watch_id and watch_id in active_watch_ids and (not item_measured or item_measured < due_d):
-                    found.append(f"- 計測日到来（個別計測未了）: {item_id} ({due_d} / watch:{watch_id} / {wait_for})")
-                elif not item_measured or item_measured < due_d:
-                    found.append(f"- 計測日到来（個別計測未了）: {item_id} ({due_d} / {wait_for})")
-            elif not latest_retro_end or latest_retro_end < due_d:
-                found.append(f"- 計測日到来（retro 未実施）: {item_id} ({due_d} / {wait_for})")
 
     print("## ボードに無い対象")
     print("\n".join(found) if found else "なし")
@@ -641,7 +567,6 @@ def main(argv=None, github_provider=None) -> int:
     m.add_argument("--issues")
     m.add_argument("--notes", action="append")
     m.add_argument("--expected-sources", default="")
-    m.add_argument("--today", default="")
     args = p.parse_args(argv)
     if not os.path.isdir(args.board):
         sys.exit(f"ボードのフォルダが無い: {args.board}")

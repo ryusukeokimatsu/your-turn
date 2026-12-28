@@ -5,8 +5,7 @@
 - `waiting` の「人の動きがあった待ちの項目」「人の動きがあった ON HOLD の項目」を読む。待つ対象（`url` と `waitFor`、どちらも無ければ `links` と `detail`）に書いた PR（および ON HOLD 項目の対象 PR・GitHub Issue）に、項目の `updatedAt`（ON HOLD は保留時刻以降）より後に人（bot でも自分でもない人）のレビューかコメントが付いた項目が挙がる。`waitFor` や `hold` にかかわらず、挙がった項目は `hold: false` にして TODO に移し、だれが何をしたか（approve、コメント）を `ask` に書く。
 - 同じ `waiting` のほかの区分を読む。次の待ちの項目が挙がる
     - 待つ対象（`url` と `waitFor`）の PR がマージされたか、マージされずに閉じた（`links` と `detail` に参考に入れた PR は見ない）。マージされた項目は紐づく Issue の残作業を確かめて（[../../references/items.md](../../references/items.md)）残作業が無ければ DONE に移し、閉じた項目はほかの PR で続けるかを確かめてから DONE か TODO に移す
-    - `waitFor` の日付を過ぎた（会議を待つ項目）。その会議の記録を読み、片付いていれば DONE に、残っていれば次の置き場（Issue、次の会議の日付）を `waitFor` に書き直すか、TODO に出して聞く
-    - `waitFor` の日付を過ぎた（効きを数える日を待つ項目）。`waitFor` の日付を変更に含めて残したまま TODO に出し、`/your-turn:retro` で数えることを書く（retro は、ユーザーが呼んだときだけ起動する。retro は `waitFor` の日付で数える対象を選ぶ）
+    - `waitFor` の日付を過ぎた。会議を待つ項目はその会議の記録を読み、片付いていれば DONE に、残っていれば次の置き場（Issue、次の会議の日付）を `waitFor` に書き直すか、TODO に出して聞く
     - 人のレビューを待つのに、PR にレビューの依頼先が無い。TODO に出して、だれに頼むかを聞く。bot が自動で始めるレビュー（CodeRabbit など）を待つ項目は挙がらない
     - CI 通過待ちの PR で全チェックが通過した。次の手順（マージ確認の TODO 化など）へ進める
     - `waitFor` に書いた別のボード項目 ID が DONE またはアーカイブ済みになっている。依存が解消していれば TODO か DONE に移す

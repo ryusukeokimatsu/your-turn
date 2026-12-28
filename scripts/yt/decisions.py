@@ -687,31 +687,15 @@ def _merge_retro_state_fields(
     cur: Dict[str, Any],
     last_retro_at: str = "",
     summarized_keys: Optional[List[str]] = None,
-    last_run_at: Optional[str] = None,
-    measured_items: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     updated = dict(cur)
     existing_cursor = str(updated.get("last_retro_at") or "").strip()
     if last_retro_at:
         updated["last_retro_at"] = iso_max(existing_cursor, last_retro_at)
-    if last_run_at:
-        existing_run = str(updated.get("last_run_at") or "").strip()
-        updated["last_run_at"] = iso_max(existing_run, last_run_at)
     if summarized_keys is not None:
         merged_keys = {str(k) for k in (updated.get("summarized_keys") or []) if isinstance(k, str) and k}
         merged_keys.update(str(k) for k in summarized_keys if str(k))
         updated["summarized_keys"] = sorted(merged_keys)
-    if measured_items:
-        merged_mi = {
-            str(k).strip(): str(v).strip()
-            for k, v in (updated.get("measuredItems") or {}).items()
-            if str(k).strip() and str(v).strip()
-        } if isinstance(updated.get("measuredItems"), dict) else {}
-        for mk, mv in measured_items.items():
-            ks, vs = str(mk).strip(), str(mv).strip()
-            if ks and vs:
-                merged_mi[ks] = iso_max(merged_mi.get(ks, ""), vs)
-        updated["measuredItems"] = merged_mi
     return updated
 
 
@@ -724,8 +708,6 @@ def save_retro_state(
     last_retro_at: str,
     summarized_keys: Optional[List[str]] = None,
     out_dir: Optional[str] = None,
-    last_run_at: Optional[str] = None,
-    measured_items: Optional[Dict[str, str]] = None,
 ) -> None:
     sdir = _resolve_state_dir(out_dir)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
@@ -738,8 +720,6 @@ def save_retro_state(
                 cur,
                 last_retro_at=last_retro_at,
                 summarized_keys=summarized_keys,
-                last_run_at=last_run_at,
-                measured_items=measured_items,
             )
             _write_retro_state_unlocked(sdir, updated)
         finally:
@@ -948,7 +928,6 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
     p.add_argument("--board", action="append", default=[], help="先に判断履歴へ同期するボード書き出しディレクトリ（複数指定可）")
     p.add_argument("--update-cursor", action="store_true", help="対象期間の履歴を振り返り済みとして retro-state.json に記録する")
-    p.add_argument("--measured-item", action="append", default=[], help="個別計測完了を retro-state.json に記録するボード項目 ID（複数指定可）")
     p.add_argument("--now", default=None, help="基準日時の上書き（YYYY-MM-DD または ISO8601）")
     p.add_argument("--json", dest="json_out", nargs="?", const="-", default="", help="JSON を出力する（引数省略または - で標準出力、パス指定でファイル出力）")
     args = p.parse_args(argv)
@@ -1036,28 +1015,16 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             print(str(e), file=sys.stderr)
             return 1
 
-    measured_ids = [str(x).strip() for x in (args.measured_item or []) if str(x).strip()]
-    if args.update_cursor or measured_ids:
-        run_now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        mi_map = {mid: run_now for mid in measured_ids} if measured_ids else None
+    if args.update_cursor:
         try:
-            if args.update_cursor:
-                merged_keys = {str(k) for k in (state.get("summarized_keys") or []) if isinstance(k, str)}
-                cursor = str(state.get("last_retro_at") or "").strip()
-                merged_keys.update(_decision_key(r) for r in rows)
-                merged_keys.update(_decision_key(r) for r in nb_rows)
-                new_cursor = cursor
-                for r in list(rows) + list(nb_rows):
-                    new_cursor = iso_max(new_cursor, str(r.get("repliedAt") or ""))
-                save_retro_state(
-                    new_cursor,
-                    summarized_keys=sorted(merged_keys),
-                    out_dir=sdir,
-                    last_run_at=run_now,
-                    measured_items=mi_map,
-                )
-            else:
-                save_retro_state("", out_dir=sdir, measured_items=mi_map)
+            merged_keys = {str(k) for k in (state.get("summarized_keys") or []) if isinstance(k, str)}
+            cursor = str(state.get("last_retro_at") or "").strip()
+            merged_keys.update(_decision_key(r) for r in rows)
+            merged_keys.update(_decision_key(r) for r in nb_rows)
+            new_cursor = cursor
+            for r in list(rows) + list(nb_rows):
+                new_cursor = iso_max(new_cursor, str(r.get("repliedAt") or ""))
+            save_retro_state(new_cursor, summarized_keys=sorted(merged_keys), out_dir=sdir)
         except RuntimeError as e:
             print(str(e), file=sys.stderr)
             return 1
