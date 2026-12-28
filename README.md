@@ -12,15 +12,6 @@
 - **窓口 1 つで回る**: 窓口のセッションが、集める・返事を読む・作業セッションを立てる、を受け持ちます。
 - **記録が残り、読み返せる**: 返事・合意・自律実行の失敗が、手元の判断履歴に残ります（[活用例](docs/output-usage.md) / [実運用での判断ログ計測（Zenn）](https://zenn.dev/ryskokmt/articles/db91969413acf9)）。
 
-1 件は、次の順に進みます。
-
-1. **集める**: 窓口が連携ツールと作業セッションを読み、項目を TODO に書きます。
-2. **書き込みを検査する**: 同梱フックがボードへの書き込みを検査し、人の未処理の返事を上書きする書き込みと、AI による返事欄の書き込みを止めます。
-3. **返事を進める**: ボードで選んで「Send to Claude」を押すと、窓口が返事のとおりに操作するか、作業セッションを立てます。
-4. **記録する**: 返事は判断履歴に残り、`/your-turn:retro` で読み返します。
-
-どこで止まって聞くかは、同梱の 4 条件を既定に、`profile.md` で足し引きします。
-
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! のボード画面"></p>
 
 ## 導入
@@ -32,7 +23,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-導入後は、Claude Code デスクトップアプリで `/your-turn:setup` を実行します。連携ツール・止まる条件・ボードを対話で設定します。
+導入後は、Claude Code デスクトップアプリで `/your-turn:setup` を実行します。
 
 ## 文書
 

@@ -362,8 +362,8 @@ size_cap() { # size_cap <上限 bytes> <名前> <ファイル...>
   total="$(cat "$@" | wc -c | tr -d ' ')"
   [ "$total" -le "$cap" ] || doc_size_over="$doc_size_over $label=${total}>${cap}"
 }
-size_cap 3700 README.md "$ROOT/README.md"
-size_cap 3700 README.en.md "$ROOT/README.en.md"
+size_cap 2800 README.md "$ROOT/README.md"
+size_cap 2800 README.en.md "$ROOT/README.en.md"
 size_cap 29000 docs "$ROOT"/docs/*.md
 size_cap 35000 SKILL.md "$ROOT"/skills/*/SKILL.md
 check "README・docs・SKILL.md がサイズ上限に収まる" "${doc_size_over:-none}" "none"
