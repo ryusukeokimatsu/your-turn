@@ -2,6 +2,16 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [9.0.1] - 2026-12-28
+
+### 修正・改善
+- **`yt.py setup check` と文書の、コードの動きと食い違っていた説明を直しました**（[#327](https://github.com/ryusukeokimatsu/your-turn/pull/327)。動きは変わりません）:
+  - `git` の表示文と `docs/configuration.md` の必須ツール: stop-check フックの未 push 確認は、`packs.github` の値によらず `git` を使います（`git` が無いと検知は働きません）。今までは `packs.github` が有効なときだけ使うと読めました。
+  - `docs/output-usage.md` と `skills/retro/SKILL.md`: `retro watch add --signal stop-log:<hook>` で発火件数を数えられるのは、同梱の `board-guard`・`stop-check` と、止めた記録を `~/.your-turn/state/stop-log.jsonl` に同じ形式で追記するフックだけです。追記しないフックは常に 0 件になるため、`manual` で登録してください。
+  - `docs/faq.md` の自己点検の表に、「プロフィールが空です」「ボード URL の形式が不正です」と、`gh` の不足が `[WARN]` になる場合を足しました。
+  - `docs/skills.md` の `retro` の説明、`skills/setup/SKILL.md` の廃止キーの案内、`skills/board/playbooks/dispatch.md` の依頼文の行の順、`yt.py board brief --spec` のヘルプ文（`notes`）を、実際の動きに合わせました。
+  - 9.0.0 の節の記述を 1 か所直しました。`yt.py setup check` が `[WARN]` で知らせるのは `config.json` に残った廃止キーだけで、`profile.md` に残った `- 外部モデル（pair）:` は知らせません。
+
 ## [9.0.0] - 2026-12-28
 
 ### 破壊的変更（ボード・窓口・記録に要らない部品を外す）
