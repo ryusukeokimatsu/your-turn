@@ -104,13 +104,38 @@ check "mark-sent の writes を書ける" "$?:$(item note-a '.sentRepliedAt')" '
 # --- 退避: archive へ書いてから items を消す。書き出しに退避した項目は出ない ---
 yt board export --store "$STORE" --out "$WORK/d1" >/dev/null 2>&1
 write_changes "$WORK/d1" '{"note-b": {"column": "done", "detail": ""}}'
-printf '%s' '[{"op":"set","collection":"archive","doc_id":"note-b","data":{"ask":"B","column":"done"}},{"op":"delete","collection":"items","doc_id":"note-b"}]' >"$WORK/arch.json"
+# 退避の writes を作ったあとに項目が変わっていたら（退避先の updatedAt が正本と違う）、退避しない
+printf '%s' '[{"op":"set","collection":"archive","doc_id":"note-b","data":{"ask":"B","column":"done","updatedAt":"2026-01-01T00:00:00Z"}},{"op":"delete","collection":"items","doc_id":"note-b"}]' >"$WORK/arch-stale.json"
+yt board apply --store "$STORE" --writes "$WORK/arch-stale.json" >/dev/null 2>&1
+check "退避の writes を作ったあとに変わった項目の退避を止める" "$?:$([ -e "$STORE/items/note-b.json" ] && echo left):$([ -e "$STORE/archive/note-b.json" ] && echo archived || echo none)" "1:left:none"
+jq -c '[{op: "set", collection: "archive", doc_id: "note-b", data: .}, {op: "delete", collection: "items", doc_id: "note-b"}]' "$STORE/items/note-b.json" >"$WORK/arch.json"
 yt board apply --store "$STORE" --writes "$WORK/arch.json" 2>/dev/null
 check "退避の writes を書ける" "$?:$([ -e "$STORE/archive/note-b.json" ] && echo archived):$([ -e "$STORE/items/note-b.json" ] && echo left || echo removed)" "0:archived:removed"
 yt board export --store "$STORE" --out "$WORK/d2" >/dev/null 2>&1
 check "items の書き出しに、退避した項目は出ない" "$(ls "$WORK/d2/items" | tr '\n' ' ')" "_seq.json note-a.json note-c.json "
 yt board export --store "$STORE" --collection archive --out "$WORK/d2" >/dev/null 2>&1
-check "archive は別の collection として書き出す" "$(ls "$WORK/d2/archive" | tr '\n' ' ')" "note-b.json "
+check "items を書き出したフォルダには archive を書き出さない（--board が両方を読むため）" "$?:$([ -e "$WORK/d2/archive" ] && echo made || echo none)" "1:none"
+yt board export --store "$STORE" --collection archive --out "$WORK/d3" >/dev/null 2>&1
+check "archive は別のフォルダに書き出す" "$(ls "$WORK/d3/archive" | tr '\n' ' ')" "note-b.json "
+yt board export --store "$STORE" --out "$STORE" >/dev/null 2>&1
+check "正本の置き場の中には書き出さない" "$?:$(ls "$STORE/items" | tr '\n' ' ')" "1:_seq.json note-a.json note-c.json "
+
+# --- 退避した項目の項番を、古い writes で別の項目に振らない ---
+printf '%s' '[{"op":"set","collection":"items","doc_id":"note-d","data":{"ask":"d","column":"you","handledAt":"","no":2}}]' >"$WORK/old-no.json"
+yt board apply --store "$STORE" --writes "$WORK/old-no.json" >/dev/null 2>"$WORK/old-no.err"
+check "振った最後の項番以下の項番を、新しい項目に振る writes を止める" "$?:$(grep -c '振った最後の項番' "$WORK/old-no.err")" "1:1"
+
+# --- 処理済みの時刻は、正本にある返事の時刻だけ ---
+yt board export --store "$STORE" --out "$WORK/h1" >/dev/null 2>&1
+write_changes "$WORK/h1" '{"note-a": {"handled": "2026-01-02T00:05:00Z"}}'
+check "返事の時刻でない handledAt を止める（読んでいない返事まで処理済みにしない）" "$?:$(item note-a '.handledAt')" '1:"2026-01-01T00:00:00Z"'
+write_changes "$WORK/h1" '{"note-a": {"handled": true}}'
+check "読んだ返事の時刻なら処理済みにできる" "$?:$(item note-a '.handledAt')" '0:"2026-01-02T00:00:00Z"'
+
+# --- 大文字・小文字だけが違う ID で、今ある項目を置き換えない ---
+printf '%s' '[{"op":"set","collection":"items","doc_id":"NOTE-A","data":{"ask":"x","column":"you","handledAt":""}}]' >"$WORK/case.json"
+yt board apply --store "$STORE" --writes "$WORK/case.json" >/dev/null 2>&1
+check "大文字・小文字だけが違う ID の set を止める" "$?:$(item note-a '.ask')" '1:"A を進める？"'
 
 # --- 書き出しのあとに消えた項目への update を止める ---
 printf '%s' '[{"op":"update","collection":"items","doc_id":"note-b","data":{"rank":1}}]' >"$WORK/gone.json"
