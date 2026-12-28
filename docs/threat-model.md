@@ -33,5 +33,5 @@
 | 設定・内部状態の保護と未 push 検知 | `scripts/yt/path_guard.py` · `scripts/yt/stop_check.py` |
 | ボード書き込み検査・項番・状態遷移 | `scripts/yt/board.py` · `scripts/yt/board_guard.py` · `scripts/yt/board_check.py` · `skills/board/assets/board.html` |
 | GitHub PR 一括照会・動き監視（任意パック） | `scripts/yt/packs/github.py` |
-| 判断履歴・振り返り集計・停止ログ | `scripts/yt/decisions.py` · `scripts/yt/retro_reversals.py` · `scripts/yt/retro_audit.py` · `scripts/yt/stop_log.py` |
+| 判断履歴・振り返り・停止ログ | `scripts/yt/decisions.py` · `scripts/yt/retro_audit.py` · `scripts/yt/stop_log.py` |
 | セッション開始注入・初期設定点検 | `scripts/yt/session_start.py` · `scripts/yt/setup_check.py` |
