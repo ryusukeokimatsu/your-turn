@@ -43,6 +43,8 @@
       公開済み Artifact の記録済み htmlSha256 と同梱 board.html を比較し、更新が必要なときだけ update-required を出す。
   yt board archive --board <フォルダ> [--changes <ファイル>] [--today YYYY-MM-DD] [--tz +09:00|Z] [--candidates | --out <フォルダ>]
       前日以前に DONE になった退避対象項目の ID 抽出（--candidates）または set(archive) + delete(items) バッチ出力を行う。
+  yt board export --store <置き場> --out <フォルダ> | apply --store <置き場> --writes <ファイル>
+      手元に置いた正本を書き出し、上のコマンドが出した writes を検査して正本に書く（詳細は board_store.py）。
 
 <フォルダ> は、Artifact の read_db（collection items）に out_dir を付けて書き出したフォルダである。
 中の .json を 1 件 1 項目として読み、ファイル名を項目の ID とする。
@@ -1117,7 +1119,19 @@ def main(argv=None, github_provider=None):
     ar.add_argument("--existing-archive", default="", help="既存 archive 文書（<ID>.json または archive/<ID>.json）のフォルダ。指定時は replies・undoneReplies を重複除去で統合する")
     ar.add_argument("--candidates", action="store_true", help="退避対象となる項目 ID を 1 行 1 件で出すだけにする（0 件なら空）")
     ar.add_argument("--out", default="", help="archive 文書を <フォルダ>/archive/<ID>.json に書き、file_path 付きの set(archive) + delete(items) バッチを出す")
+    ex = sub.add_parser("export", help="手元の正本を <フォルダ>/<collection>/<項目の ID>.json に書き出す（read_db に当たる）")
+    ex.add_argument("--store", required=True, help="正本の置き場（items/ と archive/ を持つフォルダ）")
+    ex.add_argument("--out", required=True)
+    ex.add_argument("--collection", choices=("items", "archive"), default="items")
+    ap = sub.add_parser("apply", help="writes を検査して手元の正本に書く（write_db と board-guard に当たる）")
+    ap.add_argument("--store", required=True, help="正本の置き場（items/ と archive/ を持つフォルダ）")
+    ap.add_argument("--writes", required=True, help="board writes・mark-sent・receipt・archive が出した writes のファイル（- は標準入力）")
     a = p.parse_args(argv)
+    if a.cmd in ("export", "apply"):
+        from yt import board_store
+
+        (board_store.export if a.cmd == "export" else board_store.apply)(a)
+        return
     if a.cmd == "pending":
         pending(a, github_provider=github_provider)
         return

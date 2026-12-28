@@ -14,7 +14,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("-V", "--version", action="version", version=f"your-turn {plugin_version() or 'unknown'}")
     sub = p.add_subparsers(dest="group", required=True)
-    sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/mark-sent/hub/brief/receipt/html-status/archive)", add_help=False)
+    sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/mark-sent/hub/brief/receipt/html-status/archive/export/apply)", add_help=False)
     sub.add_parser("check", help="ボードと発生源の突き合わせ (missing)", add_help=False)
     sub.add_parser("github", help="GitHub PR 状態の一括照会 (inspect-pr)", add_help=False)
 
