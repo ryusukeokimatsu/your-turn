@@ -24,10 +24,6 @@ def is_delete_tombstone(val: object) -> bool:
     return val is None or (isinstance(val, dict) and len(val) == 1 and val.get("__delete__") is True)
 
 
-def strip_tombstones_dict(val: object) -> Dict[str, Any]:
-    return {str(k): v for k, v in val.items() if not is_delete_tombstone(v)} if isinstance(val, dict) else {}
-
-
 VALID_STOP_REASONS = ("", "irreversible", "external", "policy", "scope", "routine")
 VALID_DOMAINS = ("", "pr_merge", "pr_review", "external_post", "issue_triage", "design_policy", "release_deploy", "other")
 PR_ID_NUM_RE = re.compile(r"^pr-[A-Za-z0-9_.-]+-([1-9][0-9]*)$")
@@ -1262,7 +1258,7 @@ def run() -> int:
             return 0
 
     _deny(
-        "YOUR TURN!!! への書き込みを止めました。このままだと、ユーザーの返事が消えて見えるか、根拠の無いおすすめ、古い返事、済んだ待ちが残ります（board の「項目の書き方」）。\n"
+        "YOUR TURN!!! への書き込みを止めました。このままだと、ユーザーの返事が消えて見えるか、古い返事、済んだ待ちが残ります（board の「項目の書き方」）。\n"
         + "\n".join(problems)
         + "\n内容を直してから書き込み直してください。"
     )

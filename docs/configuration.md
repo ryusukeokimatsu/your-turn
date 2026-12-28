@@ -27,8 +27,8 @@
 | 連携ツールと読む範囲 | `profile.md` | 接続済みのツールから自動選択 | `課題の置き場`・`連絡ツール`・`予定ツール`・`メモの置き場`・`振り返りの置き場` を書く。使わない項目は `なし` |
 | 委任の強さ | `profile.md` の `- 委任の強さ:` | `標準` | `標準` は [4 条件](../skills/board/references/stop-rules.md) で止まる。`慎重` は PR の draft 解除と Issue の状態変更でも聞く。`最小委任` は外部に残る書き込み全般で聞く |
 | 優先する規則 | `profile.md` の `- 優先する規則:` | なし | 4 条件に重ねる個人の決まり、またはその置き場を書く |
-| 聞かずに進めてよい操作 | `profile.md` の `- 聞かずに進めてよい操作:` と、字下げした箇条書き | なし | 4 条件に当たっても聞かずに進める操作を、操作と範囲が分かる 1 行で書く。この行は AI が自分から聞くのをやめるだけで、Claude Code 本体の設定で止まる操作はボードに来ます |
-| 定型の投稿操作 | `profile.md` の `- 定型の投稿操作:` と、字下げした箇条書き | なし | 手順で決まっているリアクションや定型の通知を書くと、承認を待たずに行う |
+| 聞かずに進めてよい操作 | `profile.md` の `## 優先する規則` に書く `- 聞かずに進めてよい操作:` と、字下げした箇条書き | なし | 4 条件に当たっても聞かずに進める操作を、操作と範囲が分かる 1 行で書く。この行は AI が自分から聞くのをやめるだけで、Claude Code 本体の設定で止まる操作はボードに来ます |
+| 定型の投稿操作 | `profile.md` の `## 優先する規則` に書く `- 定型の投稿操作:` と、字下げした箇条書き | なし | 手順で決まっているリアクションや定型の通知を書くと、承認を待たずに行う |
 | 会話の口調 | `profile.md` の `- 会話の口調:` | 標準 | 好みの口調を書く。コード・PR・Issue・文書は常に標準の文体 |
 | 同時作業セッション上限 | `profile.md` の `- 同時作業セッション上限:` | `5` | 同時に動かす作業セッションの数 |
 | GitHub 連携 | `config.json` の `packs.github` | `true` | `false` で GitHub の収集と PR 操作を止める |
@@ -120,7 +120,7 @@
 1. リポジトリをクローンして `skills/*` をリンクし、エージェントの `AGENTS.md` から [stop-rules.md](../skills/board/references/stop-rules.md) と [records.md](../skills/board/references/records.md) を参照させます。
    - **Codex CLI**: リンク先は `~/.agents/skills/`、`AGENTS.md` は `~/.codex/AGENTS.md`
    - **Antigravity**: リンク先は `~/.gemini/config/skills/`、`AGENTS.md` は `~/.gemini/config/AGENTS.md`
-   - **`gh skill`**: 下のコマンドでも入れられます。スキルのファイルだけが入るので、`scripts/yt.py` を使うスキル（`setup`・`board`・`retro`）のためにクローンも残します。
+   - **`gh skill`**: 下のコマンドでも入れられます。スキルのファイルだけが入るので、`scripts/yt.py` を使うスキルのためにクローンも残します。
      ```bash
      for s in setup help board work retro review; do
        gh skill install ryusukeokimatsu/your-turn "$s" --agent <対象エージェント> --scope user

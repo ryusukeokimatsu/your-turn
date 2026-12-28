@@ -186,7 +186,8 @@ check "--prereq-only は未セットアップでも必須ツール（python3・g
   "$(grep -c '^\[NG\]' <<<"$out_prereq_ok")-$(grep -c '必須コマンド' <<<"$out_prereq_ok")-$(grep -c 'gh auth status' <<<"$out_prereq_ok")-$(tail -n 1 <<<"$out_prereq_ok")" "0-2-1-rc=0"
 
 # 9. 必須コマンド欠落（python3 が PATH に無い）・gh 未導入・gh 未ログイン時の「何が・なぜ・直し方（承認後実行可 vs 本人操作・完了待ち）」
-PY_BIN="$(command -v python3)"
+# バージョン管理ツールの shim は実行時に PATH へ python3 を足し直すため、実体のパスで起動する
+PY_BIN="$(python3 -c 'import sys; print(sys.executable)')"
 mkdir -p "$WORK/no-python-bin" "$WORK/no-gh-bin"
 for c in "$WORK/min-bin"/*; do
   bn="$(basename "$c")"
@@ -277,7 +278,7 @@ if not ("--prereq-only" in help_txt and "前提条件" in help_txt and "Prerequi
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "self-check.sh の確認対象一覧と docs/configuration.md・setup・help の記述が双方向で一致している" "$prereq_sync_check" "ok"
+check "yt.py setup check の確認対象一覧と docs/configuration.md・setup・help の記述が双方向で一致している" "$prereq_sync_check" "ok"
 
 # v5.0.0: evidenceUrlPrefixes（および旧 approvalEvidenceUrlPrefixes）のスキーマ検証と廃止キー警告
 mkdir -p "$WORK/v500-good-cfg" "$WORK/v500-bad-ev-str" "$WORK/v500-bad-ev-http"

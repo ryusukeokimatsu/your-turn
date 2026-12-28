@@ -17,7 +17,6 @@ from yt.stop_log import summarize_stop_log
 CURRENT_SCHEMA_VERSION = 2
 EXCLUDED_REPLIES = {"already done", "済んだ"}
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
-TZ_OFFSET_RE = re.compile(r"^(?:Z|[+-]\d{2}:\d{2})$")
 
 
 def is_excluded_reply(r: Optional[Dict[str, Any]]) -> bool:
@@ -399,26 +398,11 @@ def coalesce_replies(rows: List[Dict[str, Any]], window_sec: int = 900, reclick_
     return kept
 
 
-def since_match(replied_at: str, since: str, tz_str: str = "") -> bool:
-    if not since:
-        return True
-    s = since.strip()
-    tz = (tz_str or "").strip()
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s) and tz and tz not in ("Z", "+00:00", "-00:00"):
-        q_since = f"{s}T00:00:00{tz}"
-    else:
-        q_since = s
-    dt = _parse_iso_utc(replied_at)
-    since_dt = _parse_iso_utc(q_since)
-    if dt is not None and since_dt is not None:
-        return dt >= since_dt
-    return replied_at[:10] >= s
 DEFERRED_RE = re.compile(
     r"^(?:やらない|保留|スキップ|見送|後で|あとで|今はやらない|今は残す|今回は見送"
     r"|(?:skip|defer|later|won'?t do|not now|cancel)(?:\s+(?:for now|this|it))?\s*(?:[.,!?:;（(]|$))",
     re.I,
 )
-CHOICE_PREFIX_RE = re.compile(r"^(?:案\s*[A-Za-z0-9]|[A-Za-z]\s*[:：]|Option\s+[A-Za-z0-9]|[①-⑨]|\d+[.)]\s)")
 IRREVERSIBLE_RE = re.compile(r"マージ|merge|force.?push|強制.?push|デプロイ|deploy|リリース|release|削除|delete|destroy", re.I)
 EXTERNAL_RE = re.compile(r"投稿|送信|返信|コメント|共有|通知|slack|gmail|email|post|send|reply|comment", re.I)
 POLICY_RE = re.compile(r"方針|設計|案|比較|優先|残す|外す|ルール|仕組み|整理|policy|design|architecture|option", re.I)

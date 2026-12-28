@@ -2,19 +2,18 @@
 """YOUR TURN!!! の項目を、書き出したフォルダから読み、窓口が毎回する定形の処理を行う。board の手順から呼ぶ。
 
 使い方:
-  board.py pending --board <フォルダ>
+  yt board pending --board <フォルダ>
       まだ進めていない返事を、古い順に 1 行 1 件で出す。列は、項目の ID、repliedAt、選んだ答え、補足、
       返事をしたときの state。補足の改行は「⏎」にする。
       進めていない返事は、repliedAt があり、handledAt がそれより前か、無い項目の返事である。
       履歴（replies）のうち repliedAt が handledAt より後のものを出し、履歴の無い項目は reply・replyNote を出す。
-  board.py waiting --board <フォルダ>
+  yt board waiting --board <フォルダ>
       WAITING の項目を、1 行 1 件（項目の ID、ask、waitFor）で出す。updatedAt の新しい順。
-  board.py writes --board <フォルダ> --changes <ファイル> [--now <ISO 8601>]
+  yt board writes --board <フォルダ> --changes <ファイル> [--now <ISO 8601>]
       項目ごとの変更から、Artifact の write_db（db_op: batch）に渡す writes の JSON を、標準出力に出す。
       書き出しにある項目は update で書く。返事の欄（reply、replyNote、repliedAt、replies）と手で並べた位置（userAfter、userMovedAt）と、変更に書かない
       source・state・work・url・title は、書き込みに入れないので、いまの値のまま残る（書き出したあとに届いた
-      返事を消さないため）。column か ask が書き出しの値から変わるときは、CLEAR の欄（choices、links、waitFor、
-      detail、hold、doneBy、rank、rankReason）を、変更に書かなければ空にする（前の聞き方の欄を残さないため）。ただし、
+      返事を消さないため）。column か ask が書き出しの値から変わるときは、CLEAR の欄を、変更に書かなければ空にする（前の聞き方の欄を残さないため）。ただし、
       column も waitFor も書かなければ、waitFor は書き込まない（今の値が残る）。DONE に移すときは、domain を書かなければ今の値を残す
       （check done が反映済みの項目の後始末を見るため）。column も ask も変わらなければ、
       変更に書いた欄だけを書き込む。書き出しに無い ID は、set で新しく作る。
@@ -35,17 +34,17 @@
       _seq を書かず、項番を振る項目があれば止める（全件を書き出し直してからやり直す）。
       同じ項番が 2 つ以上の項目にあれば、ID の順で最初の項目に残し、ほかは振り直す。変更に書いた no は書き込みに入れない。振った項番は標準エラーに
       「項番: <ID>=#<番号>, ...」で出す。
-  board.py mark-sent --board <フォルダ> [--now <ISO 8601>] [--out <フォルダ>]
+  yt board mark-sent --board <フォルダ> [--now <ISO 8601>] [--out <フォルダ>]
       返事 1 回分の処理の最初に（「Send to Claude」の合図でも会話の「答えた」でも）、未処理かつ未ロックの REPLIED 項目を PROCESSING にロックする writes を出す。
-  board.py receipt --board <フォルダ> --sources <ファイル> [--now <ISO 8601>] [--html-synced] [--out <フォルダ>]
+  yt board receipt --board <フォルダ> --sources <ファイル> [--now <ISO 8601>] [--html-synced] [--out <フォルダ>]
       収集の証跡（レシート: どの発生源をいつ確認し、何件見つけ、何件載せたか、未確認の理由は何か）を、
       ボードの _receipt 文書として書き出す JSON を出力する。
-  board.py hub set <ID> | hub show
-  board.py brief dispatch --spec <ファイル> | brief forward --item <ID> --file <ファイル> | brief retarget  [--hub <ID>]
+  yt board hub set <ID> | hub show
+  yt board brief dispatch --spec <ファイル> | brief forward --item <ID> --file <ファイル> | brief retarget  [--hub <ID>]
       窓口の ID を記録し、作業のセッションへの連絡文をその ID で組み立てる（詳細は board_brief.py）。
-  board.py html-status --board <フォルダ>
+  yt board html-status --board <フォルダ>
       公開済み Artifact の記録済み htmlSha256 と同梱 board.html を比較し、更新が必要なときだけ update-required を出す。
-  board.py archive --board <フォルダ> [--changes <ファイル>] [--today YYYY-MM-DD] [--tz +09:00|Z] [--candidates | --out <フォルダ>]
+  yt board archive --board <フォルダ> [--changes <ファイル>] [--today YYYY-MM-DD] [--tz +09:00|Z] [--candidates | --out <フォルダ>]
       前日以前に DONE になった退避対象項目の ID 抽出（--candidates）または set(archive) + delete(items) バッチ出力を行う。
 
 <フォルダ> は、Artifact の read_db（collection items）に out_dir を付けて書き出したフォルダである。
@@ -1230,7 +1229,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             )
         if soft_problems:
             print(
-                "board-guard 事前警告（このまま write_db すると初回 deny されます）:\n"
+                "board-guard 事前警告（このまま write_db すると deny されます）:\n"
                 + "\n".join(soft_problems),
                 file=sys.stderr,
             )
@@ -1777,7 +1776,7 @@ def archive(args):
 
 
 def main(argv=None, github_provider=None):
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(prog="yt board")
     sub = p.add_subparsers(dest="cmd", required=True)
     pp = sub.add_parser("pending")
     pp.add_argument("--board", required=True)

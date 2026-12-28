@@ -12,4 +12,5 @@
     - `waitFor` に書いた別のボード項目 ID が DONE またはアーカイブ済みになっている。依存が解消していれば TODO か DONE に移す
     - セッション状態の確認が必要な待ち（`session_...` 等）。`list_sessions` / `get_session` で確かめ、稼働中（`working`）なら WAITING のまま保ち、完了・アーカイブ済み・エラー停止なら結果を確認して TODO か DONE に移す
     - 見直しが必要な ON HOLD の項目（対象 PR・GitHub Issue のクローズ、既定 14 日以上の長期保留、紐づくセッション）。対象が閉じて残作業が無ければ DONE に移し、長期保留は `hold: false` で TODO に戻して再開か見送りかを聞き、紐づくセッションは稼働状態を確認する（ON HOLD 継続中のセッションは勝手にアーカイブしない）
+- `waiting` の「反映済みで定型の投稿操作が未実施の DONE 項目」。定型の投稿操作を行い、`detail` に `定型操作: 済み`（要らない項目は `定型操作: 不要`）の行を書く
 - `waiting` の「PR 本文に未チェックの確認項目が残る DONE 項目」（`doneBy` が `user` でないもの）。PR を読み、済んだ項目には根拠を添えてチェックを付ける。残作業があれば TODO か WAITING（`waitFor` に残った確認と前提）に戻し、テンプレートの選択外など意図して残すものだけ `doneReason` に理由を書いて DONE のままにする（[../../references/items.md](../../references/items.md) の「列を移すとき」）

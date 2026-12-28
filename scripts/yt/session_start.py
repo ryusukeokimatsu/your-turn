@@ -2,8 +2,6 @@
 import json
 import os
 import re
-import shlex
-import sys
 
 from yt.config import config_paths, plugin_root
 from yt.markdown_util import iter_non_fenced_lines
@@ -62,41 +60,7 @@ def parse_tone_line(profile_path: str) -> str:
     )
 
 
-def _export_session_env(raw_stdin: str) -> None:
-    """SessionStart フック入力の session_id / transcript_path を CLAUDE_ENV_FILE へ書き出す。"""
-    env_file = os.environ.get("CLAUDE_ENV_FILE", "").strip()
-    if not env_file or not raw_stdin.strip():
-        return
-    try:
-        hook_in = json.loads(raw_stdin)
-    except ValueError:
-        return
-    if not isinstance(hook_in, dict):
-        return
-    lines = []
-    sid = hook_in.get("session_id")
-    if isinstance(sid, str) and sid.strip():
-        lines.append(f"export CLAUDE_SESSION_ID={shlex.quote(sid.strip())}\n")
-    tpath = hook_in.get("transcript_path")
-    if isinstance(tpath, str) and tpath.strip():
-        lines.append(f"export CLAUDE_TRANSCRIPT_PATH={shlex.quote(tpath.strip())}\n")
-    if not lines:
-        return
-    try:
-        with open(env_file, "a", encoding="utf-8") as f:
-            f.writelines(lines)
-    except OSError:
-        pass
-
-
 def run() -> int:
-    raw_stdin = ""
-    try:
-        raw_stdin = sys.stdin.read()
-    except Exception:
-        pass
-    _export_session_env(raw_stdin)
-
     cfg_file, _, profile_file = config_paths()
     if not (os.path.isfile(cfg_file) and os.path.isfile(profile_file)):
         return 0
