@@ -1,12 +1,12 @@
 #!/bin/bash
 #
 # yt hook board-guard のテスト。フックに渡る JSON を流し、止めるかを確かめる。
-#   bash scripts/yt-board-guard.test.sh
-#   LC_ALL=en_US.UTF-8 TEST_BASH=/bin/bash /bin/bash scripts/yt-board-guard.test.sh   # macOS 標準の bash 3.2 で
+#   bash tests/yt-board-guard.test.sh
+#   LC_ALL=en_US.UTF-8 TEST_BASH=/bin/bash /bin/bash tests/yt-board-guard.test.sh   # macOS 標準の bash 3.2 で
 set -u
 unset CDPATH
 
-YT="$(cd "$(dirname "$0")" && pwd)/yt.py"
+YT="$(cd "$(dirname "$0")/.." && pwd)/scripts/yt.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1

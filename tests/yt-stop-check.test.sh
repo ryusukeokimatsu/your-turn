@@ -1,6 +1,6 @@
 #!/bin/bash
 # yt hook stop-check のテスト（窓口が会話でだけ人に聞いた問いを、transcript_path の増分走査で見つけて 1 回止める）。
-#   bash scripts/yt-stop-check.test.sh
+#   bash tests/yt-stop-check.test.sh
 set -u
 unset CDPATH
 

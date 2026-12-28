@@ -1,13 +1,13 @@
 #!/bin/bash
 #
 # board.html のスキーマ整合・XSS 防止契約の静的検査と、インライン JS の状態遷移テスト。
-#   bash skills/board/scripts/board-html.test.sh
+#   bash tests/board-html.test.sh
 set -u
 unset CDPATH
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$(cd "$DIR/../../.." && pwd)"
-HTML="$DIR/../assets/board.html"
+ROOT="$(cd "$DIR/.." && pwd)"
+HTML="$ROOT/skills/board/assets/board.html"
 BOARD_PY="$ROOT/scripts/yt/board.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1

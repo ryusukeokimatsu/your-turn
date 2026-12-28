@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Run test suite
-        run: bash scripts/test.sh
+        run: bash tests/test.sh
 
   gitleaks:
     runs-on: ubuntu-latest

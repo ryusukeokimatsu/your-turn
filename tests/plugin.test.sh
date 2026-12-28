@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Claude Code Plugin 構成・session-start.sh・スキル整合性のテスト。
-#   bash scripts/plugin.test.sh
+#   bash tests/plugin.test.sh
 set -u
 unset CDPATH
 
@@ -44,7 +44,7 @@ if [ -f "$PJ" ] && [ -f "$MJ" ]; then
   CL="$ROOT/CHANGELOG.md"
   check "CHANGELOG.md がある" "$([ -f "$CL" ] && echo yes || echo no)" yes
   # リリースの workflow が Release の本文に使う抜き出しを、PR の時点で同じスクリプトで確かめる
-  SECTION="$ROOT/scripts/changelog-section.py"
+  SECTION="$ROOT/tools/changelog-section.py"
   section() { python3 -B "$SECTION" "$2" "$1" 2>/dev/null; }
   check "CHANGELOG.md に plugin.json と同じバージョンの節があり、本文が空でない" \
     "$([ -f "$CL" ] && section "$CL" "$(jq -r '.version // empty' "$PJ")" >/dev/null && echo yes || echo no)" yes
@@ -171,8 +171,8 @@ fi
 
 # --- CI と仕様文の整合検査
 WF="$ROOT/.github/workflows/test.yml"
-check "test.yml が scripts/test.sh と gitleaks を回す" \
-  "$(grep -c 'bash scripts/test.sh' "$WF" 2>/dev/null)-$(grep -c 'gitleaks:' "$WF" 2>/dev/null)" "1-1"
+check "test.yml が tests/test.sh と gitleaks を回す" \
+  "$(grep -c 'bash tests/test.sh' "$WF" 2>/dev/null)-$(grep -c 'gitleaks:' "$WF" 2>/dev/null)" "1-1"
 SETUP_MD="$ROOT/skills/setup/SKILL.md"
 check "setup に Recommended 付きの 3 問（使う連携・止まる所・Auto Mode）、聞かずに既定値で書く項目、自己点検 yt.py setup check がある" \
   "$(grep -c 'AskUserQuestion' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '(Recommended)' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=4)?"yes":"no"}')-$(grep -c 'defaultMode.*auto' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')" "yes-yes-yes-yes-yes"
@@ -358,7 +358,7 @@ check "setup の保護レベル可視化と干渉候補の提示が揃ってい�
 missing_cdpath="$(python3 - "$ROOT" <<'PY'
 import glob, os, re, sys
 root = sys.argv[1]
-pats = [os.path.join(root, "hooks", "*.sh"), os.path.join(root, "scripts", "*.sh"), os.path.join(root, "skills", "*", "scripts", "*.sh")]
+pats = [os.path.join(root, "hooks", "*.sh"), os.path.join(root, "scripts", "*.sh"), os.path.join(root, "tests", "*.sh"), os.path.join(root, "tools", "*.sh"), os.path.join(root, "skills", "*", "scripts", "*.sh")]
 bad = []
 for pat in pats:
     for p in sorted(glob.glob(pat)):
@@ -388,10 +388,10 @@ git -C "$WORK/sc-proj" init -q --template=""
 sc_out="$(cd "$WORK" && PATH="$WORK/sc-bin:$PATH" YOUR_TURN_CONFIG_DIR="$WORK/sc-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" CDPATH=. python3 -B "$ROOT/scripts/yt.py" setup check --project sc-proj 2>&1)"
 sc_rc=$?
 check "CDPATH=. 環境での相対パス実行（check-skills.sh・check-third-party-notices.test.sh・yt.py setup check --project）が通る" \
-  "$( (cd "$ROOT" && CDPATH=. "${TEST_BASH:-bash}" scripts/check-skills.sh >/dev/null 2>&1 && CDPATH=. "${TEST_BASH:-bash}" scripts/check-third-party-notices.test.sh >/dev/null 2>&1) && [ "$sc_rc" = "0" ] && echo ok || echo "ng(rc=$sc_rc)" )" "ok"
+  "$( (cd "$ROOT" && CDPATH=. "${TEST_BASH:-bash}" tools/check-skills.sh >/dev/null 2>&1 && CDPATH=. "${TEST_BASH:-bash}" tests/check-third-party-notices.test.sh >/dev/null 2>&1) && [ "$sc_rc" = "0" ] && echo ok || echo "ng(rc=$sc_rc)" )" "ok"
 
 # --- スキル整合性検査
-check "check-skills.sh が通る" "$(bash "$ROOT/scripts/check-skills.sh" >/dev/null 2>&1 && echo ok || echo ng)" "ok"
+check "check-skills.sh が通る" "$(bash "$ROOT/tools/check-skills.sh" >/dev/null 2>&1 && echo ok || echo ng)" "ok"
 
 # --- Claude CLI が手元にあれば公式バリデータも通す
 CLAUDE_BIN=""
