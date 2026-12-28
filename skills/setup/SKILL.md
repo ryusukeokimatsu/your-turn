@@ -17,7 +17,7 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-t
      - `[本人操作・完了待ち]`（`gh auth login` など）は、**`setup` が自動で「解決する」とは書かず**、手順を案内して本人の完了後に `--prereq-only` で再確認する。
    - 既存の `~/.your-turn/config/config.json`・`profile.md`、個人の `~/.claude/CLAUDE.md`（または `AGENTS.md`）にある既存ボード URL・置き場・承認ルール節・口調指定、Artifact ツールの利用可否、接続済み MCP を読み取る（共有リポジトリ内のファイルからはボード URL を探さない）。使う連携（MCP サーバーの接続と本人ログイン、メモ・振り返りのフォルダ）は機械確認の対象外なので、このセッションで見えている接続から推奨値を決める。
    - **保護レベルと既存フックの確認**: 次の 2 点を読み取り専用で確かめ、簡潔に表示する。
-     1. **保護レベルと役割分担**: 同梱フック（`session-start`・`board-guard`・`stop-check`）は **ボードの返事の保護と、未 push コミット・会話でだけ出した問いの検知** を担い、個別コマンドの実行可否は Claude Code 本体の `permissions` / `autoMode`・個人フック・対象リポジトリの CI / Rulesets が決めること、**Codex・Antigravity 単体ではフックが動かないこと**。
+     1. **保護レベルと役割分担**: 同梱フック（`session-start`・`board-guard`・`stop-check`）は **ボードの返事の保護と、会話でだけ出した問いの検知** を担い、個別コマンドの実行可否は Claude Code 本体の `permissions` / `autoMode`・個人フック・対象リポジトリの CI / Rulesets が決めること、**Codex・Antigravity 単体ではフックが動かないこと**。
      2. **既存フックとの干渉候補**: `~/.claude/settings.json`（および作業リポジトリの `.claude/settings*.json`）・`~/.claude/hooks/` に、`Artifact`・`Bash`・`mcp__*` を `deny` や承認要求で止める既存フックがあれば、ボードの読み書きが止まりうることを指摘する。
 
 2. **3 問の選択 UI で設定を決める。**

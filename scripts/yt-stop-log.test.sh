@@ -87,12 +87,12 @@ check "置き場が FIFO でも待たない（3 秒未満）" "$([ "$elapsed" -l
 check "Stop フックの block と ask も同じ形式の 1 行になる" "$(PYTHONPATH="$ROOT/scripts" python3 -B - <<'PY'
 import json
 from yt import stop_log
-b = json.loads(stop_log._line("your-turn:stop-check", json.dumps({"decision": "block", "reason": "未 push\n詳細"}), json.dumps({"session_id": "s"})))
+b = json.loads(stop_log._line("your-turn:stop-check", json.dumps({"decision": "block", "reason": "問い\n詳細"}), json.dumps({"session_id": "s"})))
 a = json.loads(stop_log._line("your-turn:board-guard", json.dumps({"hookSpecificOutput": {"permissionDecision": "ask", "permissionDecisionReason": "確認"}}), "not json"))
 n = stop_log._line("your-turn:board-guard", json.dumps({"hookSpecificOutput": {"permissionDecision": "allow"}}), "{}")
 print(b["decision"], b["reason"], b["tool"] == "", a["decision"], a["reason"], a["session_id"] == "", n == "")
 PY
-)" "block 未 push True ask 確認 True True"
+)" "block 問い True ask 確認 True True"
 
 # STOP_LOG_FILE 未指定時は state_dir()/stop-log.jsonl へ記録される
 mkdir -p "$WORK/state-default"
