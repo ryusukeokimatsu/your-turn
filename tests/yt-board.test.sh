@@ -677,6 +677,15 @@ EOF
 )"
 check "v5.0.0: 別 PR 番号への url 相乗りを board writes が上流で拒否する" "$v340_piggy" "exit=1" yes
 
+cat >"$WORK/v340-board/items/pr-acme-app-12.json" <<'EOF'
+{"column":"you","title":"PR 12","url":"https://github.com/acme/app/pull/12","ask":"進める？","choices":["進める","やらない"],"domain":"external_post","stopReason":"external","detail":"おすすめ: 進める","reply":"進める","repliedAt":"2026-12-12T01:00:00Z","handledAt":""}
+EOF
+v10_legacy_dom="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF' 2>&1; echo "exit=$?"
+{"pr-acme-app-12": {"detail": "おすすめ: 進める\n根拠: `a.py:3`"}}
+EOF
+)"
+check "旧版が残した domain 欄だけでは、返事のあとの detail 更新を拒否しない" "$v10_legacy_dom" "exit=0" yes
+
 python3 -c '
 import json, sys
 with open(sys.argv[1], "w", encoding="utf-8") as f:

@@ -672,8 +672,7 @@ def validate_write_docs(
                 old_ask_s = old_item.get("ask")
                 old_det_s = str(old_item.get("detail") or "")
                 old_is_ext_post = (
-                    str(old_item.get("domain") or "") == "external_post"
-                    or "\n---" in old_det_s
+                    "\n---" in old_det_s
                     or (
                         isinstance(old_ask_s, str)
                         and bool(POST_ASK_RE.search(old_ask_s))
