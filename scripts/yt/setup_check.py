@@ -181,14 +181,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                     for k, v in pk.items():
                         if not isinstance(v, bool):
                             bad_packs_parts.append(f"{k}(boolean以外)")
-            bad_evidence_prefixes_keys: List[str] = []
-            for ev_key in ("evidenceUrlPrefixes", "approvalEvidenceUrlPrefixes"):
-                if ev_key in cfg_data:
-                    from yt.config import is_valid_evidence_url_prefix
-
-                    ev_cfg = cfg_data[ev_key]
-                    if not isinstance(ev_cfg, list) or any(not is_valid_evidence_url_prefix(el) for el in ev_cfg):
-                        bad_evidence_prefixes_keys.append(ev_key)
             legacy_removed_keys = [k for k in REMOVED_CONFIG_KEYS if k in cfg_data]
             if isinstance(cfg_data.get("packs"), dict) and "pair" in cfg_data["packs"]:
                 legacy_removed_keys.append("packs.pair")
@@ -198,9 +190,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                 cfg_has_err = True
             if bad_packs_parts:
                 ng(f"config.json の packs が不正です: {' '.join(bad_packs_parts)}（各パックの値は true/false のみ）")
-                cfg_has_err = True
-            for ev_key in bad_evidence_prefixes_keys:
-                ng(f"config.json の {ev_key} は 'https://' で始まる URL 接頭辞の文字列配列で指定してください")
                 cfg_has_err = True
             if legacy_removed_keys:
                 warn(f"config.json に廃止されたキーが残っています（無視されます）: {', '.join(legacy_removed_keys)}")

@@ -22,7 +22,7 @@
 
 | 区分 | 置く場所 | 対象 |
 |---|---|---|
-| **個人・組織固有の設定** | `~/.your-turn/config/`（`profile.md`・`config.json`）、個人の `CLAUDE.md`、対象リポジトリの CI・Rulesets・lint・`CODEOWNERS` | 連携ツールと収集範囲、置き場、会話の口調、プロジェクト固有の検査・停止条件（[docs/configuration.md](docs/configuration.md)） |
+| **個人・組織固有の設定** | `~/.your-turn/config/`（`profile.md`・`config.json`）、個人の `CLAUDE.md`、対象リポジトリの CI・Rulesets・lint・`CODEOWNERS` | 連携ツールと収集範囲、置き場、プロジェクト固有の検査・停止条件（[docs/configuration.md](docs/configuration.md)） |
 | **公開デフォルト（このリポジトリへの PR）** | `skills/`・`hooks/` | 特定の環境に依存せず判断コストや手戻りを減らせる止まる条件（`stop-rules.md`）、スキル手順、ボードを保護するフック |
 
 ## 3. 手元での検証

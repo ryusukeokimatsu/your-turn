@@ -157,52 +157,13 @@ if [ -f "$YT" ]; then
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c "$WORK/cfg/profile.md")" "1"
   check "注入文に stop-rules.md のパスが含まれる" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'skills/board/references/stop-rules.md')" "1"
-  check "注入文に records.md のパスが含まれる" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | sed -n 's/^置き場の決まり: \([^（]*\)（.*/\1/p')" "$ROOT/skills/board/references/records.md"
-  check "口調未指定の profile.md では口調を注入しない" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c '^会話の口調:')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'ギャルの口調')" "0-0"
-
-  for std_val in "標準" "標準（そのまま・既定）" "standard" "既定" "既定（なし）" "default" "default (none)" "なし（CLAUDE.md に従う）" "none"; do
-    printf '# profile\n- 会話の口調: %s\n' "$std_val" >"$WORK/cfg/profile.md"
-    out_std="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
-    check "口調が「${std_val}」のときは SessionStart を維持しつつ口調を注入しない" \
-      "$(jq -r '.hookSpecificOutput.hookEventName // empty' <<<"$out_std" 2>/dev/null)-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_std" 2>/dev/null | grep -c '^会話の口調:')" "SessionStart-0"
-  done
-
-  for gal_val in "ギャル口調" "ギャル" "gal tone" "既定（ギャル口調）" "default (gal tone)"; do
-    printf '# profile\n- 会話の口調: %s\n' "$gal_val" >"$WORK/cfg/profile.md"
-    out_gal="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
-    check "口調が「${gal_val}」のときはギャル口調が注入される" \
-      "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_gal" 2>/dev/null | grep -c 'ギャルの口調')" "1"
-  done
-
-  for ext_val in "ギャル口調（ただし絵文字は控えめ）" "既定（絵文字は控えめ）" "gal tone (keep emojis minimal)" "default (keep emojis minimal)"; do
-    printf '# profile\n- 会話の口調: %s\n' "$ext_val" >"$WORK/cfg/profile.md"
-    out_ext="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
-    check "口調の追加条件指定「${ext_val}」ではギャル口調と追加条件の両方が注入される" \
-      "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_ext" 2>/dev/null | grep -c 'ギャルの口調')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_ext" 2>/dev/null | grep -E -c '絵文字は控えめ|keep emojis minimal')" "1-1"
-  done
-
-  for custom_val in "丁寧・簡潔" "標準（丁寧・簡潔）"; do
-    printf '# profile\n- 会話の口調: %s\n' "$custom_val" >"$WORK/cfg/profile.md"
-    out_rep="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
-    check "カスタム口調「${custom_val}」ではギャル口調を含まず指定口調が注入される" \
-      "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_rep" 2>/dev/null | grep -c 'ギャルの口調')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_rep" 2>/dev/null | grep -F -c "$custom_val")" "0-1"
-  done
-
-  printf '# profile\n- 会話の口調: ギャル口調を使わず丁寧語にする\n' >"$WORK/cfg/profile.md"
-  rc_neg=0
-  out_neg="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')" || rc_neg=$?
-  neg_ok="$(jq -se 'length == 1 and (.[0] | type == "object") and (.[0].hookSpecificOutput.hookEventName == "SessionStart") and ((.[0].hookSpecificOutput.additionalContext // "") | (type == "string" and (contains("技術が好きなギャル") | not)))' >/dev/null 2>&1 <<<"$out_neg" && echo ok || echo ng)"
-  check "ギャル口調の否定指定ではギャル口調展開を行わない" "${rc_neg}-${neg_ok}" "0-ok"
-
-  printf '# profile\n- Conversation tone: Gallant butler\n' >"$WORK/cfg/profile.md"
-  out_word="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
-  check "英単語先頭の gal（Gallant 等）をギャル口調と誤判定しない" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c '技術が好きなギャル')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c 'Gallant butler')" "0-1"
+  printf '# profile\n- 会話の口調: ギャル口調\n' >"$WORK/cfg/profile.md"
+  out_tone="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
+  check "注入文は profile.md と stop-rules.md の場所の 2 行だけで、置き場の決まりと口調は渡さない" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_tone" 2>/dev/null | grep -c '')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_tone" 2>/dev/null | grep -c -E '口調|records\.md|置き場の決まり')" "2-0"
 
   # --- SessionStart の止まる条件の注入
-  printf '# profile\n- 会話の口調: 標準\n' >"$WORK/cfg/profile.md"
+  printf '# profile\n- 委任の強さ: 標準\n' >"$WORK/cfg/profile.md"
   out_floor="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
   check "SessionStart が、同梱 4 条件を既定として profile.md で足し引きすることを注入する" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_floor" 2>/dev/null | grep -c '同梱の 4 条件を既定とし、profile\.md の委任の強さ・優先規則・聞かずに進めてよい操作で足し引きする')" "1"
@@ -214,7 +175,7 @@ check "test.yml が scripts/test.sh と gitleaks を回す" \
   "$(grep -c 'bash scripts/test.sh' "$WF" 2>/dev/null)-$(grep -c 'gitleaks:' "$WF" 2>/dev/null)" "1-1"
 SETUP_MD="$ROOT/skills/setup/SKILL.md"
 check "setup に Recommended 付きの 3 問（使う連携・止まる所・Auto Mode）、聞かずに既定値で書く項目、自己点検 yt.py setup check がある" \
-  "$(grep -c 'AskUserQuestion' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '(Recommended)' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=4)?"yes":"no"}')-$(grep -c 'defaultMode.*auto' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '会話の口調' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=2)?"yes":"no"}')" "yes-yes-yes-yes-yes-yes"
+  "$(grep -c 'AskUserQuestion' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '(Recommended)' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=4)?"yes":"no"}')-$(grep -c 'defaultMode.*auto' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')" "yes-yes-yes-yes-yes"
 RETRO="$ROOT/skills/retro/SKILL.md"
 check "retro が、承認境界を広げる案に failed_autonomy 0 件と失敗の検出方法を求めている" \
   "$(grep -c '`failed_autonomy` が 0 件であることと、失敗を検出する方法' "$RETRO" 2>/dev/null)" "1"

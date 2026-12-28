@@ -17,7 +17,7 @@
 |---|---|---|
 | `board-guard` | `PreToolUse`（Artifact への書き込み） | 人の未処理の返事を上書き・削除する書き込み、AI による返事欄の書き込み、項番や対象の重複、待ち先が欠けた項目を止める |
 | `stop-check` | `Stop` | 窓口が人への問いを会話にだけ書き、ボードに載せていなければ、1 回止める |
-| `session-start` | `SessionStart` | `profile.md`・`stop-rules.md`・`records.md` の場所と口調の指定を、セッションに渡す |
+| `session-start` | `SessionStart` | `profile.md`・`stop-rules.md` の場所を、セッションに渡す |
 
 ## 守らないもの
 

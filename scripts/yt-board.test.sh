@@ -1564,27 +1564,16 @@ hub_notes="$(echo '{"purpose":"P","target":"T","playbook":"decide","deliverable"
 check "#295: dispatch の notes（補足・書き出しのパス）を依頼文に入れる" "$hub_notes" "補足: replyNote: 先に A を確かめる" yes
 hub_unknown="$(echo '{"purpose":"P","target":"T","playbook":"build","deliverable":"D","replyNote":"落とすと困る"}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
 check "#295: dispatch の知らない欄は黙って落とさず、notes に入れるよう言って止める" "$hub_unknown" "notes に入れる" yes
-# --- #313: 優先規則が許す定型の投稿操作は、依頼文で人への投稿の禁止の対象外と書く（無ければ今と同じ出力） ---
-RP_NONE="$WORK/rp-none"; RP_WITH="$WORK/rp-with"
-mkdir -p "$RP_NONE" "$RP_WITH"
+RP_NONE="$WORK/rp-none"
+mkdir -p "$RP_NONE"
 printf '## 優先する規則\n- 委任の強さ: 標準\n' >"$RP_NONE/profile.md"
-printf '## 優先する規則\n- 委任の強さ: 標準\n- 定型の投稿操作: リリース手順のなかで、告知への完了リアクションと次の担当者への定型の通知は AI が行う\n  - 定型の空き通知（手順の雛形どおり）\n\n  - ただし手順の雛形の文面に限る\n- 会話の口調: なし\n\n## 運用案（未承認）\n- 定型の投稿操作: 未承認の案\n' >"$RP_WITH/profile.md"
 rp_spec='{"purpose":"P","target":"T","playbook":"build","deliverable":"D"}'
 rp_base="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$WORK/rp-missing" python3 -B "$YT" board brief dispatch --spec -)"
 rp_none="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_NONE" python3 -B "$YT" board brief dispatch --spec -)"
-rp_with="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_WITH" python3 -B "$YT" board brief dispatch --spec -)"
-check "#313: 優先規則に定型の投稿操作が無ければ、依頼文は profile.md が無いときと同じ" "$([ "$rp_none" = "$rp_base" ] && echo same || echo diff)" "same" yes
-check "#313: 優先規則に定型の投稿操作が無ければ、例外の行を出さない" "$rp_none" "定型の投稿操作" no
-check "#313: 優先規則に定型の投稿操作があれば、ユーザーが決める操作に代えて禁止の対象外と書く" "$rp_with" "定型の投稿操作（作業のセッションの決まりの「ユーザーが決める操作」に代えて" yes
-check "#313: 優先規則の該当箇所をそのまま埋める" "$rp_with" "    - リリース手順のなかで、告知への完了リアクションと次の担当者への定型の通知は AI が行う" yes
-check "#313: 優先規則の字下げした続きの行も埋める" "$rp_with" "    - 定型の空き通知（手順の雛形どおり）" yes
-check "#313: 定型の投稿操作の次のキーは埋めない" "$rp_with" "会話の口調" no
-check "#313: 空行を挟んだ字下げの続き（制約）も落とさない" "$rp_with" "    - ただし手順の雛形の文面に限る" yes
-check "#313: 優先する規則の節の外にある同じキーは埋めない" "$rp_with" "未承認の案" no
 # --- 利用者が決めた「聞かずに進めてよい操作」は、依頼文で 4 条件の対象外と書く（無ければ今と同じ出力） ---
 NA_WITH="$WORK/na-with"
 mkdir -p "$NA_WITH"
-printf '## 優先する規則\n- 委任の強さ: 標準\n- 聞かずに進めてよい操作:\n  - 自分の個人リポジトリ acme/notes の main への push\n  - acme/app の、CI が通った依存更新 PR のマージ\n- 会話の口調: なし\n\n## メモ\n- 聞かずに進めてよい操作: 節の外の案\n' >"$NA_WITH/profile.md"
+printf '## 優先する規則\n- 委任の強さ: 標準\n- 聞かずに進めてよい操作:\n  - 自分の個人リポジトリ acme/notes の main への push\n  - acme/app の、CI が通った依存更新 PR のマージ\n- 同時作業セッション上限: 3\n\n## メモ\n- 聞かずに進めてよい操作: 節の外の案\n' >"$NA_WITH/profile.md"
 na_with="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$NA_WITH" python3 -B "$YT" board brief dispatch --spec -)"
 check "聞かずに進めてよい操作が無ければ、依頼文は profile.md が無いときと同じ" "$([ "$rp_none" = "$rp_base" ] && echo same || echo diff)" "same" yes
 check "聞かずに進めてよい操作が無ければ、その見出しの行を出さない" "$rp_none" "聞かずに進めてよい操作（作業のセッションの決まり" no
@@ -1592,7 +1581,7 @@ check "聞かずに進めてよい操作があれば、止まる 4 条件・マ�
 check "聞かずに進めてよい操作に、迷う操作は作業のセッションの決まりに戻して聞くと書く" "$na_with" "当てはまるか迷う操作は作業のセッションの決まりに戻して聞く）:" yes
 check "埋めた決まりのマージ前の停止と承認待ちが、聞かずに進めてよい操作を除外している" "$(grep -c -e '「聞かずに進めてよい操作」に当たるマージは、そこで止まらずに行う' -e '「聞かずに進めてよい操作」に当たるものを除き、下の「ボードで聞く」でユーザーが承認したときだけ行う' <<<"$na_with")" "2" yes
 check "聞かずに進めてよい操作の該当箇所をそのまま埋める" "$na_with" "    - acme/app の、CI が通った依存更新 PR のマージ" yes
-check "聞かずに進めてよい操作の次のキーと、節の外の同じキーは埋めない" "$(grep -cE '会話の口調|節の外の案' <<<"$na_with")" "0" yes
+check "聞かずに進めてよい操作の次のキーと、節の外の同じキーは埋めない" "$(grep -cE '同時作業セッション上限|節の外の案' <<<"$na_with")" "0" yes
 # DONE に移しても domain を残し、pending --plan の waiting が反映済みの後始末を見られる
 RD="$WORK/board-rd"; mkdir -p "$RD"
 echo '{"title":"反映","column":"you","ask":"反映する","domain":"release_deploy","stopReason":"irreversible","detail":"d","choices":["反映する"],"rank":1,"rankReason":"r","handledAt":"","updatedAt":"2026-12-25T00:00:00Z"}' >"$RD/chat-rd.json"
