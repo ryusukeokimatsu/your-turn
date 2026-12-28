@@ -27,6 +27,7 @@
 | 集める所 | `profile.md` の `## 集める所` | 接続済みのツールから自動選択 | `課題の置き場`・`連絡ツール`・`予定ツール`・`メモの置き場`・`振り返りの置き場` を書く。使わない項目は `なし` |
 | 止まる所 | `profile.md` の `## 止まる所` | なし（[4 条件](../skills/board/references/stop-rules.md) のとおり） | 1 行に 1 つ、`- 聞かずに進める: <操作と範囲>` か `- 先に聞く: <操作と範囲>` を書く。この行は AI が自分から聞くのをやめるだけで、Claude Code 本体の設定で止まる操作はボードに来ます |
 | 同時に動かす作業セッションの数 | `config.json` の `maxWorkSessions` | `5` | 1 以上の整数 |
+| ボードの正本の置き場 | `config.json` の `boardStore` | なし（Artifact に置く） | 手元のフォルダのパスを書くと、項目と返事をそこに置く。ページは `yt.py board serve` が配り、`boardUrl` にはその URL を書く |
 | GitHub 連携 | `config.json` の `packs.github` | `true` | `false` で GitHub の収集と PR 操作を止める |
 
 ### 設定ファイルの最小例
@@ -114,7 +115,11 @@
        gh skill install ryusukeokimatsu/your-turn "$s" --agent <対象エージェント> --scope user
      done
      ```
-2. 新しいセッションで `setup` スキルを実行します。
+2. 新しいセッションで `setup` スキルを実行し、ボードの正本の置き場に手元のフォルダを選びます。ボードへの書き込みの検査は、`yt.py board apply` が行います。
+3. 下のコマンドを動かし、出た URL でボードを開きます。返事を保存したら、チャットで「答えた」と伝えます。
+   ```bash
+   python3 -B <your-turnのパス>/scripts/yt.py board serve
+   ```
 
 ## 更新・持ち出し・外し方
 

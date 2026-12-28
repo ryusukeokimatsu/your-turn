@@ -141,6 +141,19 @@ for bad_mws in '0' '"3"' 'true' '2.5'; do
     "$(grep -c '^\[NG\].*maxWorkSessions は 1 以上の整数' <<<"$out_mws")-$(tail -n 1 <<<"$out_mws")" "1-rc=1"
 done
 
+mkdir -p "$WORK/store-cfg"
+printf '{"boardUrl":"http://127.0.0.1:8787/","boardStore":"~/.your-turn/board"}\n' >"$WORK/store-cfg/config.json"
+printf '# profile\n- 課題の置き場: なし\n' >"$WORK/store-cfg/profile.md"
+out_store="$(run_check "$WORK/store-cfg")"
+check "boardStore があれば、手元の正本として OK を出し、board serve の URL（http）を NG にしない" \
+  "$(grep -c '^\[OK\].*ボードの正本（手元）.*/\.your-turn/board' <<<"$out_store")-$(grep -c '^\[NG\]' <<<"$out_store")-$(tail -n 1 <<<"$out_store")" "1-0-rc=0"
+for bad_store in '""' '3' 'null'; do
+  printf '{"boardUrl":"","boardStore":%s}\n' "$bad_store" >"$WORK/store-cfg/config.json"
+  out_bad_store="$(run_check "$WORK/store-cfg")"
+  check "config.json の boardStore がフォルダのパスの文字列でなければ NG（$bad_store）" \
+    "$(grep -c '^\[NG\].*boardStore は' <<<"$out_bad_store")-$(tail -n 1 <<<"$out_bad_store")" "1-rc=1"
+done
+
 mkdir -p "$WORK/empty-prof"
 printf '{"boardUrl":""}\n' >"$WORK/empty-prof/config.json"
 : >"$WORK/empty-prof/profile.md"

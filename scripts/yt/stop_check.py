@@ -65,6 +65,7 @@ def _purge_old_sessions(d: str, now_ts: float, keep_prefix: str = "") -> None:
 _QUESTION_TAIL_STRIP_RE = re.compile(r"[\s\"'）)\]*_`~！!…。.　]+$")
 _HUB_SET_RE = re.compile(r"\bboard\s+hub\s+set\s+(session_[A-Za-z0-9]{8,})")
 _BOARD_WRITE_TOOLS = {"Artifact", "ArtifactData"}
+_BOARD_APPLY_RE = re.compile(r"\bboard\s+apply\b")  # 手元の正本への書き込み（config.json の boardStore を使うとき）
 _QUESTION_PHRASE_RE = re.compile(r"(?:ますか|ましょうか|でしょうか|ですか)$")
 _BOARD_ITEM_LINE_RE = re.compile(r"^[-*+]\s*(?:\*\*|__)?#\d+")
 
@@ -183,9 +184,12 @@ def _scan_transcript(path: str, prev_offset: int, turn: Dict[str, Any]) -> int:
             if blk.get("name") in _BOARD_WRITE_TOOLS and t_inp.get("action") == "write_db":
                 turn["boardWrite"] = True
             elif blk.get("name") == "Bash":
-                m_hub = _HUB_SET_RE.search(str(t_inp.get("command") or ""))
+                cmd = str(t_inp.get("command") or "")
+                m_hub = _HUB_SET_RE.search(cmd)
                 if m_hub:
                     turn["hub"] = m_hub.group(1)
+                if _BOARD_APPLY_RE.search(cmd):
+                    turn["boardWrite"] = True
     return start + last_nl + 1
 
 

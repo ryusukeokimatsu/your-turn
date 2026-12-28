@@ -150,4 +150,15 @@ printf '%s' '[{"op":"set","collection":"items","doc_id":"../escape","data":{"ask
 yt board apply --store "$STORE" --writes "$WORK/esc.json" >/dev/null 2>&1
 check "置き場の外を指す項目の ID を止める" "$?:$([ -e "$STORE/escape.json" ] && echo written || echo none)" "1:none"
 
+# --- 置き場は、--store を省くと config.json の boardStore から取る ---
+yt board export --out "$WORK/no-store" >/dev/null 2>"$WORK/no-store.err"
+check "--store も boardStore も無ければ、置き場が無いと言って止まる" "$?:$(grep -c 'config.json の boardStore' "$WORK/no-store.err")" "1:1"
+jq -nc --arg s "$STORE" '{boardUrl: "http://127.0.0.1:8787/", boardStore: $s}' >"$WORK/cfg/config.json"
+check "boardStore があれば、--store なしで書き出せる" \
+  "$(yt board export --out "$WORK/cfg-snap" >/dev/null 2>&1; echo "$?"):$([ -e "$WORK/cfg-snap/items/note-a.json" ] && echo yes)" "0:yes"
+printf '%s' '[{"op":"update","collection":"items","doc_id":"note-a","data":{"title":"設定の置き場から書いた"}}]' >"$WORK/cfg-upd.json"
+check "boardStore があれば、--store なしで書ける" \
+  "$(yt board apply --writes "$WORK/cfg-upd.json" >/dev/null 2>&1; echo "$?"):$(item note-a .title)" '0:"設定の置き場から書いた"'
+rm -f "$WORK/cfg/config.json"
+
 exit "$FAILED"

@@ -33,11 +33,12 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-t
      - **メモの置き場 / 振り返りの置き場**: 既定 `なし`（個人 `CLAUDE.md` にフォルダの指定があればそのパス）
      - **連絡ツールの読む範囲・日数**: 既定（自分宛て・DM・自発言スレッド・担当案件リンク先、直近 3 日）
      - **同時に動かす作業セッションの数**: `config.json` の `maxWorkSessions`（既定 `5`。変えたときだけ書く）
+     - **ボードの正本の置き場**: 既定は Artifact。Artifact を使えない環境（Claude Code 以外のエージェント）と、手元に置きたいと言われたときは、`config.json` の `boardStore` に手元のフォルダ（例: `~/.your-turn/board`）、`boardUrl` に `http://127.0.0.1:8787/` を書き、手順 3 は行わず、`yt.py board serve` を動かすとその URL でボードを開けることを伝える
      - **止まる所**: 同梱の 4 条件のまま（`profile.md` の `## 止まる所` は `- なし`）。使いながら `- 聞かずに進める:`・`- 先に聞く:` の行で足し引きできることを、設問のあとに添える
 
 3. **ボードを用意する。**
    - 手順 2 で自分専用と確認された既存ボード URL があれば引き継ぐ。公開中の HTML と同梱 `<プラグインのルート>/skills/board/assets/board.html` の一致確認はサブエージェントかハッシュ比較で行い、`board.html` 全文を会話文脈に読み込まない。更新が必要なときは未閲覧による publish 拒否を避けるため先に `out_dir` 付きで現在版を view してから、同じ `boardUrl` に `<プラグインのルート>/skills/board/assets/board.html` を `file_path` 指定・capabilities `{"db": {}, "user": {}, "room": {}}` で in-place 更新し、URL と保存済み項目を保つ。
-   - 無ければ `artifact-capabilities` スキルを読み、`<プラグインのルート>/skills/board/assets/board.html` を `file_path` 指定・capabilities `{"db": {}, "user": {}, "room": {}}` 付きで個人用 Artifact として公開する。Artifact 非対応環境では `boardUrl` を空文字にし、会話への Markdown 出力で使う。
+   - 無ければ `artifact-capabilities` スキルを読み、`<プラグインのルート>/skills/board/assets/board.html` を `file_path` 指定・capabilities `{"db": {}, "user": {}, "room": {}}` 付きで個人用 Artifact として公開する。Artifact 非対応環境では、手元の置き場（手順 2 の「ボードの正本の置き場」）を使う。ボードを使わないと言われたときは `boardUrl` を空文字にし、会話への Markdown 出力で使う。
 
 4. **設定を書き出し、自己点検を実行して完了を伝える。**
    - **既存設定の差分保護**: 既存ファイルがある場合は丸ごと上書き（`Write`）せず、合意した箇所だけを差分編集（`Edit`）し、既存の個人追記や他設定を消さない。`~/.claude/settings.json` 編集時の確認が出たら、手順 2 で合意した書き込みであることを示して Yes を選んでもらう。
@@ -65,7 +66,7 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-t
      ```
    - **自己点検（必須）**:
      1. `python3 -B <プラグインのルート>/scripts/yt.py setup check --project "$PWD"` を実行する（必須ツール・`config.json`・`profile.md`・ボード URL の形式を確かめる）。
-     2. `boardUrl` がある環境では Artifact `read_db`（`db_op: "list"`, `collection: "items"`）を 1 回実行し、ボード DB への到達を確かめる。
+     2. `boardStore` がある環境では `yt.py board export --out <scratchpad のフォルダ>` を、無く `boardUrl` がある環境では Artifact `read_db`（`db_op: "list"`, `collection: "items"`）を 1 回実行し、ボードの正本への到達を確かめる。
      3. 完了報告には、**前提条件の確認結果の要約**、点検結果（`[NG]` が無いか）、現在の **保護レベル**（手順 1 で確かめた同梱フックの有無と役割分担）、ボード到達確認の結果を簡潔に出す。`[NG]` が残っていれば解消を確認してから完了とする。
    - 最後に、日常運用はボードで選んで「Send to Claude」を押す（またはチャットで「さあやるぞ」「答えた」と送る）だけで完結すること、設定変更はいつでも `/your-turn:setup` の再実行で行えること、一時停止は `/plugin disable your-turn` で行えることを添えて終える。
 

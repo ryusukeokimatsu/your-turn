@@ -156,6 +156,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # 2. 設定ファイル（config.json / profile.md）
     cfg_valid = False
     board_url = ""
+    board_store = ""
     if not os.path.isfile(cfg_file):
         ng(f"設定ファイルがありません: {cfg_file}（/your-turn:setup を実行してください）")
     else:
@@ -190,6 +191,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             if bad_packs_parts:
                 ng(f"config.json の packs が不正です: {' '.join(bad_packs_parts)}（各パックの値は true/false のみ）")
                 cfg_has_err = True
+            store = cfg_data.get("boardStore")
+            if "boardStore" in cfg_data and not (isinstance(store, str) and store.strip()):
+                ng(f"config.json の boardStore は、正本を置くフォルダのパスを文字列で指定してください（現在: {store!r}）")
+                cfg_has_err = True
             mws = cfg_data.get("maxWorkSessions")
             if "maxWorkSessions" in cfg_data and (isinstance(mws, bool) or not isinstance(mws, int) or mws < 1):
                 ng(f"config.json の maxWorkSessions は 1 以上の整数で指定してください（現在: {mws!r}）")
@@ -199,6 +204,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not cfg_has_err:
                 cfg_valid = True
                 board_url = cfg_data.get("boardUrl") or ""
+                board_store = os.path.expanduser(store.strip()) if isinstance(store, str) else ""
                 ok(f"設定ファイル（フック用）: {cfg_file}")
 
     if not os.path.isfile(profile_file):
@@ -213,7 +219,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # 3. ボード設定
     if cfg_valid:
-        if not board_url:
+        if board_store:
+            ok(f"ボードの正本（手元）: {board_store}（読み書きは yt.py board export / apply、ページは yt.py board serve）")
+            if board_url and not re.match(r"^https?://[^/\s]+(/[^\s]*)?$", board_url):
+                ng(f"ボード URL の形式が不正です（yt.py board serve が出した URL か、ほかの端末から開く経路の URL を指定してください）: {board_url}")
+        elif not board_url:
             warn("ボード URL が未設定（空文字）です: 会話出力モードで動作します（ボード画面を使う場合は Artifact を公開して config.json の boardUrl に保存してください）")
         elif re.match(r"^https://[^/\s]+/[^\s]+$", board_url):
             ok(f"ボード URL: {board_url}（Claude Code セッション内では read_db で到達も確認してください）")
