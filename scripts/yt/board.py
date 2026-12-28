@@ -1131,7 +1131,7 @@ def main(argv=None, github_provider=None):
     sv = sub.add_parser("serve", help="手元の正本を、ボードのページで開けるように 127.0.0.1 で配る")
     sv.add_argument("--store", required=True, help="正本の置き場（items/ と archive/ を持つフォルダ）")
     sv.add_argument("--port", type=int, default=8787, help="待ち受けるポート（既定 8787。0 は空いている番号）")
-    sv.add_argument("--allow-host", action="append", default=[], help="ほかの端末から開く経路でのホスト名（例: mypc.example.net）。何度でも書ける")
+    sv.add_argument("--allow-host", action="append", default=[], help="ほかの端末から開く経路でのホスト名（例: mypc.example.net。ポートは書かない）。何度でも書ける")
     a = p.parse_args(argv)
     if a.cmd == "serve":
         from yt import board_serve

@@ -92,11 +92,22 @@ check "JSON の型でない保存を断る（フォームからの送信）" "$(
 check "知らないホスト名での読み取りを断る（名前の付け替え）" "$(req GET / '' 'Host=evil.example.test' | cut -c1-3)" "403"
 check "知らないホスト名での保存を断る" "$(req POST /api/items/note-a '{"hold":false}' 'Host=evil.example.test' | cut -c1-3)" "403"
 check "--allow-host に渡したホスト名は受け付ける" "$(req GET / '' 'Host=board.example.test' | head -c 3)" "200"
+check "--allow-host の名前は、ポートが付いていても受け付ける" "$(req GET / '' 'Host=board.example.test:8787' | head -c 3)" "200"
+check "ページを、ほかのサイトのページに埋め込ませない" "$(python3 -B -c 'import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1] + "/").headers.get("Content-Security-Policy"))' "$BASE")" "frame-ancestors 'none'"
 check "断った保存では正本を変えない（ほかのサイト）" "$(cat "$STORE/items/note-a.json")" "$before"
 
 # --- ページで保存した返事を、窓口が読める ---
 python3 -B "$YT" board export --store "$STORE" --out "$WORK/snap" >/dev/null 2>&1
 check "ページで保存した返事が pending に出る" "$(python3 -B "$YT" board pending --board "$WORK/snap" --plan 2>/dev/null | jq -r '[.items[] | select(.id == "note-a") | .replies[].reply] | join(",")')" "はい"
+
+# --- 窓口が進め始めた返事は、ページの古い表示から書き換え・取り消しできない ---
+python3 -B "$YT" board mark-sent --board "$WORK/snap" >"$WORK/sent.json" 2>/dev/null
+python3 -B "$YT" board apply --store "$STORE" --writes "$WORK/sent.json" 2>/dev/null
+locked="$(cat "$STORE/items/note-a.json")"
+UNDO='{"reply":"","replyNote":"","repliedAt":"","replyId":"","replies":[],"undoneReplies":[{"repliedAt":"2026-01-02T00:00:00.000Z","replyId":"r_1"}]}'
+check "進め始めた返事の取り消しを断る" "$(req POST /api/items/note-a "$UNDO" | cut -c1-3)" "409"
+check "進め始めた返事の書き直しを断る" "$(req POST /api/items/note-a '{"reply":"いいえ","repliedAt":"2026-01-02T00:02:00.000Z","replyId":"r_2","replies":[]}' | cut -c1-3)" "409"
+check "断った取り消しでは返事が残る" "$(cat "$STORE/items/note-a.json")" "$locked"
 
 # --- 差し替えた口を、ページと同じ呼び方で使える ---
 if command -v node >/dev/null 2>&1 && node -e 'process.exit(typeof fetch === "function" ? 0 : 1)' 2>/dev/null; then

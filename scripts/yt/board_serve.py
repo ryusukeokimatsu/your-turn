@@ -22,13 +22,14 @@ from typing import Any, Dict, Optional, Tuple
 
 from yt.board_guard import apply_update_patch
 from yt.board_store import read_collection, store_lock
-from yt.util import save_json_atomic
+from yt.util import iso_ge, iso_gt, save_json_atomic
 
 # ページから書ける欄。人がページで保存する欄だけで、AI が書く欄（ask・column・detail・handledAt など）は含めない。
 HUMAN_FIELDS = frozenset({
     "reply", "replyNote", "repliedAt", "replyId", "replies", "undoneReplies",
     "hold", "holdAt", "userAfter", "userMovedAt",
 })
+REPLY_FIELDS = frozenset({"reply", "replyNote", "repliedAt", "replyId", "replies", "undoneReplies"})
 TOKEN_HEADER = "X-Your-Turn-Token"
 MAX_BODY_BYTES = 2 * 1024 * 1024
 
@@ -81,6 +82,24 @@ def render_page(token: str) -> str:
     return PAGE_HEAD % shim + _board_html() + "</body></html>"
 
 
+def _reply_locked(old: Dict[str, Any], patch: Dict[str, Any]) -> str:
+    """窓口が進め始めた返事を、ページの古い表示から書き換え・取り消しさせない。止める理由を返す（止めなければ空文字）。
+
+    ページも同じ条件で止めるが、ページが見ているのは最後に読み直したときの項目である。
+    """
+    if not REPLY_FIELDS & set(patch):
+        return ""
+    rep, hnd, fwd = (str(old.get(k) or "").strip() for k in ("repliedAt", "handledAt", "forwardedAt"))
+    sent = str(old.get("sentRepliedAt") or "").strip()
+    unhandled = bool(rep) and (not hnd or iso_gt(rep, hnd))
+    dispatched = bool(fwd) and bool(rep) and iso_ge(fwd, rep)
+    if unhandled and not dispatched and old.get("sentAt") and sent and iso_ge(sent, rep):
+        return "Claude is processing this reply"
+    if "undoneReplies" in patch and fwd and (not hnd or iso_gt(fwd, hnd)):
+        return "this reply was dispatched to a work session"
+    return ""
+
+
 def save_human_patch(store: str, doc_id: str, patch: Any) -> Tuple[int, str]:
     """ページからの保存を正本に書く。(HTTP の状態, 理由) を返す。人が書く欄だけを、今ある項目にだけ書く。"""
     if not isinstance(patch, dict) or not patch:
@@ -94,6 +113,9 @@ def save_human_patch(store: str, doc_id: str, patch: Any) -> Tuple[int, str]:
         old = read_collection(store, "items").get(doc_id)
         if old is None:
             return 404, "no such item"
+        locked = _reply_locked(old, patch)
+        if locked:
+            return 409, locked
         save_json_atomic(os.path.join(store, "items", doc_id + ".json"), apply_update_patch(old, patch), indent=1, newline=True)
     return 200, ""
 
@@ -103,6 +125,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     store = ""
     token = ""
     hosts: frozenset = frozenset()
+    allow_hosts: frozenset = frozenset()
 
     def log_message(self, fmt: str, *args: Any) -> None:  # 返事の中身を端末やログに流さない
         return
@@ -113,6 +136,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        # ほかのサイトのページの中に、このページを埋め込ませない（埋め込んだページ越しに返事を押させない）
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        self.send_header("X-Frame-Options", "DENY")
         self.end_headers()
         self.wfile.write(body)
 
@@ -121,7 +147,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _host_ok(self) -> bool:
         # ほかのサイトが名前の付け替えでこのポートへ届いても、ホスト名が違うので受け付けない
-        return (self.headers.get("Host") or "").strip().lower() in self.hosts
+        host = (self.headers.get("Host") or "").strip().lower()
+        return host in self.hosts or host.rsplit(":", 1)[0] in self.allow_hosts
 
     def _token_ok(self) -> bool:
         return hmac.compare_digest((self.headers.get(TOKEN_HEADER) or "").encode("utf-8"), self.token.encode("utf-8"))
@@ -182,9 +209,10 @@ def serve(args: Any) -> None:
     except OSError as e:
         sys.exit(f"127.0.0.1:{args.port} で待ち受けられない（{e}）。すでに動いていないか確かめるか、--port で別の番号を指定する")
     port = httpd.server_address[1]
-    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-    hosts.update(h.strip().lower() for h in (args.allow_host or []) if h.strip())
-    _Handler.store, _Handler.token, _Handler.hosts = store, secrets.token_urlsafe(32), frozenset(hosts)
+    _Handler.store, _Handler.token = store, secrets.token_urlsafe(32)
+    _Handler.hosts = frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
+    # --allow-host の名前は、ポートの有無と番号を問わずに受け付ける（転送の経路でポートが変わるため）
+    _Handler.allow_hosts = frozenset(h.strip().lower() for h in (args.allow_host or []) if h.strip())
     httpd.daemon_threads = True
     print(f"http://127.0.0.1:{port}/", flush=True)
     print("ボードを配っています（Ctrl+C で止める）", file=sys.stderr, flush=True)
