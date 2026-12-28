@@ -2,6 +2,32 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。7.x 以前の版は GitHub Releases を参照してください。
 
+## [11.0.0] - 2026-12-29
+
+### 破壊的変更（`profile.md` を 2 節にする）
+- **`~/.your-turn/config/profile.md` を、「集める所」と「止まる所」の 2 節にしました**（[#347](https://github.com/ryusukeokimatsu/your-turn/pull/347)・`scripts/yt/config.py`・`skills/board/references/stop-rules.md`・`skills/setup/SKILL.md`・`docs/configuration.md`）。止まる所の足し引きは、`## 止まる所` に 1 行に 1 つ、`- 聞かずに進める: <操作と範囲>` か `- 先に聞く: <操作と範囲>` で書きます。この節の行は、そのまま作業セッションへの依頼文に入ります。今までの `profile.md` は、次のように置き換えてください:
+  - `## ボードと連携ツール` の見出しは `## 集める所` にします。中のキー（`課題の置き場`・`連絡ツール` など）は変わりません。`- ボード:` の行は消します。
+  - `- 委任の強さ: 標準` は消します。`慎重` は `- 先に聞く: PR の draft 解除と Issue の状態変更`、`最小委任` は `- 先に聞く: 外部に残る書き込み全般（ブランチへの push、draft PR の作成・更新、bot スレッドへの返信、Issue 本文の書き換え）` と書きます。
+  - `- 聞かずに進めてよい操作:` の下の箇条書きは、1 行ずつ `- 聞かずに進める: <操作と範囲>` にします。
+  - `- 優先する規則:` は無くなります。足したい決まりは、上の 2 つの形で書きます。
+  - `- 同時作業セッション上限: <数>` は、`config.json` の `"maxWorkSessions": <数>` に移します。
+  - `- 作業の進め方:` は無くなります。作業セッションに使わせるスキルや手順は、ユーザーが指定したときに窓口が依頼文に書きます。
+  - `## その他の個人運用` は無くなります。
+- **古い書き方が残っている間は、聞く側に倒します**（[#347](https://github.com/ryusukeokimatsu/your-turn/pull/347)・`scripts/yt/session_start.py`・`scripts/yt/board_brief.py`・`scripts/yt/setup_check.py`）。`## 優先する規則` の節か上のキーが残っていると、セッションの開始時に書き直しを促して、書き直すまで外部に残る書き込みの前に聞きます。`yt.py board brief dispatch` は依頼文を出さずに止まり、`yt.py setup check` は `[WARN]` を出します。
+- **`/your-turn:setup` が聞くことを 2 問にしました**（[#347](https://github.com/ryusukeokimatsu/your-turn/pull/347)・`skills/setup/SKILL.md`）。使う連携と、Auto Mode 連携の 2 つです。止まる所は、同梱の 4 条件のまま書き出します。
+
+### 追加
+- **ボードの正本を、手元のフォルダにも置けるようにしました**（[#345](https://github.com/ryusukeokimatsu/your-turn/pull/345)・[#346](https://github.com/ryusukeokimatsu/your-turn/pull/346)・[#348](https://github.com/ryusukeokimatsu/your-turn/pull/348)・`scripts/yt/board_store.py`・`scripts/yt/board_serve.py`）。Claude Code 以外のエージェント（Codex CLI など）を窓口にするための置き場です。`config.json` に `boardStore` を書かなければ、今までどおり Artifact を使います。
+  - `config.json` の `boardStore` に手元のフォルダを書くと、正本をそこに置きます。`boardUrl` には、下の `board serve` が出す URL を書きます。
+  - `yt.py board export` が正本を書き出し、`yt.py board apply` が書き込みます。`apply` は、`board-guard` と同じ検査を、書く直前の正本に対して行います。
+  - `yt.py board serve` が、同じボードのページを `http://127.0.0.1:8787/` で配ります。止めるまで動きます。ページから書けるのは、返事・保留・並べ替えだけです。返事を保存したら、チャットで「答えた」と伝えます。
+  - `stop-check` は、`board apply` もボードへの書き込みとして数えます。
+  - 手順は `docs/configuration.md` の「Codex CLI・Antigravity・Agent Skills 単体利用」にあります。
+
+### 修正・改善
+- **`docs/output-usage.md` の活用例から、振り返りの手順に無い「チームへ広げる」を外しました**（[#344](https://github.com/ryusukeokimatsu/your-turn/pull/344)）。
+- **`README.md`・`README.en.md` から、1 件が進む流れの説明を消しました**（[#342](https://github.com/ryusukeokimatsu/your-turn/pull/342)）。
+
 ## [10.1.0] - 2026-12-28
 
 ### 変更
