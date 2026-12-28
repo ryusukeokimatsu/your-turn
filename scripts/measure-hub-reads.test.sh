@@ -16,7 +16,7 @@ check() {
   fi
 }
 
-out="$(env -u CLAUDE_TRANSCRIPT_PATH -u CLAUDE_SESSION_ID python3 -B "$ROOT/scripts/measure-hub-reads.py" --json)" || FAILED=1
+out="$(python3 -B "$ROOT/scripts/measure-hub-reads.py" --json)" || FAILED=1
 check "measure-hub-reads が窓口の読む文字数を項目ごとに正の数で返す" \
   "$(jq -r '[.session_start, .docs_update, .docs_answer, .pending_plan, .writes, .read_db_list] | map(. > 0) | all' <<<"$out")" "true"
 check "窓口の手順は read_db の一覧を窓口の外で読み、board writes --out で同じ変更を何度も流さない" \

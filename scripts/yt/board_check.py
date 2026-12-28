@@ -2,15 +2,15 @@
 """YOUR TURN!!! の項目を、元の置き場と突き合わせる。board の集める手順から呼ぶ。
 
 使い方:
-  board-check.py missing --board <フォルダ> [--issues <ファイル>] [--notes <フォルダ> ...]
+  yt check missing --board <フォルダ> [--issues <ファイル>] [--notes <フォルダ> ...]
       ボードのどの項目にも載っていない対象を挙げる。対象は、メモの「次にすること」の付いていない項目、
       担当 Issue（Linear または GitHub Issues）、自分の開いている PR、レビューを頼まれた開いている PR である。
       集めた担当 Issue は --issues（旧名 --linear も可）のファイルに 1 行 1 件で、行の頭に Issue の ID
       （例: "ABC-123 題名" または "owner/repo#42 題名"）を書いて渡す。渡さなければ Issue は見ない。
-  board-check.py woken --board <フォルダ>
+  yt check woken --board <フォルダ>
       待ちの項目のうち、待つ対象（url と waitFor、どちらも無ければ links と detail）に書いた PR に、
       項目の updatedAt より後に、人（bot でも自分でもない人）のレビュー・行コメント・PR コメントが付いたものを挙げる。
-  board-check.py done --board <フォルダ> [--today YYYY-MM-DD]
+  yt check done --board <フォルダ> [--today YYYY-MM-DD]
       待ちの項目のうち、次のものを挙げる。済んだ待ち・だれも動かない待ちを、AI が覚えていなくても動かせるようにするため。
       - 待つ対象（url と waitFor）に書いた PR（URL、または PR 文脈での owner/repo#N）がマージされたか、マージされずに閉じたもの。links と detail の PR は見ない
       - waitFor に書いた日付（YYYY-MM-DD）がすべて今日より前のもの（会議や振り返り、効きを数える日を待つ項目）
@@ -712,7 +712,7 @@ def done_sections(board, today="", github_provider=None, hold_stale_days=14, rou
 
 
 def main(argv=None, github_provider=None) -> int:
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(prog="yt check")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("missing")
     m.add_argument("--board", required=True)

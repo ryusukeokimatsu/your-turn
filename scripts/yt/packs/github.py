@@ -13,7 +13,6 @@ from yt.board_guard import iso_gt
 FULL_HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
 
 
-DEFAULT_GH_META_TIMEOUT = 3.0
 GIT_PURE_PREFIX = [
     "git",
     "--no-replace-objects",

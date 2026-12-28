@@ -10,7 +10,7 @@
    - ボード書き込み時に `domain`・`stopReason`・`recommendedChoice` を構造化欄として検証・記録し、TODO の問い更新時に `askVersion` を付与する。
    - ボード外レコード（`yt.py retro record`）は明示的な `kind` でボード回答（`kind` 省略時は `board_reply`）と分離し、ボードの返事の件数と一覧に混ぜない（正本: `docs/output-usage.md`）。
 3. **未検証値の扱いと監視登録**
-   - 機械検証できない対象を `0%` と出さず、`unknown` / `unverified` / `n/a` または分母外として扱う。
+   - 機械検証できない対象は、`unknown` / `unverified` / `n/a` と書く。
    - 追加したガードレールや文書ルールは `yt.py retro watch add` で台帳に登録し、振り返りで要否を点検する。
 
 ## 実装・公開リポジトリの制約

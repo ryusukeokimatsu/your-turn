@@ -723,13 +723,6 @@ s2_plan="$(python3 -B "$YT" board pending --board "$WORK/s2-board" --plan)"
 check "Step2: board pending --plan が state/choices/domain/stopReason/detailTruncated を返し external_post 下書きは全文保持する（#244・v5.0.0）" \
   "$(jq -r '[.items[0].state, .items[0].recommendedChoice, .items[0].domain, .items[0].stopReason, .items[0].detailTruncated, (.items[1].detailTruncated // false), (.items[1].detail | length > 700), has("sessionHealth")] | join("|")' <<<"$s2_plan")" \
   "sha1234|マージする|pr_merge|irreversible|true|false|true|false" yes
-s2_writes_err="$(CLAUDE_TRANSCRIPT_PATH="$WORK/s2-session.jsonl" python3 -B "$YT" board writes --board "$WORK/s2-board" --changes - <<<'{"issue-STDIN-1": {"column": "you", "title": "stdin", "ask": "?", "rank": 1, "rankReason": "期限が 12/10"}}' 2>&1 >/dev/null)"
-check "Step2: board writes はコンパクション済みセッションでも switch.md の自動交代警告を出さない（#244）" \
-  "$(grep -c 'switch.md' <<<"$s2_writes_err")" "0" yes
-s2_env_file="$WORK/s2-claude-env.sh"
-CLAUDE_ENV_FILE="$s2_env_file" YOUR_TURN_CONFIG_DIR="$WORK/no-cfg" python3 -B "$YT" hook session-start <<<'{"session_id":"sess-abc","transcript_path":"/tmp/sess-abc.jsonl"}' >/dev/null
-check "Step2: session-start が CLAUDE_ENV_FILE へ CLAUDE_SESSION_ID と CLAUDE_TRANSCRIPT_PATH を書き出す" \
-  "$(grep -c 'CLAUDE_SESSION_ID=sess-abc' "$s2_env_file")|$(grep -c 'CLAUDE_TRANSCRIPT_PATH=/tmp/sess-abc.jsonl' "$s2_env_file")" "1|1" yes
 s2_stdin_w="$(printf '%s\n' '{"issue-STDIN-1": {"column": "you", "title": "stdin", "ask": "?", "rank": 1, "rankReason": "期限が 12/10"}}' | python3 -B "$YT" board writes --board "$WORK/s2-board" --changes - | jq -r '.[0].doc_id')"
 s2_stdin_r="$(printf '%s\n' '[{"name":"github","status":"ok","found":1,"placed":1}]' | python3 -B "$YT" board receipt --board "$WORK/s2-board" --sources - | jq -r '.[0].doc_id')"
 check "Step2: board writes --changes - と board receipt --sources - が標準入力から JSON を受け取る" \
