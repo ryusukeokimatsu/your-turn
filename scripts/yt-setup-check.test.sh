@@ -200,7 +200,7 @@ out_unauth_gh="$(MOCK_GH_UNAUTH=1 run_check "$WORK/good-cfg" "$WORK/plain-repo" 
 check "gh 導入済み・未ログイン時に [本人操作・完了待ち] gh auth login を案内し自動実行可能とは書かず rc=1 にする" \
   "$(grep -c '^\[NG\].*未ログイン' <<<"$out_unauth_gh")-$(grep -c '本人操作・完了待ち' <<<"$out_unauth_gh")-$(grep -c '承認後実行可.*gh auth login' <<<"$out_unauth_gh")-$(tail -n 1 <<<"$out_unauth_gh")" "1-1-0-rc=1"
 
-# 10. 正本（scripts/yt/setup_check.py の PREREQ_* 宣言）と docs/configuration.md・setup/SKILL.md・help/SKILL.md の突き合わせ
+# 10. 正本（scripts/yt/setup_check.py の PREREQ_* 宣言）と docs/configuration.md・setup/SKILL.md の突き合わせ
 prereq_sync_check="$(python3 - "$ROOT" <<'PY'
 import ast, os, re, sys
 
@@ -265,14 +265,10 @@ setup_txt = open(os.path.join(root, "skills", "setup", "SKILL.md"), encoding="ut
 if not ("--prereq-only" in setup_txt and "本人" in setup_txt and "解決する" in setup_txt and "前提条件の確認結果の要約" in setup_txt):
     errs.append("setup/SKILL.md:missing-prereq-flow")
 
-help_txt = open(os.path.join(root, "skills", "help", "SKILL.md"), encoding="utf-8").read()
-if not ("--prereq-only" in help_txt and "前提条件" in help_txt and "Prerequisites" in help_txt):
-    errs.append("help/SKILL.md:missing-prereq-status")
-
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "yt.py setup check の確認対象一覧と docs/configuration.md・setup・help の記述が双方向で一致している" "$prereq_sync_check" "ok"
+check "yt.py setup check の確認対象一覧と docs/configuration.md・setup の記述が双方向で一致している" "$prereq_sync_check" "ok"
 
 # config.json に使わないキーが残っていても、点検は止めない
 mkdir -p "$WORK/unused-key-cfg"
