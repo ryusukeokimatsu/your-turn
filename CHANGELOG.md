@@ -2,6 +2,18 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。7.x 以前の版は GitHub Releases を参照してください。
 
+## [10.1.0] - 2026-12-28
+
+### 変更
+- **`yt.py github inspect-pr` の出力から `patchId`・`patchIdError` が無くなりました**（[#339](https://github.com/ryusukeokimatsu/your-turn/pull/339)・`scripts/yt/packs/github.py`）。この値を使う手順もボードの欄もありませんでした。`gh pr diff` に失敗したときは `diffError` に理由が入ります。差分が空のときは、今までどおり `diffSha256` が空文字になります。
+
+### 修正・改善
+- **`skills/board/playbooks/dispatch.md` の「やり直すとき」を、やり直す手順だけにしました**（[#339](https://github.com/ryusukeokimatsu/your-turn/pull/339)）。プラグインの更新後にフックエラーで止まったときの説明は、`docs/configuration.md` にあります。
+- **`docs/threat-model.md` の「主な実装ファイル」の表の行名を、中身に合わせました**（[#340](https://github.com/ryusukeokimatsu/your-turn/pull/340)）。
+
+### 開発者向け
+- **`README.md`・`README.en.md`・`docs/`・`SKILL.md` にサイズの上限を置きました**（[#338](https://github.com/ryusukeokimatsu/your-turn/pull/338)・`tests/plugin.test.sh`）。`README` は各 3,700 bytes、`docs/*.md` は合計 29,000 bytes、`skills/*/SKILL.md` は合計 35,000 bytes です。超えるときは、ほかを削るか、上限を上げて PR に理由を書きます。
+
 ## [10.0.0] - 2026-12-28
 
 ### 破壊的変更（ボード・窓口・記録だけを残す）
