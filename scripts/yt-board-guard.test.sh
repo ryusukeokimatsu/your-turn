@@ -15,7 +15,6 @@ export STOP_LOG_FILE="$WORK/stop-log.jsonl"  # フックが止めた記録を実
 export BOARD_GUARD_STATE_DIR="$WORK/state"
 export YOUR_TURN_STATE_DIR="$WORK/yt-state"
 unset BOARD_GUARD_BOARD_ID
-unset BOARD_GUARD_CLAUDE_MD
 export YOUR_TURN_CONFIG="$WORK/config.json"
 FAILED=0
 BOARD="https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"
@@ -226,7 +225,13 @@ check "M2: 見出し ## おすすめ の次行おすすめも根拠必須で止�
 D_REC_NUM='{"column":"you","handledAt":"","detail":"1. **おすすめ**: 承認する"}'
 check "M2: 番号付き太字見出し 1. **おすすめ** も根拠必須で止める" "$(decision "$(run "$(call s14 "$(one update "$D_REC_NUM")")")")" deny
 rc_parity="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
-from yt.decisions import recommended
+from yt.decisions import extract_recommendation
+
+
+def recommended(detail, choices):
+    return extract_recommendation(detail, choices)[0]
+
+
 a = recommended("1. *おすすめ*: 案B\n", ["案A", "案B"])
 b = recommended("## おすすめ\n案B\n", ["案A", "案B"])
 c = recommended("Recommended:\nOption A", ["Option A", "Option B"])
@@ -237,7 +242,7 @@ g = recommended("おすすめ\n案B\n", ["案A", "案B"])
 print(f"{a}|{b}|{c}|{d}|{e}|{f}|{g}")
 PY
 )"
-check "M2: decisions.recommended が番号付き・見出し・太字斜体・次行パターンでも board_guard と整合する" "$rc_parity" "案B|案B|Option A|案B|案B|案B|案B"
+check "M2: decisions.extract_recommendation が番号付き・見出し・太字斜体・次行パターンでも board_guard と整合する" "$rc_parity" "案B|案B|Option A|案B|案B|案B|案B"
 for pat_d in \
   '{"column":"you","handledAt":"","detail":"## **おすすめ**\n承認する"}' \
   '{"column":"you","handledAt":"","detail":"1. **おすすめ**\n承認する"}' \
@@ -254,33 +259,15 @@ check "おすすめ: TODO 以外の列では見ない" "$(decision "$(run "$(cal
 
 # --- ボードの決め方
 T_ASK2="$(one update "$D_ASK" https://claude.ai/code/artifact/env-board)"
-check "未キッティング（config.json 無し・CLAUDE_MD 指定無し）では何もしない" \
+check "未キッティング（config.json 無し）では何もしない" \
   "$(YOUR_TURN_CONFIG="$WORK/no-config.json" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" run "$(call s16 "$T_ASK")")")" none
 jq -nc --arg u "${BOARD}?x=1" '{boardUrl: $u}' >"$WORK/q-config.json"
 check "config.json の boardUrl にクエリが付いていても読む" \
   "$(YOUR_TURN_CONFIG="$WORK/q-config.json" decision "$(YOUR_TURN_CONFIG="$WORK/q-config.json" run "$(call s17 "$T_ASK")")")" deny
-mkdir -p "$WORK/legacy-cfg"
-printf '{"boardUrl":""}\n' >"$WORK/legacy-cfg/config.json"
-printf '# profile\n- ボード: %s\n' "$BOARD" >"$WORK/legacy-cfg/profile.md"
-check "config.json の boardUrl が空でも同じフォルダの profile.md に URL があれば読む" \
-  "$(YOUR_TURN_CONFIG="$WORK/legacy-cfg/config.json" decision "$(YOUR_TURN_CONFIG="$WORK/legacy-cfg/config.json" run "$(call s18 "$T_ASK")")")" deny
-rm -f "$WORK/legacy-cfg/config.json"
-check "config.json が無ければ隣に旧 profile.md だけ残っていても何もしない" \
-  "$(YOUR_TURN_CONFIG="$WORK/legacy-cfg/config.json" decision "$(YOUR_TURN_CONFIG="$WORK/legacy-cfg/config.json" run "$(call s19 "$T_ASK")")")" none
-
-mkdir -p "$WORK/split-cfg-a" "$WORK/split-cfg-b"
-printf '{"boardUrl":""}\n' >"$WORK/split-cfg-a/config.json"
-printf '# profile\n- ボード: %s\n' "$BOARD" >"$WORK/split-cfg-b/profile.md"
-check "YOUR_TURN_CONFIG と YOUR_TURN_CONFIG_DIR が別でも profile.md から旧 URL を読む" \
-  "$(YOUR_TURN_CONFIG="$WORK/split-cfg-a/config.json" YOUR_TURN_CONFIG_DIR="$WORK/split-cfg-b" decision "$(YOUR_TURN_CONFIG="$WORK/split-cfg-a/config.json" YOUR_TURN_CONFIG_DIR="$WORK/split-cfg-b" run "$(call s20 "$T_ASK")")")" deny
+printf '{"boardUrl":""}\n' >"$WORK/empty-url-config.json"
+check "config.json の boardUrl が空なら何もしない" \
+  "$(YOUR_TURN_CONFIG="$WORK/empty-url-config.json" decision "$(YOUR_TURN_CONFIG="$WORK/empty-url-config.json" run "$(call s18 "$T_ASK")")")" none
 check "環境変数のボードを、config.json より先に使う" "$(BOARD_GUARD_BOARD_ID=env-board decision "$(BOARD_GUARD_BOARD_ID=env-board run "$(call s6 "$T_ASK2")")")" deny
-printf 'やることボード: [board](%s?x=1)\n' "$BOARD" >"$WORK/link.md"
-check "BOARD_GUARD_CLAUDE_MD を明示したときは旧形式のリンク行も読む" "$( YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/link.md" run "$(call s7 "$T_ASK")")")" deny
-printf 'やることボード: https://claude.ai/code/artifact/old-board\n- YOUR TURN?: https://claude.ai/code/artifact/old-board2\n- YOUR TURN!!!: %s\n' "$BOARD" >"$WORK/both.md"
-check "旧形式の新旧の行があれば、新しい名前の行のボードを使う" "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/both.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/both.md" run "$(call s9 "$T_ASK")")")" deny
-printf 'やることボード: https://claude.ai/code/artifact/old-board\n- YOUR TURN?: %s\n' "$BOARD" >"$WORK/prev.md"
-check "旧形式の前の名前どうしでは、YOUR TURN? の行を先に使う" "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" run "$(call s10 "$T_ASK")")")" deny
-check "ボードが決まっていなければ何もしない" "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/none.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/none.md" run "$(call s8 "$T_ASK")")")" none
 
 # --- decide のおすすめ（「残す先:」のある項目）は、ほかの項目と同じ検査だけを受ける ---
 DEC_BASE='おすすめ: 案 B にする\n根拠: `docs/ops.md:12` に前提がある\n読んだもの: docs/ops.md\n残す先: 設計の文書の監視の節'
@@ -326,9 +313,8 @@ check "v3.4.0: op=set で __delete__（_receipt 含む）は hard deny し、ran
   "$(decision "$(run "$(call s27 "$(one set "$D_SET_DEL")")")")|$(decision "$(run "$Req_RECEIPT_DEL")")|$(decision "$(run "$(call s27 "$(one set "$D_SET_RANK_NULL")")")")|$(decision "$(run "$(call s27 "$(one update "$D_UPD_DEL")")")")" "deny|deny|none|none"
 
 Req_PR_PIGGY="$(call s27 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-my-app-381",data:{column:"you",handledAt:"",url:"https://github.com/acme/my-app/pull/383",choices:["マージする","やらない"],detail:"ok"}}')")"
-Req_CB_REJECT="$(call s27 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"set",collection:"items",doc_id:"pr-my-app-381",data:{column:"you",rank:1,rankReason:"r",handledAt:"",url:"https://github.com/acme/my-app/pull/381",choices:["コメント投稿","やらない"],choiceBindings:{"コメント投稿":{action:"external_post",target:"acme/my-app#381"}},detail:"投稿文全文"}}')")"
-check "v5.0.0: pr-*-381 項目への別 PR (#383) url 相乗りおよび廃止済み choiceBindings 混入を hard deny する" \
-  "$(decision "$(run "$Req_PR_PIGGY")")|$(decision "$(run "$Req_CB_REJECT")")" "deny|deny"
+check "v5.0.0: pr-*-381 項目への別 PR (#383) url 相乗りを hard deny する" \
+  "$(decision "$(run "$Req_PR_PIGGY")")" "deny"
 
 D_DOM_EXT_NOPATH='{"column":"you","rank":1,"rankReason":"r","handledAt":"","url":"https://github.com/acme/app/pull/1","domain":"external_post","stopReason":"external","ask":"どうする？","choices":["送る","やらない"],"detail":"/tmp/body.md"}'
 D_DOM_EXT_WAIT_BYPASS='{"column":"you","rank":1,"rankReason":"r","waitFor":"2026-12-20","handledAt":"","url":"https://github.com/acme/app/pull/1","domain":"external_post","stopReason":"external","ask":"どうする？","choices":["送る","やらない"],"detail":"/tmp/body.md"}'
@@ -343,7 +329,7 @@ EOF
 cat >"$WORK/snap-board/items/pr-acme-app-51.json" <<'EOF'
 {"column":"you","url":"https://github.com/acme/app/pull/51","domain":"pr_review","stopReason":"external","ask":"どう進める？","choices":["送信する","やらない"],"detail":"おすすめ: 送信する\n根拠: PR #51\n読んだもの: https://github.com/acme/app/pull/51\n--- 返信文 ---\n元の返信文\n---","reply":"送信する","repliedAt":"2026-12-16T01:00:00Z","handledAt":""}
 EOF
-BOARD_GUARD_STATE_DIR="$WORK/snap-state" python3 -B "$YT" board pending --board "$WORK/snap-board" >/dev/null
+BOARD_GUARD_STATE_DIR="$WORK/snap-state" python3 -B "$YT" board waiting --board "$WORK/snap-board" >/dev/null
 Req_WIPE_DET="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-50",data:{detail:"/tmp/only-path.md"}}')")"
 Req_SET_EXISTING="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"set",collection:"items",doc_id:"pr-acme-app-50",data:{column:"you",rank:1,rankReason:"r",handledAt:"",detail:"上書き"}}')")"
 Req_BAD_DOM="$(call s28 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-50",data:{domain:"unknown_dom"}}')")"
@@ -375,7 +361,7 @@ mkdir -p "$WORK/v503-board/items" "$WORK/v503-state"
 cat >"$WORK/v503-board/items/pr-acme-app-60.json" <<'EOF'
 {"column":"you","url":"https://github.com/acme/app/pull/60","state":"sha-old","ask":"マージする？","choices":["マージする","やらない"],"detail":"おすすめ: マージする\n根拠: PR #60\n読んだもの: https://github.com/acme/app/pull/60","reply":"マージする","repliedAt":"2026-12-18T02:00:00Z","handledAt":"2026-12-18T01:00:00Z"}
 EOF
-BOARD_GUARD_STATE_DIR="$WORK/v503-state" python3 -B "$YT" board pending --board "$WORK/v503-board" >/dev/null
+BOARD_GUARD_STATE_DIR="$WORK/v503-state" python3 -B "$YT" board waiting --board "$WORK/v503-board" >/dev/null
 Req_STR_REP="$(call s50 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"str_replace",collection:"items",doc_id:"pr-acme-app-60",old_str:"sha-old",new_str:"sha-new"}')")"
 Req_ROLLBACK_HND="$(call s50 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-60",data:{handledAt:""}}')")"
 Req_SWAP_STATE="$(call s50 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"pr-acme-app-60",data:{state:"sha-new"}}')")"

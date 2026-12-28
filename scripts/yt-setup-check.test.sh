@@ -167,18 +167,13 @@ check "自己点検は使う連携（MCP・フォルダ）とフック登録を�
 out_unknown_opt="$(run_check "$WORK/good-cfg" "$WORK/plain-repo" "$ROOT" --active-mcp none)"
 check "廃止した引数 --active-mcp は rc=2 で拒む" "$(tail -n 1 <<<"$out_unknown_opt")" "rc=2"
 
-# 5. boardUrl が空文字のとき（会話出力モード、および旧 profile.md フォールバック）
+# 5. boardUrl が空文字のとき（会話出力モード）
 mkdir -p "$WORK/chat-cfg"
 printf '{"boardUrl":""}\n' >"$WORK/chat-cfg/config.json"
 printf '# profile\n- 課題の置き場: なし\n' >"$WORK/chat-cfg/profile.md"
 out_chat="$(run_check "$WORK/chat-cfg")"
 check "boardUrl が空文字なら WARN（会話出力モード）を出し rc=0 にする" \
   "$(grep -c '^\[WARN\].*会話出力モード' <<<"$out_chat")-$(tail -n 1 <<<"$out_chat")" "1-rc=0"
-
-printf '# profile\n- ボード: https://claude.ai/code/artifact/legacy-123\n' >"$WORK/chat-cfg/profile.md"
-out_legacy="$(run_check "$WORK/chat-cfg")"
-check "boardUrl 空でも profile.md に旧 URL があれば旧 URL の WARN を出す" \
-  "$(grep -c 'legacy-123' <<<"$out_legacy")-$(tail -n 1 <<<"$out_legacy")" "1-rc=0"
 
 # 8. --prereq-only（setup 初期段階: config.json / profile.md 未作成でも前提条件だけを機械確認）
 out_prereq_ok="$(run_check "$WORK/no-cfg" "$WORK/plain-repo" "$ROOT" --prereq-only)"

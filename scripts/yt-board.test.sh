@@ -39,9 +39,9 @@ echo '{"data":{"title":"B","column":"you","ask":"返す","reply":"","replyNote":
 echo '{"title":"C","column":"waiting","ask":"レビュー待ち","waitFor":"approve","repliedAt":"2026-12-01T00:00:00Z","handledAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-01T05:00:00Z"}' >"$B/pr-c-3.json"
 echo '{"title":"D","column":"waiting","ask":"CI 待ち","waitFor":"CI","updatedAt":"2026-12-02T05:00:00Z"}' >"$B/pr-d-4.json"
 
-out="$(python3 -B "$YT" board pending --board "$B")"
+out="$(python3 -B "$YT" board pending --board "$B" --plan | jq -r '.items[] | .id as $i | .replies[] | [$i, .repliedAt, .reply, (.replyNote | gsub("\n"; "⏎")), .state] | join("\t")')"
 check "handledAt より前の返事は出さない" "$out" $'pr-a-1\t2026-12-02T00:00:00Z' no
-check "履歴の返事を古い順に出し、改行を ⏎ にする" "$(head -n 1 <<<"$out")" $'pr-a-1\t2026-12-02T01:00:00Z\t\t1 行目⏎2 行目\ts1' yes
+check "履歴の返事を古い順に出す" "$(head -n 1 <<<"$out")" $'pr-a-1\t2026-12-02T01:00:00Z\t\t1 行目⏎2 行目\ts1' yes
 check "返事をしたときの state を出す" "$out" $'pr-a-1\t2026-12-02T02:00:00Z\tマージする\t\ts2' yes
 check "履歴の無い項目は最新の返事を出す" "$out" $'slack-b\t2026-12-02T03:00:00Z\t\t返した\tt1' yes
 check "進め終えた項目は出さない" "$out" 'pr-c-3' no
@@ -212,8 +212,8 @@ cat >"$PLAN_DIR/issue-acme-4.json" <<'EOF'
 EOF
 plan_json="$(YOUR_TURN_STATE_DIR="$WORK/plan-state" python3 -B "$YT" board pending --board "$PLAN_DIR" --plan)"
 check "pending --plan が 4 ルートを分類し session・url・file パスを 1 発で返す" \
-  "$(jq -r '[.count, .summary.forward_session, .summary.close_only, .summary.hold, .summary.handle_in_hub, (.items | map("\(.id):\(.route)") | join(",")), (.items[0].session), (.items[0].file | endswith("pr-acme-1.json"))] | join("|")' <<<"$plan_json")" \
-  "4|1|1|1|1|pr-acme-1:forward_session,issue-acme-2:close_only,issue-acme-3:hold,issue-acme-4:handle_in_hub|session_w1|true" yes
+  "$(jq -r '[(.items | map("\(.id):\(.route)") | join(",")), (.items[0].session), (.items[0].file | endswith("pr-acme-1.json"))] | join("|")' <<<"$plan_json")" \
+  "pr-acme-1:forward_session,issue-acme-2:close_only,issue-acme-3:hold,issue-acme-4:handle_in_hub|session_w1|true" yes
 
 # --- forwarded / forwardedAt（配送済み 3 状態管理） ---
 echo '{"pr-acme-1": {"forwarded": true}}' >"$WORK/fwd.json"
@@ -233,20 +233,14 @@ echo '{"nonexistent-item": {"forwarded": true}}' >"$WORK/bad-fwdnew.json"
 check "書き出しに無い項目に forwarded: true を渡すと止まる" \
   "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwdnew.json" 2>&1; echo "exit=$?")" "exit=1" yes
 
-# forwardedAt >= repliedAt の項目は pending --plan から除外され alreadyForwarded に入り、--include-forwarded で含まれる
+# forwardedAt >= repliedAt の項目は pending --plan に出さない
 cat >"$PLAN_DIR/pr-acme-1.json" <<'EOF'
 {"title":"PR #1","session":"session_w1","url":"https://github.com/acme/app/pull/1","work":"acme/app#1","reply":"マージする","repliedAt":"2026-12-10T01:00:00Z","forwardedAt":"2026-12-10T01:00:00Z","handledAt":""}
 EOF
 plan_fwd="$(YOUR_TURN_STATE_DIR="$WORK/plan-state" python3 -B "$YT" board pending --board "$PLAN_DIR" --plan)"
-check "pending --plan は配送済み項目を既定で除外し alreadyForwarded に載せる" \
-  "$(jq -r '[.count, .alreadyForwardedCount, .alreadyForwarded[0].id] | join("|")' <<<"$plan_fwd")" \
-  "3|1|pr-acme-1" yes
-plan_inc="$(YOUR_TURN_STATE_DIR="$WORK/plan-state" python3 -B "$YT" board pending --board "$PLAN_DIR" --plan --include-forwarded)"
-check "pending --plan --include-forwarded は配送済み項目を items に含める" \
-  "$(jq -r '[.count, (.items | map(select(.id == "pr-acme-1") | .forwarded) | .[0])] | join("|")' <<<"$plan_inc")" \
-  "4|true" yes
-check "TSV の board pending は配送済みでも未処理として出し続ける（collect.md での回収用）" \
-  "$(YOUR_TURN_STATE_DIR="$WORK/plan-state" python3 -B "$YT" board pending --board "$PLAN_DIR")" "pr-acme-1" yes
+check "pending --plan は配送済み項目を出さない" \
+  "$(jq -r '[(.items | length), (.items | map(select(.id == "pr-acme-1")) | length)] | join("|")' <<<"$plan_fwd")" \
+  "3|0" yes
 
 # board-guard が未来時刻の forwardedAt を拒否する
 req_fut="$(jq -nc '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: [{op: "update", collection: "items", doc_id: "pr-acme-1", data: {forwardedAt: "2099-01-01T00:00:00Z", handledAt: ""}}]}}')"
@@ -432,14 +426,14 @@ check "Issue#122: PR 本文の取得失敗時は doneReason 無しなら fail-cl
   "$(PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" board writes --board "$PR_DIR" --changes "$WORK/done-12-fail.json" 2>&1; echo "exit=$?")" \
   "exit=1" yes
 
-# check done による取りこぼし保険テスト
+# pending --plan の waiting による取りこぼし保険テスト
 cat >"$PR_DIR/pr-13-done.json" <<'EOF'
 {"title":"PR 13","column":"done","ask":"完了","doneBy":"ai","url":"https://github.com/acme/app/pull/13","handledAt":""}
 EOF
-chk_done_out="$(PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" check done --board "$PR_DIR")"
-check "Issue#122: check done が DONE 項目の PR 本文に残る - [ ] を検出する" "$chk_done_out" "pr-13-done: https://github.com/acme/app/pull/13 に未チェック項目が 1 件残っている" yes
+chk_done_out="$(PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" board pending --board "$PR_DIR" --plan | jq -r '.waiting[].items[]')"
+check "Issue#122: pending --plan の waiting が DONE 項目の PR 本文に残る - [ ] を検出する" "$chk_done_out" "pr-13-done: https://github.com/acme/app/pull/13 に未チェック項目が 1 件残っている" yes
 
-# E2E: links 経由 PR を doneReason 付きで DONE にしたあと、check done は同一チェックリストならスキップし、新規 - [ ] 追記で再検出する
+# E2E: links 経由 PR を doneReason 付きで DONE にしたあと、pending --plan の waiting は同一チェックリストならスキップし、新規 - [ ] 追記で再検出する
 PR_E2E="$WORK/pr-e2e-board"
 mkdir -p "$PR_E2E"
 jq '.[0].data' <<<"$out_10_ok" >"$PR_E2E/issue-10.json"
@@ -457,10 +451,10 @@ fi
 exit 1
 EOF
 chmod +x "$PR_GH_BIN/gh"
-e2e_same="$(PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" check done --board "$PR_E2E")"
-check "Issue#122 E2E: links 由来でも doneReason+digest 一致なら check done は再警告しない" "$e2e_same" "issue-10" no
-e2e_added="$(PR10_APPEND=1 PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" check done --board "$PR_E2E")"
-check "Issue#122 E2E: links が CLEAR されても donePrUrls により新規 - [ ] 追記を check done が再検出する" "$e2e_added" "issue-10: https://github.com/acme/app/pull/10 に未チェック項目が 2 件残っている" yes
+e2e_same="$(PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" board pending --board "$PR_E2E" --plan | jq -r '.waiting[].items[]')"
+check "Issue#122 E2E: links 由来でも doneReason+digest 一致なら waiting は再警告しない" "$e2e_same" "issue-10" no
+e2e_added="$(PR10_APPEND=1 PATH="$PR_GH_BIN:$PATH" python3 -B "$YT" board pending --board "$PR_E2E" --plan | jq -r '.waiting[].items[]')"
+check "Issue#122 E2E: links が CLEAR されても donePrUrls により新規 - [ ] 追記を waiting が再検出する" "$e2e_added" "issue-10: https://github.com/acme/app/pull/10 に未チェック項目が 2 件残っている" yes
 
 echo '{"issue-10": {"ask": "完了（補足追記）"}}' >"$WORK/done-10-ask.json"
 out_10_ask="$(python3 -B "$YT" board writes --board "$PR_E2E" --changes "$WORK/done-10-ask.json")"
@@ -514,11 +508,6 @@ insp_out="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "htt
 check "P1: github inspect-pr が版・CI 集計・未チェック項目・diffSha256・patchId を 1 発で返す" \
   "$(jq -r '.[0] | "\(.headRefOid)|\(.checks.passed)|\(.checks.failed)|\(.checks.pending)|\(.uncheckedChecklist | length)|\((.patchId | length) == 40)|\((.diffSha256 | length) == 64)"' <<<"$insp_out")" \
   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|1|1|1|1|true|true" yes
-
-insp_nodiff="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr --no-diff "acme/app#77")"
-check "P1: github inspect-pr --no-diff は diffSha256/patchId を省略して slug 形式も受理する" \
-  "$(jq -r '.[0] | "\(.number)|\(has("patchId"))|\(has("diffSha256"))"' <<<"$insp_nodiff")" \
-  "77|false|false" yes
 
 insp_bad="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "not-a-pr" 2>&1; echo "exit=$?")"
 check "P1: github inspect-pr は不正参照で終了コード 1 を返す" "$insp_bad" "exit=1" yes
@@ -580,7 +569,7 @@ check "P1 R2: --receipt 無しではボード上の古い unverified _receipt �
 rcpt_fresh="$(python3 -B "$YT" check missing --board "$WAIT_BOARD" --receipt "$WORK/fresh-receipt.json" --expected-sources "GitHub" 2>&1)"
 check "P1 R2: --receipt 指定時は今回の ok レシートが優先され未確認誤検知しない" "$rcpt_fresh" "未確認の発生源: GitHub" no
 
-# --- v5.0.0: domain と stopReason (scope / release_deploy 含む) の保存、choiceBindings 廃止エラーの検証 ---
+# --- v5.0.0: domain と stopReason (scope / release_deploy 含む) の保存 ---
 V5_DOM_DIR="$WORK/v5-dom-board"
 mkdir -p "$V5_DOM_DIR"
 v5_dom_out="$(python3 -B "$YT" board writes --board "$V5_DOM_DIR" --changes - <<'EOF'
@@ -593,8 +582,6 @@ check "v5.0.0: board writes が domain (release_deploy) と stopReason (scope) �
 v5_bad_dom="$(echo '{"rel-acme-2": {"column": "you", "title": "不正dom", "ask": "?", "domain": "unknown_dom", "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$V5_DOM_DIR" --changes - 2>&1; echo "exit=$?")"
 check "v5.0.0: 不正な domain は board writes で exit 1 になる" "$v5_bad_dom" "exit=1" yes
 
-v5_cb_dep="$(echo '{"rel-acme-3": {"column": "you", "title": "廃止CB", "ask": "?", "choices": ["マージ"], "choiceBindings": {"マージ": {"action": "merge", "target": "acme/app#1"}}, "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$V5_DOM_DIR" --changes - 2>&1; echo "exit=$?")"
-check "v5.0.0: 廃止された choiceBindings を渡すと domain/stopReason への移行案内を出して exit 1 になる" "$v5_cb_dep" "choiceBindings は v5.0.0 で廃止されました" yes
 
 echo '{"issue-P1": {"ask": "新質問", "detail": "新本文", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/ask-change.json"
 
@@ -611,12 +598,13 @@ check "Issue#143: ルートが配列の JSON を含む --board は fail-closed�
 ISO_BOARD="$WORK/iso-board"
 mkdir -p "$ISO_BOARD"
 cat >"$ISO_BOARD/pr-subsec.json" <<'EOF'
-{"title":"Subsec","no":1,"column":"you","ask":"どうする？","reply":"進める","repliedAt":"2026-12-12T00:00:00.500Z","handledAt":"2026-12-12T00:00:00Z","forwardedAt":"2026-12-12T09:00:00.500+09:00"}
+{"title":"Subsec","no":1,"column":"you","ask":"どうする？","reply":"進める","repliedAt":"2026-12-12T00:00:00.500Z","handledAt":"2026-12-12T00:00:00Z"}
 EOF
-iso_pend="$(python3 -B "$YT" board pending --board "$ISO_BOARD")"
-check "Issue#143: repliedAt(.500Z) > handledAt(Z) を未処理返事として検出する" "$iso_pend" "pr-subsec" yes
-iso_plan="$(python3 -B "$YT" board pending --board "$ISO_BOARD" --plan)"
-check "Issue#143: forwardedAt(+09:00) == repliedAt(.500Z) を配送済みとして扱う" "$(jq -r '.alreadyForwarded | length' <<<"$iso_plan")" "1" yes
+check "Issue#143: repliedAt(.500Z) > handledAt(Z) を未処理返事として検出する" \
+  "$(python3 -B "$YT" board pending --board "$ISO_BOARD" --plan | jq -r '.items | map(.id) | join(",")')" "pr-subsec" yes
+jq -c '. + {"forwardedAt":"2026-12-12T09:00:00.500+09:00"}' "$ISO_BOARD/pr-subsec.json" >"$ISO_BOARD/pr-subsec.json.new" && mv "$ISO_BOARD/pr-subsec.json.new" "$ISO_BOARD/pr-subsec.json"
+check "Issue#143: forwardedAt(+09:00) == repliedAt(.500Z) を配送済みとして扱う" \
+  "$(python3 -B "$YT" board pending --board "$ISO_BOARD" --plan | jq -r '.items | length')" "0" yes
 
 echo '{"pr-subsec": {"rank": 1, "rankReason": "最優先"}}' >"$WORK/order-only.json"
 order_err_file="$WORK/order-only.err"
@@ -771,8 +759,8 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
         f.write(json.dumps({"type": "assistant", "message": {"id": f"msg_{i}", "content": []}}) + "\n")
 ' "$WORK/v340-100turns.jsonl"
 v340_plan="$(python3 -B "$YT" board pending --board "$WORK/v340-board" --plan)"
-check "v3.4.0: board pending --plan が ON HOLD 件数・セッション一覧を返す" \
-  "$(jq -r '[has("sessionHealth"), .onHoldCount, .onHoldSessions[0].session] | join("|")' <<<"$v340_plan")" \
+check "v3.4.0: board pending --plan が ON HOLD のセッション一覧を返す" \
+  "$(jq -r '[has("sessionHealth"), (.onHoldSessions | length), .onHoldSessions[0].session] | join("|")' <<<"$v340_plan")" \
   "false|1|session_hold_abc" yes
 
 if command -v node >/dev/null 2>&1; then
@@ -806,7 +794,7 @@ for i in range(1, 61):
         "detail": det,
         "choices": ch,
         "recommendedChoice": "進める",
-        "askVersion": compute_ask_version(det, ch, None),
+        "askVersion": compute_ask_version(det, ch),
         "rank": i,
         "rankReason": f"優先度 {i}",
         "no": i,
@@ -1014,9 +1002,6 @@ check "pending --plan が待ち先の照合で、参照先が DONE になった 
 echo '{"issue-acme-20": {"choices": ["始める", "やらない"], "choiceWork": {"始める": "deploy"}}}' >"$WORK/cw-bad.json"
 check "board writes が choiceWork に build / decide / pr-fix 以外を書くと止まる" \
   "$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/cw-bad.json" --max-age-minutes 0 2>&1; echo "exit=$?")" "exit=1" yes
-echo '{"pr-acme-app-30": {"column": "you", "url": "https://github.com/acme/app/pull/30", "title": "PR 30", "ask": "?", "choices": ["マージする", "やらない"], "choiceBindings": {"マージする": {"action": "merge", "target": "acme/app#30"}}, "choiceWork": {"マージする": "pr-fix"}}}' >"$WORK/cw-both.json"
-check "board writes が同じ選択肢を choiceBindings と choiceWork の両方に書くと止まる" \
-  "$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/cw-both.json" 2>&1; echo "exit=$?")" "exit=1" yes
 
 echo '{"issue-acme-20": {"column": "waiting", "ask": "作業のセッションが進める", "waitFor": "session_w20 の報告", "detail": "", "handled": true}, "chat-new-1": {"title": "新規", "column": "you", "ask": "?", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/lt-changes.json"
 lt_full="$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/lt-changes.json" --now 2026-12-10T02:00:00Z --max-age-minutes 0)"
@@ -1039,9 +1024,6 @@ check "board-guard は file_path の中身に返事の欄があれば止める�
 echo '{"issue-acme-20": {"url": "https://github.com/acme/app/issues/99", "work": "acme/app#99"}}' >"$WORK/cw-retarget.json"
 check "board writes は作業のセッションへ回す返事が残る項目の対象（url・work）を handled なしで変えられない" \
   "$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/cw-retarget.json" --max-age-minutes 0 2>&1; echo "exit=$?")" "exit=1" yes
-echo '{"issue-acme-20": {"choiceBindings": {"始める": {"action": "merge", "target": "acme/app#20"}}}}' >"$WORK/cw-addcb.json"
-check "board writes は choiceWork の選択肢に、あとから choiceBindings だけを足す更新も止める" \
-  "$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/cw-addcb.json" --max-age-minutes 0 2>&1; echo "exit=$?")" "exit=1" yes
 LT2="$WORK/light-board2"
 mkdir -p "$LT2"
 cat >"$LT2/issue-acme-40.json" <<'EOF'
@@ -1080,11 +1062,9 @@ EOF
 cat >"$CW/pr-acme-app-62.json" <<'EOF'
 {"title":"PR 62","column":"waiting","waitFor":"acme/app#62 のレビュー","ask":"待ち","reply":"","replyNote":"催促して","repliedAt":"2026-12-01T01:00:00Z","handledAt":"","forwardedAt":"2026-12-01T01:00:00Z","replies":[{"repliedAt":"2026-12-01T01:00:00Z","reply":"","replyNote":"催促して","state":""}]}
 EOF
-cw_plan="$(YOUR_TURN_STATE_DIR="$WORK/cw-state" python3 -B "$YT" board pending --board "$CW" --plan --include-forwarded)"
+cw_plan="$(YOUR_TURN_STATE_DIR="$WORK/cw-state" python3 -B "$YT" board pending --board "$CW" --plan)"
 check "pending --plan は補足なしの終わりの答え（やらない・済んだ）を、作業のセッションや choiceWork より先に close_only に回す" \
   "$(jq -r '[.items[] | select(.id=="pr-acme-app-60" or .id=="issue-acme-61") | .route] | join("|")' <<<"$cw_plan")" "close_only|close_only" yes
-check "board writes は「済んだ」「やらない」に choiceBindings を付けた書き込みを止める（閉じる返事を承認にしない）" \
-  "$(echo '{"pr-acme-app-63": {"column": "you", "url": "https://github.com/acme/app/pull/63", "title": "PR 63", "ask": "どうする", "choices": ["済んだ", "見送る"], "choiceBindings": {"済んだ": {"action": "merge", "target": "acme/app#63"}}, "detail": "おすすめ: 見送る\n根拠: `a.py:1`\n読んだもの: a.py"}}' | python3 -B "$YT" board writes --board "$CW" --changes - 2>&1; echo "exit=$?")" "exit=1" yes
 check "board writes は配送済みの WAITING の項目を進めて配送印を消すときも updatedAt を進めない" \
   "$(echo '{"pr-acme-app-62": {"handled": true}}' | python3 -B "$YT" board writes --board "$CW" --changes - 2>/dev/null | jq -r '.[0].data | [has("handledAt"), has("updatedAt")] | map(tostring) | join("|")')" \
   "true|false" yes
@@ -1097,7 +1077,7 @@ check "board writes は推奨の自動補完がある WAITING の項目でも、
   "$(echo '{"pr-acme-app-64": {"handled": true}}' | python3 -B "$YT" board writes --board "$CW" --changes - 2>/dev/null | jq -r '.[0].data | has("updatedAt") | tostring')" "false" yes
 check "pending --plan は close_only の項目に、分岐と停止の宛先に要る reply・session を出す" \
   "$(jq -r '.items[] | select(.id=="pr-acme-app-60") | [.reply, .session] | join("|")' <<<"$cw_plan")" "やらない|session_worker60" yes
-check "board writes は WAITING の項目の返事を進めただけでは updatedAt を進めない（その間のレビューを check woken が取りこぼさない）" \
+check "board writes は WAITING の項目の返事を進めただけでは updatedAt を進めない（その間のレビューを woken_sections が取りこぼさない）" \
   "$(echo '{"pr-acme-app-50": {"handled": true}}' | python3 -B "$YT" board writes --board "$WR" --changes - 2>/dev/null | jq -r '.[0].data | [has("handledAt"), has("updatedAt")] | map(tostring) | join("|")')" \
   "true|false" yes
 
@@ -1218,6 +1198,12 @@ echo '{"title":"返事あり","no":4,"column":"you","ask":"?","reply":"A","repli
 check "pending --plan は項目の項番を no で返す（窓口の報告で項番のリンクを作るため）" \
   "$(python3 -B "$YT" board pending --board "$NB" --plan | jq -r '.items[] | select(.id=="a-4") | .no')" "4" yes
 PLAYBOOKS="$(cd "$(dirname "$0")/../skills/board/playbooks" && pwd)"
+routes="$(sed -n '/^def _classify_route/,/^def /p' "$(dirname "$YT")/yt/board.py" | grep -oE 'return "[a-z_]+"' | grep -oE '[a-z_]+"' | tr -d '"' | sort -u | tr '\n' ' ')"
+routes_missing=""
+for r in $routes; do
+  grep -Eq "^ *\| \`$r\` \|" "$PLAYBOOKS/answer.md" || routes_missing="$routes_missing $r"
+done
+check "answer.md の route の表が board pending --plan の全 route（${routes}）を扱う" "${routes_missing:-none}|$(wc -w <<<"$routes" | tr -d ' ')" "none|5" yes
 check "report_refers_items_by_number_link: 返事の報告（answer.md）が項目を項番のリンクで指す" "$(cat "$PLAYBOOKS/answer.md")" '`#<no>` に `<boardUrl>#<no>` へのリンクを付けた項番のリンク' yes
 check "report_refers_items_by_number_link: 集める回の報告の形（collect.md）が項目を項番のリンクで指す" "$(cat "$PLAYBOOKS/collect.md")" '`#<no>` に `<boardUrl>#<no>` へのリンクを付けた項番のリンク' yes
 # --- v5.0.0: 外への操作の選択肢も choiceBindings 不要で domain/stopReason で書ける ---
@@ -1341,14 +1327,14 @@ EOF
 r291_ms="$(python3 -B "$YT" board mark-sent --board "$R291" --now "$ms_now")"
 r291_plan="$(YOUR_TURN_STATE_DIR="$WORK/r291-state" python3 -B "$YT" board pending --board "$R291" --plan)"
 check "#291: 送ってから書き出しまでに書き直した返事は、mark-sent がその最新の repliedAt でロックし、pending も同じ最新を読む" \
-  "$(jq -r '.[0].data.sentRepliedAt' <<<"$r291_ms")|$(jq -r '[.count, .items[0].replies[-1].reply] | join("|")' <<<"$r291_plan")" \
+  "$(jq -r '.[0].data.sentRepliedAt' <<<"$r291_ms")|$(jq -r '[(.items | length), .items[0].replies[-1].reply] | join("|")' <<<"$r291_plan")" \
   "2026-12-18T02:05:00Z|1|B" yes
 # 1 回目の処理が handled まで書いたあとの書き出し（2 回目の合図）
 jq -c '. + {"sentAt":"2026-12-18T02:06:00Z","sentRepliedAt":"2026-12-18T02:05:00Z","handledAt":"2026-12-18T02:05:00Z"}' "$R291/item-a.json" >"$R291/item-a.json.new" && mv "$R291/item-a.json.new" "$R291/item-a.json"
 r291_ms2="$(python3 -B "$YT" board mark-sent --board "$R291" --now "$ms_now")"
 r291_plan2="$(YOUR_TURN_STATE_DIR="$WORK/r291-state" python3 -B "$YT" board pending --board "$R291" --plan)"
 check "#291: 2 回目の合図では mark-sent も pending も処理済みの返事を飛ばす" \
-  "$(jq -r 'length' <<<"$r291_ms2")|$(jq -r '.count' <<<"$r291_plan2")" "0|0" yes
+  "$(jq -r 'length' <<<"$r291_ms2")|$(jq -r '.items | length' <<<"$r291_plan2")" "0|0" yes
 # 処理中（ロック済み・未 handled）に書き出しより後で書き直された返事は、次の回の mark-sent が新しい repliedAt でロックし直す
 jq -c '. + {"reply":"A","repliedAt":"2026-12-18T02:10:00Z"}' "$R291/item-a.json" >"$R291/item-a.json.new" && mv "$R291/item-a.json.new" "$R291/item-a.json"
 r291_ms3="$(python3 -B "$YT" board mark-sent --board "$R291" --now "$ms_now")"
@@ -1392,7 +1378,7 @@ check "#265-1: 同じ書き出しから作った 2 つの board writes を続け
 # 2) 書き出し内にすでに同じ url を持つ項目がある状態で別 ID を足そうとすると、board writes が警告を出して既存 ID の update に統合する
 c265_coal_err="$WORK/c265-coal.err"
 c265_coal_out="$(python3 -B "$YT" board writes --board "$C265_DIR" --changes - 2>"$c265_coal_err" <<'EOF'
-{"chat-dup-pr10": {"column": "you", "url": "https://github.com/acme/app/pull/10", "title": "PR 10 更新", "ask": "再確認", "detail": "おすすめ: 待つ\n根拠: `a.py:5`\n読んだもの: a.py", "choices": ["待つ"], "rank": 1, "rankReason": "r"}}
+{"chat-dup-pr10": {"column": "you", "url": "https://github.com/acme/app/pull/10", "title": "PR 10 更新", "ask": "確認", "detail": "おすすめ: 待つ\n根拠: `a.py:5`\n読んだもの: a.py", "choices": ["待つ"], "rank": 1, "rankReason": "r"}}
 EOF
 )"
 check "#265-2: 同じ url の項目を新しい別 ID で足そうとすると既存項目（pr-acme-app-10）への update に統合され警告が出る" \
@@ -1615,7 +1601,7 @@ mkdir -p "$V506_REOPEN_SNAP"
 cat >"$V506_REOPEN_SNAP/item-reopened.json" <<'EOF'
 {"title":"再オープン済み","no":40,"column":"you","ask":"確認","detail":"おすすめ: 進める\n根拠: `a.py:1`\n読んだもの: a.py","choices":["進める"],"rank":1,"rankReason":"r","handledAt":""}
 EOF
-BOARD_GUARD_BOARD_ID=b506ro BOARD_GUARD_STATE_DIR="$WORK/guard506ro" python3 -B "$YT" board pending --board "$V506_REOPEN_SNAP" >/dev/null
+BOARD_GUARD_BOARD_ID=b506ro BOARD_GUARD_STATE_DIR="$WORK/guard506ro" python3 -B "$YT" board waiting --board "$V506_REOPEN_SNAP" >/dev/null
 v506_del_act_req="$(jq -nc '{session_id:"b506ro",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/b506ro",db_op:"batch",writes:[{op:"delete",collection:"items",doc_id:"item-reopened"}]}}')"
 v506_del_act_bg="$(BOARD_GUARD_BOARD_ID=b506ro BOARD_GUARD_STATE_DIR="$WORK/guard506ro" python3 -B "$YT" hook board-guard <<<"$v506_del_act_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
 
@@ -1805,7 +1791,7 @@ check "聞かずに進めてよい操作に、迷う操作は作業のセッシ�
 check "埋めた決まりのマージ前の停止と承認待ちが、聞かずに進めてよい操作を除外している" "$(grep -c -e '「聞かずに進めてよい操作」に当たるマージは、そこで止まらずに行う' -e '「聞かずに進めてよい操作」に当たるものを除き、下の「ボードで聞く」でユーザーが承認したときだけ行う' <<<"$na_with")" "2" yes
 check "聞かずに進めてよい操作の該当箇所をそのまま埋める" "$na_with" "    - acme/app の、CI が通った依存更新 PR のマージ" yes
 check "聞かずに進めてよい操作の次のキーと、節の外の同じキーは埋めない" "$(grep -cE '会話の口調|節の外の案' <<<"$na_with")" "0" yes
-# DONE に移しても domain を残し、check done が反映済みの後始末を見られる
+# DONE に移しても domain を残し、pending --plan の waiting が反映済みの後始末を見られる
 RD="$WORK/board-rd"; mkdir -p "$RD"
 echo '{"title":"反映","column":"you","ask":"反映する","domain":"release_deploy","stopReason":"irreversible","detail":"d","choices":["反映する"],"rank":1,"rankReason":"r","handledAt":"","updatedAt":"2026-12-25T00:00:00Z"}' >"$RD/chat-rd.json"
 echo '{"chat-rd": {"column":"done","ask":"反映済み","detail":"本番反映済み"}}' >"$WORK/rd-chg.json"

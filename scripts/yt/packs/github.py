@@ -8,7 +8,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from yt.board_guard import iso_gt
+from yt.util import iso_gt
 
 FULL_HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
 
@@ -443,7 +443,7 @@ def _compute_pr_diff_hashes(owner: str, repo: str, num: str, timeout: float = 60
     return pid, diff_sha256, ""
 
 
-def inspect_pr(ref: str, include_diff: bool = True) -> Dict[str, Any]:
+def inspect_pr(ref: str) -> Dict[str, Any]:
     """PR の版・CI・レビュー・未チェック項目・diffSha256・patch-id を 1 回の照会でまとめて返す。"""
     parsed = parse_pr_ref(ref)
     if parsed is None:
@@ -464,11 +464,7 @@ def inspect_pr(ref: str, include_diff: bool = True) -> Dict[str, Any]:
     from yt.pr_checklist import extract_unchecked_items
 
     unchecked = extract_unchecked_items(str(data.get("body") or ""))
-    patch_id = ""
-    diff_sha256 = ""
-    patch_err = ""
-    if include_diff:
-        patch_id, diff_sha256, patch_err = _compute_pr_diff_hashes(owner, repo, num)
+    patch_id, diff_sha256, patch_err = _compute_pr_diff_hashes(owner, repo, num)
 
     res: Dict[str, Any] = {
         "ref": ref,
@@ -487,11 +483,10 @@ def inspect_pr(ref: str, include_diff: bool = True) -> Dict[str, Any]:
         "checks": _summarize_rollup(data.get("statusCheckRollup")),
         "uncheckedChecklist": unchecked,
     }
-    if include_diff:
-        res["diffSha256"] = diff_sha256
-        res["patchId"] = patch_id
-        if patch_err:
-            res["patchIdError"] = patch_err
+    res["diffSha256"] = diff_sha256
+    res["patchId"] = patch_id
+    if patch_err:
+        res["patchIdError"] = patch_err
     return res
 
 
@@ -502,10 +497,9 @@ def main_github(argv: Optional[List[str]] = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     ip = sub.add_parser("inspect-pr", help="PR の版・CI・レビュー・未チェック項目・patch-id を一括取得")
     ip.add_argument("prs", nargs="+", help="PR URL または owner/repo#番号（複数可）")
-    ip.add_argument("--no-diff", action="store_true", help="gh pr diff / patch-id 計算を省略する")
     args = p.parse_args(argv)
     if args.cmd == "inspect-pr":
-        rows = [inspect_pr(ref, include_diff=not args.no_diff) for ref in args.prs]
+        rows = [inspect_pr(ref) for ref in args.prs]
         print(json.dumps(rows, ensure_ascii=False, indent=2))
         return 1 if any(r.get("error") for r in rows) else 0
     return 2

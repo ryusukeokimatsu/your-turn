@@ -8,6 +8,8 @@ import re
 import sys
 from typing import Any, Dict, List, Optional
 
+from yt.util import parse_iso, parse_tz_arg
+
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 # 自動で差し込まれた札だけの行を、人の発言として数えない。
 REMINDER = re.compile(
@@ -32,35 +34,17 @@ def _typed_by_human(d: Dict[str, Any]) -> bool:
     return bool(kind == "human" and not d.get("textNotTyped") and not d.get("isMeta") and not d.get("isSidechain"))
 
 
-def _parse_tz(raw: str) -> datetime.timezone:
-    s = (raw or "+00:00").strip()
-    if s in ("Z", "z"):
-        return datetime.timezone.utc
-    m = re.fullmatch(r"([+-])(\d{2}):(\d{2})", s)
-    if not m:
-        sys.exit(f"--tz は +09:00 または Z の形で指定してください: {raw}")
-    hh, mm = int(m.group(2)), int(m.group(3))
-    if hh > 23 or mm > 59:
-        sys.exit(f"--tz の時差が範囲外です: {raw}")
-    sign = 1 if m.group(1) == "+" else -1
-    return datetime.timezone(sign * datetime.timedelta(hours=hh, minutes=mm))
-
-
-def _ts_to_local_day(ts: str, tz: datetime.timezone) -> str:
+def _ts_to_local_day(ts: str, tz: datetime.tzinfo) -> str:
     if not ISO_DATE_RE.match(ts):
         return ""
-    try:
-        dt = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    except ValueError:
+    dt = parse_iso(ts)
+    if dt is None:
         return ts[:10]
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.timezone.utc)
     return dt.astimezone(tz).strftime("%Y-%m-%d")
 
 
-def collect_messages(since: str = "", projects_dir: str = "", tz_str: str = "+09:00") -> List[Dict[str, str]]:
+def collect_messages(since: str, projects_dir: str, tz: datetime.tzinfo) -> List[Dict[str, str]]:
     """期間内に人が打った発言を、時刻・セッション・直前の応答の末尾 200 字と一緒に、時刻順で返す。"""
-    tz = _parse_tz(tz_str)
     proj = os.path.expanduser(projects_dir or "~/.claude/projects")
     messages: List[Dict[str, str]] = []
     if not os.path.isdir(proj):
@@ -110,14 +94,15 @@ def collect_messages(since: str = "", projects_dir: str = "", tz_str: str = "+09
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="yt retro messages")
     p.add_argument("--since", default="", help="この日（YYYY-MM-DD、--tz の時刻で）以降の発言を書き出す")
-    p.add_argument("--tz", default="+09:00", help="日を区切る時差。既定は +09:00")
+    p.add_argument("--tz", default="", help="日を区切る時差（例: +09:00 または Z。省略時は実行環境の時差）")
     p.add_argument("--projects", default="", help="セッション記録フォルダ（既定 ~/.claude/projects）")
     p.add_argument("--out", required=True, help="人の発言を JSONL で書き出すファイルパス（リポジトリ外を指定）")
     args = p.parse_args(argv)
     if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
         sys.exit("--since は YYYY-MM-DD で指定してください")
 
-    messages = collect_messages(since=args.since, projects_dir=args.projects, tz_str=args.tz)
+    tz = parse_tz_arg(args.tz)
+    messages = collect_messages(since=args.since, projects_dir=args.projects, tz=tz)
     out_path = os.path.abspath(os.path.expanduser(args.out.strip()))
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -128,7 +113,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         os.chmod(out_path, 0o600)
     except OSError:
         pass
-    print(json.dumps({"since": args.since or "all", "tz": args.tz, "messagesPath": out_path, "messagesCount": len(messages)}, ensure_ascii=False))
+    print(json.dumps({"since": args.since or "all", "tz": args.tz or datetime.datetime.now(tz).isoformat()[-6:], "messagesPath": out_path, "messagesCount": len(messages)}, ensure_ascii=False))
     return 0
 
 

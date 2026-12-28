@@ -12,6 +12,31 @@ WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 export YOUR_TURN_STATE_DIR="$WORK/state"
 FAILED=0
+# 待ちの項目の判定（board pending --plan の waiting が使う woken_sections・done_sections）を、見出しごとに出す
+sections_out() {
+  PYTHONPATH="$(dirname "$YT")" python3 -B - "$@" <<'PY'
+import sys
+from yt import board_check
+from yt.config import pack_enabled
+
+provider = None
+if pack_enabled("github", default=True):
+    from yt.packs import github as github_pack
+
+    provider = github_pack.GitHubBoardProvider()
+board = board_check.load_board(sys.argv[2])
+if sys.argv[1] == "woken":
+    sections = board_check.woken_sections(board, provider)
+else:
+    sections = board_check.done_sections(board, sys.argv[3], provider)
+for i, (title, lines) in enumerate(sections):
+    print(("\n" if i else "") + f"## {title}")
+    if title == "取得できなかったもの":
+        lines = [f"- {x}" for x in lines]
+    print("\n".join(lines) if lines else "なし")
+PY
+}
+
 check() {
   if grep -qF -- "$3" <<<"$2"; then r=yes; else r=no; fi
   if [ "$r" = "$4" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want $4: $3"; echo "$2" | sed 's/^/  got: /'; FAILED=1; fi
@@ -139,7 +164,7 @@ cat >"$WORK/board/items/pr-o-r-5.json" <<EOF
 {"column":"waiting","waitFor":"$U/5 のレビュー","links":["$U/2"],"updatedAt":"2026-12-01T00:00:00"}
 EOF
 
-out="$(python3 -B "$YT" check woken --board "$WORK/board")"
+out="$(sections_out woken "$WORK/board")"
 check "待ち: updatedAt より後の人の approve を挙げる" "$out" "issue-EX-10: $U/2 review alice APPROVED" yes
 check "待ち: 人の PR コメントを挙げる" "$out" "pr-comment carol" yes
 check "待ち: 削除されたユーザー（user: null）でも落ちずに ghost として挙げる" "$out" "pr-comment ghost" yes
@@ -179,7 +204,7 @@ echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/23 の bot の�
 echo '{"state":"open","merged_at":null,"requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_23.json"
 
 echo '{"column":"waiting","waitFor":"https://github.com/o/r/pull/9 がマージされる","links":["https://github.com/o/r/pull/7"],"detail":"前の PR: https://github.com/o/r/pull/8","updatedAt":"2026-12-01T00:00:00Z"}' >"$WORK/board2/items/issue-EX-245.json"
-out="$(python3 -B "$YT" check done --board "$WORK/board2" --today 2026-12-02)"
+out="$(sections_out done "$WORK/board2" 2026-12-02)"
 check "済んだ待ち: 日付を過ぎた会議の待ちを挙げる" "$out" "note-mtg: 2026-12-01 を過ぎた" yes
 check "済んだ待ち: まだ来ていない日付がある待ちは挙げない" "$out" "note-retro" no
 check "済んだ待ち: レビューの依頼先が無いレビュー待ちを挙げる" "$out" "pr-o-r-17: $U/17 にレビューの依頼先が無い" yes
@@ -252,7 +277,7 @@ printf '#!/bin/sh\nexit 1\n' >"$WORK/fail-bin/gh"
 chmod +x "$WORK/fail-bin/gh"
 out_nogh_m="$(YOUR_TURN_CONFIG="$WORK/nogithub-cfg/config.json" PATH="$WORK/fail-bin:$PATH" python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "Slack" --today 2026-12-06)"
 check "packs.github=false 時は missing が PR を取得せず Slack だけ検査する" "$out_nogh_m" "自分の開いている PR" no
-out_nogh_w="$(YOUR_TURN_CONFIG="$WORK/nogithub-cfg/config.json" PATH="$WORK/fail-bin:$PATH" python3 -B "$YT" check woken --board "$WORK/board")"
+out_nogh_w="$(YOUR_TURN_CONFIG="$WORK/nogithub-cfg/config.json" PATH="$WORK/fail-bin:$PATH" sections_out woken "$WORK/board")"
 check "packs.github=false 時は woken が gh 失敗せず なし を返す" "$out_nogh_w" "人の動きがあった待ちの項目" yes
 
 # 5. Issue #74: WAITING 読み直し拡充（owner/repo#N、ボード項目 ID、セッション ID、CI 通過）
@@ -279,7 +304,7 @@ echo '{"state":"closed","merged_at":"2026-12-09T00:00:00Z","requested_reviewers"
 echo '{"state":"open","merged_at":null,"requested_reviewers":[],"requested_teams":[]}' >"$WORK/fx/repos_o_r_pulls_75.json"
 echo '[{"bucket":"pass","state":"SUCCESS"},{"bucket":"skipping","state":"SKIPPED"}]' >"$WORK/fx/checks_o_r_75.json"
 
-out74="$(python3 -B "$YT" check done --board "$WORK/board74" --today 2026-12-10)"
+out74="$(sections_out done "$WORK/board74" 2026-12-10)"
 check "Issue#74: owner/repo#N 形式のマージ済み PR を拾う" "$out74" "wait-slug-pr: https://github.com/o/r/pull/74 merged" yes
 check "Issue#74: CI 通過済みの待ち項目を拾う" "$out74" "wait-ci-pr: https://github.com/o/r/pull/75 の CI が通過" yes
 check "Issue#74: 参照先ボード項目が DONE の待ちを拾う" "$out74" "wait-ref-done: 参照先 issue-done-ref が DONE" yes
@@ -303,7 +328,7 @@ EOF
 cat >"$WORK/board74/wait-issue-only.json" <<'EOF'
 {"column":"waiting","waitFor":"o/r#999 の仕様確定待ち"}
 EOF
-out74_reg="$(python3 -B "$YT" check done --board "$WORK/board74" --today 2026-12-10)"
+out74_reg="$(sections_out done "$WORK/board74" 2026-12-10)"
 check "Issue#74 回帰: 非ASCII入り項目IDを途中切断して不在誤判定しない" "$out74_reg" "wait-ja-ref" no
 check "Issue#74 回帰: 非PR文脈の owner/repo#N で pulls API 取得失敗を出さない" "$out74_reg" "pull/999" no
 
@@ -340,13 +365,13 @@ echo '{"state":"closed","closed_at":"2026-12-11T00:00:00Z"}' >"$WORK/fx/repos_o_
 for f in pulls_176_reviews pulls_176_comments issues_176_comments; do echo '[]' >"$WORK/fx/repos_o_r_$f.json"; done
 echo '[{"user":{"login":"dana","type":"User"},"created_at":"2026-12-11T01:00:00Z","html_url":"https://h/ic177"}]' >"$WORK/fx/repos_o_r_issues_177_comments.json"
 
-out176_w="$(python3 -B "$YT" check woken --board "$WORK/board176")"
-check "Issue#176: ON HOLD の GitHub Issue に保留時刻より後の人のコメントがあれば check woken が挙げる" \
+out176_w="$(sections_out woken "$WORK/board176")"
+check "Issue#176: ON HOLD の GitHub Issue に保留時刻より後の人のコメントがあれば woken_sections が挙げる" \
   "$out176_w" "issue-o-r-177: https://github.com/o/r/issues/177 issue-comment dana" yes
 
-out176_d="$(python3 -B "$YT" check done --board "$WORK/board176" --today 2026-12-15)"
-check "Issue#176: ON HOLD のマージ済み PR を check done が挙げる" "$out176_d" "pr-o-r-176: https://github.com/o/r/pull/176 merged" yes
-check "Issue#176: ON HOLD のクローズ済み GitHub Issue を check done が挙げる" "$out176_d" "issue-o-r-177: https://github.com/o/r/issues/177 closed" yes
+out176_d="$(sections_out done "$WORK/board176" 2026-12-15)"
+check "Issue#176: ON HOLD のマージ済み PR を done_sections が挙げる" "$out176_d" "pr-o-r-176: https://github.com/o/r/pull/176 merged" yes
+check "Issue#176: ON HOLD のクローズ済み GitHub Issue を done_sections が挙げる" "$out176_d" "issue-o-r-177: https://github.com/o/r/issues/177 closed" yes
 check "Issue#176: 14 日以上動きのない ON HOLD 項目を長期保留として挙げる" "$out176_d" "pr-o-r-176: 2026-12-01 から 14 日経過" yes
 check "Issue#176: 14 日未満の ON HOLD 項目は長期保留に挙げない" "$out176_d" "issue-o-r-177: 2026-12-10 から" no
 check "Issue#176: ON HOLD に紐づくセッション ID を確認対象として挙げる" "$out176_d" "pr-o-r-176: session_hold_176" yes
@@ -361,7 +386,7 @@ check "userAction が残る WAITING の項目を missing に出す" "$out_ua" "�
 check "userAction を ask に書いた TODO の項目は出さない" "$out_ua" "pr-o-r-91" no
 check "userAction が ask に無い TODO の項目を missing に出す" "$out_ua" "人の操作が TODO に無い: pr-o-r-92" yes
 
-# --- #313: 反映済み（DONE の release_deploy）なのに定型の投稿操作が済んでいない項目を check done が出す ---
+# --- #313: 反映済み（DONE の release_deploy）なのに定型の投稿操作が済んでいない項目を done_sections が出す ---
 mkdir -p "$WORK/board313" "$WORK/cfg313-with" "$WORK/cfg313-none"
 printf '## 優先する規則\n- 定型の投稿操作: リリース手順の完了リアクションと定型の通知\n' >"$WORK/cfg313-with/profile.md"
 printf '## 優先する規則\n- 委任の強さ: 標準\n' >"$WORK/cfg313-none/profile.md"
@@ -371,14 +396,14 @@ echo '{"column":"done","domain":"release_deploy","doneBy":"user","detail":"反�
 echo '{"column":"done","domain":"pr_merge","detail":"マージ済み"}' >"$WORK/board313/chat-merge.json"
 echo '{"column":"done","domain":"release_deploy","detail":"リリース中止\n定型操作: 不要"}' >"$WORK/board313/chat-rel-skip.json"
 echo '{"column":"done","domain":"release_deploy","detail":"「定型操作: 済み」はまだ書けない。通知に失敗"}' >"$WORK/board313/chat-rel-fail.json"
-out313="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg313-with" python3 -B "$YT" check done --board "$WORK/board313" --today 2026-12-25)"
+out313="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg313-with" sections_out done "$WORK/board313" 2026-12-25)"
 check "#313: 定型操作が未実施の反映済み項目を出す" "$out313" "- chat-rel-todo: 反映済みなのに定型の投稿操作（リリース手順の完了リアクションと定型の通知）" yes
 check "#313: 「定型操作: 済み」がある項目は出さない" "$out313" "chat-rel-done" no
 check "#313: ユーザーが DONE にした項目は出さない" "$out313" "chat-rel-user" no
 check "#313: 反映でない項目は出さない" "$out313" "chat-merge" no
 check "#313: 「定型操作: 不要」と書いた項目は出さない" "$out313" "chat-rel-skip" no
 check "#313: 文中に印の文字列があるだけの項目は出す" "$out313" "- chat-rel-fail:" yes
-out313_none="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg313-none" python3 -B "$YT" check done --board "$WORK/board313" --today 2026-12-25)"
+out313_none="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg313-none" sections_out done "$WORK/board313" 2026-12-25)"
 check "#313: 優先規則に定型の投稿操作が無ければ見出しごと出さない（今と同じ出力）" "$out313_none" "定型の投稿操作" no
 
 exit "$FAILED"

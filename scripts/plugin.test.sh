@@ -216,8 +216,6 @@ SETUP_MD="$ROOT/skills/setup/SKILL.md"
 check "setup に Recommended 付きの 3 問（使う連携・止まる所・Auto Mode）、聞かずに既定値で書く項目、自己点検 yt.py setup check がある" \
   "$(grep -c 'AskUserQuestion' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '(Recommended)' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=4)?"yes":"no"}')-$(grep -c 'defaultMode.*auto' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '会話の口調' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=2)?"yes":"no"}')" "yes-yes-yes-yes-yes-yes"
 RETRO="$ROOT/skills/retro/SKILL.md"
-check "現行の文書・スキルが、廃止した集計（retro reversals・正規表現の watch・振り返りの促し・撤回判定ウィンドウ）を案内していない" \
-  "$(grep -rnE 'retro reversals|--signal watch|--seed-id|insights --nudge|撤回判定ウィンドウ|振り返りの促し|Reversal window' "$ROOT/README.md" "$ROOT/README.en.md" "$ROOT/CONTRIBUTING.md" "$ROOT/CLAUDE.md" "$ROOT/docs" "$ROOT/skills" "$ROOT/.github" 2>/dev/null | wc -l | tr -d ' ')" "0"
 check "retro が、承認境界を広げる案に failed_autonomy 0 件と失敗の検出方法を求めている" \
   "$(grep -c '`failed_autonomy` が 0 件であることと、失敗を検出する方法' "$RETRO" 2>/dev/null)" "1"
 skills_list="$(python3 -B -c 'import os, sys; root=os.path.join(sys.argv[1],"skills"); print(" ".join(sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root,d)))))' "$ROOT")"
@@ -507,23 +505,6 @@ check "CDPATH=. 環境での相対パス実行（check-skills.sh・check-third-p
 
 # --- スキル整合性検査
 check "check-skills.sh が通る" "$(bash "$ROOT/scripts/check-skills.sh" >/dev/null 2>&1 && echo ok || echo ng)" "ok"
-
-# --- v3.4.1: 廃止した旧交代条件（応答 80 回）の残存禁止
-doc_code_sync="$(python3 -B - "$ROOT" "$WORK" <<'PY'
-import os, sys
-root = sys.argv[1]
-errs = []
-for base in ("skills", "docs"):
-    for dirpath, _, files in os.walk(os.path.join(root, base)):
-        for fn in files:
-            if fn.endswith(".md"):
-                p = os.path.join(dirpath, fn)
-                if "応答 80 回" in open(p, encoding="utf-8").read():
-                    errs.append("stale-80:" + os.path.relpath(p, root))
-print(",".join(errs) if errs else "ok")
-PY
-)"
-check "skills/・docs/ に旧交代条件が残っていない" "$doc_code_sync" "ok"
 
 # --- Claude CLI が手元にあれば公式バリデータも通す
 CLAUDE_BIN=""

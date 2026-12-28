@@ -602,7 +602,8 @@ nta.trigger("input");
 __buttons(noRow, "Save reply")[0].trigger("click");
 var pNo = __PATCHES[__PATCHES.length - 1];
 __assert("補足に「済んだ。」だけを書いた返事は、Already done を選んだのと同じ reply で保存する", [pNo.id, pNo.patch.reply, pNo.patch.replyNote].join("|"), "note-only|済んだ|");
-__DOCS["hub-done"] = {title: "窓口が閉じた", column: "done", ask: "d", doneBy: "user", reply: "やらない", repliedAt: "2026-12-01T00:00:00Z", handledAt: "2026-12-01T00:00:00Z", updatedAt: nowIso};
+__DOCS["hub-done"] = {title: "窓口が閉じた", column: "done", ask: "d", doneBy: "user", reply: "やらない", repliedAt: "2026-12-01T00:00:00Z", handledAt: "2026-12-01T00:00:00Z", updatedAt: nowIso,
+  replies: [{repliedAt: "2026-12-01T00:00:00Z", reply: "やらない", replyNote: ""}]};
 __emitSnap();
 var hdRow = __BY_ID["col-done"].children.filter(function(li){ return li.textContent.indexOf("窓口が閉じた") >= 0; })[0];
 __assert("DONE の項目には旧画面即時完了用の Back to TODO を出さない", __buttons(hdRow, "Back to TODO").length, "0");
@@ -1050,10 +1051,10 @@ __assert("onstatus_failed_keeps_replied: onStatus の failed で理由を出し�
   [typeof statusCb, __cState("s-1"), /refused/.test(__BY_ID["status"].textContent)].join("|"), "function|free|0|1|1|false|true");
 __ROOM.sendToClaudeSession = origSend2;
 
-// 旧版のページが付けた印（handled の前に残った sentAt）: PROCESSING に出たまま。窓口の次の回（合図か「答えた」）の pending が読む。
-__DOCS = {"m-1": {title: "旧版の印", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T09:00:00Z", handledAt: "", sentAt: "2026-12-10T09:01:00Z", sentRepliedAt: "2026-12-10T09:00:00Z", updatedAt: pNow}};
+// 途中で止まった回の印（handled の前に残った sentAt）: PROCESSING に出たまま。窓口の次の回（合図か「答えた」）の pending が読む。
+__DOCS = {"m-1": {title: "残った印", column: "you", rank: 1, rankReason: "r", ask: "?", choices: ["A"], reply: "A", repliedAt: "2026-12-10T09:00:00Z", handledAt: "", sentAt: "2026-12-10T09:01:00Z", sentRepliedAt: "2026-12-10T09:00:00Z", updatedAt: pNow}};
 __emitSnap();
-__assert("legacy_page_lock_shows_processing: 旧版の印が残った項目は PROCESSING に出て、ページは印を消さない",
+__assert("stale_lock_shows_processing: 途中で止まった回の印が残った項目は PROCESSING に出て、ページは印を消さない",
   __sepsOf("PROCESSING").length + "|" + __DOCS["m-1"].sentAt, "1|2026-12-10T09:01:00Z");
 
 // Undo reply と Save reply も sentAt・sentRepliedAt を書かない（古い印が残っていても消さず、窓口の mark-sent に任せる）。

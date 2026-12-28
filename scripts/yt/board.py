@@ -2,11 +2,11 @@
 """YOUR TURN!!! の項目を、書き出したフォルダから読み、窓口が毎回する定形の処理を行う。board の手順から呼ぶ。
 
 使い方:
-  yt board pending --board <フォルダ>
-      まだ進めていない返事を、古い順に 1 行 1 件で出す。列は、項目の ID、repliedAt、選んだ答え、補足、
-      返事をしたときの state。補足の改行は「⏎」にする。
+  yt board pending --board <フォルダ> --plan
+      まだ進めていない返事のある項目を、古い順に、進め方（route）と次の一手に要る欄を付けた JSON で出す。
       進めていない返事は、repliedAt があり、handledAt がそれより前か、無い項目の返事である。
       履歴（replies）のうち repliedAt が handledAt より後のものを出し、履歴の無い項目は reply・replyNote を出す。
+      待ちの項目のうち動かす判断が要るもの（waiting）と、ON HOLD の項目のセッション（onHoldSessions）も出す。
   yt board waiting --board <フォルダ>
       WAITING の項目を、1 行 1 件（項目の ID、ask、waitFor）で出す。updatedAt の新しい順。
   yt board writes --board <フォルダ> --changes <ファイル> [--now <ISO 8601>]
@@ -15,7 +15,7 @@
       source・state・work・url・title は、書き込みに入れないので、いまの値のまま残る（書き出したあとに届いた
       返事を消さないため）。column か ask が書き出しの値から変わるときは、CLEAR の欄を、変更に書かなければ空にする（前の聞き方の欄を残さないため）。ただし、
       column も waitFor も書かなければ、waitFor は書き込まない（今の値が残る）。DONE に移すときは、domain を書かなければ今の値を残す
-      （check done が反映済みの項目の後始末を見るため）。column も ask も変わらなければ、
+      （pending --plan の waiting が反映済みの項目の後始末を見るため）。column も ask も変わらなければ、
       変更に書いた欄だけを書き込む。書き出しに無い ID は、set で新しく作る。
       updatedAt は --now（無ければ今の時刻）。ただし、既存の項目に rank と rankReason（TODO の並べる順と、その理由）
       だけを書く変更では、updatedAt を書き込まない（並べ直しで、待っている長さの目安を消さないため）。
@@ -39,7 +39,7 @@
   yt board receipt --board <フォルダ> --sources <ファイル> [--now <ISO 8601>] [--html-synced] [--out <フォルダ>]
       収集の証跡（レシート: どの発生源をいつ確認し、何件見つけ、何件載せたか、未確認の理由は何か）を、
       ボードの _receipt 文書として書き出す JSON を出力する。
-  yt board hub set <ID> | hub show
+  yt board hub set <ID>
   yt board brief dispatch --spec <ファイル> | brief forward --item <ID> --file <ファイル> | brief retarget  [--hub <ID>]
       窓口の ID を記録し、作業のセッションへの連絡文をその ID で組み立てる（詳細は board_brief.py）。
   yt board html-status --board <フォルダ>
@@ -52,7 +52,6 @@
 """
 import argparse
 import datetime
-import glob
 import hashlib
 import json
 import math
@@ -71,15 +70,12 @@ from yt.board_guard import (
     POST_ASK_RE,
     VALID_DOMAINS,
     VALID_STOP_REASONS,
-    _parse_iso_epoch,
-    iso_ge,
-    iso_gt,
     save_board_snapshot_for_guard,
     specific_target_url,
     user_action_problem,
     validate_write_docs,
 )
-from yt.config import config_paths, resolve_board_id
+from yt.config import config_paths, plugin_version, resolve_board_id
 from yt.decisions import compute_ask_version, sync_board_decisions
 from yt.pr_checklist import (
     PrBodyFetcher,
@@ -91,16 +87,17 @@ from yt.pr_checklist import (
     github_pack_enabled,
     unchecked_digest,
 )
+from yt.util import iso_ge, iso_gt, iter_board_docs, json_files, parse_iso_epoch, parse_tz_arg, read_json_doc
 
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "holdAt": "", "doneBy": "",
          "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [],
          "rank": None, "rankReason": "",
-         "stopReason": "", "domain": "", "choiceBindings": None, "choiceWork": None, "recommendedChoice": "", "askVersion": ""}
+         "stopReason": "", "domain": "", "choiceWork": None, "recommendedChoice": "", "askVersion": ""}
 # choiceWork: 選ぶと作業のセッションで work スキルの手順書を進める選択肢（{"<選択肢>": "build" | "decide" | "pr-fix"}）。
 # push のあとにレビュー・CI の往復がある作業を、窓口やサブエージェントで途切れさせないため（pending --plan の dispatch_session）。
 WORK_PLAYBOOKS = ("build", "decide", "pr-fix")
 # userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
-FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "undoneReplies", "sentAt", "sentRepliedAt", "askVersion", "userAfter", "userMovedAt", "no", "choiceBindings"}
+FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "undoneReplies", "sentAt", "sentRepliedAt", "askVersion", "userAfter", "userMovedAt", "no"}
 # no: 項目の項番。board writes が新しい項目（と項番の無い既存の項目）にだけ振り、変更からは書かない（並べ替えや書き換えで変わらないため）。
 # 振った最後の番号は SEQ_ID の文書の lastNo に残す（DONE の退避で items から消えた項目の番号を振り直さないため）。
 SEQ_ID = "_seq"
@@ -189,33 +186,20 @@ def _assign_numbers(board, out):
     return assigned
 
 
-def _walk_json_files(folder):
-    if not folder or not os.path.isdir(folder):
-        sys.exit(f"{folder}: ボードのフォルダが見つからない。read_db で書き出し直す")
-    found = []
-
-    def _onerror(err):
-        raise err
-
-    try:
-        for root, dirs, files in os.walk(folder, onerror=_onerror):
-            dirs.sort()
-            for fn in sorted(files):
-                if fn.endswith(".json"):
-                    found.append(os.path.join(root, fn))
-    except OSError as e:
-        sys.exit(f"{folder}: ボードのフォルダを読めない（{e}）。read_db で書き出し直す")
-    found.sort()
-    return found
-
-
 def _iso_sort_key(val):
     s = str(val or "")
-    ep = _parse_iso_epoch(s)
+    ep = parse_iso_epoch(s)
     return (0 if ep is not None else 1, ep if ep is not None else 0.0, s)
 
 
+def _unreadable_export(path, err):
+    # 読めない項目を飛ばすと、その ID の書き込みが set になり、保存済みの返事を消す。止めて読み直させる。
+    sys.exit(f"{path}: 読めない（{err}）。read_db で書き出し直す")
+
+
 def _load_board_with_paths(folder):
+    if not folder or not os.path.isdir(folder):
+        sys.exit(f"{folder}: ボードのフォルダが見つからない。read_db で書き出し直す")
     items = {}
     paths = {}
     max_mtime = 0.0
@@ -223,19 +207,11 @@ def _load_board_with_paths(folder):
         max_mtime = os.path.getmtime(folder)
     except OSError:
         pass
-    for path in _walk_json_files(folder):
+    for item_id, item, path in iter_board_docs(folder, on_error=_unreadable_export):
         try:
             max_mtime = max(max_mtime, os.path.getmtime(path))
-            with open(path, encoding="utf-8") as f:
-                item = json.load(f)
-        except (OSError, ValueError) as e:
-            # 読めない項目を飛ばすと、その ID の書き込みが set になり、保存済みの返事を消す。止めて読み直させる。
-            sys.exit(f"{path}: 読めない（{e}）。read_db で書き出し直す")
-        if not isinstance(item, dict):
-            sys.exit(f"{path}: JSON のルートがオブジェクトではない。read_db で書き出し直す")
-        if isinstance(item.get("data"), dict):
-            item = item["data"]
-        item_id = os.path.splitext(os.path.basename(path))[0]
+        except OSError as e:
+            _unreadable_export(path, e)
         items[item_id] = item
         paths[item_id] = os.path.abspath(path)
     if os.path.isfile(config_paths()[0]) or os.environ.get("BOARD_GUARD_BOARD_ID") or os.environ.get("BOARD_GUARD_STATE_DIR"):
@@ -267,7 +243,7 @@ def unhandled(item):
         return sorted(
             history,
             key=lambda h: (
-                _parse_iso_epoch(h.get("repliedAt")) if _parse_iso_epoch(h.get("repliedAt")) is not None else float("inf"),
+                parse_iso_epoch(h.get("repliedAt")) if parse_iso_epoch(h.get("repliedAt")) is not None else float("inf"),
                 str(h.get("repliedAt") or ""),
             ),
         )
@@ -338,7 +314,7 @@ def _is_forwarded(item, pending_replies):
 
 
 def _waiting_findings(folder, github_provider=None):
-    """WAITING・ON HOLD の待ち先を照合し、動かす判断が要る項目だけを [{section, items}] で返す（check done・woken と同じ判定）。
+    """WAITING・ON HOLD の待ち先を照合し、動かす判断が要る項目だけを [{section, items}] で返す。
     返事の保存では updatedAt が進まず、外の変化もボードに出ないため、差分読みだけでは拾えない。"""
     from yt import board_check
 
@@ -366,152 +342,120 @@ def _waiting_findings(folder, github_provider=None):
 def pending(args, github_provider=None):
     _best_effort_sync_decisions(args.board)
     items_map, paths_map = _load_board_with_paths(args.board)
-    if getattr(args, "plan", False):
-        include_forwarded = getattr(args, "include_forwarded", False)
-        plan_items = []
-        already_forwarded = []
-        on_hold_count = 0
-        on_hold_sessions = []
-        summary = {"forward_session": 0, "dispatch_session": 0, "close_only": 0, "hold": 0, "handle_in_hub": 0}
-        for item_id, item in items_map.items():
-            if item_id.startswith("_"):
-                continue
-            uh = unhandled(item)
-            if (item.get("column") or "you") == "you" and bool(item.get("hold")) and not uh:
-                on_hold_count += 1
-                h_sids = set(re.findall(r"session_[A-Za-z0-9_-]+", str(item.get("waitFor") or "")))
-                hold_sess = str(item.get("session") or "").strip()
-                if hold_sess:
-                    h_sids.add(hold_sess)
-                for hs in sorted(h_sids):
-                    on_hold_sessions.append({
-                        "id": item_id,
-                        "session": hs,
-                        "title": str(item.get("title") or ""),
-                        "holdAt": str(item.get("holdAt") or ""),
-                        "updatedAt": str(item.get("updatedAt") or ""),
-                    })
-            if not uh:
-                continue
-            route = _classify_route(item, uh)
-            forwarded = _is_forwarded(item, uh)
-            if forwarded and not include_forwarded:
-                already_forwarded.append({
-                    "id": item_id,
-                    "session": str(item.get("session") or ""),
-                    "repliedAt": str(uh[-1].get("repliedAt") or ""),
-                    "forwardedAt": str(item.get("forwardedAt") or ""),
-                })
-                continue
-            latest = uh[-1]
-            latest_st = str(latest.get("state") or "").strip()
-            cur_st = str(item.get("state") or "").strip()
-            latest_av = str(latest.get("askVersion") or "").strip()
-            cur_av = str(item.get("askVersion") or "").strip()
-            is_stale_reply = bool(
-                (latest_st and cur_st and latest_st != cur_st)
-                or (latest_av and cur_av and latest_av != cur_av)
-            )
-            if is_stale_reply and route not in ("close_only", "hold"):
-                route = "handle_in_hub"
-            summary[route] += 1
-            if route != "handle_in_hub" and len(uh) == 1:
-                # 判断の要らない項目は、次の一手に要る欄だけを返す（窓口の文脈を小さく保つ）
-                slim = {"id": item_id, "firstRepliedAt": str(uh[0].get("repliedAt") or ""), "route": route,
-                        "file": paths_map.get(item_id, "")}
-                if _valid_no(item.get("no")):
-                    slim["no"] = item["no"]
-                if route == "close_only":
-                    slim.update({"reply": str(latest.get("reply") or ""), "session": str(item.get("session") or ""),
-                                 "url": str(item.get("url") or "")})
-                if route == "forward_session":
-                    slim.update({"session": str(item.get("session") or ""), "forwarded": forwarded})
-                elif route == "dispatch_session":
-                    slim.update({"playbook": _dispatch_playbook(item, str(latest.get("reply") or "").strip(), latest.get("state") if "state" in latest else None),
-                                 "title": str(item.get("title") or ""), "url": str(item.get("url") or ""),
-                                 "work": str(item.get("work") or ""), "state": str(item.get("state") or ""),
-                                 "reply": str(latest.get("reply") or ""), "replyNote": str(latest.get("replyNote") or "")})
-                plan_items.append(slim)
-                continue
-            detail_full = str(item.get("detail") or "")
-            ask_s = str(item.get("ask") or "")
-            has_ext_post = (
-                str(item.get("domain") or "") == "external_post"
-                or "\n---" in detail_full
-                or (bool(POST_ASK_RE.search(ask_s)) and not bool(BOT_REPLY_ASK_RE.search(ask_s)))
-            )
-            full_detail = getattr(args, "full_detail", False) or has_ext_post
-            detail_limit = 600
-            detail_out = detail_full if (full_detail or len(detail_full) <= detail_limit) else (detail_full[:detail_limit] + "…")
-            plan_entry = {
-                "id": item_id,
-                "firstRepliedAt": str(uh[0].get("repliedAt") or ""),
-                "title": str(item.get("title") or ""),
-                "session": str(item.get("session") or ""),
-                "url": str(item.get("url") or ""),
-                "work": str(item.get("work") or ""),
-                "state": str(item.get("state") or ""),
-                "ask": ask_s,
-                "column": str(item.get("column") or "you"),
-                "waitFor": str(item.get("waitFor") or ""),
-                "choices": item.get("choices") if isinstance(item.get("choices"), list) else [],
-                "recommendedChoice": str(item.get("recommendedChoice") or ""),
-                "detail": detail_out,
-                "file": paths_map.get(item_id, ""),
-                "route": route,
-                "forwarded": forwarded,
-                "replies": [
-                    {
-                        "repliedAt": str(h.get("repliedAt") or ""),
-                        "reply": str(h.get("reply") or ""),
-                        "replyNote": str(h.get("replyNote") or ""),
-                        "state": str(h.get("state") or ""),
-                    }
-                    for h in uh
-                ],
-            }
-            if is_stale_reply:
-                plan_entry["stale"] = True
-            if str(item.get("domain") or "").strip():
-                plan_entry["domain"] = str(item.get("domain")).strip()
-            if str(item.get("stopReason") or "").strip():
-                plan_entry["stopReason"] = str(item.get("stopReason")).strip()
-            if _valid_no(item.get("no")):
-                plan_entry["no"] = item["no"]
-            if not full_detail and len(detail_full) > detail_limit:
-                plan_entry["detailTruncated"] = True
-            if route == "dispatch_session":
-                plan_entry["playbook"] = _dispatch_playbook(item, str(latest.get("reply") or "").strip(), latest.get("state") if "state" in latest else None)
-            plan_items.append(plan_entry)
-        plan_items.sort(key=lambda x: (_iso_sort_key(x["firstRepliedAt"]), x["id"]))
-        for entry in plan_items:
-            entry.pop("firstRepliedAt", None)
-        already_forwarded.sort(key=lambda x: (_iso_sort_key(x["repliedAt"]), x["id"]))
-        on_hold_sessions.sort(key=lambda x: (_iso_sort_key(x.get("holdAt") or x.get("updatedAt") or ""), x["id"]))
-        manifest = {
-            "count": len(plan_items),
-            "alreadyForwardedCount": len(already_forwarded),
-            "alreadyForwarded": already_forwarded,
-            "onHoldCount": on_hold_count,
-            "onHoldSessions": on_hold_sessions,
-            "summary": summary,
-            "items": plan_items,
-            "waiting": _waiting_findings(args.board, github_provider),
-        }
-        json.dump(manifest, sys.stdout, ensure_ascii=False, indent=2)
-        print()
-        return
-
-    rows = []
+    plan_items = []
+    on_hold_sessions = []
     for item_id, item in items_map.items():
         if item_id.startswith("_"):
             continue
-        for h in unhandled(item):
-            rows.append((str(h.get("repliedAt")), item_id, h))
-    for at, item_id, h in sorted(rows, key=lambda r: (_iso_sort_key(r[0]), r[1])):
-        print("\t".join([item_id, at, one_line(h.get("reply")), one_line(h.get("replyNote")), one_line(h.get("state"))]))
-    if not rows:
-        print("進めていない返事はない")
+        uh = unhandled(item)
+        if (item.get("column") or "you") == "you" and bool(item.get("hold")) and not uh:
+            h_sids = set(re.findall(r"session_[A-Za-z0-9_-]+", str(item.get("waitFor") or "")))
+            hold_sess = str(item.get("session") or "").strip()
+            if hold_sess:
+                h_sids.add(hold_sess)
+            for hs in sorted(h_sids):
+                on_hold_sessions.append({
+                    "id": item_id,
+                    "session": hs,
+                    "title": str(item.get("title") or ""),
+                    "holdAt": str(item.get("holdAt") or ""),
+                    "updatedAt": str(item.get("updatedAt") or ""),
+                })
+        if not uh:
+            continue
+        route = _classify_route(item, uh)
+        if _is_forwarded(item, uh):
+            # 作業のセッションへ送り済みの返事は、報告が届くまで窓口では進めない
+            continue
+        latest = uh[-1]
+        latest_st = str(latest.get("state") or "").strip()
+        cur_st = str(item.get("state") or "").strip()
+        latest_av = str(latest.get("askVersion") or "").strip()
+        cur_av = str(item.get("askVersion") or "").strip()
+        is_stale_reply = bool(
+            (latest_st and cur_st and latest_st != cur_st)
+            or (latest_av and cur_av and latest_av != cur_av)
+        )
+        if is_stale_reply and route not in ("close_only", "hold"):
+            route = "handle_in_hub"
+        if route != "handle_in_hub" and len(uh) == 1:
+            # 判断の要らない項目は、次の一手に要る欄だけを返す（窓口の文脈を小さく保つ）
+            slim = {"id": item_id, "firstRepliedAt": str(uh[0].get("repliedAt") or ""), "route": route,
+                    "file": paths_map.get(item_id, "")}
+            if _valid_no(item.get("no")):
+                slim["no"] = item["no"]
+            if route == "close_only":
+                slim.update({"reply": str(latest.get("reply") or ""), "session": str(item.get("session") or ""),
+                             "url": str(item.get("url") or "")})
+            if route == "forward_session":
+                slim["session"] = str(item.get("session") or "")
+            elif route == "dispatch_session":
+                slim.update({"playbook": _dispatch_playbook(item, str(latest.get("reply") or "").strip(), latest.get("state") if "state" in latest else None),
+                             "title": str(item.get("title") or ""), "url": str(item.get("url") or ""),
+                             "work": str(item.get("work") or ""), "state": str(item.get("state") or ""),
+                             "reply": str(latest.get("reply") or ""), "replyNote": str(latest.get("replyNote") or "")})
+            plan_items.append(slim)
+            continue
+        detail_full = str(item.get("detail") or "")
+        ask_s = str(item.get("ask") or "")
+        has_ext_post = (
+            str(item.get("domain") or "") == "external_post"
+            or "\n---" in detail_full
+            or (bool(POST_ASK_RE.search(ask_s)) and not bool(BOT_REPLY_ASK_RE.search(ask_s)))
+        )
+        full_detail = has_ext_post
+        detail_limit = 600
+        detail_out = detail_full if (full_detail or len(detail_full) <= detail_limit) else (detail_full[:detail_limit] + "…")
+        plan_entry = {
+            "id": item_id,
+            "firstRepliedAt": str(uh[0].get("repliedAt") or ""),
+            "title": str(item.get("title") or ""),
+            "session": str(item.get("session") or ""),
+            "url": str(item.get("url") or ""),
+            "work": str(item.get("work") or ""),
+            "state": str(item.get("state") or ""),
+            "ask": ask_s,
+            "column": str(item.get("column") or "you"),
+            "waitFor": str(item.get("waitFor") or ""),
+            "choices": item.get("choices") if isinstance(item.get("choices"), list) else [],
+            "recommendedChoice": str(item.get("recommendedChoice") or ""),
+            "detail": detail_out,
+            "file": paths_map.get(item_id, ""),
+            "route": route,
+            "replies": [
+                {
+                    "repliedAt": str(h.get("repliedAt") or ""),
+                    "reply": str(h.get("reply") or ""),
+                    "replyNote": str(h.get("replyNote") or ""),
+                    "state": str(h.get("state") or ""),
+                }
+                for h in uh
+            ],
+        }
+        if is_stale_reply:
+            plan_entry["stale"] = True
+        if str(item.get("domain") or "").strip():
+            plan_entry["domain"] = str(item.get("domain")).strip()
+        if str(item.get("stopReason") or "").strip():
+            plan_entry["stopReason"] = str(item.get("stopReason")).strip()
+        if _valid_no(item.get("no")):
+            plan_entry["no"] = item["no"]
+        if not full_detail and len(detail_full) > detail_limit:
+            plan_entry["detailTruncated"] = True
+        if route == "dispatch_session":
+            plan_entry["playbook"] = _dispatch_playbook(item, str(latest.get("reply") or "").strip(), latest.get("state") if "state" in latest else None)
+        plan_items.append(plan_entry)
+    plan_items.sort(key=lambda x: (_iso_sort_key(x["firstRepliedAt"]), x["id"]))
+    for entry in plan_items:
+        entry.pop("firstRepliedAt", None)
+    on_hold_sessions.sort(key=lambda x: (_iso_sort_key(x.get("holdAt") or x.get("updatedAt") or ""), x["id"]))
+    manifest = {
+        "onHoldSessions": on_hold_sessions,
+        "items": plan_items,
+        "waiting": _waiting_findings(args.board, github_provider),
+    }
+    json.dump(manifest, sys.stdout, ensure_ascii=False, indent=2)
+    print()
 
 
 def waiting(args):
@@ -527,7 +471,10 @@ def _check_board_freshness(folder: str, changes: dict, max_age_minutes: float) -
     """変更対象に含まれる既存項目の書き出し mtime が古すぎるときは上書き事故を防ぐため止める。"""
     if max_age_minutes <= 0:
         return
-    all_paths = glob.glob(os.path.join(folder, "**", "*.json"), recursive=True)
+    try:
+        all_paths = json_files(folder)
+    except OSError:
+        return
     if not all_paths:
         return
     by_id = {os.path.splitext(os.path.basename(p))[0]: p for p in all_paths}
@@ -557,7 +504,7 @@ def _check_pr_unchecked_before_done(
     """column=done への遷移時、紐づく PR 本文の未チェック項目（- [ ]）を検査する。
     (digest_or_None, pr_urls_list) を返す。
     未チェックあり or PR 本文取得失敗で doneReason が無ければ fail-closed で sys.exit する。
-    取得失敗が 1 件でもあるときは doneUncheckedDigest を記録せず、次回 check done での再確認対象に残す。
+    取得失敗が 1 件でもあるときは doneUncheckedDigest を記録せず、次回の pending --plan の waiting での再確認対象に残す。
     """
     if change.get("doneBy") == "user" or merged_item.get("doneBy") == "user":
         return None, []
@@ -792,8 +739,8 @@ def _extract_waiting_pr_keys(item: dict) -> set:
 def _coalesce_duplicate_new_items(board: dict, changes: dict, quiet: bool = False) -> dict:
     """新規 ID（board に未存在）が既存項目と同じ個別対象 url または稼働中 session を指すとき、重複作成せず既存項目の更新へ合流させる（#265）。
 
-    ただし合流先がすでに TODO（column=you / ON HOLD 含む）で別の問いを出しており、かつ対象 URL・domain・項目種別が食い違うか
-    session のみでの一致・保留中であるときは、既存の問いや保留を暗黙に上書きで消さないようエラーで止めて Q1/Q2 統合を促す。
+    ただし合流先がすでに TODO（column=you / ON HOLD 含む）で別の問いを出しているときは、既存の問いや保留を
+    暗黙に上書きで消さないようエラーで止めて Q1/Q2 統合を促す。
     """
     seen_new_urls = {}
     seen_new_sess = {}
@@ -840,27 +787,11 @@ def _coalesce_duplicate_new_items(board: dict, changes: dict, quiet: bool = Fals
             old_tu = specific_target_url(old_ev.get("url"))
             diff_url = bool(tu and old_tu and tu != old_tu)
             old_kind = _id_kind_prefix(match_id)
-            new_kind = _id_kind_prefix(raw_id)
             if old_col == "you" and old_ask and new_ask and old_ask != new_ask:
-                old_dom = str(old_ev.get("domain") or "").strip()
-                new_dom = str(ch.get("domain") or "").strip()
-                diff_dom = bool(old_dom and new_dom and old_dom != new_dom)
-                hold_unhandled = bool(old_ev.get("hold") is True and "hold" not in ch)
-                is_legacy_chat_patch = bool(
-                    old_kind in ("pr", "issue")
-                    and new_kind == "chat"
-                    and matched_by_url
-                    and not diff_url
-                    and not diff_dom
-                    and not hold_unhandled
-                    and not old_dom
-                    and not new_dom
+                sys.exit(
+                    f"{raw_id}: 同じ対象（{ch.get('url') or ts}）を持つ既存 TODO 項目 {match_id}（現在の ask: {old_ask}）がすでに回答待ちです。"
+                    f"既存の問いを上書きで消さないよう、{match_id} の ask・detail に Q1/Q2 として統合して {match_id} を指定してください"
                 )
-                if not is_legacy_chat_patch:
-                    sys.exit(
-                        f"{raw_id}: 同じ対象（{ch.get('url') or ts}）を持つ既存 TODO 項目 {match_id}（現在の ask: {old_ask}）がすでに回答待ちです。"
-                        f"既存の問いを上書きで消さないよう、{match_id} の ask・detail に Q1/Q2 として統合して {match_id} を指定してください"
-                    )
             elif old_col == "waiting" and not matched_by_url:
                 new_pr_keys = _extract_pr_keys_from_text(str(ch.get("url") or ""))
                 old_pr_keys = _extract_waiting_pr_keys(old_ev)
@@ -956,14 +887,9 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             has_unhandled = bool(old_replied) and (not old_handled or iso_gt(old_replied, old_handled))
             old_ask_s = str(old.get("ask") or "")
             old_det_s = str(old.get("detail") or "")
-            old_cb = old.get("choiceBindings")
-            old_has_cb_ext = isinstance(old_cb, dict) and any(
-                isinstance(bv, dict) and bv.get("action") == "external_post" for bv in old_cb.values()
-            )
             old_has_ext_post = (
                 str(old.get("domain") or "") == "external_post"
                 or "\n---" in old_det_s
-                or old_has_cb_ext
                 or (bool(POST_ASK_RE.search(old_ask_s)) and not bool(BOT_REPLY_ASK_RE.search(old_ask_s)))
             )
             guarded_keys = (
@@ -1021,8 +947,6 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                     f"{item_id}: TODO の項目で column または ask を変える変更に choices がありません（choices が空になります）。"
                     '選択肢を choices に書くか、意図的に空にするときは "choices": [] を明示してください'
                 )
-        if "choiceBindings" in change and change["choiceBindings"] is not None:
-            sys.exit(f"{item_id}: choiceBindings は v5.0.0 で廃止されました（domain と stopReason を指定してください）")
         eff_url_chk = str(change["url"] if "url" in change else ((old or {}).get("url") or "")).strip()
         m_id_pr = re.match(r"^pr-[A-Za-z0-9_.-]+-([1-9][0-9]*)$", item_id)
         m_url_pr = re.search(r"/pull/([1-9][0-9]*)(?:$|[/?#])", eff_url_chk) if eff_url_chk else None
@@ -1091,7 +1015,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         keep_updated_at = is_order_only_input
         data = dict(CLEAR) if moved else {}
         if moved and cleaned.get("column") == "done" and "domain" not in cleaned and (old or {}).get("domain"):
-            # DONE に移しても何の項目だったか（release_deploy など）を残し、check done が反映済みの後始末を見られるようにする
+            # DONE に移しても何の項目だったか（release_deploy など）を残し、pending --plan の waiting が反映済みの後始末を見られるようにする
             data["domain"] = old["domain"]
         data.update(cleaned)
         old = old or {}
@@ -1130,7 +1054,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 data.pop("waitFor", None)
         handled = change.get("handled")
         if handled is not None and not isinstance(handled, bool):
-            if not isinstance(handled, str) or not handled.strip() or _parse_iso_epoch(handled) is None:
+            if not isinstance(handled, str) or not handled.strip() or parse_iso_epoch(handled) is None:
                 sys.exit(f"{item_id}: handled は true または有効な ISO 8601 日時文字列で指定してください（{handled!r}）")
         if handled is True:
             if not old.get("repliedAt"):
@@ -1207,7 +1131,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             if not eff_changed and not handled_changed:
                 continue
             if set(change) <= {"handled", "forwarded"} and (old.get("column") or "you") == "waiting":
-                # WAITING の項目の返事を進めただけでは updatedAt を進めない（check woken が、その間に届いたレビューを取りこぼすため）。
+                # WAITING の項目の返事を進めただけでは updatedAt を進めない（woken_sections が、その間に届いたレビューを取りこぼすため）。
                 data.pop("updatedAt", None)
             if not handled_changed and "handled" not in change and not any(k in data for k in ("ask", "column", "choices")):
                 data.pop("handledAt", None)
@@ -1217,7 +1141,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         out.append({"op": op, "collection": "items", "doc_id": item_id, "data": data})
     assigned = _assign_numbers(board, out)
     if out:
-        now_ep = _parse_iso_epoch(now) if args.now else None
+        now_ep = parse_iso_epoch(now) if args.now else None
         existing_items = {k: v for k, v in board.items() if isinstance(v, dict)}
         reply_lines, hard_problems, soft_problems = validate_write_docs(
             out, now_epoch=now_ep, existing_items=existing_items
@@ -1275,7 +1199,7 @@ def mark_sent(args):
     """
     board = load_board(args.board)
     now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    now_ep = _parse_iso_epoch(now)
+    now_ep = parse_iso_epoch(now)
     if now_ep is None:
         sys.exit(f"mark-sent: --now が有効な ISO 8601 日時ではありません（{now!r}）")
     out = []
@@ -1322,18 +1246,6 @@ def _board_html_sha256() -> str:
         return ""
 
 
-def _plugin_version() -> str:
-    plugin_json = os.path.abspath(os.path.join(_SCRIPTS_DIR, "..", ".claude-plugin", "plugin.json"))
-    try:
-        with open(plugin_json, encoding="utf-8") as f:
-            ver = json.load(f).get("version")
-            if isinstance(ver, str) and ver.strip():
-                return ver.strip()
-    except (OSError, ValueError, AttributeError):
-        pass
-    return ""
-
-
 def html_status(args):
     """書き出したボードの _receipt.htmlSha256 と同梱 board.html のハッシュを比較し、未同期時のみ 1 行出す。"""
     board = load_board(args.board)
@@ -1343,7 +1255,7 @@ def html_status(args):
     old_rc = board.get("_receipt")
     old_sha = str(old_rc.get("htmlSha256") or "").strip() if isinstance(old_rc, dict) else ""
     if old_sha != cur_sha:
-        ver = _plugin_version()
+        ver = plugin_version()
         ver_tag = f"v{ver}" if ver else "unknown"
         print(f"update-required\t{_board_html_path()}\t{ver_tag}")
 
@@ -1383,7 +1295,7 @@ def receipt(args):
     data = {"sources": norm_sources, "updatedAt": now}
     if getattr(args, "html_synced", False):
         cur_sha = _board_html_sha256()
-        cur_ver = _plugin_version()
+        cur_ver = plugin_version()
         if cur_sha:
             data["htmlSha256"] = cur_sha
         if cur_ver:
@@ -1412,22 +1324,6 @@ ARCHIVE_FIELDS = (
     "askVersion", "work", "url", "doneBy", "doneReason", "doneUncheckedDigest",
     "donePrUrls", "updatedAt",
 )
-
-
-def _parse_tz_arg(tz_raw: str) -> datetime.tzinfo:
-    s = (tz_raw or "").strip()
-    if not s:
-        return datetime.datetime.now().astimezone().tzinfo or datetime.timezone.utc
-    if s in ("Z", "z"):
-        return datetime.timezone.utc
-    m = re.fullmatch(r"([+-])(\d{2}):(\d{2})", s)
-    if not m:
-        sys.exit(f"--tz は +09:00 または Z の形で書く（{tz_raw!r}）")
-    hh, mm = int(m.group(2)), int(m.group(3))
-    if hh > 23 or mm > 59:
-        sys.exit(f"--tz の時差が範囲外です（{tz_raw!r}）")
-    sign = 1 if m.group(1) == "+" else -1
-    return datetime.timezone(sign * datetime.timedelta(hours=hh, minutes=mm))
 
 
 def _norm_raw_url(raw_url) -> str:
@@ -1571,18 +1467,14 @@ def _load_existing_archive_dir(folder: str) -> dict:
     for base in (folder, os.path.join(folder, "archive")):
         if not os.path.isdir(base):
             continue
-        for path in sorted(glob.glob(os.path.join(base, "*.json"))):
-            iid = os.path.splitext(os.path.basename(path))[0]
-            try:
-                with open(path, encoding="utf-8") as f:
-                    doc = json.load(f)
-            except (OSError, ValueError) as e:
-                sys.exit(f"{path}: 既存の archive 文書を読めない（履歴消失を防ぐため中断）: {e}")
-            if not isinstance(doc, dict):
-                sys.exit(f"{path}: 既存の archive 文書が JSON オブジェクトではありません")
-            if isinstance(doc.get("data"), dict):
-                doc = doc["data"]
-            out[iid] = doc
+        for fn in sorted(os.listdir(base)):
+            if not fn.endswith(".json"):
+                continue
+            path = os.path.join(base, fn)
+            doc, err = read_json_doc(path)
+            if doc is None:
+                sys.exit(f"{path}: 既存の archive 文書を読めない（履歴消失を防ぐため中断）: {err}")
+            out[os.path.splitext(fn)[0]] = doc
     return out
 
 
@@ -1632,7 +1524,7 @@ def _merge_history_by_replied_at(old_list: list, cur_list: list) -> list:
 
 def archive(args):
     """前日以前の DONE 項目の退避候補抽出（--candidates）と、archive への set + items からの delete バッチ生成を行う。"""
-    tz = _parse_tz_arg(getattr(args, "tz", ""))
+    tz = parse_tz_arg(getattr(args, "tz", ""))
     today_str = (getattr(args, "today", "") or "").strip() or datetime.datetime.now(tz).strftime("%Y-%m-%d")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", today_str):
         sys.exit(f"--today は YYYY-MM-DD で書く（{today_str!r}）")
@@ -1686,12 +1578,12 @@ def archive(args):
         hnd_s = str(item.get("handledAt") or "").strip()
         if rep_s and (not hnd_s or iso_gt(rep_s, hnd_s)):
             continue
-        upd_ep = _parse_iso_epoch(item.get("updatedAt"))
+        upd_ep = parse_iso_epoch(item.get("updatedAt"))
         if upd_ep is None:
             continue
         latest_ep = upd_ep
         for extra_ts in (hnd_s, rep_s):
-            ex_ep = _parse_iso_epoch(extra_ts)
+            ex_ep = parse_iso_epoch(extra_ts)
             if ex_ep is not None and ex_ep > latest_ep:
                 latest_ep = ex_ep
         upd_day = datetime.datetime.fromtimestamp(latest_ep, tz=tz).strftime("%Y-%m-%d")
@@ -1780,9 +1672,7 @@ def main(argv=None, github_provider=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     pp = sub.add_parser("pending")
     pp.add_argument("--board", required=True)
-    pp.add_argument("--plan", action="store_true", help="項目ごとのルーティング・session・url・state・choices・detail・ファイルパスを含む JSON マニフェストを出力する")
-    pp.add_argument("--include-forwarded", action="store_true", help="--plan 時に配送済み（forwardedAt >= repliedAt）の項目も items に含める")
-    pp.add_argument("--full-detail", action="store_true", help="--plan 時に detail を省略せず全文出力する")
+    pp.add_argument("--plan", action="store_true", required=True, help="項目ごとのルーティング・session・url・state・choices・detail・ファイルパスを含む JSON マニフェストを出力する")
     sub.add_parser("waiting").add_argument("--board", required=True)
     w = sub.add_parser("writes")
     w.add_argument("--board", required=True)
@@ -1802,10 +1692,9 @@ def main(argv=None, github_provider=None):
     rc.add_argument("--out", default="", help="writes --out と同じく、中身を <フォルダ>/_receipt.json に置き file_path だけの writes を出す")
     hs = sub.add_parser("html-status")
     hs.add_argument("--board", required=True)
-    hb = sub.add_parser("hub", help="窓口のリモートセッション ID を記録する・読む（連絡文の窓口 ID の正本）")
+    hb = sub.add_parser("hub", help="窓口のリモートセッション ID を記録する（連絡文の窓口 ID の正本）")
     hb_sub = hb.add_subparsers(dest="hub_cmd", required=True)
     hb_sub.add_parser("set").add_argument("session", help="get_session で確かめた窓口自身の ID（session_...）")
-    hb_sub.add_parser("show")
     bf = sub.add_parser("brief", help="作業のセッションへの連絡文を、記録した窓口 ID を埋めて出す")
     bf.add_argument("kind", choices=("dispatch", "forward", "retarget"))
     bf.add_argument("--spec", default="", help="dispatch: {purpose,target,playbook,deliverable,constraints,worktree,notes} の JSON ファイル（- は標準入力）")

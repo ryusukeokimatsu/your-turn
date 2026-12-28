@@ -8,11 +8,11 @@ import json
 import os
 import re
 import sys
-import tempfile
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from yt.config import is_pure_evidence_note, state_dir
 from yt.stop_log import summarize_stop_log
+from yt.util import iso_ge, iso_gt, iso_max, iter_board_docs, parse_iso_utc, save_json_atomic
 
 CURRENT_SCHEMA_VERSION = 2
 EXCLUDED_REPLIES = {"already done", "済んだ"}
@@ -24,20 +24,13 @@ def is_excluded_reply(r: Optional[Dict[str, Any]]) -> bool:
     return str((r or {}).get("reply") or "").strip().lower() in EXCLUDED_REPLIES
 
 
-def compute_ask_version(
-    detail: Any,
-    choices: Optional[List[Any]] = None,
-    choice_bindings: Optional[Dict[str, Any]] = None,
-) -> str:
-    """質問内容（detail / choices / choiceBindings）から決定的な短い版ハッシュ（12桁）を算出する。"""
+def compute_ask_version(detail: Any, choices: Optional[List[Any]] = None) -> str:
+    """質問内容（detail / choices）から決定的な短い版ハッシュ（12桁）を算出する。"""
     d_norm = str(detail or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     c_norm = [str(c) for c in (choices or []) if isinstance(c, str) and c]
-    cb_norm = choice_bindings if isinstance(choice_bindings, dict) and choice_bindings else None
-    if not d_norm and not c_norm and cb_norm is None:
+    if not d_norm and not c_norm:
         return ""
     payload: Dict[str, Any] = {"detail": d_norm, "choices": c_norm}
-    if cb_norm is not None:
-        payload["choiceBindings"] = cb_norm
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
@@ -179,11 +172,6 @@ def extract_recommendation(detail: Any, choices: Any, recommended_choice: str = 
     return "", "unmatched"
 
 
-def recommended(detail: Any, choices: Any) -> str:
-    """detail の「おすすめ」（推奨・Recommended・Recommendation）の行が挙げる選択肢を返す。"""
-    return extract_recommendation(detail, choices)[0]
-
-
 def _clean_str(v: Any) -> str:
     if isinstance(v, str):
         return v
@@ -250,7 +238,7 @@ def doc_replies(doc_id: Any, data: Any) -> List[Dict[str, Any]]:
         unmoved_single = (
             not history
             and (_clean_str(data.get("column")) or "you") == "you"
-            and (not handled_at or _ts_gt(ra, handled_at))
+            and (not handled_at or iso_gt(ra, handled_at))
         )
         ask_ver = _clean_str(h.get("askVersion")).strip() if keep_snapshot else ""
         if not ask_ver and (in_history or unmoved_single) and (detail or choices):
@@ -295,11 +283,6 @@ def doc_replies(doc_id: Any, data: Any) -> List[Dict[str, Any]]:
             rec_out["stopReason"] = stop_reason
         if domain_val:
             rec_out["domain"] = domain_val
-        cb_legacy = h.get("choiceBindings") if keep_snapshot else None
-        if not isinstance(cb_legacy, dict) and same_current_ask:
-            cb_legacy = data.get("choiceBindings")
-        if isinstance(cb_legacy, dict) and cb_legacy:
-            rec_out["choiceBindings"] = cb_legacy
         links_u = _extract_link_urls(h.get("links") if in_history else None) or _extract_link_urls(data.get("links"))
         if links_u:
             rec_out["links"] = links_u
@@ -309,27 +292,15 @@ def doc_replies(doc_id: Any, data: Any) -> List[Dict[str, Any]]:
 
 def exported_replies(folder: str) -> List[Dict[str, Any]]:
     """read_db の out_dir で書き出したフォルダのボード項目から返事一覧を抽出する。"""
-    paths = sorted(glob.glob(os.path.join(folder, "**", "*.json"), recursive=True))
     out: List[Dict[str, Any]] = []
-    for path in paths:
-        doc_id = os.path.splitext(os.path.basename(path))[0]
-        if doc_id.startswith("_"):
-            continue
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(data, dict):
-            continue
-        inner = data.get("data") if isinstance(data.get("data"), dict) else data
-        out.extend(doc_replies(doc_id, inner))
+    for doc_id, data, _ in iter_board_docs(folder):
+        out.extend(doc_replies(doc_id, data))
     return out
 
 
 def _reply_sort_key(r: Dict[str, Any]) -> Tuple[float, str, str]:
     ra = str(r.get("repliedAt") or "")
-    dt = _parse_iso_utc(ra)
+    dt = parse_iso_utc(ra)
     return (dt.timestamp() if dt is not None else float("inf"), ra, str(r.get("id") or ""))
 
 
@@ -341,7 +312,7 @@ def coalesce_replies(rows: List[Dict[str, Any]], window_sec: int = 900, reclick_
 
     def _sort_key(item: Tuple[int, Dict[str, Any]]) -> Tuple[str, float, int]:
         idx, r = item
-        dt = _parse_iso_utc(str(r.get("repliedAt") or ""))
+        dt = parse_iso_utc(str(r.get("repliedAt") or ""))
         return (str(r.get("id") or ""), dt.timestamp() if dt is not None else float(idx), idx)
 
     indexed.sort(key=_sort_key)
@@ -360,8 +331,8 @@ def coalesce_replies(rows: List[Dict[str, Any]], window_sec: int = 900, reclick_
         prev_av = str(prev.get("askVersion") or "").strip()
         cur_av = str(r.get("askVersion") or "").strip()
         same_ask = (not prev_av) or (not cur_av) or (prev_av == cur_av)
-        dt_prev = _parse_iso_utc(str(prev.get("repliedAt") or ""))
-        dt_cur = _parse_iso_utc(str(r.get("repliedAt") or ""))
+        dt_prev = parse_iso_utc(str(prev.get("repliedAt") or ""))
+        dt_cur = parse_iso_utc(str(r.get("repliedAt") or ""))
         if not same_state or not same_ask or dt_prev is None or dt_cur is None:
             kept.append(r)
             continue
@@ -387,8 +358,6 @@ def coalesce_replies(rows: List[Dict[str, Any]], window_sec: int = 900, reclick_
             ):
                 if not merged.get(k) and prev.get(k):
                     merged[k] = prev[k]
-            if "stopReasonExplicit" not in merged and isinstance(prev.get("stopReasonExplicit"), bool):
-                merged["stopReasonExplicit"] = prev["stopReasonExplicit"]
             if merged.get("recommended"):
                 merged["adopted"] = str(merged.get("reply") or "") == str(merged.get("recommended") or "")
             kept[-1] = merged
@@ -421,43 +390,11 @@ def row_kind(row: Dict[str, Any]) -> str:
     return "board_reply"
 
 
-def _extract_bound_ops(row: Dict[str, Any]) -> List[Tuple[str, str]]:
-    """過去レコードに残る choiceBindings から構造化された (action, kind) の一覧を取り出す。"""
-    cb = row.get("choiceBindings")
-    if not isinstance(cb, dict) or not cb:
-        return []
-    reply_s = str(row.get("reply") or "").strip()
-    entries = [cb[reply_s]] if (reply_s and reply_s in cb) else list(cb.values())
-    ops: List[Tuple[str, str]] = []
-    for raw in entries:
-        seq = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
-        for el in seq:
-            if not isinstance(el, dict) or el.get("__delete__") is True:
-                continue
-            act = str(el.get("action") or "").strip()
-            kind = str(el.get("kind") or ("post" if act == "external_post" else "")).strip()
-            if act:
-                ops.append((act, kind))
-    return ops
-
-
 def classify_domain(row: Dict[str, Any]) -> str:
     existing = str(row.get("domain") or "").strip()
     if existing in KNOWN_DOMAINS:
         return existing
     did = str(row.get("id") or "").lower()
-    bound_ops = _extract_bound_ops(row)
-    if bound_ops:
-        acts = {a for a, _ in bound_ops}
-        if "merge" in acts:
-            return "pr_merge"
-        if "external_post" in acts:
-            kinds = {k for a, k in bound_ops if a == "external_post"}
-            if did.startswith("pr-") and kinds & {"approve", "request_changes"}:
-                return "pr_review"
-            return "external_post"
-        if "config_edit" in acts:
-            return "design_policy"
     reply_or_rec = f"{row.get('reply') or ''} {row.get('recommended') or ''}"
     text = f"{row.get('title') or ''} {reply_or_rec}"
     url_s = str(row.get("url") or "").strip().lower()
@@ -500,15 +437,6 @@ def classify_stop_reason(row: Dict[str, Any]) -> str:
     # "routine" は後続の安全下限ガードで上位分類へ昇格できるよう短絡しない
     if existing in ("irreversible", "external", "policy", "scope"):
         return existing
-    bound_ops = _extract_bound_ops(row)
-    if bound_ops:
-        acts = {a for a, _ in bound_ops}
-        if acts & {"merge", "force_push", "deploy"}:
-            return "irreversible"
-        if "external_post" in acts:
-            return "external"
-        if "config_edit" in acts:
-            return "policy"
     did = str(row.get("id") or "").lower()
     dom_raw = str(row.get("domain") or "").strip()
     action_text = f"{row.get('reply') or ''} {row.get('recommended') or ''}"
@@ -581,17 +509,7 @@ def _save_snapshots_unlocked(sdir: str, snaps: Dict[str, Dict[str, Any]]) -> Non
         ordered = sorted(snaps.items(), key=lambda kv: str((kv[1] or {}).get("capturedAt") or ""))
         snaps = dict(ordered[-SNAPSHOT_LIMIT:])
     path = os.path.join(sdir, "item-snapshots.json")
-    fd, tmp = tempfile.mkstemp(prefix=".item-snapshots.", suffix=".tmp", dir=sdir)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(snaps, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except Exception:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    save_json_atomic(path, snaps, indent=2, newline=True)
 
 
 def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, Any]], now_iso: str) -> bool:
@@ -599,18 +517,9 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
     for folder in board_dirs:
         if not folder or not os.path.isdir(folder):
             continue
-        for path in sorted(glob.glob(os.path.join(folder, "**", "*.json"), recursive=True)):
-            doc_id = os.path.splitext(os.path.basename(path))[0]
+        for doc_id, data, _ in iter_board_docs(folder):
             if not doc_id or doc_id.startswith("_"):
                 continue
-            try:
-                with open(path, encoding="utf-8") as f:
-                    raw = json.load(f)
-            except (OSError, ValueError):
-                continue
-            if not isinstance(raw, dict):
-                continue
-            data = raw.get("data") if isinstance(raw.get("data"), dict) else raw
             col = str(data.get("column") or "you").strip()
             if col != "you":
                 continue
@@ -716,53 +625,6 @@ def _month_key(replied_at: str) -> str:
     return "unknown"
 
 
-def _parse_iso_utc(raw: str) -> Optional[datetime.datetime]:
-    s = (raw or "").strip()
-    if not s:
-        return None
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
-        s = s + "T00:00:00+00:00"
-    elif s.endswith(("Z", "z")):
-        s = s[:-1] + "+00:00"
-    s = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1)[:6]).ljust(6, "0"), s, count=1)
-    try:
-        dt = datetime.datetime.fromisoformat(s)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=datetime.timezone.utc)
-        return dt.astimezone(datetime.timezone.utc)
-    except (ValueError, OverflowError):
-        return None
-
-
-def _ts_gt(a: str, b: str) -> bool:
-    da, db = _parse_iso_utc(a), _parse_iso_utc(b)
-    if da is not None and db is not None:
-        return da > db
-    return a > b
-
-
-def _ts_ge(a: str, b: str) -> bool:
-    da, db = _parse_iso_utc(a), _parse_iso_utc(b)
-    if da is not None and db is not None:
-        return da >= db
-    return a >= b
-
-
-def _ts_max(a: str, b: str) -> str:
-    if not a:
-        return b
-    if not b:
-        return a
-    da, db = _parse_iso_utc(a), _parse_iso_utc(b)
-    if da is not None and db is not None:
-        return a if da >= db else b
-    if da is not None:
-        return a
-    if db is not None:
-        return b
-    return a if a >= b else b
-
-
 def _load_existing_map(sdir: str) -> Dict[Tuple[str, str], Dict[str, Any]]:
     by_key: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for path in _decisions_glob(sdir):
@@ -821,19 +683,8 @@ def _collect_undone_targets(
     for folder in board_dirs:
         if not folder or not os.path.isdir(folder):
             continue
-        for path in sorted(glob.glob(os.path.join(folder, "**", "*.json"), recursive=True)):
-            doc_id = os.path.splitext(os.path.basename(path))[0]
+        for doc_id, data, _ in iter_board_docs(folder):
             if not doc_id or doc_id.startswith("_"):
-                continue
-            try:
-                with open(path, encoding="utf-8") as f:
-                    raw = json.load(f)
-            except (OSError, ValueError):
-                continue
-            if not isinstance(raw, dict):
-                continue
-            data = raw.get("data") if isinstance(raw.get("data"), dict) else raw
-            if not isinstance(data, dict):
                 continue
             for u in data.get("undoneReplies") or []:
                 if not isinstance(u, dict):
@@ -850,10 +701,8 @@ def _collect_undone_targets(
     return undone_ats, undone_ids, undone_entries
 
 
-def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, reconcile: bool = False) -> int:
-    """Append unseen board decisions (excluding Already done / 済んだ) into decisions-YYYY-MM.jsonl.
-    reconcile=True のときは既存の未解決・旧スキーマレコードに対して再解決結果を append-only で追記する。
-    """
+def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -> int:
+    """Append unseen board decisions (excluding Already done / 済んだ) into decisions-YYYY-MM.jsonl."""
     sdir = _resolve_state_dir(out_dir)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
     undone_ats, undone_ids, undone_entries = _collect_undone_targets(board_dirs)
@@ -886,8 +735,7 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                 _save_snapshots_unlocked(sdir, snaps)
             if not collected and not undone_ats and not undone_ids:
                 return 0
-            need_full_map = reconcile or bool(undone_ats or undone_ids)
-            existing_map = _load_existing_map(sdir) if need_full_map else {}
+            existing_map = _load_existing_map(sdir) if (undone_ats or undone_ids) else {}
             seen = _existing_keys(sdir)
             known_undone_rids = _existing_undone_reply_ids(sdir)
             by_month: Dict[str, List[Dict[str, Any]]] = {}
@@ -915,8 +763,7 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                 r_rid_check = str(r.get("replyId") or "").strip()
                 if r_rid_check and (key[0], r_rid_check) in known_undone_rids:
                     continue
-                is_existing = key in seen
-                if is_existing and (not reconcile or key not in existing_map):
+                if key in seen:
                     continue
                 detail_val = str(r.get("detail") or "")
                 choices_val = [c for c in (r.get("choices") or []) if isinstance(c, str) and c]
@@ -930,7 +777,6 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                 snap = snaps.get(key[0])
                 explicit_sr = str(r.get("stopReason") or "").strip()
                 explicit_dom = str(r.get("domain") or "").strip()
-                cb_val = r.get("choiceBindings") if isinstance(r.get("choiceBindings"), dict) else None
                 r_av = str(r.get("askVersion") or "").strip()
                 links_val = [str(u) for u in r["links"] if isinstance(u, str) and u][:20] if isinstance(r.get("links"), list) else []
                 if isinstance(snap, dict):
@@ -942,7 +788,7 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                     both_state_match = bool(snap_state and r_state and snap_state == r_state)
                     exact_ask = bool(snap_av and r_av and snap_av == r_av)
                     fallback_ask_ok = (not snap_av or not r_av) and (
-                        both_state_match or not snap_cap or _ts_ge(key[1], snap_cap)
+                        both_state_match or not snap_cap or iso_ge(key[1], snap_cap)
                     )
                     if state_ok and (exact_ask or fallback_ask_ok):
                         if not choices_val and isinstance(snap.get("choices"), list):
@@ -955,8 +801,6 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                             explicit_sr = str(snap["stopReason"]).strip()
                         if not explicit_dom and snap.get("domain"):
                             explicit_dom = str(snap["domain"]).strip()
-                        if not cb_val and isinstance(snap.get("choiceBindings"), dict):
-                            cb_val = snap["choiceBindings"]
                         if not links_val and isinstance(snap.get("links"), list):
                             links_val = [str(u) for u in snap["links"] if isinstance(u, str) and u][:20]
                 rec: Dict[str, Any] = {
@@ -972,7 +816,7 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                     "work": str(r.get("work") or ""),
                     "state": str(r.get("state") or ""),
                     "doneBy": str(r.get("doneBy") or ""),
-                    "source": "board_reconcile" if is_existing else "board",
+                    "source": "board",
                     "recordedAt": now_iso,
                 }
                 if choices_val:
@@ -990,27 +834,15 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None, r
                 if explicit_dom in KNOWN_DOMAINS:
                     rec["domain"] = explicit_dom
                 rec["outcome"] = classify_outcome(rec)
-                cls_probe = dict(rec, choiceBindings=cb_val) if cb_val else rec
-                rec["domain"] = classify_domain(cls_probe)
-                # stopReason は上流明示値と下流下限ガードの強い方を採用し、上流明示時のみ stopReasonExplicit=True を記録する
+                rec["domain"] = classify_domain(rec)
+                # stopReason は上流明示値と下流下限ガードの強い方を採用する
                 sr_rank = {"": 0, "routine": 1, "scope": 2, "policy": 2, "external": 3, "irreversible": 4}
-                inferred_sr = classify_stop_reason(cls_probe)
+                inferred_sr = classify_stop_reason(rec)
                 if explicit_sr in VALID_STOP_REASON_VALUES:
-                    final_sr = inferred_sr if sr_rank[inferred_sr] > sr_rank[explicit_sr] else explicit_sr
-                    rec["stopReason"] = final_sr
-                    rec["stopReasonExplicit"] = True
-                    if final_sr != explicit_sr:
-                        rec["requestedStopReason"] = explicit_sr
+                    rec["stopReason"] = inferred_sr if sr_rank[inferred_sr] > sr_rank[explicit_sr] else explicit_sr
                 else:
                     rec["stopReason"] = "" if inferred_sr == "routine" else inferred_sr
                 rec["recommendedStatus"] = classify_recommended_status(rec)
-                if is_existing:
-                    prev_rec = existing_map.get(key) or {}
-                    prev_ver = int(prev_rec.get("schemaVersion") or 1)
-                    prev_out = classify_outcome(prev_rec)
-                    # すでに v2 で同じ結果なら追記しない（冪等性）
-                    if prev_ver >= CURRENT_SCHEMA_VERSION and prev_out == rec["outcome"] and prev_rec.get("recommended") == rec["recommended"]:
-                        continue
                 seen.add(key)
                 by_month.setdefault(_month_key(key[1]), []).append(rec)
 
@@ -1066,8 +898,7 @@ def load_non_board_decisions(out_dir: Optional[str] = None) -> List[Dict[str, An
     return rows
 
 
-# path-guard は廃止したフック。過去の停止ログを台帳で数えられるよう名前だけ残す
-BUILTIN_STOP_LOG_HOOKS = ("board-guard", "path-guard", "stop-check")
+BUILTIN_STOP_LOG_HOOKS = ("board-guard", "stop-check")
 
 
 def _normalize_stop_log_hook(hk_name: str) -> str:
@@ -1114,10 +945,10 @@ def _merge_retro_state_fields(
     updated = dict(cur)
     existing_cursor = str(updated.get("last_retro_at") or "").strip()
     if last_retro_at:
-        updated["last_retro_at"] = _ts_max(existing_cursor, last_retro_at)
+        updated["last_retro_at"] = iso_max(existing_cursor, last_retro_at)
     if last_run_at:
         existing_run = str(updated.get("last_run_at") or "").strip()
-        updated["last_run_at"] = _ts_max(existing_run, last_run_at)
+        updated["last_run_at"] = iso_max(existing_run, last_run_at)
     if summarized_keys is not None:
         merged_keys = {str(k) for k in (updated.get("summarized_keys") or []) if isinstance(k, str) and k}
         merged_keys.update(str(k) for k in summarized_keys if str(k))
@@ -1131,24 +962,14 @@ def _merge_retro_state_fields(
         for mk, mv in measured_items.items():
             ks, vs = str(mk).strip(), str(mv).strip()
             if ks and vs:
-                merged_mi[ks] = _ts_max(merged_mi.get(ks, ""), vs)
+                merged_mi[ks] = iso_max(merged_mi.get(ks, ""), vs)
         updated["measuredItems"] = merged_mi
     return updated
 
 
 def _write_retro_state_unlocked(sdir: str, data: Dict[str, Any]) -> None:
     path = os.path.join(sdir, "retro-state.json")
-    fd, tmp = tempfile.mkstemp(prefix=".retro-state.", suffix=".tmp", dir=sdir)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except Exception:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    save_json_atomic(path, data, indent=2, newline=True)
 
 
 def save_retro_state(
@@ -1185,19 +1006,12 @@ def _select_unsummarized(
     all_rows: List[Dict[str, Any]],
     state: Dict[str, Any],
 ) -> Tuple[List[Dict[str, Any]], str]:
-    existing_keys = {str(k) for k in (state.get("summarized_keys") or []) if isinstance(k, str)}
-    has_summarized_keys = "summarized_keys" in state and isinstance(state.get("summarized_keys"), list)
+    if not isinstance(state.get("summarized_keys"), list):
+        return list(all_rows), "全期間"
+    existing_keys = {str(k) for k in state["summarized_keys"] if isinstance(k, str)}
     cursor = str(state.get("last_retro_at") or "").strip()
-    if has_summarized_keys:
-        rows = [r for r in all_rows if _decision_key(r) not in existing_keys]
-        label = f"前回以降（未集計・前回末尾 {cursor}）" if cursor else "前回以降（未集計）"
-    else:
-        rows = [
-            r for r in all_rows
-            if not cursor or _ts_gt(str(r.get("repliedAt") or ""), cursor)
-        ]
-        label = f"{cursor} より後" if cursor else "全期間"
-    return rows, label
+    rows = [r for r in all_rows if _decision_key(r) not in existing_keys]
+    return rows, f"前回以降（未集計・前回末尾 {cursor}）" if cursor else "前回以降（未集計）"
 
 
 def record_non_board_decision(
@@ -1208,7 +1022,6 @@ def record_non_board_decision(
     domain: str = "",
     stop_reason: str = "",
     url: str = "",
-    note: str = "",
     source: str = "chat",
     at_iso: str = "",
     out_dir: Optional[str] = None,
@@ -1231,20 +1044,18 @@ def record_non_board_decision(
         raise ValueError(f"--stop-reason は {', '.join(VALID_STOP_REASON_VALUES)} のいずれかで指定してください: {sr}")
     now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if at_iso:
-        dt = _parse_iso_utc(str(at_iso).strip())
+        dt = parse_iso_utc(str(at_iso).strip())
         if dt is None:
             raise ValueError(f"--at の日時形式が不正です: {at_iso}")
         replied_at = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     else:
         replied_at = now_iso
-    note_s = str(note or "").strip()
     url_s = str(url or "").strip()
     explicit_id = str(item_id or "").strip()
     probe_pre: Dict[str, Any] = {
         "id": explicit_id,
         "title": title_s,
         "url": url_s,
-        "replyNote": note_s,
         "domain": dom,
         "stopReason": sr,
     }
@@ -1252,14 +1063,13 @@ def record_non_board_decision(
     did = explicit_id
     if not did:
         day_stamp = replied_at[:10].replace("-", "")
-        digest = hashlib.sha256(f"{k}\0{final_dom}\0{title_s}\0{url_s}\0{note_s}".encode("utf-8")).hexdigest()[:8]
+        digest = hashlib.sha256(f"{k}\0{final_dom}\0{title_s}\0{url_s}\0".encode("utf-8")).hexdigest()[:8]
         did = f"{k}-{day_stamp}-{digest}"
 
     probe: Dict[str, Any] = {
         "id": did,
         "title": title_s,
         "url": url_s,
-        "replyNote": note_s,
         "domain": final_dom,
         "stopReason": sr,
     }
@@ -1271,15 +1081,13 @@ def record_non_board_decision(
         "repliedAt": replied_at,
         "title": title_s,
         "reply": "",
-        "replyNote": note_s,
+        "replyNote": "",
         "url": url_s,
         "domain": final_dom,
         "stopReason": final_sr,
         "source": src,
         "recordedAt": now_iso,
     }
-    if sr:
-        rec["stopReasonExplicit"] = True
 
     sdir = _resolve_state_dir(out_dir)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
@@ -1312,7 +1120,6 @@ def main_record(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--domain", default="", help=f"対象領域 ({', '.join(KNOWN_DOMAINS)})")
     p.add_argument("--stop-reason", default="", help=f"停止理由 ({', '.join(VALID_STOP_REASON_VALUES)})")
     p.add_argument("--url", default="", help="関連する PR / Issue / チャットの URL")
-    p.add_argument("--note", default="", help="背景・原因・還元先候補の補足")
     p.add_argument("--source", default="chat", choices=NON_BOARD_SOURCES, help="記録経路 (chat / retro)")
     p.add_argument("--at", default="", help="発生日時（YYYY-MM-DD または ISO8601。省略時は現在 UTC）")
     p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
@@ -1325,7 +1132,6 @@ def main_record(argv: Optional[List[str]] = None) -> int:
             domain=args.domain,
             stop_reason=args.stop_reason,
             url=args.url,
-            note=args.note,
             source=args.source,
             at_iso=args.at,
             out_dir=args.state_dir or None,
@@ -1423,7 +1229,6 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--tz", default="+00:00", help="--since が YYYY-MM-DD のときの日付境界時差（例: +09:00、既定 +00:00）")
     p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
     p.add_argument("--board", action="append", default=[], help="先に判断履歴へ同期するボード書き出しディレクトリ（複数指定可）")
-    p.add_argument("--reconcile", action="store_true", help="--board 同期時に未解決・旧スキーマレコードを再解決追記する（非破壊）")
     p.add_argument("--update-cursor", action="store_true", help="対象期間の履歴を振り返り済みとして retro-state.json に記録する")
     p.add_argument("--measured-item", action="append", default=[], help="個別計測完了を retro-state.json に記録するボード項目 ID（複数指定可）")
     p.add_argument("--now", default=None, help="基準日時の上書き（YYYY-MM-DD または ISO8601）")
@@ -1438,7 +1243,7 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             if not bdir or not os.path.isdir(bdir):
                 print(f"--board のディレクトリが存在しません: {bdir}", file=sys.stderr)
                 return 2
-        synced_count = sync_board_decisions(board_dirs, out_dir=sdir, reconcile=bool(args.reconcile))
+        synced_count = sync_board_decisions(board_dirs, out_dir=sdir)
 
     if args.since and args.since_cursor:
         print("--since と --since-cursor は同時に指定できません", file=sys.stderr)
@@ -1451,11 +1256,11 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             except ValueError:
                 print(f"--since は実在する YYYY-MM-DD（または ISO8601）で指定してください: {since}", file=sys.stderr)
                 return 2
-        elif not ISO_DATE_RE.match(since) or _parse_iso_utc(since) is None:
+        elif not ISO_DATE_RE.match(since) or parse_iso_utc(since) is None:
             print(f"--since は実在する YYYY-MM-DD（または ISO8601）で指定してください: {since}", file=sys.stderr)
             return 2
     if args.now is not None:
-        now_dt = _parse_iso_utc(args.now) if str(args.now).strip() else None
+        now_dt = parse_iso_utc(args.now) if str(args.now).strip() else None
         if now_dt is None:
             print(f"--now の形式が不正です: {args.now}", file=sys.stderr)
             return 2
@@ -1474,11 +1279,11 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         as_of_rows = [
             r for r in all_rows
-            if not str(r.get("repliedAt") or "") or not _ts_gt(str(r.get("repliedAt") or ""), now_iso)
+            if not str(r.get("repliedAt") or "") or not iso_gt(str(r.get("repliedAt") or ""), now_iso)
         ]
         nb_as_of = [
             r for r in all_nb_rows
-            if not str(r.get("repliedAt") or "") or not _ts_gt(str(r.get("repliedAt") or ""), now_iso)
+            if not str(r.get("repliedAt") or "") or not iso_gt(str(r.get("repliedAt") or ""), now_iso)
         ]
 
     state = load_retro_state(out_dir=sdir)
@@ -1488,8 +1293,8 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             since_cmp = f"{since}T00:00:00{since_tz}"
         else:
             since_cmp = since
-        rows = [r for r in as_of_rows if _ts_ge(str(r.get("repliedAt") or ""), since_cmp)]
-        nb_rows = [r for r in nb_as_of if _ts_ge(str(r.get("repliedAt") or ""), since_cmp)]
+        rows = [r for r in as_of_rows if iso_ge(str(r.get("repliedAt") or ""), since_cmp)]
+        nb_rows = [r for r in nb_as_of if iso_ge(str(r.get("repliedAt") or ""), since_cmp)]
         window_label = f"{since} 以降"
     elif args.since_cursor:
         rows, window_label = _select_unsummarized(as_of_rows, state)
@@ -1503,7 +1308,6 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
     res["window"] = window_label
     if synced_count is not None:
         res["synced"] = synced_count
-        res["reconcile"] = bool(args.reconcile)
     raw_watches = state.get("watches") if isinstance(state.get("watches"), list) else []
     res["watches"] = evaluate_watches(raw_watches, now_dt=now_dt if args.now is not None else None)
 
@@ -1520,19 +1324,13 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         mi_map = {mid: run_now for mid in measured_ids} if measured_ids else None
         try:
             if args.update_cursor:
-                existing_keys = {str(k) for k in (state.get("summarized_keys") or []) if isinstance(k, str)}
-                has_summarized_keys = "summarized_keys" in state and isinstance(state.get("summarized_keys"), list)
+                merged_keys = {str(k) for k in (state.get("summarized_keys") or []) if isinstance(k, str)}
                 cursor = str(state.get("last_retro_at") or "").strip()
-                merged_keys = set(existing_keys)
-                if cursor and not has_summarized_keys:
-                    for r in list(all_rows) + list(all_nb_rows):
-                        if not _ts_gt(str(r.get("repliedAt") or ""), cursor):
-                            merged_keys.add(_decision_key(r))
                 merged_keys.update(_decision_key(r) for r in rows)
                 merged_keys.update(_decision_key(r) for r in nb_rows)
                 new_cursor = cursor
                 for r in list(rows) + list(nb_rows):
-                    new_cursor = _ts_max(new_cursor, str(r.get("repliedAt") or ""))
+                    new_cursor = iso_max(new_cursor, str(r.get("repliedAt") or ""))
                 save_retro_state(
                     new_cursor,
                     summarized_keys=sorted(merged_keys),
@@ -1628,14 +1426,14 @@ def _normalize_watch_since(raw: str) -> str:
         except ValueError:
             return ""
         return f"{s}T00:00:00Z"
-    dt = _parse_iso_utc(s)
+    dt = parse_iso_utc(s)
     if dt is None:
         return ""
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _watch_signal(w: Dict[str, Any]) -> str:
-    """台帳項目の signal を返す。stop-log:<hook> 以外（v8.0.0 で廃止した signal=watch の残りを含む）は manual として扱う。"""
+    """台帳項目の signal を返す。stop-log:<hook> 以外は manual として扱う。"""
     sig = str(w.get("signal") or "").strip()
     return sig if STOP_LOG_SIGNAL_RE.fullmatch(sig) else "manual"
 
@@ -1713,10 +1511,7 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
         watches = state.get("watches") if isinstance(state.get("watches"), list) else []
         shown = [w for w in watches if isinstance(w, dict) and (args.all or str(w.get("status") or "active") == "active")]
         if args.json:
-            listed = [
-                {**{k: v for k, v in w.items() if k not in ("match", "seedId")}, "signal": _watch_signal(w)}
-                for w in shown
-            ]
+            listed = [{**w, "signal": _watch_signal(w)} for w in shown]
             print(json.dumps(listed, ensure_ascii=False, indent=2))
             return 0
         if not shown:
@@ -1741,12 +1536,6 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
             print("--label は空にできません", file=sys.stderr)
             return 2
         sig = str(args.signal or "manual").strip()
-        if sig == "watch":
-            print(
-                "--signal watch（判断履歴への正規表現の監視）は v8.0.0 で廃止しました。manual か stop-log:<hook> を指定してください",
-                file=sys.stderr,
-            )
-            return 2
         if sig != "manual" and not STOP_LOG_SIGNAL_RE.fullmatch(sig):
             print(
                 f"--signal は manual / stop-log:<hook> のいずれかで指定してください: {sig}",

@@ -50,13 +50,6 @@ for dir in "$root"/*/; do
       fi
     done
   done < <(find "$dir" -name '*.md') | grep . && failed=1
-
-  # 旧形式の「~/.claude/CLAUDE.md の『止まる所』」参照が残っていないか（setup の移行案内を除く）
-  if [ "$name" != "setup" ]; then
-    if grep -rn 'CLAUDE\.md.*止まる所' "$dir" --include='*.md' >/dev/null 2>&1; then
-      ng "$dir: 旧形式の CLAUDE.md「止まる所」参照が残っている"
-    fi
-  fi
 done
 
 [ "$failed" = 0 ] && echo "ok スキル:$names"

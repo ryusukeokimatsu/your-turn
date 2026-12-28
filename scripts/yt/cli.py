@@ -1,25 +1,9 @@
 """YOUR TURN!!! 統合 CLI の composition root（唯一 yt.packs を import するモジュール）。"""
 import argparse
-import json
-import os
 import sys
 from typing import List, Optional
 
-from yt.config import pack_enabled
-
-
-def _plugin_version() -> str:
-    plugin_json = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "..", ".claude-plugin", "plugin.json")
-    )
-    try:
-        with open(plugin_json, encoding="utf-8") as f:
-            ver = json.load(f).get("version")
-            if isinstance(ver, str) and ver.strip():
-                return ver.strip()
-    except (OSError, ValueError, AttributeError):
-        pass
-    return "unknown"
+from yt.config import pack_enabled, plugin_version
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -28,10 +12,10 @@ def _build_parser() -> argparse.ArgumentParser:
         description="YOUR TURN!!! 統合コマンド",
         add_help=True,
     )
-    p.add_argument("-V", "--version", action="version", version=f"your-turn {_plugin_version()}")
+    p.add_argument("-V", "--version", action="version", version=f"your-turn {plugin_version() or 'unknown'}")
     sub = p.add_subparsers(dest="group", required=True)
     sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/mark-sent/hub/brief/receipt/html-status/archive)", add_help=False)
-    sub.add_parser("check", help="ボードと発生源の突き合わせ (missing/woken/done)", add_help=False)
+    sub.add_parser("check", help="ボードと発生源の突き合わせ (missing)", add_help=False)
     sub.add_parser("watch-pr", help="PR の動きと CI を監視", add_help=False)
     sub.add_parser("github", help="GitHub PR 状態・patch-id 一括照会 (inspect-pr)", add_help=False)
 
@@ -83,7 +67,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         from yt import board
 
         provider = None
-        if rest[:1] == ["pending"] and "--plan" in rest and pack_enabled("github", default=True):
+        if rest[:1] == ["pending"] and pack_enabled("github", default=True):
             from yt.packs import github as github_pack
 
             provider = github_pack.GitHubBoardProvider()

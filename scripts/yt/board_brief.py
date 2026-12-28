@@ -6,8 +6,6 @@
 使い方:
   board.py hub set <窓口のリモートセッション ID>
       窓口になったセッションが、get_session で確かめた自分の ID を <状態フォルダ>/hub.json に記録する。
-  board.py hub show
-      記録した窓口の ID を 1 行で出す（記録が無ければ止まる）。
   board.py brief dispatch --spec <ファイル|-> [--hub <ID>]
       作業のセッションを立てる依頼文を出す。spec は {"purpose","target","playbook","deliverable",
       "constraints","worktree","notes"} の JSON。「作業のセッションの決まり」は同梱の worker.md から埋める。
@@ -26,6 +24,7 @@ import sys
 from typing import Optional
 
 from yt.config import NO_ASK_OPS_KEY, ROUTINE_POST_OPS_KEY, profile_no_ask_ops, profile_routine_post_ops, state_dir
+from yt.util import save_json_atomic
 
 HUB_ID_RE = re.compile(r"^session_[A-Za-z0-9]{8,}$")
 PLAYBOOKS = ("build", "decide", "pr-fix")
@@ -50,16 +49,21 @@ def _check_shape(hub_id: str, what: str) -> str:
     return hub_id
 
 
+def read_hub_id() -> str:
+    """hub.json に記録した窓口の ID を返す。読めなければ OSError か ValueError を上げる。"""
+    with open(hub_file(), encoding="utf-8") as f:
+        data = json.load(f)
+    return str(data.get("session") or "") if isinstance(data, dict) else ""
+
+
 def recorded_hub() -> str:
     try:
-        with open(hub_file(), encoding="utf-8") as f:
-            data = json.load(f)
+        hub_id = read_hub_id()
     except FileNotFoundError:
         _fail("窓口の ID が記録されていない。窓口が get_session で自分の ID を読み、board hub set <ID> で記録する")
     except (OSError, ValueError) as e:
         _fail(f"{hub_file()} を読めない（{e}）")
-    hub_id = data.get("session") if isinstance(data, dict) else None
-    return _check_shape(str(hub_id or ""), "記録した窓口の ID")
+    return _check_shape(hub_id, "記録した窓口の ID")
 
 
 def resolve_hub(given: Optional[str]) -> str:
@@ -76,10 +80,7 @@ def hub_set(hub_id: str) -> None:
     path = hub_file()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"session": hub_id, "setAt": now}, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    save_json_atomic(path, {"session": hub_id, "setAt": now})
     print(hub_id)
 
 
@@ -186,10 +187,7 @@ def brief_retarget(hub: str) -> str:
 
 
 def main_hub(args) -> None:
-    if args.hub_cmd == "set":
-        hub_set(args.session)
-    else:
-        print(recorded_hub())
+    hub_set(args.session)
 
 
 def main_brief(args) -> None:

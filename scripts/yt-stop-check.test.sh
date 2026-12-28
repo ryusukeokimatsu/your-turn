@@ -226,10 +226,9 @@ check "新規ブランチの初回 push 完了後は allow する" "$(run_stop_c
 
 # 7 日超経過したセッションを再開しても自セッションの .json / .lock を自己削除しない + ナノ秒・2桁小数秒 ISO 時刻の互換性
 iso_compat="$(PYTHONPATH="$ROOT/scripts" python3 -B - <<'PY'
-from yt.stop_check import _parse_iso_epoch
-from yt.decisions import _parse_iso_utc
-ok1 = _parse_iso_epoch("2026-12-19T15:00:01.12Z") is not None and _parse_iso_epoch("2026-12-19T15:00:01.123456789Z") is not None
-ok2 = _parse_iso_utc("2026-12-19T15:00:01.12Z") is not None and _parse_iso_utc("2026-12-19T15:00:01.123456789Z") is not None
+from yt.util import parse_iso_epoch, parse_iso_utc
+ok1 = parse_iso_epoch("2026-12-19T15:00:01.12Z") is not None and parse_iso_epoch("2026-12-19T15:00:01.123456789Z") is not None
+ok2 = parse_iso_utc("2026-12-19T15:00:01.12Z") is not None and parse_iso_utc("2026-12-19T15:00:01.123456789Z") is not None
 print("ok" if (ok1 and ok2) else "ng")
 PY
 )"

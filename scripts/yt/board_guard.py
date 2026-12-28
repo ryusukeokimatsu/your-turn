@@ -1,6 +1,5 @@
 """PreToolUse(Artifact) フック: ボードの返事欄保護・根拠・下書き・waitFor を検証する。"""
 from contextlib import contextmanager
-import datetime
 import fcntl
 import hashlib
 import json
@@ -8,12 +7,12 @@ import math
 import os
 import re
 import sys
-import tempfile
 import time
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from yt.config import board_claims_cache_path, board_handled_cache_path, board_items_cache_path, resolve_board_id
 from yt.markdown_util import FenceTracker
+from yt.util import iso_ge, iso_gt, parse_iso_epoch, save_json_atomic
 
 
 def is_literal_delete_marker(val: object) -> bool:
@@ -83,44 +82,15 @@ POST_SECTION_FIX = (
     "（クローズ理由は「--- 閉じる理由 ---」、複数件は「--- 返信 1 ---」のように見出し付きで順に囲む。"
     "「報告にある」のような参照だけでは、ユーザーがボードから文面を読めない。board の「項目の書き方」）"
 )
-FRAC_SEC_RE = re.compile(r"\.([0-9]+)")
-NAIVE_ISO_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?$")
 
 
-def _norm_frac_sec(m: re.Match) -> str:
-    # Python 3.9/3.10 の fromisoformat 互換のため小数秒を 6 桁（マイクロ秒）に正規化して精度を保つ
-    return "." + m.group(1)[:6].ljust(6, "0")
-
-
-def _parse_iso_epoch(val: Any) -> Optional[float]:
-    if not isinstance(val, str) or not val:
-        return None
-    s = FRAC_SEC_RE.sub(_norm_frac_sec, val.strip(), count=1)
-    if s.endswith(("Z", "z")):
-        s = s[:-1] + "+00:00"
-    elif NAIVE_ISO_RE.match(s):
-        s = s + "+00:00"
+def _save_json_quietly(path: str, data: Any) -> None:
+    """検査用の控えを保存する。保存できなくても、書き込みの判定は止めない。"""
     try:
-        dt = datetime.datetime.fromisoformat(s)
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.timezone.utc)
-    return dt.timestamp()
-
-
-def iso_ge(a: str, b: str) -> bool:
-    ea, eb = _parse_iso_epoch(a), _parse_iso_epoch(b)
-    if ea is not None and eb is not None:
-        return ea >= eb
-    return a >= b
-
-
-def iso_gt(a: str, b: str) -> bool:
-    ea, eb = _parse_iso_epoch(a), _parse_iso_epoch(b)
-    if ea is not None and eb is not None:
-        return ea > eb
-    return a > b
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        save_json_atomic(path, data)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _deny(reason: str) -> None:
@@ -418,19 +388,7 @@ def _save_handled_watermarks(wm: Dict[str, str], board_id: str = "") -> None:
     if not bid:
         return
     p = board_handled_cache_path(bid)
-    parent = os.path.dirname(p)
-    try:
-        os.makedirs(parent, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".board-hnd.", suffix=".tmp", dir=parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(wm, f, ensure_ascii=False)
-            os.replace(tmp, p)
-        except Exception:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-    except OSError:
-        pass
+    _save_json_quietly(p, wm)
 
 
 _SPECIFIC_GH_REL_URL_RE = re.compile(r"^https://github\.com/([^/\s?#]+)/([^/\s?#]+)/releases/tag/([^\s?#]+)", re.I)
@@ -519,19 +477,7 @@ def _save_claims(claims: Dict[str, Any], board_id: str = "") -> None:
     if not bid:
         return
     p = board_claims_cache_path(bid)
-    parent = os.path.dirname(p)
-    try:
-        os.makedirs(parent, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".board-clm.", suffix=".tmp", dir=parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(claims, f, ensure_ascii=False)
-            os.replace(tmp, p)
-        except Exception:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-    except OSError:
-        pass
+    _save_json_quietly(p, claims)
 
 
 def _save_board_snapshot_unlocked(
@@ -586,19 +532,7 @@ def _save_board_snapshot_unlocked(
             {"lastNo": export_last, "claimedAt": export_mtime if export_mtime > 0.0 else time.time(), "nos": nos_map, "urls": urls_map, "sessions": sess_map},
             bid,
         )
-    parent = os.path.dirname(snap_path)
-    try:
-        os.makedirs(parent, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".board-snap.", suffix=".tmp", dir=parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(clean, f, ensure_ascii=False)
-            os.replace(tmp, snap_path)
-        except Exception:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-    except OSError:
-        pass
+    _save_json_quietly(snap_path, clean)
 
 
 def save_board_snapshot_for_guard(
@@ -785,8 +719,8 @@ def _is_valid_mark_sent(
     sent_at, sent_rep = d.get("sentAt"), d.get("sentRepliedAt")
     if not isinstance(sent_at, str) or not isinstance(sent_rep, str) or not sent_at.strip() or not sent_rep.strip():
         return False
-    sent_ep = _parse_iso_epoch(sent_at)
-    if sent_ep is None or _parse_iso_epoch(sent_rep) is None or abs(sent_ep - ref_now) > SKEW_SECONDS:
+    sent_ep = parse_iso_epoch(sent_at)
+    if sent_ep is None or parse_iso_epoch(sent_rep) is None or abs(sent_ep - ref_now) > SKEW_SECONDS:
         return False
     doc_id = str(entry.get("doc_id") or "")
     old = existing_items.get(doc_id) if isinstance(existing_items, dict) else None
@@ -964,7 +898,7 @@ def validate_write_docs(
         if "detail" in d and d["detail"] is not None and not isinstance(d["detail"], str):
             hard_problems.append(f"- {doc_id}: detail は文字列で書いてください")
         for k in ("updatedAt", "handledAt", "forwardedAt", "holdAt"):
-            ep = _parse_iso_epoch(d.get(k))
+            ep = parse_iso_epoch(d.get(k))
             if ep is not None and ep > limit:
                 hard_problems.append(
                     f"- {doc_id}: {k} が今より先の時刻（{d[k]}）。先の時刻を入れるとユーザーの返事が処理済みに化けるため通しません。date -u で読んだ今の時刻か、進めた返事の repliedAt を入れる"
@@ -1019,14 +953,9 @@ def validate_write_docs(
             if old_rep_s and (not old_hnd_s or iso_gt(old_rep_s, old_hnd_s)):
                 old_ask_s = old_item.get("ask")
                 old_det_s = str(old_item.get("detail") or "")
-                old_cb = old_item.get("choiceBindings")
-                old_has_cb_ext = isinstance(old_cb, dict) and any(
-                    isinstance(bv, dict) and bv.get("action") == "external_post" for bv in old_cb.values()
-                )
                 old_is_ext_post = (
                     str(old_item.get("domain") or "") == "external_post"
                     or "\n---" in old_det_s
-                    or old_has_cb_ext
                     or (
                         isinstance(old_ask_s, str)
                         and bool(POST_ASK_RE.search(old_ask_s))
@@ -1067,8 +996,6 @@ def validate_write_docs(
             tbl_problem = detail_table_problem(d["detail"])
             if tbl_problem:
                 hard_problems.append(f"- {doc_id}: {tbl_problem}")
-        if "choiceBindings" in d and not is_delete_tombstone(d["choiceBindings"]):
-            hard_problems.append(f"- {doc_id}: choiceBindings は v5.0.0 で廃止されました（domain と stopReason を指定してください）")
         m_pr_id = PR_ID_NUM_RE.match(doc_id)
         eff_url_s = str(eff_item.get("url") or "").strip()
         m_pr_url = PR_URL_NUM_RE.search(eff_url_s) if eff_url_s else None

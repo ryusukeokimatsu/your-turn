@@ -18,7 +18,7 @@ PREREQ_REQUIRED_CMDS = ("python3",)
 PREREQ_REQUIRED_AUTH_CMDS = ("gh",)
 PREREQ_GITHUB_CMDS = ("git",)  # packs.github 有効時だけ点検する（stop-check の未 push 検知は packs.github によらず git を使う）
 # 廃止済みの設定キー（残っていても無視し、WARN で知らせる）
-REMOVED_CONFIG_KEYS = ("personalRepos", "execPreflight", "requiredSkills", "decidePairReview")
+REMOVED_CONFIG_KEYS = ("requiredSkills", "decidePairReview")
 
 
 def _find_repo_root(start_dir: str) -> str:
@@ -209,33 +209,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                 board_url = cfg_data.get("boardUrl") or ""
                 ok(f"設定ファイル（フック用）: {cfg_file}")
 
-    profile_valid = False
     if not os.path.isfile(profile_file):
         ng(f"プロフィールがありません: {profile_file}（/your-turn:setup を実行してください）")
     elif os.path.getsize(profile_file) == 0:
         ng(f"プロフィールが空です: {profile_file}")
     else:
-        profile_valid = True
         ok(f"プロフィール（AI・人間用）: {profile_file}")
 
     # 3. ボード設定
     if cfg_valid:
         if not board_url:
-            legacy_url = ""
-            if profile_valid:
-                try:
-                    with open(profile_file, encoding="utf-8", errors="ignore") as f:
-                        for ln in f:
-                            m = re.search(r"ボード[ \t]*[:：].*(https://[^ \t\r\n)>`]+)", ln)
-                            if m:
-                                legacy_url = m.group(1)
-                                break
-                except OSError:
-                    pass
-            if legacy_url:
-                warn(f"config.json の boardUrl が空ですが profile.md に旧形式の URL があります: {legacy_url}（/your-turn:setup で config.json へ集約できます）")
-            else:
-                warn("ボード URL が未設定（空文字）です: 会話出力モードで動作します（ボード画面を使う場合は Artifact を公開して config.json の boardUrl に保存してください）")
+            warn("ボード URL が未設定（空文字）です: 会話出力モードで動作します（ボード画面を使う場合は Artifact を公開して config.json の boardUrl に保存してください）")
         elif re.match(r"^https://[^/\s]+/[^\s]+$", board_url):
             ok(f"ボード URL: {board_url}（Claude Code セッション内では read_db で到達も確認してください）")
         else:
