@@ -2,6 +2,38 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [9.0.0] - 2026-12-28
+
+### 破壊的変更（ボード・窓口・記録に要らない部品を外す）
+- **`principles` スキルと `pair` スキルを同梱から外しました**（[#324](https://github.com/ryusukeokimatsu/your-turn/pull/324)・`skills/`・`docs/skills.md`）:
+  - 同梱スキルは `board`・`work`・`review`・`retro`・`setup`・`help` の 6 本になります。置き場の決まり `records.md` は `skills/board/references/records.md` へ移しました（`SessionStart` が注入する参照先も変わります）。
+  - `config.json` の `requiredSkills`・`decidePairReview`・`packs.pair` と、`profile.md` の `- 外部モデル（pair）:` は読まれなくなります。残っていてもエラーにはならず、`yt.py setup check` が `[WARN]` 1 行で知らせます。
+  - ボード項目の `pair` 欄は、検査も表示もしなくなります（`decide` のおすすめ項目に `pair` 欄を求める設定は無くなります）。項目に残っている値は消しません。
+  - `pair` スキルを使い続けるときは、前の版の `skills/pair` を個人スキルの置き場（`~/.claude/skills/` など）へ写して使ってください。Codex・Antigravity へ `principles`・`pair` をリンクしている場合は、リンクを外してください。
+- **`path-guard` フックを外しました**（[#324](https://github.com/ryusukeokimatsu/your-turn/pull/324)・`hooks/hooks.json`・`docs/threat-model.md`）:
+  - 同梱フックは `session-start`・`board-guard`・`stop-check` の 3 本になります。`~/.your-turn/state/` の直接編集の遮断と、`~/.your-turn/config/` の編集の確認は行われなくなります。止めたいときは Claude Code の `permissions` で制限してください。
+  - `yt.py hook path-guard` は終了コード 2 で終わります。個人のフックや検査から呼んでいる場合は、呼び出しを外してください。
+- **`yt.py retro audit` を消し、人の発言の書き出しだけを `yt.py retro messages` として残しました**（[#324](https://github.com/ryusukeokimatsu/your-turn/pull/324)・`scripts/yt/retro_messages.py`・`skills/retro/SKILL.md`・`docs/output-usage.md`）:
+  - 未使用の MCP・スキル・`permissions.allow` とフック発火数の棚卸しは無くなります。フックの発火件数は、今までどおり `retro watch` の `stop-log:<hook>` で数えられます。
+  - `retro audit --since <日付> --out-messages <ファイル>` は、`retro messages --since <日付> --tz <TZ> --out <ファイル>` に置き換えてください。
+- **`yt.py setup check` が確かめるものを、必須ツール・設定ファイル・ボード URL の形式だけにしました**（[#324](https://github.com/ryusukeokimatsu/your-turn/pull/324)・`scripts/yt/setup_check.py`・`docs/configuration.md`）:
+  - 使う連携（MCP サーバーの接続、置き場のフォルダ）とフックの配線は確かめません。引数 `--active-mcp`・`--connectors` は使えません（指定すると終了コード 2）。
+- **`/your-turn:setup` が聞くことを 3 問にしました**（[#324](https://github.com/ryusukeokimatsu/your-turn/pull/324)・`skills/setup/SKILL.md`）。使う連携、止まる条件と委任の強さ、Auto Mode 連携の 3 つです。置き場のフォルダ・連絡ツールの読む範囲・会話の口調・運用しきい値は既定値で書き出し、変えたいと言ったときだけ聞きます。
+
+### 追加・改善
+- **WAITING・DONE の行に、何と答えて進んだかを出すようにしました**（[#325](https://github.com/ryusukeokimatsu/your-turn/pull/325)・`skills/board/assets/board.html`）:
+  - 行の見出しに、窓口が進めた最新の返事を「You replied（いつ）: 選んだ答え — 補足の先頭 80 字」の 1 行で出します。今までは、進めた返事は返事の欄から消え、行を開いても分かりませんでした。
+  - まだ進めていない返事や配送中の返事がある行と、TODO の行には出しません。ボードのページを同じ `boardUrl` に公開し直すと反映されます（`/your-turn:setup` の再実行でも更新できます）。
+- **止まる 4 条件を「下限」から「既定」に変え、聞かずに進めてよい操作を `profile.md` に書けるようにしました**（[#325](https://github.com/ryusukeokimatsu/your-turn/pull/325)・`skills/board/references/stop-rules.md`・`skills/board/worker.md`・`scripts/yt/board_brief.py`・`docs/configuration.md`）:
+  - `profile.md` の `## 優先する規則` に `- 聞かずに進めてよい操作:`（続きは字下げした箇条書き）を書くと、そこに書かれた操作は 4 条件に当たっても聞かずに進め、行ったことを報告します。書かなければ今までと同じです。
+  - 有効なのは、操作と範囲（対象のリポジトリ・置き場・条件）の両方が読み取れる行だけです。当てはまるか迷う操作は 4 条件に戻して聞きます。
+  - `yt.py board brief dispatch` が、その行を作業のセッションへの依頼文にそのまま埋めます。作業のセッションの決まりの「マージできる状態で止まる」「ボードで承認したときだけ行う」からも、その行の操作だけを外します。
+  - この行は AI が自分から聞くのをやめるだけで、Claude Code 本体の設定で止まる操作はボードに来ます。
+  - `委任の強さ`（`標準`・`慎重`・`最小委任`）で既定より厳しくする設定は変わりません。
+
+### 開発者向け
+- `scripts/plugin.test.sh` の検査を、同梱スキル 6 本・`PreToolUse` フック 1 本に合わせました。`setup check` と文書の前提条件の突き合わせは、必須ツール（`python3`・`gh`・`git`）だけを対象にします（[#324](https://github.com/ryusukeokimatsu/your-turn/pull/324)）。
+
 ## [8.0.0] - 2026-12-28
 
 ### 破壊的変更（振り返りの集計を消し、読む記録の一覧と台帳だけを残す）
