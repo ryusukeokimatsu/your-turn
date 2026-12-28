@@ -201,11 +201,11 @@ if [ -f "$YT" ]; then
   check "英単語先頭の gal（Gallant 等）をギャル口調と誤判定しない" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c '技術が好きなギャル')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_word" 2>/dev/null | grep -c 'Gallant butler')" "0-1"
 
-  # --- SessionStart の下限保証注入
+  # --- SessionStart の止まる条件の注入
   printf '# profile\n- 会話の口調: 標準\n' >"$WORK/cfg/profile.md"
   out_floor="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
-  check "SessionStart が同梱 4 条件の下限維持を注入する" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_floor" 2>/dev/null | grep -c '同梱の 4 条件を下限とし、profile\.md の委任の強さ・優先規則は追加の制約として重ねる')" "1"
+  check "SessionStart が、同梱 4 条件を既定として profile.md で足し引きすることを注入する" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_floor" 2>/dev/null | grep -c '同梱の 4 条件を既定とし、profile\.md の委任の強さ・優先規則・聞かずに進めてよい操作で足し引きする')" "1"
 fi
 
 # --- CI と仕様文の整合検査

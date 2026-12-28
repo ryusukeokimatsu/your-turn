@@ -65,6 +65,7 @@ def pack_enabled(name: str, default: bool = True, config_file: Optional[str] = N
 
 
 ROUTINE_POST_OPS_KEY = "定型の投稿操作"
+NO_ASK_OPS_KEY = "聞かずに進めてよい操作"
 _EMPTY_PROFILE_VALUES = ("", "なし", "無し", "none", "n/a", "-")
 
 
@@ -74,6 +75,20 @@ def profile_routine_post_ops(profile_path: Optional[str] = None) -> List[str]:
     優先規則が AI 実行を許した定型の投稿操作（手順に定められたリアクション・定型の通知）を、作業のセッションへの依頼文と
     集める回の検査が同じ文言で使うため、要約せずそのまま返す。
     """
+    return _profile_rule_lines(ROUTINE_POST_OPS_KEY, profile_path)
+
+
+def profile_no_ask_ops(profile_path: Optional[str] = None) -> List[str]:
+    """profile.md の `- 聞かずに進めてよい操作:` を、行の値と直下の字下げした行のまま返す（無い・なし・<…> なら []）。
+
+    利用者が「止まる 4 条件に当たっても聞かずに進めてよい」と決めた操作を、作業のセッションへの依頼文に
+    要約せずそのまま埋めるために使う。
+    """
+    return _profile_rule_lines(NO_ASK_OPS_KEY, profile_path)
+
+
+def _profile_rule_lines(key: str, profile_path: Optional[str] = None) -> List[str]:
+    """profile.md の「優先する規則」の節にある `- <key>:` の値と、直下の字下げした行を返す。"""
     path = profile_path or config_paths()[2]
     if not path or not os.path.isfile(path):
         return []
@@ -99,7 +114,7 @@ def profile_routine_post_ops(profile_path: Optional[str] = None) -> List[str]:
                 if not in_rules:
                     continue
                 m = re.match(r"^-[ \t]*(?:\*\*)?([^:：*]+)(?:\*\*)?[ \t]*[:：][ \t]*(.*)$", s)
-                if not m or m.group(1).strip() != ROUTINE_POST_OPS_KEY:
+                if not m or m.group(1).strip() != key:
                     continue
                 val = m.group(2).strip()
                 out = []

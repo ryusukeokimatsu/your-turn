@@ -25,7 +25,7 @@ license: MIT
 ## 索引（要るときだけ読む）
 
 - 項目の書き方（ID、聞き方、選択肢、順番、列を移すとき）: [references/items.md](references/items.md)
-- 止まる所（承認が要る操作の下限）: [references/stop-rules.md](references/stop-rules.md)。`profile.md` の優先規則を重ねる
+- 止まる所（承認が要る操作の既定）: [references/stop-rules.md](references/stop-rules.md)。`profile.md` の優先規則で足し引きする
 - 返事の扱い: [playbooks/answer.md](playbooks/answer.md) の「返事の扱い」
 - 置き場の決まり（決めたこと・調べもの・頼まれごとを残す先）: [references/records.md](references/records.md)
 - 待ちを見張る（PR の購読、時刻での起動）: [references/watch.md](references/watch.md)

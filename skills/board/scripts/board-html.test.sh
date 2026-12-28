@@ -606,6 +606,27 @@ __DOCS["hub-done"] = {title: "窓口が閉じた", column: "done", ask: "d", don
 __emitSnap();
 var hdRow = __BY_ID["col-done"].children.filter(function(li){ return li.textContent.indexOf("窓口が閉じた") >= 0; })[0];
 __assert("DONE の項目には旧画面即時完了用の Back to TODO を出さない", __buttons(hdRow, "Back to TODO").length, "0");
+// --- 進めた返事: WAITING・DONE の行の見出しに、何と答えて進んだかを出す
+function __lastLine(li){ var xs = __walk(li, function(x){ return /\blast\b/.test(x.className || ""); }); return xs.length ? xs[0].textContent : ""; }
+__assert("DONE の行の見出しに、進めた返事（閉じる答えは英語のラベル）を出す", /^You replied .*: Won't do$/.test(__lastLine(hdRow)), "true");
+var __longNote = "急ぎで。" + new Array(41).join("長い");
+__DOCS["last-wait"] = {title: "進めた待ち", column: "waiting", waitFor: "owner/repo#1", ask: "CI 待ち", updatedAt: nowIso, handledAt: "2026-12-02T00:00:00Z",
+  reply: "マージする", replyNote: __longNote, repliedAt: "2026-12-02T00:00:00Z",
+  replies: [{repliedAt: "2026-12-01T00:00:00Z", reply: "見送る", replyNote: ""}, {repliedAt: "2026-12-02T00:00:00Z", reply: "マージする", replyNote: __longNote}]};
+__DOCS["last-todo"] = {title: "聞き直した", column: "you", ask: "次はどうする", updatedAt: nowIso, handledAt: "2026-12-02T00:00:00Z", reply: "進める", repliedAt: "2026-12-02T00:00:00Z"};
+__DOCS["last-unhandled"] = {title: "言づて待ち", column: "waiting", waitFor: "owner/repo#2", ask: "レビュー待ち", updatedAt: nowIso, handledAt: "2026-12-01T00:00:00Z",
+  reply: "", replyNote: "追加の情報", repliedAt: "2026-12-03T00:00:00Z",
+  replies: [{repliedAt: "2026-12-01T00:00:00Z", reply: "頼む", replyNote: ""}, {repliedAt: "2026-12-03T00:00:00Z", reply: "", replyNote: "追加の情報"}]};
+__emitSnap();
+var __lw = __lastLine(__BY_ID["col-waiting"].children.filter(function(li){ return li.textContent.indexOf("進めた待ち") >= 0; })[0]);
+__assert("WAITING の行の見出しに、進めた返事のうち最新の答えと補足（先頭 80 字）を出す",
+  [/^You replied .*: マージする \u2014 急ぎで。/.test(__lw), __lw.indexOf("見送る") < 0, /\u2026$/.test(__lw), __lw.split(" \u2014 ")[1].length].join("|"), "true|true|true|81");
+__assert("TODO の行には、進めた返事を出さない（新しい問いに前の答えを並べない）",
+  __lastLine(__BY_ID["col-you"].children.filter(function(li){ return li.textContent.indexOf("聞き直した") >= 0; })[0] || {children: []}), "");
+var __luRows = __walk(__BY_ID["col-you"], function(x){ return x.tagName === "LI" && x.textContent.indexOf("言づて待ち") >= 0; });
+__assert("まだ進めていない返事がある行には、前に進めた返事を出さない（返事の欄が今の返事を出す）", __luRows.length ? __lastLine(__luRows[0]) : "no-row", "");
+delete __DOCS["last-wait"]; delete __DOCS["last-todo"]; delete __DOCS["last-unhandled"];
+__emitSnap();
 // --- 並べ順: userRank か rank の小さい順、どちらも無い項目はそのあとに updatedAt の新しい順
 function __todoTitles(){
   return __BY_ID["col-you"].children.filter(function(li){ return /\bitem\b/.test(li.className); })

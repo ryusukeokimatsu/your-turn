@@ -105,7 +105,7 @@ def run() -> int:
     records = os.path.join(plugin_root(), "skills", "board", "references", "records.md")
     ctx_lines = [
         f"YOUR TURN!!! 運用プロフィール: {profile_file}（関連スキルの実行前に未読なら読む）",
-        f"止まる条件: {stop_rules}（判断が要る操作の前に未読なら読む。同梱の 4 条件を下限とし、profile.md の委任の強さ・優先規則は追加の制約として重ねる）",
+        f"止まる条件: {stop_rules}（判断が要る操作の前に未読なら読む。同梱の 4 条件を既定とし、profile.md の委任の強さ・優先規則・聞かずに進めてよい操作で足し引きする）",
         f"置き場の決まり: {records}（会話で何かが決まったとき、調べものや気づき・渡されたリンクがあるとき、頼まれごとを受けたときに未読なら読む）",
     ]
     tone_line = parse_tone_line(profile_file)

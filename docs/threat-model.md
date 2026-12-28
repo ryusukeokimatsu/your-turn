@@ -5,7 +5,7 @@
 ## 役割分担
 
 - 本人のマシンとアカウントで 1 人が使う個人用プラグインであり、悪意ある実行者を隔離するサンドボックスではありません。常駐プロセスは持たず、「さあやるぞ」「答えた」またはボードの「Send to Claude」の合図ごとに動きます。
-- **人間が判断する境界**: `profile.md`（[stop-rules.md](../skills/board/references/stop-rules.md) の 4 条件を下限とした `委任の強さ` と `優先する規則`）で定めます。
+- **人間が判断する境界**: `profile.md`（[stop-rules.md](../skills/board/references/stop-rules.md) の 4 条件を既定とし、`委任の強さ`・`優先する規則`・`聞かずに進めてよい操作` で足し引きする）で定めます。
 - **個別コマンド・ツールの実行制限**: Claude Code の `permissions` / `autoMode`、個人フック（`~/.claude/hooks/`）、対象リポジトリの CI・Rulesets・Environments・`CODEOWNERS` が担います。`your-turn` 自身は外部 CLI や MCP コマンドの実行ゲートを持ちません。
 - **`your-turn` 同梱フックの保護範囲**: ボードの返事・採番・下書きの整合、未 push コミットの検知、窓口が会話でだけ出した問いの検知、セッション開始時の参照先注入の 4 点です。
 
