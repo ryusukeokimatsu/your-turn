@@ -47,7 +47,6 @@ import sys
 from yt.board_guard import apply_update_patch
 from yt.config import profile_routine_post_ops
 from yt.decisions import load_retro_state
-from yt.pr_checklist import extract_item_pr_refs, extract_unchecked_items, unchecked_digest
 from yt.util import iter_board_docs, parse_iso
 
 PR_URL = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/pull/(\d+)")
@@ -198,11 +197,8 @@ def _overlay_changes(board, changes_path):
             cur = dict(old)
             moved = any(k in patch and patch[k] != old.get(k) for k in ("column", "ask"))
             if moved:
-                staying_done = old.get("column") == "done" and patch.get("column", "done") == "done"
                 keep_wait_for = "column" not in patch and "waitFor" not in patch
                 for ck, cv in CLEAR.items():
-                    if staying_done and ck in ("doneReason", "doneUncheckedDigest", "donePrUrls"):
-                        continue
                     if keep_wait_for and ck == "waitFor":
                         continue
                     cur[ck] = cv
@@ -517,7 +513,7 @@ def done_sections(board, today="", github_provider=None, routine_ops=None):
         today_date = datetime.date.fromisoformat(today)
     except ValueError:
         sys.exit(f"--today は有効な YYYY-MM-DD で指定してください（{today!r}）")
-    found, dated, unassigned, ci_passed, item_done, session_check, done_unchecked, failed = [], [], [], [], [], [], [], []
+    found, dated, unassigned, ci_passed, item_done, session_check, failed = [], [], [], [], [], [], []
     hold_closed, hold_stale, hold_sessions, routine_missing = [], [], [], []
     cache, ci_cache, issue_cache = {}, {}, {}
     for item_id, (item, _) in sorted(board.items()):
@@ -533,32 +529,6 @@ def done_sections(board, today="", github_provider=None, routine_ops=None):
                 f"- {item_id}: 反映済みなのに定型の投稿操作（{'／'.join(routine_ops)}）を済ませた記録（detail の「定型操作: 済み」）が無い"
             )
         if col == "done":
-            if github_provider is None or item.get("doneBy") == "user":
-                continue
-            pr_refs = extract_item_pr_refs(item)
-            if not pr_refs:
-                continue
-            all_unchecked = []
-            pr_hits = []
-            for owner, repo, num in pr_refs:
-                key = (owner, repo, num)
-                if key not in cache:
-                    cache[key] = github_provider.pull_status(owner, repo, num)
-                pr = cache[key]
-                url = f"https://github.com/{owner}/{repo}/pull/{num}"
-                if pr is None:
-                    failed.append(f"{item_id} の {url}")
-                    continue
-                u_items = extract_unchecked_items(str(pr.get("body") or ""))
-                if u_items:
-                    all_unchecked.extend(u_items)
-                    pr_hits.append((url, u_items))
-            if all_unchecked:
-                cur_digest = unchecked_digest(all_unchecked)
-                if item.get("doneReason") and item.get("doneUncheckedDigest") == cur_digest:
-                    continue
-                for url, u_items in pr_hits:
-                    done_unchecked.append(f"- {item_id}: {url} に未チェック項目が {len(u_items)} 件残っている（例: {u_items[0]}）")
             continue
         if col == "you" and bool(item.get("hold")):
             last_dt = _hold_start_for_stale(item)
@@ -651,7 +621,6 @@ def done_sections(board, today="", github_provider=None, routine_ops=None):
         ("CI が通った待ちの項目", ci_passed),
         ("参照先の項目が終わった待ちの項目", item_done),
         ("セッション状態の確認が必要な待ちの項目", session_check),
-        ("PR 本文に未チェックの確認項目が残る DONE 項目", done_unchecked),
         ("対象が閉じた ON HOLD の項目", hold_closed),
         ("長期保留（見直し対象）の ON HOLD の項目", hold_stale),
         ("セッション状態の確認が必要な ON HOLD の項目", hold_sessions),

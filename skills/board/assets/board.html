@@ -174,7 +174,6 @@ body.dragging .drop.over{border-color:var(--you)}
   //   rank: TODO の中のおすすめの順番（数。小さいほど上）。付け方は board スキルの playbooks/collect/rank.md。付けない項目は、順番のある項目のあとに updatedAt の新しい順で出す。
   //   rankReason: その順番にした理由を、どの事実で上にしたかで 1 行（改行なし）。することの下に薄く出す。
   //   source: 集める手順で作った項目では "board"。ほかの手順とセッションが作った項目では入れない。session: 作業のセッションが自分の仕事について聞く項目では、そのセッションの ID（返事はそのセッションが読む）。doneBy: ユーザーの返事で済みにした項目では "user"。
-  //   doneReason: 紐づく PR の本文に未チェックの確認項目を意図して残したまま DONE にする理由。ページは使わない。
   //   userAction: ユーザー自身が行う操作を 1 文で。ページは使わない。
   //   handledAt: 進めた返事の repliedAt の値。updatedAt: 書いた日時（ISO 8601）。
   // scripts/yt.py board writes が書く欄（Claude は直接書かない）:
@@ -183,7 +182,6 @@ body.dragging .drop.over{border-color:var(--you)}
   //   forwardedAt: 返事を作業のセッションへ送った時刻（変更に forwarded: true を入れると、そのときの repliedAt を写す）。forwardedAt が repliedAt 以降のあいだは「Dispatched」と出す（配送した返事を進めたあとに askVersion が変わった項目は除く）。
   //   askVersion: 聞き方（detail・choices）の版。ページは、返事を保存する直前に版が変わっていないかを確かめ、replies にも写す。
   //   holdAt: ON HOLD にした時刻。ページで出し入れしたときはページが書く。
-  //   doneUncheckedDigest・donePrUrls: DONE に移したときの、紐づく PR と本文の未チェック項目の控え。ページは使わない。
   // ユーザーが画面で書く欄（Claude は書かない。書くと scripts/yt.py hook board-guard が止める）:
   //   reply: 選んだ答え。replyNote: 補足。repliedAt: 返事を保存した日時。replyId: 返事ごとの一意 ID。これらは最新の返事である。Claude が進めた返事（handledAt が repliedAt 以降）は、返事の欄に出さない。WAITING・DONE の行の見出しには、進めた返事のうち最新のもの（選んだ答えと、補足の先頭 80 字）を「You replied …」として出す。返事の保存では updatedAt を変えない（並び順を動かさないため）。
   //   userAfter: ユーザーが TODO の中で手で動かした項目の、すぐ上に置いた項目の ID（いちばん上なら空の文字列）。userMovedAt: 手で動かした日時。

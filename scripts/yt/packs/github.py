@@ -99,7 +99,7 @@ class GitHubBoardProvider:
         return events
 
     def pull_status(self, owner: str, repo: str, num: str) -> Optional[Dict[str, Any]]:
-        jq = '{state, merged_at, body: (.body // ""), reviewers: ((.requested_reviewers // []) + (.requested_teams // []) | length)} | tojson'
+        jq = '{state, merged_at, reviewers: ((.requested_reviewers // []) + (.requested_teams // []) | length)} | tojson'
         out = gh(["api", f"repos/{owner}/{repo}/pulls/{num}", "--jq", jq])
         if not out:
             return None
@@ -444,13 +444,13 @@ def _compute_pr_diff_hashes(owner: str, repo: str, num: str, timeout: float = 60
 
 
 def inspect_pr(ref: str) -> Dict[str, Any]:
-    """PR の版・CI・レビュー・未チェック項目・diffSha256・patch-id を 1 回の照会でまとめて返す。"""
+    """PR の版・CI・レビュー・diffSha256・patch-id を 1 回の照会でまとめて返す。"""
     parsed = parse_pr_ref(ref)
     if parsed is None:
         return {"ref": ref, "error": f"PR 参照の形式が不正です: {ref}"}
     owner, repo, num = parsed
     url = f"https://github.com/{owner}/{repo}/pull/{num}"
-    fields = "number,url,title,state,isDraft,headRefOid,baseRefName,mergeStateStatus,reviewDecision,mergedAt,body,statusCheckRollup"
+    fields = "number,url,title,state,isDraft,headRefOid,baseRefName,mergeStateStatus,reviewDecision,mergedAt,statusCheckRollup"
     raw = gh(["pr", "view", num, "-R", f"{owner}/{repo}", "--json", fields], timeout=30.0)
     if not raw:
         return {"ref": ref, "owner": owner, "repo": repo, "number": int(num), "url": url, "error": "gh pr view failed"}
@@ -461,9 +461,6 @@ def inspect_pr(ref: str) -> Dict[str, Any]:
     if not isinstance(data, dict):
         return {"ref": ref, "owner": owner, "repo": repo, "number": int(num), "url": url, "error": "unexpected response"}
 
-    from yt.pr_checklist import extract_unchecked_items
-
-    unchecked = extract_unchecked_items(str(data.get("body") or ""))
     patch_id, diff_sha256, patch_err = _compute_pr_diff_hashes(owner, repo, num)
 
     res: Dict[str, Any] = {
@@ -481,7 +478,6 @@ def inspect_pr(ref: str) -> Dict[str, Any]:
         "reviewDecision": str(data.get("reviewDecision") or ""),
         "mergedAt": data.get("mergedAt"),
         "checks": _summarize_rollup(data.get("statusCheckRollup")),
-        "uncheckedChecklist": unchecked,
     }
     res["diffSha256"] = diff_sha256
     res["patchId"] = patch_id
@@ -495,7 +491,7 @@ def main_github(argv: Optional[List[str]] = None) -> int:
 
     p = argparse.ArgumentParser(prog="yt github")
     sub = p.add_subparsers(dest="cmd", required=True)
-    ip = sub.add_parser("inspect-pr", help="PR の版・CI・レビュー・未チェック項目・patch-id を一括取得")
+    ip = sub.add_parser("inspect-pr", help="PR の版・CI・レビュー・patch-id を一括取得")
     ip.add_argument("prs", nargs="+", help="PR URL または owner/repo#番号（複数可）")
     args = p.parse_args(argv)
     if args.cmd == "inspect-pr":

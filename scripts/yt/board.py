@@ -54,6 +54,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import time
 from typing import Optional
@@ -72,20 +73,9 @@ from yt.board_guard import (
 )
 from yt.config import config_paths, plugin_version, resolve_board_id
 from yt.decisions import compute_ask_version, sync_board_decisions
-from yt.pr_checklist import (
-    PrBodyFetcher,
-    extract_item_pr_refs,
-    extract_unchecked_items,
-    PR_STATE_HEAD_RE,
-    fetch_pr_body,
-    fetch_pr_state,
-    github_pack_enabled,
-    unchecked_digest,
-)
 from yt.util import iso_ge, iso_gt, iter_board_docs, json_files, parse_iso_epoch, parse_tz_arg, read_json_doc
 
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "holdAt": "", "doneBy": "",
-         "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [],
          "rank": None, "rankReason": "",
          "stopReason": "", "choiceWork": None, "recommendedChoice": "", "askVersion": ""}
 # choiceWork: 選ぶと作業のセッションで work スキルの手順書を進める選択肢（{"<選択肢>": "build" | "decide" | "pr-fix"}）。
@@ -486,59 +476,6 @@ def _check_board_freshness(folder: str, changes: dict, max_age_minutes: float) -
         )
 
 
-def _check_pr_unchecked_before_done(
-    item_id: str,
-    merged_item: dict,
-    change: dict,
-    pr_body_fetcher: PrBodyFetcher = None,
-) -> tuple:
-    """column=done への遷移時、紐づく PR 本文の未チェック項目（- [ ]）を検査する。
-    (digest_or_None, pr_urls_list) を返す。
-    未チェックあり or PR 本文取得失敗で doneReason が無ければ fail-closed で sys.exit する。
-    取得失敗が 1 件でもあるときは doneUncheckedDigest を記録せず、次回の pending --plan の waiting での再確認対象に残す。
-    """
-    if change.get("doneBy") == "user" or merged_item.get("doneBy") == "user":
-        return None, []
-    pr_refs = extract_item_pr_refs(merged_item)
-    if not pr_refs or not github_pack_enabled():
-        return None, []
-    pr_urls = [f"https://github.com/{o}/{r}/pull/{n}" for o, r, n in pr_refs]
-    raw_reason = change.get("doneReason")
-    has_reason = isinstance(raw_reason, str) and bool(raw_reason.strip())
-    if "doneReason" in change and not has_reason:
-        sys.exit(f"{item_id}: doneReason は空でない理由の文字列で書いてください")
-    fetcher = pr_body_fetcher or fetch_pr_body
-    all_unchecked = []
-    unchecked_details = []
-    failed_urls = []
-    for owner, repo, num in pr_refs:
-        url = f"https://github.com/{owner}/{repo}/pull/{num}"
-        body = fetcher(owner, repo, num)
-        if body is None:
-            failed_urls.append(url)
-            continue
-        items = extract_unchecked_items(body)
-        if items:
-            all_unchecked.extend(items)
-            sample = " / ".join(items[:3]) + (f" ほか {len(items) - 3} 件" if len(items) > 3 else "")
-            unchecked_details.append(f"  - {url} ({len(items)} 件): {sample}")
-    if failed_urls and not has_reason:
-        sys.exit(
-            f"{item_id}: DONE に移す前に PR 本文の未チェック項目を確認できませんでした（取得失敗: {', '.join(failed_urls)}）。"
-            '再試行するか WAITING に残してください。意図的に未確認のまま完了する場合は "doneReason": "<理由>" を指定してください'
-        )
-    if unchecked_details and not has_reason:
-        sys.exit(
-            f"{item_id}: 紐づく PR 本文に未チェックの確認項目（- [ ]）が残っているため DONE にできません:\n"
-            + "\n".join(unchecked_details)
-            + '\n前提待ちの確認なら column: "waiting" と waitFor（残った確認内容と前提）にして残してください。'
-            'テンプレートの選択外項目など意図的に残して完了する場合は "doneReason": "<理由>" を指定してください'
-        )
-    if has_reason and all_unchecked and not failed_urls:
-        return unchecked_digest(all_unchecked), pr_urls
-    return None, pr_urls
-
-
 def _id_kind_prefix(item_id: str) -> str:
     m = re.match(r"^(pr|issue|slack|chatwork|discord|teams|note|chat)-", str(item_id or ""))
     return m.group(1) if m else ""
@@ -652,6 +589,27 @@ def _coalesce_duplicate_new_items(board: dict, changes: dict, quiet: bool = Fals
 
 
 _GH_PULL_URL_RE = re.compile(r"^https://github\.com/([^/\s?#]+)/([^/\s?#]+)/pull/([1-9][0-9]*)(?:$|[/?#])")
+PR_STATE_RE = re.compile(r"^[0-9a-f]{40}:[^:\s]+:(?:draft|ready)$")
+PR_STATE_HEAD_RE = re.compile(r"^[0-9a-f]{40}(?::|$)")
+
+
+def fetch_pr_state(owner: str, repo: str, num: str, timeout: float = 5.0) -> Optional[str]:
+    """gh CLI で PR の版（`<40 桁の head SHA>:<base ブランチ名>:<draft|ready>`）を組み立てる。失敗・タイムアウト時は None。"""
+    try:
+        proc = subprocess.run(
+            ["gh", "api", f"repos/{owner}/{repo}/pulls/{num}", "--jq",
+             '[.head.sha, .base.ref, (if .draft then "draft" else "ready" end)] | join(":")'],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    out = proc.stdout.strip()
+    return out if PR_STATE_RE.match(out) else None
 
 
 def _fill_pr_state(item_id, cleaned, eff_url):
@@ -676,7 +634,7 @@ def _fill_pr_state(item_id, cleaned, eff_url):
     cleaned["state"] = filled
 
 
-def writes(args, pr_body_fetcher: PrBodyFetcher = None):
+def writes(args):
     _best_effort_sync_decisions(args.board)
     board = load_board(args.board)
     try:
@@ -892,12 +850,6 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             eff_hnd_s = str(data.get("handledAt") if "handledAt" in data else (old.get("handledAt") or "")).strip()
             if old_fwd_s and ((eff_hnd_s and iso_ge(eff_hnd_s, old_fwd_s)) or change.get("column") == "done"):
                 data["forwardedAt"] = ""
-        # DONE のまま ask だけ更新するときは doneReason / doneUncheckedDigest / donePrUrls を CLEAR で消さない
-        staying_done = old.get("column") == "done" and change.get("column", "done") == "done"
-        if staying_done and moved:
-            for dk in ("doneReason", "doneUncheckedDigest", "donePrUrls"):
-                if dk not in cleaned:
-                    data.pop(dk, None)
         if change.get("column") == "done" and old.get("column") != "done":
             old_rep_done = str(old.get("repliedAt") or "").strip()
             eff_hnd_done = str(data.get("handledAt") if "handledAt" in data else (old.get("handledAt") or "")).strip()
@@ -905,14 +857,6 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 sys.exit(
                     f"{item_id}: 未処理の返事（repliedAt: {old_rep_done}）が残ったまま DONE に移せません。返事を進めて handled を指定してください"
                 )
-            # CLEAR が links を空にする前の old + cleaned から紐づく PR を抽出する
-            merged_for_done = dict(old)
-            merged_for_done.update(cleaned)
-            digest, pr_urls = _check_pr_unchecked_before_done(item_id, merged_for_done, change, pr_body_fetcher=pr_body_fetcher)
-            if digest:
-                data["doneUncheckedDigest"] = digest
-            if pr_urls:
-                data["donePrUrls"] = pr_urls
         if not keep_updated_at:
             data["updatedAt"] = now
             eff_col = data.get("column") or old.get("column") or "you"
@@ -1130,8 +1074,7 @@ ARCHIVE_FIELDS = (
     "title", "column", "no", "ask", "detail", "choices", "links",
     "reply", "replyNote", "repliedAt", "replyId", "replies", "undoneReplies",
     "state", "diffSha256", "stopReason", "recommendedChoice",
-    "askVersion", "work", "url", "doneBy", "doneReason", "doneUncheckedDigest",
-    "donePrUrls", "updatedAt",
+    "askVersion", "work", "url", "doneBy", "updatedAt",
 )
 
 
@@ -1203,9 +1146,6 @@ def _item_matches_active_tokens(
                     cand_urls.append(lk.get("url"))
                 elif isinstance(lk, str):
                     cand_urls.append(lk)
-        done_prs = item.get("donePrUrls")
-        if isinstance(done_prs, list):
-            cand_urls.extend(done_prs)
         if issue_refs and (_extract_issue_keys_from_url_or_ref(item.get("work")) & issue_refs):
             return True
     for u in cand_urls:
