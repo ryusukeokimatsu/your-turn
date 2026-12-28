@@ -7,7 +7,7 @@
 ### 前提環境
 
 - **Claude Code**: 別セッション起動と Artifact ツールを使うためデスクトップアプリを推奨。Artifact 非対応環境では会話への Markdown 出力で動作する
-- **必須ツール**: Python 3.9 以上の `python3`, および `gh auth login` で認証済みの `gh` と `git`（config.json で packs.github を false にした場合は `gh`・`git` とも不要）
+- **必須ツール**: Python 3.9 以上の `python3`, および `gh auth login` で認証済みの `gh` と `git`（config.json で packs.github を false にした場合、`gh` は不要で、`git` は点検しない。`git` が無いと stop-check フックの未 push 検知は働かない）
 - **使う連携ごとの前提**: `profile.md` に書いた連携だけに必要で、使わない連携は不要。課題の置き場・連絡ツール・予定ツールは MCP サーバーの接続と本人ログイン、メモと振り返りの置き場はフォルダの用意を、利用者が済ませておく（`setup check` は確かめない）
 
 ### 作られるもの

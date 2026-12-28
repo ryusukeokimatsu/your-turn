@@ -1809,7 +1809,7 @@ def main(argv=None, github_provider=None):
     hb_sub.add_parser("show")
     bf = sub.add_parser("brief", help="作業のセッションへの連絡文を、記録した窓口 ID を埋めて出す")
     bf.add_argument("kind", choices=("dispatch", "forward", "retarget"))
-    bf.add_argument("--spec", default="", help="dispatch: {purpose,target,playbook,deliverable,constraints,worktree} の JSON ファイル（- は標準入力）")
+    bf.add_argument("--spec", default="", help="dispatch: {purpose,target,playbook,deliverable,constraints,worktree,notes} の JSON ファイル（- は標準入力）")
     bf.add_argument("--item", default="", help="forward: 項目の ID")
     bf.add_argument("--file", default="", help="forward: 書き出しファイル")
     bf.add_argument("--hub", default=None, help="照合する窓口の ID。記録した ID と違えば止める")

@@ -48,7 +48,7 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-t
 4. **設定を書き出し、自己点検を実行して完了を伝える。**
    - **既存設定の差分保護**: 既存ファイルがある場合は丸ごと上書き（`Write`）せず、合意した箇所だけを差分編集（`Edit`）し、既存の個人追記や他設定を消さない。`~/.claude/settings.json` 編集時の確認が出たら、手順 2 で合意した書き込みであることを示して Yes を選んでもらう。
    - 手順 2 で「Auto Mode でボードに集約する」が選ばれた場合（かつ `boardUrl` が空でない場合）のみ、`~/.claude/settings.json` の既存キーを保ったまま `"permissions"` に `"defaultMode": "auto"` を設定し、`"autoMode"` の `"environment"`（先頭 `"$defaults"` を保持）に YOUR TURN!!! ボード承認定義の 1 行が無ければ追加する（文面は `docs/configuration.md` を参照）。
-   - `~/.your-turn/config/config.json` に正本キーを書き出す（ボード URL は `config.json` の `boardUrl` 1 か所のみに書く）。`packs.github`（既定 `true`）と `evidenceUrlPrefixes` は既定から変えたときだけ書く。**既存 `config.json` の更新時は、既定値に戻されたキー（例: `packs.github: false` から「使う」に戻したとき）も忘れず更新するかキーを削除して `profile.md` と食い違わないようにし、廃止されたキー（`requiredSkills`・`decidePairReview`・`packs.pair`。`setup check` が `[WARN]` で知らせる）は合意のうえ削除する。**
+   - `~/.your-turn/config/config.json` に正本キーを書き出す（ボード URL は `config.json` の `boardUrl` 1 か所のみに書く）。`packs.github`（既定 `true`）と `evidenceUrlPrefixes` は既定から変えたときだけ書く。**既存 `config.json` の更新時は、既定値に戻されたキー（例: `packs.github: false` から「使う」に戻したとき）も忘れず更新するかキーを削除して `profile.md` と食い違わないようにし、廃止されたキー（`setup check` が `[WARN]` で挙げたもの。`requiredSkills`・`decidePairReview`・`packs.pair` など）は合意のうえ削除する。**
      ```json
      {
        "boardUrl": "<ボードの URL。無ければ空文字>"

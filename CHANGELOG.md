@@ -7,7 +7,7 @@ Plugin の更新前に、各バージョンで利用者から見える挙動が�
 ### 破壊的変更（ボード・窓口・記録に要らない部品を外す）
 - **`principles` スキルと `pair` スキルを同梱から外しました**（[#324](https://github.com/ryusukeokimatsu/your-turn/pull/324)・`skills/`・`docs/skills.md`）:
   - 同梱スキルは `board`・`work`・`review`・`retro`・`setup`・`help` の 6 本になります。置き場の決まり `records.md` は `skills/board/references/records.md` へ移しました（`SessionStart` が注入する参照先も変わります）。
-  - `config.json` の `requiredSkills`・`decidePairReview`・`packs.pair` と、`profile.md` の `- 外部モデル（pair）:` は読まれなくなります。残っていてもエラーにはならず、`yt.py setup check` が `[WARN]` 1 行で知らせます。
+  - `config.json` の `requiredSkills`・`decidePairReview`・`packs.pair` と、`profile.md` の `- 外部モデル（pair）:` は読まれなくなります。残っていてもエラーにはなりません（`config.json` に残ったキーは、`yt.py setup check` が `[WARN]` 1 行で知らせます）。
   - ボード項目の `pair` 欄は、検査も表示もしなくなります（`decide` のおすすめ項目に `pair` 欄を求める設定は無くなります）。項目に残っている値は消しません。
   - `pair` スキルを使い続けるときは、前の版の `skills/pair` を個人スキルの置き場（`~/.claude/skills/` など）へ写して使ってください。Codex・Antigravity へ `principles`・`pair` をリンクしている場合は、リンクを外してください。
 - **`path-guard` フックを外しました**（[#324](https://github.com/ryusukeokimatsu/your-turn/pull/324)・`hooks/hooks.json`・`docs/threat-model.md`）:
