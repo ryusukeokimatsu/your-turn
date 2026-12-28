@@ -80,21 +80,21 @@ def main(argv: Optional[List[str]] = None) -> int:
             args, rem = p.parse_known_args(raw)
             rc = args.retro_cmd
         if rc == "insights":
-            from yt import decisions
+            from yt import retro
 
-            return decisions.main_insights(rem)
+            return retro.main_insights(rem)
         if rc == "messages":
             from yt import retro_messages
 
             return retro_messages.main(rem)
         if rc == "record":
-            from yt import decisions
+            from yt import retro
 
-            return decisions.main_record(rem)
+            return retro.main_record(rem)
         if rc == "watch":
-            from yt import decisions
+            from yt import retro
 
-            return decisions.main_watch(rem)
+            return retro.main_watch(rem)
     if group == "setup":
         if rest and rest[0] == "check":
             sc, rem = rest[0], rest[1:]

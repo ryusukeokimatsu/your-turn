@@ -169,12 +169,12 @@ check "新着追加後の cursor 基準 insights は追加分 1 件だけを対�
 # M4: save_retro_state はロック内で最新状態をマージし古い書き込み順序でもキー和集合と最大カーソルを失わない
 merge_ok="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/state" <<'PY'
 import sys
-from yt import decisions
+from yt import retro
 
 sdir = sys.argv[1]
-decisions.save_retro_state("2026-12-05T00:00:00Z", summarized_keys=["k2\x002026-12-05T00:00:00Z"], out_dir=sdir)
-decisions.save_retro_state("2026-12-04T00:00:00Z", summarized_keys=["k1\x002026-12-04T00:00:00Z"], out_dir=sdir)
-st = decisions.load_retro_state(out_dir=sdir)
+retro.save_retro_state("2026-12-05T00:00:00Z", summarized_keys=["k2\x002026-12-05T00:00:00Z"], out_dir=sdir)
+retro.save_retro_state("2026-12-04T00:00:00Z", summarized_keys=["k1\x002026-12-04T00:00:00Z"], out_dir=sdir)
+st = retro.load_retro_state(out_dir=sdir)
 print(st["last_retro_at"] + "|" + str(all(k in st["summarized_keys"] for k in ("k1\x002026-12-04T00:00:00Z", "k2\x002026-12-05T00:00:00Z"))))
 PY
 )"
@@ -183,7 +183,7 @@ check "save_retro_state がロック内マージで最大カーソルとキー�
 # M6: UTC 基準比較（オフセット混在時も文字列順ではなく瞬間比較でカーソルとフィルタを扱う）
 tz_res="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/tz-state" <<'PY'
 import json, os, sys
-from yt import decisions
+from yt import retro
 
 tdir = sys.argv[1]
 os.makedirs(tdir, exist_ok=True)
@@ -193,14 +193,14 @@ open(os.path.join(tdir, "decisions-2026-12.jsonl"), "w", encoding="utf-8").write
         json.dumps({"id": "t2", "ask": "b", "reply": "r2", "recommended": "r2", "adopted": False, "repliedAt": "2026-12-08T20:00:00Z"}),
     ]) + "\n"
 )
-decisions.save_retro_state("2026-12-09T01:00:00+09:00", out_dir=tdir)
-decisions.save_retro_state("2026-12-08T20:00:00Z", out_dir=tdir)
-st = decisions.load_retro_state(out_dir=tdir)
+retro.save_retro_state("2026-12-09T01:00:00+09:00", out_dir=tdir)
+retro.save_retro_state("2026-12-08T20:00:00Z", out_dir=tdir)
+st = retro.load_retro_state(out_dir=tdir)
 
 import io, contextlib
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
-    decisions.main_insights(["--since", "2026-12-08T18:00:00Z", "--state-dir", tdir, "--json"])
+    retro.main_insights(["--since", "2026-12-08T18:00:00Z", "--state-dir", tdir, "--json"])
 cnt = json.loads(buf.getvalue())["total"]
 print(f"{st['last_retro_at']}|{cnt}")
 PY
@@ -224,14 +224,14 @@ cat >"$WORK/tz-collect-board/item-tz.json" <<'EOF'
 EOF
 tz_collect_out="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK/tz-collect-board" "$WORK/tz-collect-state" <<'PY'
 import contextlib, io, json, sys
-from yt import decisions
+from yt import decisions, retro
 
 bdir, sdir = sys.argv[1], sys.argv[2]
 rows = decisions.exported_replies(bdir)
 decisions.sync_board_decisions([bdir], out_dir=sdir)
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
-    decisions.main_insights(["--state-dir", sdir, "--json"])
+    retro.main_insights(["--state-dir", sdir, "--json"])
 summary = json.loads(buf.getvalue())
 print(f"{rows[0]['recommended']}|{summary['total']}|{len(summary['steeringExamples'])}")
 PY
