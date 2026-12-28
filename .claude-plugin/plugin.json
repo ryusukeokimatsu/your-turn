@@ -1,7 +1,7 @@
 {
   "name": "your-turn",
   "description": "Gathers the decisions waiting on you onto one personal YOUR TURN!!! board: a single hub session collects items, runs your replies, starts worker sessions, and keeps a decision history you can reread.",
-  "version": "10.1.0",
+  "version": "11.0.0",
   "author": {
     "name": "ryusukeokimatsu",
     "url": "https://github.com/ryusukeokimatsu"
