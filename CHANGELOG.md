@@ -2,6 +2,44 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。7.x 以前の版は GitHub Releases を参照してください。
 
+## [10.0.0] - 2026-12-28
+
+### 破壊的変更（ボード・窓口・記録だけを残す）
+- **同梱スキルを `board`・`setup`・`retro` の 3 本にしました**（[#334](https://github.com/ryusukeokimatsu/your-turn/pull/334)・`skills/`）:
+  - `/your-turn:work`・`/your-turn:review`・`/your-turn:help` は無くなります。Issue の進め方と PR の読み方は、利用者が自分のスキルや手順として持ちます。`work`・`review` を使い続けるときは、前の版の `skills/work`・`skills/review` を個人スキルの置き場（`~/.claude/skills/` など）へ写してください。使い方は `/your-turn:setup` と `docs/daily-guide.md` にあります。
+  - 作業のセッションへの依頼文は、対象の URL を渡します。`profile.md` に `- 作業の進め方:`（使うスキルや手順の名前）を書くと、その名前を 1 行足します。
+  - 項目の `choiceWork` の値は、決まった 3 つの名前から、任意の 1 行の文字列になります。既存の項目の `build`・`decide`・`pr-fix` はそのまま読め、選ばれるとその名前を作業のセッションに渡します。
+  - 作業のセッションの報告は、変えたこと、確かめたことと証拠、行えなかったこと、次にユーザーが行う操作の 4 つです。
+  - `yt.py watch-pr` を消しました。
+- **書き方と進め方のためのガードと決まりを外しました**（[#333](https://github.com/ryusukeokimatsu/your-turn/pull/333)・`scripts/yt/board_guard.py`・`scripts/yt/stop_check.py`）。どう書くか、どう確かめるか、どこで止まるかは、`profile.md` と自分のリポジトリの決まりで決めます:
+  - `stop-check` は、未 push のコミットを知らせなくなります。窓口が会話でだけ質問したときの検知は残ります。
+  - `board-guard` は、書き方（表の形、見出しの文字数、おすすめの原典と根拠、`userAction`、言い回し）を検査しなくなります。型・列挙・必須欄の検査と、返事のあとの問いや承認済みの文面の差し替えを止める検査は残ります。
+  - PR 本文の未チェック項目が残ると DONE にさせない仕組みと、欄 `doneReason`・`doneUncheckedDigest`・`donePrUrls` を消しました。
+  - `rankReason` は任意になります。TODO に順位を必ず付けさせるガードと、順位の付け直しは無くなります。
+  - 判断の分類 `domain` を消しました。`stopReason` とおすすめ（`recommendedChoice`）は、書かれた値だけを使います。`recommendedChoice` の無い項目は、ページにも振り返りにも「おすすめ無し」として出ます。
+  - `config.json` の `evidenceUrlPrefixes`、`profile.md` の `- 会話の口調:`・`- 定型の投稿操作:` は読まれなくなります。残っていてもエラーにはなりません。定型の投稿操作と同じことは、`- 聞かずに進めてよい操作:` に書けます。
+  - 置き場の決まり（`records.md`）を、全セッションの開始時に渡さなくなります。
+  - 自分の PR は、マージできる状態なら TODO、それ以外（draft を含む）は WAITING に入ります。レビュー依頼の PR は、書き手が人でも bot でも TODO に入ります。
+  - `yt.py check missing --today`、`retro record --domain`、`retro watch add --domain`、`retro insights --measured-item` は無くなります。`yt.py github inspect-pr` の出力から `body`・`uncheckedChecklist` が無くなります。
+  - 外した欄を持つ既存の項目と記録は、そのまま読めます。
+- **手順から呼ばれないコマンドと、旧版への互換を消しました**（[#332](https://github.com/ryusukeokimatsu/your-turn/pull/332)・`scripts/yt/`）:
+  - `yt.py check woken`・`check done`、`board hub show`、`board pending` の `--plan` なしの出力と `--include-forwarded`・`--full-detail`、`check missing` の `--linear`・`--max-receipt-age-hours`、`github inspect-pr --no-diff`、`retro insights --reconcile`、`retro record --note` は無くなります。`board pending` は `--plan` が必須です。
+  - ボードの URL は `config.json` の `boardUrl` からだけ読みます。`profile.md` の `ボード:` 行にだけ書いている場合は、`boardUrl` に書き直してください。
+  - `retro messages`・`retro insights` の `--tz` の既定は、`+09:00` 固定から実行環境の時差になります。
+  - 既存の TODO と問いが違う連絡ツールの項目を同じ対象に足す書き込みは、例外なく止めて、既存の項目への統合を求めます。
+  - 項目の `choiceBindings` は使わない欄になります。残っている項目はそのまま更新できます。
+- **`docs/` を `configuration.md`・`output-usage.md`・`daily-guide.md`（日英）・`threat-model.md` の 4 本にしました**（[#334](https://github.com/ryusukeokimatsu/your-turn/pull/334)）。アンインストールと FAQ の、判断と操作に要る部分は `configuration.md` にあります。`REVIEW.md` を消しました。
+
+### 修正・改善
+- **旧版から持ち越した項目の `detail` を、返事のあとに更新できるようにしました**（[#336](https://github.com/ryusukeokimatsu/your-turn/pull/336)・`scripts/yt/board.py`・`scripts/yt/board_guard.py`）。投稿文（`---` 区切り）を含む項目と、投稿を尋ねる問いの項目は、今までどおり返事のあとの差し替えを止めます。
+- **`README.md`・`README.en.md` に、1 件が進む流れ（集める・書き込みを検査する・返事を進める・記録する）を足しました**（[#334](https://github.com/ryusukeokimatsu/your-turn/pull/334)）。
+- ボードのページ（`board.html`）が変わったため、版を上げたあとの最初の更新で、ページの差し替えを 1 回聞きます。
+
+### 開発者向け
+- **`scripts/` を実行時のコードだけにしました**（[#335](https://github.com/ryusukeokimatsu/your-turn/pull/335)）。テストは `tests/`、CI 用の補助は `tools/` にあります。全テストの実行は `bash tests/test.sh` です。
+- **スキルの `description` の上限を 1,024 字にしました**（[#334](https://github.com/ryusukeokimatsu/your-turn/pull/334)・`tools/check-skills.sh`）。
+- **PR に計測値を求める決まりを外しました**（[#333](https://github.com/ryusukeokimatsu/your-turn/pull/333)・PR テンプレート・`CONTRIBUTING.md`）。
+
 ## [9.1.0] - 2026-12-28
 
 ### 変更
