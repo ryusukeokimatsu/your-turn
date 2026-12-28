@@ -16,7 +16,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="group", required=True)
     sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/mark-sent/hub/brief/receipt/html-status/archive)", add_help=False)
     sub.add_parser("check", help="ボードと発生源の突き合わせ (missing)", add_help=False)
-    sub.add_parser("github", help="GitHub PR 状態・patch-id 一括照会 (inspect-pr)", add_help=False)
+    sub.add_parser("github", help="GitHub PR 状態の一括照会 (inspect-pr)", add_help=False)
 
     retro = sub.add_parser("retro", help="振り返りの材料 (insights/messages/record/watch)")
     retro_sub = retro.add_subparsers(dest="retro_cmd", required=True)

@@ -422,9 +422,9 @@ EOF
 chmod +x "$INSPECT_GH_BIN/gh"
 
 insp_out="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "https://github.com/acme/app/pull/77")"
-check "P1: github inspect-pr が版・CI 集計・diffSha256・patchId を 1 発で返す" \
-  "$(jq -r '.[0] | "\(.headRefOid)|\(.checks.passed)|\(.checks.failed)|\(.checks.pending)|\((.patchId | length) == 40)|\((.diffSha256 | length) == 64)"' <<<"$insp_out")" \
-  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|1|1|1|true|true" yes
+check "P1: github inspect-pr が版・CI 集計・diffSha256 を 1 発で返す" \
+  "$(jq -r '.[0] | "\(.headRefOid)|\(.checks.passed)|\(.checks.failed)|\(.checks.pending)|\(has("patchId"))|\((.diffSha256 | length) == 64)"' <<<"$insp_out")" \
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|1|1|1|false|true" yes
 
 insp_bad="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "not-a-pr" 2>&1; echo "exit=$?")"
 check "P1: github inspect-pr は不正参照で終了コード 1 を返す" "$insp_bad" "exit=1" yes
@@ -440,7 +440,7 @@ echo '{"issue-APP-1": {"ask": "新しい質問", "detail": "新しい本文"}}' 
 clear_miss="$(python3 -B "$YT" check missing --board "$CLEAR_BOARD" --changes "$WORK/clear-drop-links.json" --issues "$WORK/clear-issues.txt" 2>&1)"
 check "P1: check missing --changes は ask 変更による links CLEAR 脱落を載せ漏れとして検出する" "$clear_miss" "APP-99" yes
 
-# 必須2: 空 diff 時の patchId="" + patchIdError と無名失敗チェックの (unnamed) フォールバック
+# 必須2: 空 diff 時の diffSha256="" と無名失敗チェックの (unnamed) フォールバック
 cat >"$INSPECT_GH_BIN/gh" <<'EOF'
 #!/bin/bash
 if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$3" = "78" ]; then
@@ -456,9 +456,9 @@ exit 1
 EOF
 chmod +x "$INSPECT_GH_BIN/gh"
 insp_empty="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "acme/app#78")"
-check "P1: 空 diff 時は patchId 空・patchIdError 設定・無名失敗チェックに (unnamed) が入る" \
-  "$(jq -r '.[0] | "\(.patchId)|\(.patchIdError)|\(.checks.failedNames[0])"' <<<"$insp_empty")" \
-  "|empty patch-id|(unnamed)" yes
+check "P1: 空 diff 時は diffSha256 が空でエラーにせず、無名失敗チェックに (unnamed) が入る" \
+  "$(jq -r '.[0] | "\(.diffSha256)|\(has("diffError"))|\(.checks.failedNames[0])"' <<<"$insp_empty")" \
+  "|false|(unnamed)" yes
 
 rollup_res="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
 from yt.packs.github import _summarize_rollup

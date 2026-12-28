@@ -8,4 +8,4 @@
 2. **レビュー依頼**（ファイル）: `gh search prs --review-requested=@me --state=open -L 100 --json repository,title,number,url,updatedAt`
 3. **自分の open PR**（ファイル）: `gh search prs --author=@me --state=open -L 100 --json repository,title,number,url,isDraft,createdAt,updatedAt` → 各 PR の CI/レビュー状態・差分行数・40 桁 head SHA・base ブランチ名を `gh pr view <番号> -R <リポジトリ> --json statusCheckRollup,reviewDecision,latestReviews,additions,deletions,changedFiles,headRefOid,baseRefName` で確認
 4. **WAITING の読み直し**（窓口が `yt.py board waiting` の一覧を渡したとき）: 各項目の `waitFor` に書いた PR・GitHub Issue を読み、書いた出来事が起きたか、最後の動き（だれが、いつ、何を）を返す
-5. **作業のセッションが作った PR**（窓口が渡したとき）: `python3 -B <プラグインのルート>/scripts/yt.py github inspect-pr <PR の URL ...>` を 1 回だけ回し、版・CI・`diffSha256`・`patchId` を返す（`gh` を PR ごとに呼ばない）
+5. **作業のセッションが作った PR**（窓口が渡したとき）: `python3 -B <プラグインのルート>/scripts/yt.py github inspect-pr <PR の URL ...>` を 1 回だけ回し、版・CI・`diffSha256` を返す（`gh` を PR ごとに呼ばない）
