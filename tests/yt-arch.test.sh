@@ -39,6 +39,7 @@ STDLIB_39 = {
     "glob",
     "hashlib",
     "hmac",
+    "http",
     "io",
     "itertools",
     "json",

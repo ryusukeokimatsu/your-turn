@@ -45,6 +45,8 @@
       前日以前に DONE になった退避対象項目の ID 抽出（--candidates）または set(archive) + delete(items) バッチ出力を行う。
   yt board export --store <置き場> --out <フォルダ> | apply --store <置き場> --writes <ファイル>
       手元に置いた正本を書き出し、上のコマンドが出した writes を検査して正本に書く（詳細は board_store.py）。
+  yt board serve --store <置き場> [--port <番号>] [--allow-host <ホスト名>]...
+      手元に置いた正本を、ボードのページで開けるように、このマシンの中だけに配る（詳細は board_serve.py）。
 
 <フォルダ> は、Artifact の read_db（collection items）に out_dir を付けて書き出したフォルダである。
 中の .json を 1 件 1 項目として読み、ファイル名を項目の ID とする。
@@ -1126,7 +1128,16 @@ def main(argv=None, github_provider=None):
     ap = sub.add_parser("apply", help="writes を検査して手元の正本に書く（write_db と board-guard に当たる）")
     ap.add_argument("--store", required=True, help="正本の置き場（items/ と archive/ を持つフォルダ）")
     ap.add_argument("--writes", required=True, help="board writes・mark-sent・receipt・archive が出した writes のファイル（- は標準入力）")
+    sv = sub.add_parser("serve", help="手元の正本を、ボードのページで開けるように 127.0.0.1 で配る")
+    sv.add_argument("--store", required=True, help="正本の置き場（items/ と archive/ を持つフォルダ）")
+    sv.add_argument("--port", type=int, default=8787, help="待ち受けるポート（既定 8787。0 は空いている番号）")
+    sv.add_argument("--allow-host", action="append", default=[], help="ほかの端末から開く経路でのホスト名（例: mypc.example.net）。何度でも書ける")
     a = p.parse_args(argv)
+    if a.cmd == "serve":
+        from yt import board_serve
+
+        board_serve.serve(a)
+        return
     if a.cmd in ("export", "apply"):
         from yt import board_store
 
