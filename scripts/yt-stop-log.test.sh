@@ -27,22 +27,25 @@ check() {
   fi
 }
 
-DENY_IN="$(jq -nc --arg cw "$WORK/proj" --arg p "$WORK/state/decisions-2026-12.jsonl" \
-  '{session_id:"sess-1", tool_name:"Write", cwd:$cw, tool_input:{file_path:$p}}')"
-ALLOW_IN="$(jq -nc --arg cw "$WORK/proj" --arg p "$WORK/proj/a.txt" \
-  '{session_id:"sess-1", tool_name:"Write", cwd:$cw, tool_input:{file_path:$p}}')"
+BOARD="https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"
+jq -nc --arg u "$BOARD" '{boardUrl: $u}' >"$WORK/cfg/config.json"
+# ボードの返事欄（人だけが書く欄）への書き込みは board-guard が拒否する
+DENY_IN="$(jq -nc --arg u "$BOARD" \
+  '{session_id:"sess-1", tool_name:"Artifact", tool_input:{action:"write_db", url:$u, db_op:"update", collection:"items", doc_id:"x", data:{reply:"x"}}}')"
+ALLOW_IN="$(jq -nc --arg u "$BOARD" \
+  '{session_id:"sess-1", tool_name:"Artifact", tool_input:{action:"read_db", url:$u}}')"
 
 # 出力と終了コードを 1 つの文字列にまとめる（記録の有無で判定・出力が変わらないことを比べるため）
 run_pg() {
   local out rc=0
-  out="$(python3 -B "$YT" hook path-guard <<<"$1" 2>/dev/null)" || rc=$?
+  out="$(python3 -B "$YT" hook board-guard <<<"$1" 2>/dev/null)" || rc=$?
   printf 'rc=%s out=%s' "$rc" "$out"
 }
 
-# 記録を通さず path_guard を直に呼んだときの出力と終了コード（比べる基準）
+# 記録を通さず board_guard を直に呼んだときの出力と終了コード（比べる基準）
 direct_pg() {
   local out rc=0
-  out="$(PYTHONPATH="$ROOT/scripts" python3 -B -c 'import sys; from yt import path_guard; sys.exit(path_guard.main())' <<<"$1" 2>/dev/null)" || rc=$?
+  out="$(PYTHONPATH="$ROOT/scripts" python3 -B -c 'import sys; from yt import board_guard; sys.exit(board_guard.main())' <<<"$1" 2>/dev/null)" || rc=$?
   printf 'rc=%s out=%s' "$rc" "$out"
 }
 baseline="$(direct_pg "$DENY_IN")"
@@ -55,7 +58,7 @@ check "拒否した呼び出しは記録をちょうど 1 行残す" "$(wc -l <"
 want_reason="$(printf '%s' "${baseline#*out=}" | jq -r '.hookSpecificOutput.permissionDecisionReason | split("\n")[0]')"
 check "1 行にフック名・ツール・判定・理由の 1 行目・session_id が入る" \
   "$(jq -c --arg r "$want_reason" '[.hook, .tool, .decision, (.reason == $r), .session_id, (.ts | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))]' "$STOP_LOG_FILE")" \
-  '["your-turn:path-guard","Write","deny",true,"sess-1",true]'
+  '["your-turn:board-guard","Artifact","deny",true,"sess-1",true]'
 check "1 行のキーは共有の形式と同じ 6 つ" \
   "$(jq -c 'keys' "$STOP_LOG_FILE")" '["decision","hook","reason","session_id","tool","ts"]'
 
@@ -93,7 +96,7 @@ PY
 
 # STOP_LOG_FILE 未指定時は state_dir()/stop-log.jsonl へ記録される
 mkdir -p "$WORK/state-default"
-env -u STOP_LOG_FILE YOUR_TURN_STATE_DIR="$WORK/state-default" python3 -B "$YT" hook path-guard <<<"$(jq -nc --arg cw "$WORK/proj" --arg p "$WORK/state-default/decisions-2026-12.jsonl" '{session_id:"sess-def",tool_name:"Write",cwd:$cw,tool_input:{file_path:$p}}')" >/dev/null 2>&1
+env -u STOP_LOG_FILE YOUR_TURN_STATE_DIR="$WORK/state-default" python3 -B "$YT" hook board-guard <<<"$DENY_IN" >/dev/null 2>&1
 check "STOP_LOG_FILE 未指定時は state_dir()/stop-log.jsonl に記録される" \
   "$([ -f "$WORK/state-default/stop-log.jsonl" ] && wc -l <"$WORK/state-default/stop-log.jsonl" | tr -d ' ' || echo 0)" 1
 

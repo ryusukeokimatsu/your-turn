@@ -95,7 +95,7 @@ from yt.pr_checklist import (
 
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "holdAt": "", "doneBy": "",
          "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [],
-         "rank": None, "rankReason": "", "pair": None,
+         "rank": None, "rankReason": "",
          "stopReason": "", "domain": "", "choiceBindings": None, "choiceWork": None, "recommendedChoice": "", "askVersion": ""}
 # choiceWork: 選ぶと作業のセッションで work スキルの手順書を進める選択肢（{"<選択肢>": "build" | "decide" | "pr-fix"}）。
 # push のあとにレビュー・CI の往復がある作業を、窓口やサブエージェントで途切れさせないため（pending --plan の dispatch_session）。
@@ -1101,7 +1101,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         elif change.get("hold") is False and "holdAt" not in cleaned:
             data["holdAt"] = ""
         if item_id in board:
-            for nested_k in ("pair", "choiceWork"):
+            for nested_k in ("choiceWork",):
                 old_nested = old.get(nested_k)
                 new_nested = data.get(nested_k)
                 if isinstance(old_nested, dict) and isinstance(new_nested, dict):
@@ -1409,7 +1409,7 @@ def receipt(args):
 ARCHIVE_FIELDS = (
     "title", "column", "no", "ask", "detail", "choices", "links",
     "reply", "replyNote", "repliedAt", "replyId", "replies", "undoneReplies",
-    "state", "diffSha256", "pair", "domain", "stopReason", "recommendedChoice",
+    "state", "diffSha256", "domain", "stopReason", "recommendedChoice",
     "askVersion", "work", "url", "doneBy", "doneReason", "doneUncheckedDigest",
     "donePrUrls", "updatedAt",
 )

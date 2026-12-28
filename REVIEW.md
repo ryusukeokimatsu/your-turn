@@ -1,7 +1,7 @@
 # Code Review Rules
 
 ## Critical (Must Block)
-- **Board Reply Loss or State Tampering**: Breaking `board-guard` or `path-guard` invariants (defined in `docs/threat-model.md` and `FORBIDDEN_USER_FIELDS` in `scripts/yt/board_guard.py`), or weakening a hook/CI check without explicit disclosure in the PR description.
+- **Board Reply Loss or State Tampering**: Breaking `board-guard` invariants (defined in `docs/threat-model.md` and `FORBIDDEN_USER_FIELDS` in `scripts/yt/board_guard.py`), or weakening a hook/CI check without explicit disclosure in the PR description.
 - **Decision Metric Contamination**: Violating denominator isolation or unverified-signal reporting rules (`unknown` / `unverified` / `n/a`) defined in `docs/output-usage.md`.
 - **Public OSS Leak**: Organization-specific repository names, issue keys, internal URLs, channel names, person names, or credentials in code, tests, docs, or commits.
 

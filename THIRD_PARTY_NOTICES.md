@@ -12,20 +12,9 @@ This repository includes content adapted from the following third-party project:
   - `skills/board/references/stop-rules.md`
   - `skills/board/worker.md`
   - `skills/help/SKILL.md`
-  - `skills/principles/references/attack-the-premise.md`
-  - `skills/principles/references/build-the-lever.md`
-  - `skills/principles/references/choose-by-numbers.md`
-  - `skills/principles/references/contracts-at-boundaries.md`
-  - `skills/principles/references/encode-lessons-in-structure.md`
-  - `skills/principles/references/plan-the-change.md`
-  - `skills/principles/references/prove-it-works.md`
-  - `skills/principles/references/redesign-from-first-principles.md`
-  - `skills/principles/references/separate-before-serializing-shared-state.md`
-  - `skills/principles/references/subtract-before-you-add.md`
-  - `skills/principles/references/test-first.md`
   - `skills/retro/SKILL.md`
   - `skills/setup/SKILL.md`
   - `skills/work/playbooks/build.md`
   - `skills/work/playbooks/decide.md`
 
-The full license text is included at [skills/principles/references/pstack-LICENSE.txt](skills/principles/references/pstack-LICENSE.txt).
+The full license text is included at [skills/board/references/pstack-LICENSE.txt](skills/board/references/pstack-LICENSE.txt).

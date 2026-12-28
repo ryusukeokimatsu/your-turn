@@ -1,5 +1,5 @@
 {
-  "description": "YOUR TURN!!! session profile pointer, board write guard, state path guard, and stop check (unpushed commits, hub questions asked only in chat)",
+  "description": "YOUR TURN!!! session profile pointer, board write guard, and stop check (unpushed commits, hub questions asked only in chat)",
   "hooks": {
     "SessionStart": [
       {
@@ -20,17 +20,6 @@
           {
             "type": "command",
             "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook board-guard",
-            "timeout": 10,
-            "onFailure": "block"
-          }
-        ]
-      },
-      {
-        "matcher": "^(Edit|Write|MultiEdit)$",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook path-guard",
             "timeout": 10,
             "onFailure": "block"
           }

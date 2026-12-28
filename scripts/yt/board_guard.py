@@ -12,7 +12,7 @@ import tempfile
 import time
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from yt.config import board_claims_cache_path, board_handled_cache_path, board_items_cache_path, decide_pair_mode, resolve_board_id
+from yt.config import board_claims_cache_path, board_handled_cache_path, board_items_cache_path, resolve_board_id
 from yt.markdown_util import FenceTracker
 
 
@@ -50,26 +50,6 @@ EVIDENCE_RE = re.compile(
     r"|[A-Za-z0-9_.-]+\.[A-Za-z0-9_]+:[0-9]+\b"
     r"|(?:[0-9]+行目?|\b[Ll](?:ine)?\s*#?\s*[0-9]+\b)"
     r"|`[^`\n]+`"
-)
-# decide（work の playbooks/decide.md 手順 4）の項目は、「残す先:」の行で見分ける。build や PR の項目には書かない行。
-# ボードが箇条書きとして出す「・」も、行の頭の印として読む（board.html）
-# 空白は、ボード（board.html の REC_LINE_RE）がおすすめの行として読む空白にそろえる（全角空白など）。
-# 大文字・小文字を無視する照合は ASCII に限る（点のない ı を i と読まない。board.html の /i と同じ）。
-DECIDE_WS = r"[ \t\x1f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]"
-DECIDE_PREFIX = r"(?:^|\n)(?:" + DECIDE_WS + r"|>)*(?:(?:#{1,6}|[-*+・]|\d+[.)])" + DECIDE_WS + r"*)?[*_`]{0,3}"
-DECIDE_RECOMMEND_RE = re.compile(
-    DECIDE_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))(?:[*_`]|" + DECIDE_WS + r")*[:：][*_`]{0,3}", re.ASCII
-)
-DECIDE_MARKER_RE = re.compile(
-    DECIDE_PREFIX + r"(?:残す先|(?i:record(?:ed)? (?:to|in)|write[- ]?back to))(?:[*_`]|" + DECIDE_WS + r")*[:：][*_`]{0,3}", re.ASCII
-)
-# 相手に書いても、当てたことにならない値
-PAIR_NO_PEER_RE = re.compile(r"^(?:なし|無し|自分|自分自身|-|ー|(?i:none|self|n/a))?$")
-# 呼べなかった相手は、peer ではなく unreached に書く
-PAIR_UNREACHED_RE = re.compile(r"呼べ(?:なかった|ず|ない)|使えなかった|(?i:unavailable|could not|couldn't)")
-PAIR_VERDICT_RE = re.compile(
-    r"採用|不採用|採る|採らない|採った|採らなかった|反映|退け|直した|直さない|指摘(?:は)?(?:なし|無し|ゼロ|0 ?件)"
-    r"|(?i:\b(?:accepted|adopted|applied|rejected|declined|dismissed|no findings)\b)"
 )
 BOARD_TODO_ID_RE = re.compile(
     r"(?<![A-Za-z0-9_-])(?:pr|issue|slack|chatwork|discord|teams|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
@@ -211,33 +191,6 @@ def _has_https_link(links: Any) -> bool:
         u = entry.get("url") if isinstance(entry, dict) else entry
         if isinstance(u, str) and re.match(r"^https://[^\s]", u):
             return True
-    return False
-
-
-def is_valid_pair_obj(pair: Any) -> bool:
-    """構造化 pair 欄（{peer, verdict[, unreached]} または {exempt}）が妥当かを検証する。"""
-    if not isinstance(pair, dict) or not pair:
-        return False
-    keys = set(pair.keys())
-    if keys == {"exempt"}:
-        val = pair.get("exempt")
-        return isinstance(val, str) and bool(val.strip())
-    if keys in ({"peer", "verdict"}, {"peer", "verdict", "unreached"}):
-        peer = pair.get("peer")
-        verdict = pair.get("verdict")
-        if not isinstance(peer, str) or not peer.strip():
-            return False
-        if not isinstance(verdict, str) or not verdict.strip():
-            return False
-        if PAIR_NO_PEER_RE.match(peer.strip()) or PAIR_UNREACHED_RE.search(peer):
-            return False
-        if not PAIR_VERDICT_RE.search(verdict):
-            return False
-        if "unreached" in pair:
-            unr = pair.get("unreached")
-            if not isinstance(unr, str) or not unr.strip():
-                return False
-        return True
     return False
 
 
@@ -1176,45 +1129,6 @@ def validate_write_docs(
             if rec_status == "unmatched":
                 hard_problems.append(
                     f"- {doc_id}: detail におすすめがあるのに choices のどれとも一意に一致せず、recommendedChoice も未指定です。recommendedChoice に choices のいずれかの文字列をそのまま指定してください"
-                )
-        had_pair_tombstones = (
-            entry["op"] == "update"
-            and isinstance(d.get("pair"), dict)
-            and bool(d["pair"])
-            and any(is_delete_tombstone(v) for v in d["pair"].values())
-        )
-        eff_pair_val = eff_item.get("pair") if entry["op"] == "update" else d.get("pair")
-        if "pair" in d and d["pair"] is not None:
-            if not isinstance(d["pair"], dict) or not d["pair"]:
-                hard_problems.append(
-                    f"- {doc_id}: pair 欄の形式が不正です。{{\"peer\": \"<当てた相手>\", \"verdict\": \"<採否・指摘なし>\"}}（必要時 \"unreached\" を追加）または {{\"exempt\": \"<対象外理由>\"}}（消すときは null）で書いてください"
-                )
-            elif not (had_pair_tombstones and eff_pair_val == {}) and not is_valid_pair_obj(eff_pair_val):
-                hard_problems.append(
-                    f"- {doc_id}: pair 欄の形式が不正です。{{\"peer\": \"<当てた相手>\", \"verdict\": \"<採否・指摘なし>\"}}（必要時 \"unreached\" を追加）または {{\"exempt\": \"<対象外理由>\"}}（消すときは null）で書いてください"
-                )
-        # decide のペアの欄は、TODO に出ると分かる書き込み（column に you を書いたか、列を書かずに新しく作る set）なら、
-        # waitFor が残っていても見る。列を書かない update は、今の列が WAITING かもしれないので見ない。
-        # existing_items が渡された事前検査では、detail / pair / column / ask のいずれかを触る update について
-        # 既存値と今回更新を重ねた実効値で判定する（detail のみ部分更新で既存 pair を誤ブロックせず、pair: null 単独消去も止める）。
-        # ボード（board.html の colOf）は、waiting・done 以外の列（null や知らない値を含む）を TODO に出す。
-        if isinstance(old_item, dict):
-            touches_decide = any(k in d for k in ("detail", "pair", "column", "ask"))
-            eff_col = eff_item.get("column")
-            eff_detail = eff_item.get("detail")
-            eff_pair = None if eff_pair_val == {} else eff_pair_val
-            decide_todo = touches_decide and (eff_col not in ("waiting", "done"))
-        else:
-            eff_detail = detail
-            eff_pair = None if eff_pair_val == {} else eff_pair_val
-            if "column" in d:
-                decide_todo = d.get("column") not in ("waiting", "done")
-            else:
-                decide_todo = entry["op"] == "set"
-        if decide_todo and decide_pair_mode() != "off" and isinstance(eff_detail, str) and (RECOMMEND_RE.search(eff_detail) or DECIDE_RECOMMEND_RE.search(eff_detail)):
-            if DECIDE_MARKER_RE.search(eff_detail) and not is_valid_pair_obj(eff_pair):
-                hard_problems.append(
-                    f"- {doc_id}: decide のおすすめ（「残す先:」のある項目）なのに、構造化 pair 欄が無い。pair 欄に {{\"peer\": \"<当てた相手>\", \"verdict\": \"<指摘ごとの採否か『指摘なし』>\"}}（呼べなかった相手があれば \"unreached\" を追加、事実確認のみなら {{\"exempt\": \"事実を確かめる Issue\"}}）を書いてください"
                 )
         is_ext_post_dom = str(eff_item.get("domain") or "") == "external_post"
         if isinstance(old_item, dict):
