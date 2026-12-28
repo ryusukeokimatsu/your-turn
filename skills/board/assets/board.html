@@ -184,7 +184,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   askVersion: 聞き方（detail・choices）の版。ページは、返事を保存する直前に版が変わっていないかを確かめ、replies にも写す。
   //   holdAt: ON HOLD にした時刻。ページで出し入れしたときはページが書く。
   // ユーザーが画面で書く欄（Claude は書かない。書くと scripts/yt.py hook board-guard が止める）:
-  //   reply: 選んだ答え。replyNote: 補足。repliedAt: 返事を保存した日時。replyId: 返事ごとの一意 ID。これらは最新の返事である。Claude が進めた返事（handledAt が repliedAt 以降）は、返事の欄に出さない。返事の保存では updatedAt を変えない（並び順を動かさないため）。
+  //   reply: 選んだ答え。replyNote: 補足。repliedAt: 返事を保存した日時。replyId: 返事ごとの一意 ID。これらは最新の返事である。Claude が進めた返事（handledAt が repliedAt 以降）は、返事の欄に出さない。WAITING・DONE の行の見出しには、進めた返事のうち最新のもの（選んだ答えと、補足の先頭 80 字）を「You replied …」として出す。返事の保存では updatedAt を変えない（並び順を動かさないため）。
   //   userAfter: ユーザーが TODO の中で手で動かした項目の、すぐ上に置いた項目の ID（いちばん上なら空の文字列）。userMovedAt: 手で動かした日時。
   //             手で動かした位置は、Claude の順番より先に使う。ただし、その項目を Claude が書き換えたあと（updatedAt が userMovedAt より新しい）と、
   //             すぐ上に置いた項目が TODO に出ていないときは使わず、Claude の順番に戻す。並べ替えでは、動かした項目に書く。動かした項目を
@@ -696,6 +696,30 @@ body.dragging .drop.over{border-color:var(--you)}
     return e;
   }
 
+  // 窓口が進めた返事（repliedAt が handledAt 以前）のうち、最新のもの。
+  function lastHandledReply(d){
+    if(!d.handledAt) return null;
+    var hs = history(d), best = null;
+    for(var i = 0; i < hs.length; i++){
+      var h = hs[i];
+      if(!h || !h.repliedAt || isoCmp(h.repliedAt, d.handledAt) > 0) continue;
+      if(!h.reply && !h.replyNote) continue;
+      if(!best || isoCmp(h.repliedAt, best.repliedAt) > 0) best = h;
+    }
+    return best;
+  }
+  // WAITING・DONE の行の見出しに、何と答えて進んだかを 1 行で出す。進めた返事は返事の欄から消えるので、行を開かなくても分かるようにする。
+  // まだ進めていない返事・配送中の返事がある行は、返事の欄がその返事を出すので、ここでは出さない。
+  function lastReplyLine(d){
+    if(waitingForClaude(d) || isDispatched(d)) return null;
+    var h = lastHandledReply(d);
+    if(!h) return null;
+    var note = String(h.replyNote || "").replace(/\s+/g, " ").trim();
+    if(note.length > 80) note = note.slice(0, 80) + "\u2026";
+    var said = [CLOSE_LABELS[h.reply] || h.reply || "", note].filter(function(x){ return !!x; }).join(" \u2014 ");
+    return text("div", "You replied " + ago(h.repliedAt) + ": " + said, "why last");
+  }
+
   function row(id, d){
     var isYou = colOf(d) === "you";
     var li = document.createElement("li");
@@ -742,7 +766,7 @@ body.dragging .drop.over{border-color:var(--you)}
     if(waitingForClaude(d) && !isDispatched(d)) ask.appendChild(text("span", isProcessing(d) ? "PROCESSING" : "REPLIED", "badge"));
     // TODO は、することを大きく出す。ほかの列は、対象の名前を先に出す。
     if(isYou){ head.appendChild(what); head.appendChild(ask); var why = whyLine(d); if(why) head.appendChild(why); }
-    else { head.appendChild(what); if(d.ask) head.appendChild(ask); }
+    else { head.appendChild(what); if(d.ask) head.appendChild(ask); var lr = lastReplyLine(d); if(lr) head.appendChild(lr); }
     sum.appendChild(head);
     det.appendChild(sum);
 

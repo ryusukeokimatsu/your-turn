@@ -25,7 +25,7 @@ import re
 import sys
 from typing import Optional
 
-from yt.config import ROUTINE_POST_OPS_KEY, profile_routine_post_ops, state_dir
+from yt.config import NO_ASK_OPS_KEY, ROUTINE_POST_OPS_KEY, profile_no_ask_ops, profile_routine_post_ops, state_dir
 
 HUB_ID_RE = re.compile(r"^session_[A-Za-z0-9]{8,}$")
 PLAYBOOKS = ("build", "decide", "pr-fix")
@@ -150,6 +150,14 @@ def brief_dispatch(spec: dict, hub: str) -> str:
             "定めた手順のなかで承認を待たずに行う。行ったら報告に「定型操作: 済み」と、行えなかったら理由を書く。これ以外の投稿は今までどおり止まる）:"
         )
         lines.extend(f"    - {op}" for op in routine_ops)
+    no_ask_ops = profile_no_ask_ops()
+    if no_ask_ops:
+        # 利用者が決めた「聞かずに進めてよい操作」を、子セッションが 4 条件・マージ前の停止・承認待ちで止まり直さないよう、該当箇所をそのまま埋める
+        lines.append(
+            f"{NO_ASK_OPS_KEY}（作業のセッションの決まりの「止まる 4 条件」「PR に push する作業」「ユーザーが決める操作」に代えて、次の操作に限り、聞かずに行って行ったことを報告する。"
+            "操作と範囲の両方が読み取れる行だけを有効とし、当てはまるか迷う操作は作業のセッションの決まりに戻して聞く）:"
+        )
+        lines.extend(f"    - {op}" for op in no_ask_ops)
     if spec.get("worktree"):
         lines.append("別の作業ツリーで作業する（EnterWorktree があればそれで、無ければ git worktree で作る）")
     if (spec.get("notes") or "").strip():

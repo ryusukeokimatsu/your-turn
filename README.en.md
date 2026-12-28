@@ -6,9 +6,9 @@
 
 <p align="center"><strong>Open your board in the morning to find the decisions waiting on you — each with sources and options ready to pick.</strong><br><a href="README.md">日本語</a></p>
 
-YOUR TURN!!! is a Claude Code plugin that gathers pending human decisions from connected tools (GitHub, Linear, Slack, calendar, etc.) and parallel worker sessions onto one personal board. Review the linked sources, recommendation, and full outgoing draft, save your choice, and press "Send to Claude" (or send "Replied" in chat) to run approved actions or dispatch worker sessions from your saved reply.
+YOUR TURN!!! is a Claude Code plugin that gathers pending human decisions from connected tools (GitHub, Linear, Slack, calendar, etc.) and parallel worker sessions onto one personal board. A single hub session collects the items, reads your replies, and dispatches worker sessions. Review the linked sources, recommendation, and full outgoing draft, save your choice, and press "Send to Claude" (or send "Replied" in chat) to run approved actions or dispatch worker sessions from your saved reply. Where the AI stops to ask starts from four bundled default conditions, and you add to or subtract from them in `profile.md`.
 
-Daily replies, agreements, and failed autonomous runs accumulate in your local decision history. Reread the replies you corrected and the failures to turn recurring failures into guardrails, spread effective rules across repositories or teams, retire constraints you no longer need, and widen what you hand to AI starting from areas where failures can be detected ([Decision History Examples](docs/output-usage.md) / [Production Decision-Log Study on Zenn (JA)](https://zenn.dev/ryskokmt/articles/db91969413acf9)).
+Daily replies, agreements, and failed autonomous runs stay in your local decision history so you can reread them later. Reread the replies you corrected and the failures to turn recurring failures into guardrails, spread effective rules across repositories or teams, retire constraints you no longer need, and widen what you hand to AI starting from areas where failures can be detected ([Decision History Examples](docs/output-usage.md) / [Production Decision-Log Study on Zenn (JA)](https://zenn.dev/ryskokmt/articles/db91969413acf9)).
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! board view"></p>
 

@@ -27,9 +27,10 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-t
       - **課題の置き場**: 検出済みトラッカー（`Linear` / `GitHub Issues` / 併用、未検出時は `なし`）を推奨にし、`Jira`・`Notion`・`なし` も選べるようにする（「課題は Linear、PR は GitHub」の構成では `packs.github: true` のまま課題の置き場を `Linear` にする）。
       - **連絡ツール・予定ツール**: 接続済み MCP（`Slack` / `Chatwork` / `Discord` / `Teams`、`Google Calendar` / `Outlook`）があればそれを推奨、無ければ `なし` を推奨にして選ぶ。
    2. **止まる条件と委任の強さ**:
-      - `(Recommended) 標準（同梱 4 条件を下限に止まり、draft PR 作成や bot 対応は自動で進める）`
+      - `(Recommended) 標準（同梱 4 条件で止まり、draft PR 作成や bot 対応は自動で進める）`
       - `慎重（標準に加え、PR の draft 解除と Issue の状態変更の前にもボードで確認する）`
       - `最小委任（標準に加え、push・draft PR・bot 返信など外部に残る書き込み全般で確認する）`
+      - 選択肢のあとに、4 条件は既定であり、聞かずに進めてよい操作は使いながら `profile.md` の `- 聞かずに進めてよい操作:` に足していけることを添える（この行は AI が自分から聞くのをやめるだけで、Claude Code 本体の設定で止まる操作はボードに来る）。
    3. **確認アラートと実行境界（Claude Code Plugin かつ Artifact ボード利用環境で、`disableAutoMode` でないときのみ提示）**:
       - `(Recommended) Auto Mode でボードに集約する（~/.claude/settings.json に defaultMode: "auto" とボード承認環境の 1 行を差分追加し、未承認操作を分類器拒否経由でボード TODO へ返す）`
       - `~/.claude/settings.json は変更しない（現在の権限モードを維持）`
@@ -70,7 +71,8 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-t
      ## 優先する規則
      - 委任の強さ: <標準 / 慎重 / 最小委任>
      - 会話の口調: <標準 / ギャル口調 / カスタム口調 / なし（CLAUDE.md に従う）>
-     - 優先する規則: <指定があればファイルと節名。無ければ既定（同梱 stop-rules.md を下限とする）>
+     - 優先する規則: <指定があればファイルと節名。無ければ既定（同梱 stop-rules.md の 4 条件）>
+     - 聞かずに進めてよい操作: なし
 
      ## その他の個人運用
      - <あれば箇条書き。無ければ なし>

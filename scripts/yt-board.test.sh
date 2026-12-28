@@ -1800,6 +1800,18 @@ check "#313: 優先規則の字下げした続きの行も埋める" "$rp_with" 
 check "#313: 定型の投稿操作の次のキーは埋めない" "$rp_with" "会話の口調" no
 check "#313: 空行を挟んだ字下げの続き（制約）も落とさない" "$rp_with" "    - ただし手順の雛形の文面に限る" yes
 check "#313: 優先する規則の節の外にある同じキーは埋めない" "$rp_with" "未承認の案" no
+# --- 利用者が決めた「聞かずに進めてよい操作」は、依頼文で 4 条件の対象外と書く（無ければ今と同じ出力） ---
+NA_WITH="$WORK/na-with"
+mkdir -p "$NA_WITH"
+printf '## 優先する規則\n- 委任の強さ: 標準\n- 聞かずに進めてよい操作:\n  - 自分の個人リポジトリ acme/notes の main への push\n  - acme/app の、CI が通った依存更新 PR のマージ\n- 会話の口調: なし\n\n## メモ\n- 聞かずに進めてよい操作: 節の外の案\n' >"$NA_WITH/profile.md"
+na_with="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$NA_WITH" python3 -B "$YT" board brief dispatch --spec -)"
+check "聞かずに進めてよい操作が無ければ、依頼文は profile.md が無いときと同じ" "$([ "$rp_none" = "$rp_base" ] && echo same || echo diff)" "same" yes
+check "聞かずに進めてよい操作が無ければ、その見出しの行を出さない" "$rp_none" "聞かずに進めてよい操作（作業のセッションの決まり" no
+check "聞かずに進めてよい操作があれば、止まる 4 条件・マージ前の停止・承認待ちに代えて聞かずに行うと書く" "$na_with" "聞かずに進めてよい操作（作業のセッションの決まりの「止まる 4 条件」「PR に push する作業」「ユーザーが決める操作」に代えて、次の操作に限り、聞かずに行って行ったことを報告する。" yes
+check "聞かずに進めてよい操作に、迷う操作は作業のセッションの決まりに戻して聞くと書く" "$na_with" "当てはまるか迷う操作は作業のセッションの決まりに戻して聞く）:" yes
+check "埋めた決まりのマージ前の停止と承認待ちが、聞かずに進めてよい操作を除外している" "$(grep -c -e '「聞かずに進めてよい操作」に当たるマージは、そこで止まらずに行う' -e '「聞かずに進めてよい操作」に当たるものを除き、下の「ボードで聞く」でユーザーが承認したときだけ行う' <<<"$na_with")" "2" yes
+check "聞かずに進めてよい操作の該当箇所をそのまま埋める" "$na_with" "    - acme/app の、CI が通った依存更新 PR のマージ" yes
+check "聞かずに進めてよい操作の次のキーと、節の外の同じキーは埋めない" "$(grep -cE '会話の口調|節の外の案' <<<"$na_with")" "0" yes
 # DONE に移しても domain を残し、check done が反映済みの後始末を見られる
 RD="$WORK/board-rd"; mkdir -p "$RD"
 echo '{"title":"反映","column":"you","ask":"反映する","domain":"release_deploy","stopReason":"irreversible","detail":"d","choices":["反映する"],"rank":1,"rankReason":"r","handledAt":"","updatedAt":"2026-12-25T00:00:00Z"}' >"$RD/chat-rd.json"
