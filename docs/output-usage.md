@@ -51,8 +51,8 @@
 - ⚪ `staging-env-guard`（staging 環境変数フック / 2026-12-01 以降 / `staging-env-guard` / 置き場 `~/.claude/hooks/staging-env-guard.sh`）: 発火 0 件 → 不要化・廃止候補の点検対象
 ```
 
-- **分かること**: MCP `pagerduty` と `db-seed` の常時許可は 18 日間 0 回、個人フック `staging-env-guard` も停止記録が 0 件である（正常に通過した操作は停止ログに載らないため、保護対象の環境自体が廃止済みかをあわせて確認する）。
-- **すること**: 不要になったフック・未使用 MCP・`permissions.allow` を設定から削除し、`yt.py retro watch close` で台帳を閉じる。
+- **分かること**: 個人フック `staging-env-guard` は導入日以降の停止記録が 0 件である（正常に通過した操作は停止ログに載らないため、保護対象の環境自体が廃止済みかをあわせて確認する）。
+- **すること**: 不要になったフックを設定から削除し、`yt.py retro watch close` で台帳を閉じる。
 
 ## コマンド一覧
 
