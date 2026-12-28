@@ -24,7 +24,7 @@ import re
 import sys
 from typing import Optional
 
-from yt.config import NO_ASK_OPS_KEY, profile_no_ask_ops, state_dir
+from yt.config import profile_has_legacy_rules, profile_stop_lines, state_dir
 from yt.util import save_json_atomic
 
 HUB_ID_RE = re.compile(r"^session_[A-Za-z0-9]{8,}$")
@@ -149,14 +149,17 @@ def brief_dispatch(spec: dict, hub: str) -> str:
         f"承認済みの範囲と制約: {(spec.get('constraints') or '').strip() or 'なし'}",
         f"窓口: {hub}（終わったとき・質問で止まるとき・ユーザーの判断が要るようになったときは、止まる前にこの ID へ send_message で知らせる）",
     ]
-    no_ask_ops = profile_no_ask_ops()
-    if no_ask_ops:
-        # 利用者が決めた「聞かずに進めてよい操作」を、子セッションが 4 条件・マージ前の停止・承認待ちで止まり直さないよう、該当箇所をそのまま埋める
+    if profile_has_legacy_rules():
+        _fail("profile.md の `## 優先する規則` は読まなくなった。止まる所の足し引きを `## 止まる所` に書き直してから、もう一度実行する（書き方: docs/configuration.md）")
+    stop_lines = profile_stop_lines()
+    if stop_lines:
+        # 利用者が決めた止まる所の足し引きを、子セッションが既定の決まりで止まり直さない・進めすぎないよう、そのまま埋める
         lines.append(
-            f"{NO_ASK_OPS_KEY}（作業のセッションの決まりの「止まる 4 条件」「PR に push する作業」「ユーザーが決める操作」に代えて、次の操作に限り、聞かずに行って行ったことを報告する。"
-            "操作と範囲の両方が読み取れる行だけを有効とし、当てはまるか迷う操作は作業のセッションの決まりに戻して聞く）:"
+            "止まる所の足し引き（利用者が profile.md に書いたもの。作業のセッションの決まりの「止まる 4 条件」「PR に push する作業」「ユーザーが決める操作」より先に従う。"
+            "「聞かずに進める」の行は、操作と範囲の両方が読み取れるものだけを有効とし、その操作に限り聞かずに行って行ったことを報告する。"
+            "「先に聞く」の行の操作は、行う前にボードで聞く。当てはまるか迷う操作は聞く）:"
         )
-        lines.extend(f"    - {op}" for op in no_ask_ops)
+        lines.extend(f"    {ln}" for ln in stop_lines)
     if spec.get("worktree"):
         lines.append("別の作業ツリーで作業する（EnterWorktree があればそれで、無ければ git worktree で作る）")
     if (spec.get("notes") or "").strip():

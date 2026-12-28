@@ -1,12 +1,12 @@
 ---
 name: setup
-description: YOUR TURN!!! の初回キッティングと設定の更新を対話形式で行う。検出した環境に合わせた推奨値（Recommended）つきの選択 UI で、使う連携・止まる所・Auto Mode 連携の 3 問だけを聞き、~/.your-turn/config/（および希望時は ~/.claude/settings.json の Auto Mode 連携）に保存して自己点検まで完了させる。「YOUR TURN!!! をセットアップして」「キッティングして」「使うツールを変えたい」と言われたとき、または未設定時の初回案内から起動。
+description: YOUR TURN!!! の初回キッティングと設定の更新を対話形式で行う。検出した環境に合わせた推奨値（Recommended）つきの選択 UI で、使う連携と Auto Mode 連携の 2 問だけを聞き、~/.your-turn/config/（および希望時は ~/.claude/settings.json の Auto Mode 連携）に保存して自己点検まで完了させる。「YOUR TURN!!! をセットアップして」「キッティングして」「使うツールを変えたい」と言われたとき、または未設定時の初回案内から起動。
 license: MIT
 ---
 
 # setup（初回キッティングと設定の更新）
 
-YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-turn/config/config.json`（フック用）と `~/.your-turn/config/profile.md`（AI・人間用）に保存する。聞くのは 3 問だけにし、それぞれに環境検出ベースの推奨値を用意して、選択式ツール（`AskUserQuestion` 等が使える環境では選択肢の先頭に `(Recommended)` を付けた UI、使えない環境では番号付きの選択プロンプト）で選べるようにする。ほかの項目は既定値で書き出し、変えたいと言われたときだけ聞く。既存の `~/.claude/CLAUDE.md`・スキル・`settings.json` を合意なく書き換えない。
+YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-turn/config/config.json`（フック用）と `~/.your-turn/config/profile.md`（AI・人間用）に保存する。聞くのは 2 問だけにし、それぞれに環境検出ベースの推奨値を用意して、選択式ツール（`AskUserQuestion` 等が使える環境では選択肢の先頭に `(Recommended)` を付けた UI、使えない環境では番号付きの選択プロンプト）で選べるようにする。ほかの項目は既定値で書き出し、変えたいと言われたときだけ聞く。既存の `~/.claude/CLAUDE.md`・スキル・`settings.json` を合意なく書き換えない。
 
 ## 手順
 
@@ -20,25 +20,20 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-t
      1. **保護レベルと役割分担**: 同梱フック（`session-start`・`board-guard`・`stop-check`）は **ボードの返事の保護と、会話でだけ出した問いの検知** を担い、個別コマンドの実行可否は Claude Code 本体の `permissions` / `autoMode`・個人フック・対象リポジトリの CI / Rulesets が決めること、**Codex・Antigravity 単体ではフックが動かないこと**。
      2. **既存フックとの干渉候補**: `~/.claude/settings.json`（および作業リポジトリの `.claude/settings*.json`）・`~/.claude/hooks/` に、`Artifact`・`Bash`・`mcp__*` を `deny` や承認要求で止める既存フックがあれば、ボードの読み書きが止まりうることを指摘する。
 
-2. **3 問の選択 UI で設定を決める。**
+2. **2 問の選択 UI で設定を決める。**
    - 選択ツール（`AskUserQuestion` 等）が使える環境では必ず選択 UI を使い、各設問の推奨選択肢の先頭に `(Recommended)` を付ける（更新時は現在値を先頭または明示する）。既存ボード URL が別所で見つかった場合は、取得元と URL を示して自分専用の個人ボードかもあわせて確認する。
    1. **使う連携ツール（手順 1 で接続・認証済みのものを `(Recommended)` にする。PR 利用と課題トラッカーは独立に選ぶ）**:
       - **GitHub PR・リポジトリ連携（`packs.github`）**: `gh` が認証済みなら `(Recommended) 使う（PR レビュー依頼・自分の open PR を収集）` / `使わない（packs.github: false。非エンジニアや GitHub 非利用環境）`
       - **課題の置き場**: 検出済みトラッカー（`Linear` / `GitHub Issues` / 併用、未検出時は `なし`）を推奨にし、`Jira`・`Notion`・`なし` も選べるようにする（「課題は Linear、PR は GitHub」の構成では `packs.github: true` のまま課題の置き場を `Linear` にする）。
       - **連絡ツール・予定ツール**: 接続済み MCP（`Slack` / `Chatwork` / `Discord` / `Teams`、`Google Calendar` / `Outlook`）があればそれを推奨、無ければ `なし` を推奨にして選ぶ。
-   2. **止まる条件と委任の強さ**:
-      - `(Recommended) 標準（同梱 4 条件で止まり、draft PR 作成や bot 対応は自動で進める）`
-      - `慎重（標準に加え、PR の draft 解除と Issue の状態変更の前にもボードで確認する）`
-      - `最小委任（標準に加え、push・draft PR・bot 返信など外部に残る書き込み全般で確認する）`
-      - 選択肢のあとに、4 条件は既定であり、聞かずに進めてよい操作は使いながら `profile.md` の `## 優先する規則` の `- 聞かずに進めてよい操作:` に足していけることを添える（この行は AI が自分から聞くのをやめるだけで、Claude Code 本体の設定で止まる操作はボードに来る）。
-   3. **確認アラートと実行境界（Claude Code Plugin かつ Artifact ボード利用環境で、`disableAutoMode` でないときのみ提示）**:
+   2. **確認アラートと実行境界（Claude Code Plugin かつ Artifact ボード利用環境で、`disableAutoMode` でないときのみ提示）**:
       - `(Recommended) Auto Mode でボードに集約する（~/.claude/settings.json に defaultMode: "auto" とボード承認環境の 1 行を差分追加し、未承認操作を分類器拒否経由でボード TODO へ返す）`
       - `~/.claude/settings.json は変更しない（現在の権限モードを維持）`
    - **聞かずに既定値で書く項目（今決めなくてよい。変えたいと言われたとき、または更新時に該当項目の変更を求められたときだけ選択 UI で聞く）**
      - **メモの置き場 / 振り返りの置き場**: 既定 `なし`（個人 `CLAUDE.md` にフォルダの指定があればそのパス）
      - **連絡ツールの読む範囲・日数**: 既定（自分宛て・DM・自発言スレッド・担当案件リンク先、直近 3 日）
-     - **個人ルールの重ね合わせ**: 個人 `CLAUDE.md` の承認ルール節を `- 優先する規則:` に載せるか（既定は載せない）
-     - **運用しきい値**: `profile.md` に独立行で書く `- 同時作業セッション上限:`（既定 `5`）
+     - **同時に動かす作業セッションの数**: `config.json` の `maxWorkSessions`（既定 `5`。変えたときだけ書く）
+     - **止まる所**: 同梱の 4 条件のまま（`profile.md` の `## 止まる所` は `- なし`）。使いながら `- 聞かずに進める:`・`- 先に聞く:` の行で足し引きできることを、設問のあとに添える
 
 3. **ボードを用意する。**
    - 手順 2 で自分専用と確認された既存ボード URL があれば引き継ぐ。公開中の HTML と同梱 `<プラグインのルート>/skills/board/assets/board.html` の一致確認はサブエージェントかハッシュ比較で行い、`board.html` 全文を会話文脈に読み込まない。更新が必要なときは未閲覧による publish 拒否を避けるため先に `out_dir` 付きで現在版を view してから、同じ `boardUrl` に `<プラグインのルート>/skills/board/assets/board.html` を `file_path` 指定・capabilities `{"db": {}, "user": {}, "room": {}}` で in-place 更新し、URL と保存済み項目を保つ。
@@ -47,18 +42,17 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-t
 4. **設定を書き出し、自己点検を実行して完了を伝える。**
    - **既存設定の差分保護**: 既存ファイルがある場合は丸ごと上書き（`Write`）せず、合意した箇所だけを差分編集（`Edit`）し、既存の個人追記や他設定を消さない。`~/.claude/settings.json` 編集時の確認が出たら、手順 2 で合意した書き込みであることを示して Yes を選んでもらう。
    - 手順 2 で「Auto Mode でボードに集約する」が選ばれた場合（かつ `boardUrl` が空でない場合）のみ、`~/.claude/settings.json` の既存キーを保ったまま `"permissions"` に `"defaultMode": "auto"` を設定し、`"autoMode"` の `"environment"`（先頭 `"$defaults"` を保持）に YOUR TURN!!! ボード承認定義の 1 行が無ければ追加する（文面は `docs/configuration.md` を参照）。
-   - `~/.your-turn/config/config.json` に正本キーを書き出す（ボード URL は `config.json` の `boardUrl` 1 か所のみに書く）。`packs.github`（既定 `true`）は既定から変えたときだけ書く。**既存 `config.json` の更新時は、既定値に戻されたキー（例: `packs.github: false` から「使う」に戻したとき）も忘れず更新するかキーを削除して `profile.md` と食い違わないようにし、廃止されたキー（`setup check` が `[WARN]` で挙げたもの。`requiredSkills`・`decidePairReview`・`packs.pair` など）は合意のうえ削除する。**
+   - `~/.your-turn/config/config.json` に正本キーを書き出す（ボード URL は `config.json` の `boardUrl` 1 か所のみに書く）。`packs.github`（既定 `true`）は既定から変えたときだけ書く。**既存 `config.json` の更新時は、既定値に戻されたキー（例: `packs.github: false` から「使う」に戻したとき）も忘れず更新するかキーを削除して `profile.md` と食い違わないようにし、廃止されたキー（`setup check` が `[WARN]` で挙げたもの。`requiredSkills`・`decidePairReview`・`packs.pair` など）は合意のうえ削除する。`profile.md` の `## 優先する規則` が `[WARN]` で挙がったときは、`## 止まる所` への書き直し案を出し、合意のうえ直す。**
      ```json
      {
        "boardUrl": "<ボードの URL。無ければ空文字>"
      }
      ```
-   - 新規作成時は `~/.your-turn/config/profile.md` を次の形で書き出す（更新時は合意した行だけ `Edit` する。運用しきい値を変更した場合は `## 優先する規則` 配下に必ず正式キー名 `- 同時作業セッション上限: <整数>` の独立した箇条書き行として書く）。
+   - 新規作成時は `~/.your-turn/config/profile.md` を次の形で書き出す（更新時は合意した行だけ `Edit` する）。
      ```markdown
      # YOUR TURN!!! 運用プロフィール
 
-     ## ボードと連携ツール
-     - ボード: `config.json` の `boardUrl`（Artifact を使わない環境では「なし（会話に出力）」）
+     ## 集める所
      - 課題の置き場: <選択値>
      - 連絡ツール: <選択値>
        - 読む範囲: <選択した読む範囲。未変更なら「自分宛てメンション、DM、自分が発言・開始したスレッド、担当 Issue・PR にリンクされたスレッド（新規収集は既定で直近 3 日・3 日以上空いたときは前回収集以降）」>
@@ -66,13 +60,8 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-t
      - メモの置き場: <フォルダパス または なし>
      - 振り返りの置き場: <フォルダパス または なし>
 
-     ## 優先する規則
-     - 委任の強さ: <標準 / 慎重 / 最小委任>
-     - 優先する規則: <指定があればファイルと節名。無ければ既定（同梱 stop-rules.md の 4 条件）>
-     - 聞かずに進めてよい操作: なし
-
-     ## その他の個人運用
-     - <あれば箇条書き。無ければ なし>
+     ## 止まる所
+     - なし
      ```
    - **自己点検（必須）**:
      1. `python3 -B <プラグインのルート>/scripts/yt.py setup check --project "$PWD"` を実行する（必須ツール・`config.json`・`profile.md`・ボード URL の形式を確かめる）。

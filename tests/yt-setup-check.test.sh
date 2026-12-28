@@ -126,6 +126,21 @@ out_removed="$(run_check "$WORK/removed-keys")"
 check "廃止したキー（requiredSkills・decidePairReview・packs.pair）が残っていても NG にせず、WARN 1 行で知らせる" \
   "$(grep -c '^\[WARN\].*廃止されたキー.*requiredSkills.*decidePairReview.*packs\.pair' <<<"$out_removed")-$(grep -c '^\[NG\]' <<<"$out_removed")-$(tail -n 1 <<<"$out_removed")" "1-0-rc=0"
 
+mkdir -p "$WORK/legacy-prof"
+printf '{"boardUrl":"","maxWorkSessions":3}\n' >"$WORK/legacy-prof/config.json"
+printf '# profile\n## 集める所\n- 課題の置き場: なし\n\n## 優先する規則\n- 委任の強さ: 最小委任\n' >"$WORK/legacy-prof/profile.md"
+out_legacy="$(run_check "$WORK/legacy-prof")"
+check "profile.md に読まなくなった「優先する規則」の節が残っていれば、NG にせず WARN で書き直しを促す" \
+  "$(grep -c '^\[WARN\].*`## 優先する規則`.*`## 止まる所`' <<<"$out_legacy")-$(grep -c '^\[NG\]' <<<"$out_legacy")-$(tail -n 1 <<<"$out_legacy")" "1-0-rc=0"
+for bad_mws in '0' '"3"' 'true' '2.5'; do
+  mkdir -p "$WORK/bad-mws"
+  printf '{"boardUrl":"","maxWorkSessions":%s}\n' "$bad_mws" >"$WORK/bad-mws/config.json"
+  printf '# profile\n- 課題の置き場: なし\n' >"$WORK/bad-mws/profile.md"
+  out_mws="$(run_check "$WORK/bad-mws")"
+  check "config.json の maxWorkSessions が 1 以上の整数でなければ NG（$bad_mws）" \
+    "$(grep -c '^\[NG\].*maxWorkSessions は 1 以上の整数' <<<"$out_mws")-$(tail -n 1 <<<"$out_mws")" "1-rc=1"
+done
+
 mkdir -p "$WORK/empty-prof"
 printf '{"boardUrl":""}\n' >"$WORK/empty-prof/config.json"
 : >"$WORK/empty-prof/profile.md"

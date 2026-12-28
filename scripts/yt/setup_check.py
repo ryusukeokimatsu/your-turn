@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from typing import Any, List, Optional
 
-from yt.config import config_paths, pack_enabled
+from yt.config import config_paths, pack_enabled, profile_has_legacy_rules
 from yt.markdown_util import iter_non_fenced_lines
 
 PREREQ_REQUIRED_CMDS = ("python3",)
@@ -190,6 +190,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             if bad_packs_parts:
                 ng(f"config.json の packs が不正です: {' '.join(bad_packs_parts)}（各パックの値は true/false のみ）")
                 cfg_has_err = True
+            mws = cfg_data.get("maxWorkSessions")
+            if "maxWorkSessions" in cfg_data and (isinstance(mws, bool) or not isinstance(mws, int) or mws < 1):
+                ng(f"config.json の maxWorkSessions は 1 以上の整数で指定してください（現在: {mws!r}）")
+                cfg_has_err = True
             if legacy_removed_keys:
                 warn(f"config.json に廃止されたキーが残っています（無視されます）: {', '.join(legacy_removed_keys)}")
             if not cfg_has_err:
@@ -203,6 +207,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         ng(f"プロフィールが空です: {profile_file}")
     else:
         ok(f"プロフィール（AI・人間用）: {profile_file}")
+        if profile_has_legacy_rules(profile_file):
+            warn("profile.md に、読まなくなった `## 優先する規則` の節が残っています（止まる所の足し引きは `## 止まる所` に書き直してください。書き方: docs/configuration.md）")
 
     # 3. ボード設定
     if cfg_valid:

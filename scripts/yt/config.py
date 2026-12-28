@@ -76,58 +76,61 @@ def pack_enabled(name: str, default: bool = True, config_file: Optional[str] = N
     return default if explicit is None else explicit
 
 
-NO_ASK_OPS_KEY = "聞かずに進めてよい操作"
+STOP_SECTION = "止まる所"
+LEGACY_RULES_SECTION = "優先する規則"
 _EMPTY_PROFILE_VALUES = ("", "なし", "無し", "none", "n/a", "-")
 
 
-def profile_no_ask_ops(profile_path: Optional[str] = None) -> List[str]:
-    """profile.md の `- 聞かずに進めてよい操作:` を、行の値と直下の字下げした行のまま返す（無い・なし・<…> なら []）。
-
-    利用者が「止まる 4 条件に当たっても聞かずに進めてよい」と決めた操作を、作業のセッションへの依頼文に
-    要約せずそのまま埋めるために使う。
-    """
-    return _profile_rule_lines(NO_ASK_OPS_KEY, profile_path)
-
-
-def _profile_rule_lines(key: str, profile_path: Optional[str] = None) -> List[str]:
-    """profile.md の「優先する規則」の節にある `- <key>:` の値と、直下の字下げした行を返す。"""
+def _profile_section_lines(heading: str, profile_path: Optional[str] = None) -> List[str]:
+    """profile.md の `## <heading>` の節にある行を、字下げのまま返す（空行と、節の外の行は返さない）。"""
     path = profile_path or config_paths()[2]
     if not path or not os.path.isfile(path):
         return []
     out: List[str] = []
-    capturing = False
-    in_rules = False
+    in_section = False
     try:
         with open(path, encoding="utf-8", errors="ignore") as f:
             for _, raw_ln in iter_non_fenced_lines(f):
                 s = raw_ln.rstrip("\r\n")
-                if capturing:
-                    if not s.strip():
-                        continue
-                    if s.startswith((" ", "\t")):
-                        out.append(re.sub(r"^[-*][ \t]+", "", s.strip()))
-                        continue
-                    capturing = False
                 hm = re.match(r"^#{1,6}[ \t]+(.*?)[ \t]*$", s)
                 if hm:
-                    # 「優先する規則」の節の中だけを読む（案・メモの節に書いた同じキーを有効な規則にしない）
-                    in_rules = hm.group(1).strip() == "優先する規則"
+                    in_section = hm.group(1).strip() == heading
                     continue
-                if not in_rules:
-                    continue
-                m = re.match(r"^-[ \t]*(?:\*\*)?([^:：*]+)(?:\*\*)?[ \t]*[:：][ \t]*(.*)$", s)
-                if not m or m.group(1).strip() != key:
-                    continue
-                val = m.group(2).strip()
-                out = []
-                if val.startswith("<") and val.endswith(">"):
-                    continue
-                if val.lower() not in _EMPTY_PROFILE_VALUES:
-                    out.append(val)
-                capturing = True
+                if in_section and s.strip():
+                    out.append(s.rstrip())
     except OSError:
         return []
     return out
+
+
+def profile_stop_lines(profile_path: Optional[str] = None) -> List[str]:
+    """profile.md の `## 止まる所` の節に利用者が書いた行を返す（無い・なし・<…> だけなら []）。
+
+    止まる所の足し引きを、作業のセッションへの依頼文に要約せずそのまま埋めるために使う。
+    """
+    out = []
+    for ln in _profile_section_lines(STOP_SECTION, profile_path):
+        val = re.sub(r"^[-*][ \t]+", "", ln.strip())
+        if val.lower() in _EMPTY_PROFILE_VALUES or (val.startswith("<") and val.endswith(">")):
+            continue
+        out.append(ln)
+    return out
+
+
+def profile_has_legacy_rules(profile_path: Optional[str] = None) -> bool:
+    """profile.md に、読まなくなった `## 優先する規則` の節が残っているか。"""
+    path = profile_path or config_paths()[2]
+    if not path or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            for _, raw_ln in iter_non_fenced_lines(f):
+                hm = re.match(r"^#{1,6}[ \t]+(.*?)[ \t]*$", raw_ln.rstrip("\r\n"))
+                if hm and hm.group(1).strip() == LEGACY_RULES_SECTION:
+                    return True
+    except OSError:
+        pass
+    return False
 
 
 def board_items_cache_path(board_id: str = "") -> str:
