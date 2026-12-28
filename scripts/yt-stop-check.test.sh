@@ -251,4 +251,50 @@ second_7d="$(run_stop_check "s-resume-7d" false "$WORK/repo")"
 check "7日超経過後に再開しても自セッション状態を自己削除せず他セッションのみ掃除し重複通知しない" "${first_7d}|${second_7d}" "block|allow"
 git -C "$WORK/repo" push -q origin feat/first-push-missing
 
+# --- 窓口が会話でだけ人に問いを出したターンを 1 回止める ---
+HUB_ID="session_hubtest0001"
+user_prompt() {  # user_prompt <sid> <文>
+  jq -nc --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg c "$2" \
+    '{type:"user",timestamp:$t,message:{role:"user",content:$c}}' >>"$(transcript_for "$1")"
+}
+board_write_turn() {  # board_write_turn <sid>
+  TOOL_SEQ=$((TOOL_SEQ + 1))
+  jq -nc --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg id "toolu_bw_${TOOL_SEQ}" \
+    '{type:"assistant",timestamp:$t,message:{role:"assistant",content:[{type:"tool_use",id:$id,name:"Artifact",input:{action:"write_db",db_op:"batch"}}]}}' >>"$(transcript_for "$1")"
+  jq -nc --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg id "toolu_bw_${TOOL_SEQ}" \
+    '{type:"user",timestamp:$t,message:{role:"user",content:[{type:"tool_result",tool_use_id:$id,content:"ok"}]}}' >>"$(transcript_for "$1")"
+}
+run_hub_stop() {  # run_hub_stop <sid> <active> <最後の応答> → block / allow と理由の 1 行目
+  local sid="$1" active="$2" last="$3" payload out
+  payload="$(jq -nc --arg s "$sid" --argjson a "$active" --arg cw "$WORK" --arg tp "$(transcript_for "$sid")" --arg m "$last" \
+    '{session_id:$s, stop_hook_active:$a, cwd:$cw, transcript_path:$tp, last_assistant_message:$m}')"
+  out="$(python3 -B "$YT" hook stop-check <<<"$payload")" || { echo "exit:$?"; return 0; }
+  [ -z "$out" ] && { echo "allow"; return 0; }
+  jq -r '"\(.decision)|\(.reason | split("\n")[0])"' <<<"$out"
+}
+HUB_BLOCK="block|この応答は人への問いを含みますが、このターンでボードに書き込んでいません:"
+Q_TEXT=$'調べたよ。\n\n- A 案: すぐ直す\n- B 案: 次の版で直す\n\nどっちで進める？✨'
+
+python3 -B "$YT" board hub set "$HUB_ID" >/dev/null
+user_prompt "s-hub" "窓口をお願い"
+record_bash_turn success "s-hub" "$WORK" "python3 -B yt.py board hub set $HUB_ID"
+check "窓口: 問いが無い応答は止めない" "$(run_hub_stop "s-hub" false "ボードを更新したよ。TODO 3 件。")" "allow"
+check "窓口: 問いがあり、同じターンにボードへの書き込みが無ければ止める" "$(run_hub_stop "s-hub" false "$Q_TEXT")" "$HUB_BLOCK"
+check "窓口: 止めたあとの再停止（stop_hook_active）は通す" "$(run_hub_stop "s-hub" true "$Q_TEXT")" "allow"
+board_write_turn "s-hub"
+check "窓口: 同じターンにボードへ書いていれば、問いがあっても止めない" "$(run_hub_stop "s-hub" false "$Q_TEXT")" "allow"
+user_prompt "s-hub" "次をお願い"
+check "窓口: 人の発言でターンが替わると、前のターンの書き込みは数えない" "$(run_hub_stop "s-hub" false "$Q_TEXT")" "$HUB_BLOCK"
+check "窓口: 引用・表・見出し・ボードの項番の箇条書き・「」で閉じる行・コードブロックの中の ? は問いとして読まない" \
+  "$(run_hub_stop "s-hub" false $'## どうする？\n> これでいい？\n| a | マージする？ |\n- **#12 PR**: マージしていい？\n- 聞いてること: 「どれにする？」\n```\nok?\n```\nボードに載せたよ。')" "allow"
+check "窓口: 「〜しますか。」のように ? の無い丁寧な問いも止める" "$(run_hub_stop "s-hub" false "どちらにしますか。")" "$HUB_BLOCK"
+check "窓口: last_assistant_message が無ければ止めない" "$(run_stop_check "s-hub" false "$WORK")" "allow"
+
+user_prompt "s-worker" "実装して"
+record_bash_turn success "s-worker" "$WORK" "git status"
+check "窓口ではないセッションは、問いがあっても止めない" "$(run_hub_stop "s-worker" false "$Q_TEXT")" "allow"
+
+python3 -B "$YT" board hub set "session_hubtest0002" >/dev/null
+check "窓口を引き継いだあとの元の窓口は止めない" "$(run_hub_stop "s-hub" false "$Q_TEXT")" "allow"
+
 exit "$FAILED"
