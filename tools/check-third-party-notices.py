@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """THIRD_PARTY_NOTICES.md と、取り込んだファイルの出典の記載が合っているかを確かめる。
 
-    python3 scripts/check-third-party-notices.py [リポジトリの最上位]
+    python3 tools/check-third-party-notices.py [リポジトリの最上位]
 
 THIRD_PARTY_NOTICES.md の節（`## <名前> (<出どころ>)`）ごとに、次を確かめる。
 
@@ -88,7 +88,7 @@ def check(root):
         if lic is not None:
             full_text = squash(LICENSE_TEXTS.get(lic, ""))
             if not full_text:
-                problems.append(f"{s['name']}: {lic} の許諾文の全文を確かめられない（scripts/check-third-party-notices.py の LICENSE_TEXTS に足す）")
+                problems.append(f"{s['name']}: {lic} の許諾文の全文を確かめられない（tools/check-third-party-notices.py の LICENSE_TEXTS に足す）")
             elif not s["copyright"]:
                 problems.append(f"{s['name']}: Copyright の欄が無い")
             elif not any(squash(s["copyright"]) in b and full_text in b for b in s["blocks"]):

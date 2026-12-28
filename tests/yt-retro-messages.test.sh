@@ -1,6 +1,6 @@
 #!/bin/bash
 # yt retro messages のテスト（人が打った発言だけを書き出す・自動の札を除く・期間の境界・読み取り専用）。
-#   bash scripts/yt-retro-messages.test.sh
+#   bash tests/yt-retro-messages.test.sh
 set -u
 unset CDPATH
 

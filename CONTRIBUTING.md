@@ -30,15 +30,15 @@
 前提コマンドは `git`・`jq`・`python3` です。PR 作成前にリポジトリ直下で次を実行し、終了コード `0` を確認します（Claude Code CLI があれば `claude plugin validate`、JavaScript 実行環境があれば `board.html` の動的テストも実行されます）。
 
 ```bash
-bash scripts/test.sh
+bash tests/test.sh
 ```
 
 ## 4. 検査スクリプトが強制する主な規則
 
-- **シェルスクリプトと Python 依存**（`scripts/plugin.test.sh`・`scripts/yt-arch.test.sh`）: `.sh` は最初の `cd` より前に `unset CDPATH` を置く。`scripts/yt/` は Python 3.9 標準ライブラリのみを使い、`cli.py` と `packs/` 以外から `yt.packs` を import しない。
-- **マニフェスト・CHANGELOG・アセット**（`scripts/plugin.test.sh`）: `plugin.json`・`marketplace.json`・`CHANGELOG.md`・`skills/board/assets/board.html` の版を一致させ、`CHANGELOG.md` にはコードフェンス（` ``` ` や `~~~`）を書かない。`assets/icon.png` は 512〜2048px の正方形 PNG とし、`images/`・`assets/` の全ファイルが文書・マニフェスト・スキルのいずれかから参照されていること（`images/ogp.png`・`images/decision-queue.png`・`images/acceptance-rate.png`・`images/morning.png` は外部から参照されるため残す）。
-- **スキルの構成とリンク**（`scripts/check-skills.sh`）: 各 `skills/<name>/SKILL.md` は YAML フロントマター（`name`・1,024 文字以内の `description`・`license: MIT`）と `# <name>（何をするか）` 見出しを持ち、`board`・`retro`・`setup` には `## 手順` を置く。スキル内の相対リンクはすべて実在し、自分のスキルフォルダの外へ出ないこと。
-- **第三者素材とライセンス**（`scripts/check-third-party-notices.py`）: 取り込み可能なライセンスは `MIT`・`Apache-2.0`・`BSD-2-Clause`・`BSD-3-Clause`・`ISC` のみ。`THIRD_PARTY_NOTICES.md` に著作権表示とライセンスの全文を載せ、登録と対象ファイル側の `出典:` / `Source:` 行を一致させる（`skills/` 配下の未登録ファイルで行頭に `出典:` / `Source:` を書くと検査が失敗する）。
+- **シェルスクリプトと Python 依存**（`tests/plugin.test.sh`・`tests/yt-arch.test.sh`）: `.sh` は最初の `cd` より前に `unset CDPATH` を置く。`scripts/yt/` は Python 3.9 標準ライブラリのみを使い、`cli.py` と `packs/` 以外から `yt.packs` を import しない。
+- **マニフェスト・CHANGELOG・アセット**（`tests/plugin.test.sh`）: `plugin.json`・`marketplace.json`・`CHANGELOG.md`・`skills/board/assets/board.html` の版を一致させ、`CHANGELOG.md` にはコードフェンス（` ``` ` や `~~~`）を書かない。`assets/icon.png` は 512〜2048px の正方形 PNG とし、`images/`・`assets/` の全ファイルが文書・マニフェスト・スキルのいずれかから参照されていること（`images/ogp.png`・`images/decision-queue.png`・`images/acceptance-rate.png`・`images/morning.png` は外部から参照されるため残す）。
+- **スキルの構成とリンク**（`tools/check-skills.sh`）: 各 `skills/<name>/SKILL.md` は YAML フロントマター（`name`・1,024 文字以内の `description`・`license: MIT`）と `# <name>（何をするか）` 見出しを持ち、`board`・`retro`・`setup` には `## 手順` を置く。スキル内の相対リンクはすべて実在し、自分のスキルフォルダの外へ出ないこと。
+- **第三者素材とライセンス**（`tools/check-third-party-notices.py`）: 取り込み可能なライセンスは `MIT`・`Apache-2.0`・`BSD-2-Clause`・`BSD-3-Clause`・`ISC` のみ。`THIRD_PARTY_NOTICES.md` に著作権表示とライセンスの全文を載せ、登録と対象ファイル側の `出典:` / `Source:` 行を一致させる（`skills/` 配下の未登録ファイルで行頭に `出典:` / `Source:` を書くと検査が失敗する）。
 
 ## 5. ライセンス
 

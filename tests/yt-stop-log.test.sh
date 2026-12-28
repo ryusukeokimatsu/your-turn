@@ -1,6 +1,6 @@
 #!/bin/bash
 # フックが止めた理由の共有記録（scripts/yt/stop_log.py・STOP_LOG_FILE）のテスト。
-#   bash scripts/yt-stop-log.test.sh
+#   bash tests/yt-stop-log.test.sh
 set -u
 unset CDPATH
 

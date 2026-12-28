@@ -1,6 +1,6 @@
 #!/bin/bash
 # yt retro insights（--board 同期 / --since-cursor / --update-cursor）・record・watch と board 自動同期のテスト。
-#   bash scripts/yt-decisions.test.sh
+#   bash tests/yt-decisions.test.sh
 set -u
 unset CDPATH
 

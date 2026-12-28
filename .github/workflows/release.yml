@@ -91,15 +91,15 @@ jobs:
       - name: Verify
         if: steps.state.outputs.state != 'other'
         run: |
-          bash scripts/plugin.test.sh
-          bash scripts/check-skills.sh
-          python3 scripts/check-third-party-notices.py
+          bash tests/plugin.test.sh
+          bash tools/check-skills.sh
+          python3 tools/check-third-party-notices.py
 
       - name: Extract release notes from CHANGELOG
         if: steps.state.outputs.state != 'other'
         env:
           VERSION: ${{ steps.state.outputs.version }}
-        run: python3 -B scripts/changelog-section.py "$VERSION" CHANGELOG.md >"$RUNNER_TEMP/notes.md"
+        run: python3 -B tools/changelog-section.py "$VERSION" CHANGELOG.md >"$RUNNER_TEMP/notes.md"
 
       - name: Create and push annotated tag
         if: steps.state.outputs.state == 'create'

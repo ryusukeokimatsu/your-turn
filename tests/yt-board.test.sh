@@ -1,11 +1,11 @@
 #!/bin/bash
 #
 # yt board のテスト。書き出したボードのフォルダを一時フォルダに置いて、出力を確かめる。
-#   bash scripts/yt-board.test.sh
+#   bash tests/yt-board.test.sh
 set -u
 unset CDPATH
 
-YT="$(cd "$(dirname "$0")" && pwd)/yt.py"
+YT="$(cd "$(dirname "$0")/.." && pwd)/scripts/yt.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
@@ -966,7 +966,7 @@ check "pending --plan は進めていない返事が 2 つ以上ある項目で�
   "$(jq -r '.items[] | select(.id=="issue-acme-41") | [.route, (.replies | length), .replies[0].replyNote] | join("|")' <<<"$lt2_plan")" "hold|2|これは何？" yes
 
 
-# --- WAITING の項目に保存した補足も窓口の pending に載る（ページ側は skills/board/scripts/board-html.test.sh）---
+# --- WAITING の項目に保存した補足も窓口の pending に載る（ページ側は tests/board-html.test.sh）---
 WR="$WORK/waiting-reply-board"
 mkdir -p "$WR"
 cat >"$WR/pr-acme-app-50.json" <<'EOF'

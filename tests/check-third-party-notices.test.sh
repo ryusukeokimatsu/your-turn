@@ -1,13 +1,13 @@
 #!/bin/bash
 #
 # check-third-party-notices.py のテスト。仮のリポジトリを作り、出典・著作権表示・許諾文の全文の抜けで止まるかを確かめる。
-#   bash scripts/check-third-party-notices.test.sh
+#   bash tests/check-third-party-notices.test.sh
 set -u
 unset CDPATH
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
-SCRIPT="$DIR/check-third-party-notices.py"
 REPO="$(cd "$DIR/.." && pwd)"
+SCRIPT="$REPO/tools/check-third-party-notices.py"
 FAILED=0
 ok() { echo "ok   $1"; }
 ng() { echo "FAIL $1"; echo "$2" | sed 's/^/  got: /'; FAILED=1; }

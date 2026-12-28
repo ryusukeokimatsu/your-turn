@@ -1,13 +1,13 @@
 #!/bin/bash
 #
 # setup の自己点検（前提のコマンド・設定ファイル・ボード URL）と、前提条件の正本突き合わせのテスト。
-#   bash scripts/yt-setup-check.test.sh
+#   bash tests/yt-setup-check.test.sh
 set -u
 unset CDPATH
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
-YT="$DIR/yt.py"
 ROOT="$(cd "$DIR/.." && pwd)"
+YT="$ROOT/scripts/yt.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1

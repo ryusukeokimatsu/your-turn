@@ -1,11 +1,11 @@
 #!/bin/bash
 #
 # board-check.py のテスト。gh を偽物に差し替え、ボードの項目とメモを置いて、出力を確かめる。
-#   bash scripts/yt-board-check.test.sh
+#   bash tests/yt-board-check.test.sh
 set -u
 unset CDPATH
 
-YT="$(cd "$(dirname "$0")" && pwd)/yt.py"
+YT="$(cd "$(dirname "$0")/.." && pwd)/scripts/yt.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1

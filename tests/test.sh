@@ -12,13 +12,13 @@ out="$(mktemp -d)" || exit 1
 trap 'rm -rf "$out"' EXIT
 export STOP_LOG_FILE="$out/stop-log.jsonl"
 
-tests=(skills/*/scripts/*.test.sh scripts/*.test.sh scripts/check-skills.sh)
+tests=(tests/*.test.sh tools/check-skills.sh)
 for i in "${!tests[@]}"; do
   ( bash "${tests[$i]}" >"$out/$i.log" 2>&1; echo $? >"$out/$i.rc" ) &
 done
 notice_idx="${#tests[@]}"
-( python3 scripts/check-third-party-notices.py >"$out/$notice_idx.log" 2>&1; echo $? >"$out/$notice_idx.rc" ) &
-tests+=("scripts/check-third-party-notices.py")
+( python3 tools/check-third-party-notices.py >"$out/$notice_idx.log" 2>&1; echo $? >"$out/$notice_idx.rc" ) &
+tests+=("tools/check-third-party-notices.py")
 wait
 
 failed=0

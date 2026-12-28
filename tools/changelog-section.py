@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CHANGELOG.md から 1 つのバージョンの節の本文を抜き出して標準出力に出す。
 
-    python3 scripts/changelog-section.py X.Y.Z [CHANGELOG.md]
+    python3 tools/changelog-section.py X.Y.Z [CHANGELOG.md]
 
 `## [X.Y.Z]` の見出し（そのあとは行末か空白）の次の行から、次の `## ` 見出しの前までを出す。見出しは CommonMark の
 ATX 見出しに合わせ、3 文字までの字下げと、`##` のあとの空白・タブ・行末を認める（`###` は節の中の見出し）。
@@ -13,7 +13,7 @@ HTML コメント（<!-- -->）は表示されないので、インラインコ�
 扱わない形（既知の限界）: Setext 見出し（=== や --- の下線）、リストの中で字下げした ## 見出し、2 つ以上のバッククォートで
 囲んだインラインコード、コメント以外の HTML ブロック。CHANGELOG ではこれらを使わない（版の節は行頭の `## [X.Y.Z]` で書く）。
 フェンスの行があるとき、見出しが無いとき、本文が空のときは、理由を標準エラーに出して 1 で終わる。
-リリースの workflow（.github/workflows/release.yml）が Release の本文に使い、scripts/plugin.test.sh が PR の時点で同じ抜き出しを確かめる。
+リリースの workflow（.github/workflows/release.yml）が Release の本文に使い、tests/plugin.test.sh が PR の時点で同じ抜き出しを確かめる。
 """
 import re
 import sys
