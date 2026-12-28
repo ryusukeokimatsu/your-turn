@@ -1,12 +1,10 @@
-"""GitHub 連携パック（gh CLI 呼び出し・PR 監視・ボード照会プロバイダ）。"""
+"""GitHub 連携パック（gh CLI 呼び出し・PR の一括照会・ボード照会プロバイダ）。"""
 import hashlib
 import json
 import os
 import re
 import subprocess
-import sys
-import time
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from yt.util import iso_gt
 
@@ -169,159 +167,6 @@ def pr_checks_green(owner: str, repo: str, num: str, timeout: float = 120.0) -> 
         elif s not in ok_states:
             return False
     return True
-
-
-def _decode_json_stream(text: str) -> List[Dict[str, Any]]:
-    """単一配列・--paginate の連結配列 ([...][...])・改行区切りオブジェクトをまとめてフラット化する。"""
-    items: List[Dict[str, Any]] = []
-    dec = json.JSONDecoder()
-    idx = 0
-    n = len(text)
-    while idx < n:
-        while idx < n and text[idx].isspace():
-            idx += 1
-        if idx >= n:
-            break
-        obj, end = dec.raw_decode(text, idx)
-        idx = end
-        if isinstance(obj, list):
-            for el in obj:
-                if isinstance(el, dict):
-                    items.append(el)
-        elif isinstance(obj, dict):
-            items.append(obj)
-    return items
-
-
-def _who(user: Any) -> tuple:
-    u = user if isinstance(user, dict) else {}
-    login = str(u.get("login") or "") or "ghost"
-    utype = str(u.get("type") or "")
-    kind = "bot" if (utype == "Bot" or login.endswith("[bot]")) else "人"
-    return login, kind
-
-
-def watch_pr(repo: str, pr: str, window: int = 1200, interval: int = 60) -> int:
-    """PR に新しい動き（自分以外のレビュー・コメント、CI 失敗、マージ/クローズ）が出るまで監視する。"""
-    me = (gh(["api", "user", "--jq", ".login"]) or "").strip()
-
-    def fetch_items(endpoint: str) -> Optional[List[Dict[str, Any]]]:
-        raw = gh(["api", f"{endpoint}?per_page=100", "--paginate"])
-        if raw is None:
-            return None
-        try:
-            return _decode_json_stream(raw)
-        except ValueError:
-            return None
-
-    def collect_activity(since: Optional[str] = None) -> Tuple[Optional[str], List[str]]:
-        max_ts = ""
-        lines: List[str] = []
-        endpoints = (
-            ("review", f"repos/{repo}/pulls/{pr}/reviews", "submitted_at"),
-            ("comment", f"repos/{repo}/pulls/{pr}/comments", "created_at"),
-            ("pr-comment", f"repos/{repo}/issues/{pr}/comments", "created_at"),
-        )
-        for kind, ep, ts_key in endpoints:
-            rows = fetch_items(ep)
-            if rows is None:
-                return None, []
-            for row in rows:
-                login, who = _who(row.get("user"))
-                if me and login == me:
-                    continue
-                at = str(row.get(ts_key) or "")
-                if not at:
-                    continue
-                if not max_ts or iso_gt(at, max_ts):
-                    max_ts = at
-                if since is not None and (not since or iso_gt(at, since)):
-                    url = str(row.get("html_url") or "")
-                    if kind == "review":
-                        lines.append(f"review {who} {login} {row.get('state', '')} {url}")
-                    elif kind == "comment":
-                        lines.append(f"comment {who} {login} {row.get('path', '')}:{row.get('line', '')} {url}")
-                    else:
-                        lines.append(f"pr-comment {who} {login} {url}")
-        return max_ts, lines
-
-    def failed_checks() -> Optional[Set[str]]:
-        raw = gh(["pr", "checks", str(pr), "-R", repo, "--json", "name,state,bucket"])
-        if raw is None or not raw.strip():
-            return None
-        try:
-            rows = json.loads(raw)
-        except ValueError:
-            return None
-        if not isinstance(rows, list):
-            return None
-        failed_names: Set[str] = set()
-        for r in rows:
-            if not isinstance(r, dict):
-                continue
-            bucket = str(r.get("bucket") or "").lower()
-            state = str(r.get("state") or "").upper()
-            if bucket in ("fail", "cancel") or state in _CHECK_FAIL_STATES:
-                failed_names.add(str(r.get("name") or "") or "(unnamed)")
-        return failed_names
-
-    def pr_state() -> str:
-        raw = gh(["api", f"repos/{repo}/pulls/{pr}"])
-        if not raw:
-            return ""
-        txt = raw.strip()
-        if txt in ("open", "closed", "closed:merged"):
-            return txt
-        try:
-            data = json.loads(txt)
-        except ValueError:
-            return ""
-        if not isinstance(data, dict):
-            return ""
-        st = str(data.get("state") or "")
-        if not st:
-            return ""
-        return f"{st}:merged" if data.get("merged") else st
-
-    base_t, _ = collect_activity()
-    base_f = failed_checks()
-    end = time.time() + window
-    miss = 0
-    while True:
-        s = pr_state()
-        if not s:
-            miss += 1
-            if miss >= 3:
-                print(f"PR を読めない: {repo}#{pr}", file=sys.stderr)
-                return 1
-        else:
-            miss = 0
-        if s and s != "open":
-            print(f"PR の状態が変わった: {s}")
-            return 0
-        latest_t, lines = collect_activity(since=base_t)
-        if latest_t is not None:
-            if base_t is None:
-                base_t = latest_t
-            elif lines:
-                print(f"新しいレビュー・コメント（{base_t} より後）:")
-                for ln in lines:
-                    print(ln)
-                return 0
-        f = failed_checks()
-        if f is not None:
-            if base_f is None:
-                base_f = f
-            else:
-                new_fails = f - base_f
-                if new_fails:
-                    print(f"CI の失敗: {','.join(sorted(new_fails))}")
-                    return 0
-                base_f = f
-        if time.time() >= end:
-            print(f"動きなし（{window} 秒）")
-            return 0
-        time.sleep(interval)
 
 
 _PR_URL_RE = re.compile(r"^https://github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)(?:/.*)?$")

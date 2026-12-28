@@ -460,6 +460,23 @@ check "P1: 空 diff 時は patchId 空・patchIdError 設定・無名失敗チ�
   "$(jq -r '.[0] | "\(.patchId)|\(.patchIdError)|\(.checks.failedNames[0])"' <<<"$insp_empty")" \
   "|empty patch-id|(unnamed)" yes
 
+rollup_res="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
+from yt.packs.github import _summarize_rollup
+rollup = [
+    {"name": "test", "workflowName": "CI", "conclusion": "FAILURE", "startedAt": "2026-12-12T01:00:00Z", "completedAt": "2026-12-12T01:03:00Z"},
+    {"name": "test", "workflowName": "CI", "conclusion": "SUCCESS", "startedAt": "2026-12-12T01:04:00Z", "completedAt": "2026-12-12T01:05:00Z"},
+    {"name": "lint", "workflowName": "CI", "conclusion": "TIMED_OUT", "startedAt": "2026-12-12T01:00:00Z", "completedAt": "2026-12-12T01:02:00Z"},
+    {"name": "e2e", "workflowName": "CI", "conclusion": "FAILURE", "startedAt": "2026-12-12T01:00:00Z", "completedAt": "2026-12-12T01:10:00Z"},
+    {"name": "e2e", "workflowName": "CI", "status": "IN_PROGRESS", "startedAt": "2026-12-12T01:05:00Z"},
+    {"name": "build", "workflowName": "CI", "conclusion": "FAILURE", "startedAt": "2026-12-12T01:00:00Z", "completedAt": "2026-12-12T01:02:00Z"},
+    {"name": "build", "workflowName": "CI", "status": "QUEUED"},
+]
+res = _summarize_rollup(rollup)
+print(f"{res['total']}|{res['passed']}|{res['failed']}|{res['pending']}|{','.join(res['failedNames'])}|{','.join(res['pendingNames'])}")
+PY
+)"
+check "Issue#144: inspect-pr の _summarize_rollup が re-run 重複（SUCCESS/IN_PROGRESS/QUEUED）を最新 1 件へ畳み込む" "$rollup_res" "4|1|1|2|lint|build,e2e" yes
+
 # 推奨1: soft_problems（waitFor 対象欠落）は stderr に事前警告しつつ stdout に ops JSON を返す
 echo '{"pr-100": {"title": "待ち", "column": "waiting", "waitFor": "確認中"}}' >"$WORK/soft-warn.json"
 soft_err="$(python3 -B "$YT" board writes --board "$PR_E2E" --changes "$WORK/soft-warn.json" 2>&1 >/dev/null)"

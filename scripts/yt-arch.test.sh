@@ -143,7 +143,7 @@ fi
 
 help_errs=""
 for pair in \
-  "board:pending" "check:missing" "watch-pr:owner/repo" "github:inspect-pr" \
+  "board:pending" "check:missing" "github:inspect-pr" \
   "retro insights:--state-dir" \
   "retro messages:--out" "retro record:--kind" "retro watch:add" \
   "setup check:--prereq-only" \
