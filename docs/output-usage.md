@@ -1,12 +1,12 @@
 # YOUR TURN!!! 判断履歴の活用
 
-ボードで保存した返事は `~/.your-turn/state/decisions-YYYY-MM.jsonl` に自動で追記されます（`Already done` / `済んだ` と `Undo reply` で取り消した返事は除外）。会話での合意や自律実行の失敗も `yt.py retro record` で同じ履歴に残せます。`/your-turn:retro`（内部で `yt.py retro` を実行）を使うと、この履歴を読み返して次の 4 つの見直しを行えます。
+ボードで保存した返事は、判断履歴（`~/.your-turn/state/decisions-YYYY-MM.jsonl`）に残ります。会話での合意や自律実行の失敗は、`yt.py retro record` で同じ履歴に残せます。`/your-turn:retro` は、この履歴を読み返して次の 4 つを見直します。
 
 ## 活用例
 
 ### 1. 人が直した返事と失敗を読み、任せる範囲を見直す
 
-`yt.py retro insights` は、おすすめを修正して採用した返事・別案を選んだ返事・補足メモ付きの返事と、ボード外の記録（合意・自律実行の失敗）を一覧にします。
+`yt.py retro insights` は、人が直した返事（修正して採用・別案・補足メモ付き）と、ボード外の記録（合意・自律実行の失敗）を一覧にします。
 
 ```text
 # 振り返りで読む記録（期間: 2026-12-06 以降 / ボードの返事: 27 件）
@@ -19,19 +19,19 @@
 - rec-fail-1 (2026-12-09, `failed_autonomy`, `pr_review`): DDL を含む PR でロック確認前にレビュー依頼を出した
 ```
 
-- **分かること**: 期間内の返事 27 件のうち人が直したのは `pr_merge` の 2 件だけで、どちらもマイグレーションの確認漏れである。`pr_review` には自律実行の失敗が 1 件ある。
-- **すること**: 一覧に出てこず、失敗を検出する方法（CI・テスト・lint など）がある領域から、人が `profile.md` や Claude Code の `permissions` で自動進行に広げる。`pr_review` は失敗の原因を先に直す。
+- **分かること**: 返事 27 件のうち人が直したのは `pr_merge` の 2 件で、どちらもマイグレーションの確認漏れ。`pr_review` には自律実行の失敗が 1 件ある。
+- **すること**: 一覧に出てこず、失敗を CI やテストで検出できる領域から、`profile.md` の `聞かずに進めてよい操作` に足す。`pr_review` は失敗の原因を先に直す。
 
 ### 2. 繰り返す直しや失敗をガードレールにする
 
 活用例 1 の一覧で、同じ内容の直しや失敗が 2 回出た箇所を探します。
 
-- **分かること**: `acme/payments` のマイグレーション PR で、DDL のロック確認漏れが 2 回指摘されている。マージの判断は人が持ったまま、前段の検査を機械に任せられる。
-- **すること**: `profile.md` に注意書きを足すのではなく、`acme/payments` に `CONCURRENTLY` 必須 lint の PR を出し、`yt.py retro watch add` で台帳に登録する。
+- **分かること**: `acme/payments` のマイグレーション PR で、DDL のロック確認漏れが 2 回指摘されている。
+- **すること**: 注意書きを足すのではなく、`acme/payments` に `CONCURRENTLY` 必須の lint を入れる PR を出し、`yt.py retro watch add` で台帳に登録する。
 
 ### 3. 入れた直しが効いたかを確かめ、リポジトリやチームへ広げる
 
-導入したルールや前段の検査を `yt.py retro watch add` で台帳に登録しておくと、`yt.py retro insights` の末尾に導入日つきで並びます。導入日以降の一覧（活用例 1）に同じ直しが出ているかを読んで確かめます。
+台帳に登録した直しは、`yt.py retro insights` の末尾に導入日つきで並びます。導入日以降の一覧に、同じ直しがまだ出ているかを読みます。
 
 ```text
 ## 3. ガードレール・文書ルールの台帳（active: 2 件）
@@ -39,41 +39,41 @@
 - ⏳ `api-breaking-doc`（破壊的変更の確認 / 2026-12-06 以降 / 置き場 `CLAUDE.md`）: 手動点検対象（機械計測 `unknown` — 振り返り時に要否を確認）
 ```
 
-- **分かること**: 導入日以降の一覧に、ロック確認漏れの直しは出ていない。破壊的変更の確認漏れは、`CLAUDE.md` に文書ルールを足したあとも 1 件出ている。
-- **すること**: 直しが出なくなった `acme/payments` の lint・PR テンプレートを別リポジトリや組織テンプレートへ広げる。`api-breaking-doc` は OpenAPI 差分の CI へ移し、文書から削る。
+- **分かること**: ロック確認漏れの直しは、導入後は出ていない。破壊的変更の確認漏れは、`CLAUDE.md` に文書ルールを足したあとも 1 件出ている。
+- **すること**: 効いた lint と PR テンプレートを、別のリポジトリや組織のテンプレートへ広げる。`api-breaking-doc` は OpenAPI 差分の CI に移し、文書から削る。
 
 ### 4. 不要になった制約を外す
 
-`yt.py retro insights` の台帳（フックの発火件数）を読みます。
+台帳に出る、フックが止めた件数を読みます。
 
 ```text
 ## 3. ガードレール・文書ルールの台帳（active: 1 件）
 - ⚪ `staging-env-guard`（staging 環境変数フック / 2026-12-01 以降 / `staging-env-guard` / 置き場 `~/.claude/hooks/staging-env-guard.sh`）: 発火 0 件 → 不要化・廃止候補の点検対象
 ```
 
-- **分かること**: 止めた記録を停止ログに追記している個人フック `staging-env-guard` は、導入日以降の停止記録が 0 件である（正常に通過した操作は停止ログに載らないため、保護対象の環境自体が廃止済みかをあわせて確認する）。
-- **すること**: 不要になったフックを設定から削除し、`yt.py retro watch close` で台帳を閉じる。
+- **分かること**: 個人フック `staging-env-guard` は、導入後に 1 回も止めていない。
+- **すること**: 守る対象の環境がもう無いことを確かめ、フックを設定から削除して `yt.py retro watch close` で台帳を閉じる。
 
 ## コマンド一覧
 
-各コマンドは `python3 -B <your-turnのパス>/scripts/yt.py <コマンド>` で実行します（オプションの詳細は `-h` で確認できます）。既存の設定やファイルを自動削除することはありません。
+`python3 -B <your-turnのパス>/scripts/yt.py <コマンド>` で実行します。オプションは `-h` で確認できます。
 
 | コマンド | 出るもの | 主な使い道 |
 |---|---|---|
-| `retro insights` | 修正して採用・別案・補足メモ付きの返事の一覧、ボード外の記録の一覧、台帳（`--board` で同期、`--update-cursor` でカーソル更新） | 読み返して、任せる範囲の見直し、CI / lint 化、横展開、廃止を決める |
-| `retro messages` | 期間内に人が打った発言の一覧（`--out` で指定したファイルへ書き出す） | AI への注意や差し戻しの発言を拾い、繰り返しを数える |
-| `retro record` | 会話での合意（`agreed`）や自律失敗（`failed_autonomy`）の履歴追記 | ボード外の重要合意や自律失敗を、振り返りで読む一覧に載せる |
-| `retro watch` | ルールやフックの台帳への登録（`add`）・一覧（`list`）・終了（`close`）。`--signal stop-log:<hook>` で登録したフックは発火件数を数える（数えられるのは、同梱の `board-guard`・`stop-check` と、止めた記録を `~/.your-turn/state/stop-log.jsonl` に同じ形式で追記するフックだけ。追記しないフックは常に 0 件になるため `manual` で登録する） | 入れた直しを振り返りのたびに点検し、定着や廃止を決める |
+| `retro insights` | 人が直した返事の一覧、ボード外の記録の一覧、台帳 | 読み返して、任せる範囲・ガードレール化・横展開・廃止を決める |
+| `retro messages` | 期間内に人が打った発言の一覧 | AI への注意や差し戻しを拾い、繰り返しを数える |
+| `retro record` | 会話での合意（`agreed`）や自律実行の失敗（`failed_autonomy`）の追記 | ボードの外で起きたことを、読み返す一覧に載せる |
+| `retro watch` | 入れた直しの台帳への登録（`add`）・一覧（`list`）・終了（`close`） | 入れた直しを振り返りのたびに点検し、定着か廃止を決める |
 
 ### 一覧の前提
 
-- `retro record` で追記したボード外の記録は、ボードの返事の件数（`total`）と一覧（`steeringExamples`）に含めず、別の一覧（`nonBoard`）に出します。
-- 選択肢形式の返事でおすすめを照合できなかったものは、直した返事かどうかを判定できません。件数を `unresolvedChoice` と出力冒頭の `⚠️` で示します。
-- フックの停止ログを読めない台帳項目は `unknown` とし、発火 0 件として扱いません。
+- ボード外の記録は、ボードの返事の件数と一覧に混ぜず、別の一覧（`nonBoard`）に出します。
+- おすすめと照合できなかった返事は、直したかどうかを判定せず、件数を `unresolvedChoice` に出します。
+- フックが止めた件数を数えるのは、`--signal stop-log:<hook>` で登録し、停止ログ（`~/.your-turn/state/stop-log.jsonl`）に記録を書くフックです。同梱の `board-guard` と `stop-check` は自動で書きます。停止ログを読めないときは `unknown` と出し、0 件とは扱いません。
 
 ## データの形
 
-`retro insights --since-cursor --json` の出力例（`--board` を指定した場合はあわせて `synced`・`reconcile` キーが追加されます）:
+`retro insights --since-cursor --json` の出力例:
 
 ```json
 {
@@ -141,7 +141,7 @@
 }
 ```
 
-同じ `[.id, .repliedAt]` が複数行ある場合は末尾の行が最新です（取り消された返事には `"undone": true` が追記されます）。領域（`domain`）と結果（`outcome`）ごとの件数を生の JSONL から数える例:
+同じ `[.id, .repliedAt]` の行が複数あるときは、末尾の行が最新です。取り消した返事は `"undone": true` の行が足されます。領域（`domain`）と結果（`outcome`）ごとの件数を数える例:
 
 ```bash
 jq -s -r 'group_by([.id, .repliedAt]) | map(last) | map(select(.undone != true and (.kind // "board_reply") == "board_reply")) | group_by([.domain, .outcome]) | .[] | "\(.[0].domain) | \(.[0].outcome) | \(length) 件"' \

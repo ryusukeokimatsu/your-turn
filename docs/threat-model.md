@@ -1,29 +1,28 @@
 # YOUR TURN!!! 仕組みと承認の境界
 
-`your-turn` が機械的に保護する範囲と、Claude Code 本体・対象リポジトリが担う範囲の一覧です。
+`your-turn` が機械的に守る範囲と、Claude Code 本体や対象リポジトリに任せる範囲です。
 
 ## 役割分担
 
-- 本人のマシンとアカウントで 1 人が使う個人用プラグインであり、悪意ある実行者を隔離するサンドボックスではありません。常駐プロセスは持たず、「さあやるぞ」「答えた」またはボードの「Send to Claude」の合図ごとに動きます。
-- **人間が判断する境界**: `profile.md`（[stop-rules.md](../skills/board/references/stop-rules.md) の 4 条件を既定とし、`委任の強さ`・`優先する規則`・`聞かずに進めてよい操作` で足し引きする）で定めます。
-- **個別コマンド・ツールの実行制限**: Claude Code の `permissions` / `autoMode`、個人フック（`~/.claude/hooks/`）、対象リポジトリの CI・Rulesets・Environments・`CODEOWNERS` が担います。`your-turn` 自身は外部 CLI や MCP コマンドの実行ゲートを持ちません。
-- **`your-turn` 同梱フックの保護範囲**: ボードの返事・採番・下書きの整合、未 push コミットの検知、窓口が会話でだけ出した問いの検知、セッション開始時の参照先注入の 4 点です。
+- 1 人が自分のマシンとアカウントで使う個人用のプラグインです。悪意ある実行者を隔離するサンドボックスではありません。
+- **人が判断する境界**: `profile.md` で決めます。[stop-rules.md](../skills/board/references/stop-rules.md) の 4 条件が既定です。
+- **コマンドやツールの実行制限**: Claude Code の `permissions` / `autoMode`、個人フック、対象リポジトリの CI・Rulesets・Environments・`CODEOWNERS` が担います。`your-turn` は実行のゲートを持ちません。
+- **同梱フックが守るもの**: 下の表の 3 本です。
 
-## プラグイン同梱フックの判定
+## 同梱フック
 
-登録定義は `hooks/hooks.json` にあります。
+登録は `hooks/hooks.json` にあります。
 
-| フック | 対象イベント | 判定と保護対象 |
+| フック | イベント | すること |
 |---|---|---|
-| `yt.py hook board-guard` | `PreToolUse` (`Artifact` / `ArtifactData`) | 未処理返事（`repliedAt > handledAt`）の上書き・削除・対象版（`state`）や `---` 下書きの差し替えを遮断する。返事欄の AI 書き込み、`handledAt` や `_seq.lastNo` の巻き戻し、項番 `no`・対象 `url`・`session` の重複作成、パス参照のみの外部投稿項目、根拠や `waitFor` 欠落も遮断する |
-| `yt.py hook stop-check` | `Stop` | `transcript_path`（および同一セッションの `subagents/*.jsonl`）を増分走査してセッション内で `git commit` したブランチを検出し、リモートへの未 push コミットが残っていれば 1 回 `block` で通知する（リモート無しのローカルリポジトリは対象外）。窓口のセッション（`board hub set` で記録した ID が、いまの窓口の ID と同じセッション）では、最後の応答（`last_assistant_message`）に人への問いの行があり、同じターンにボードへの書き込み（`write_db`）が無ければ、1 回 `block` で通知する |
-| `yt.py hook session-start` | `SessionStart` | `CLAUDE_ENV_FILE` にセッション ID・トランスクリプトパスを書き出し、設定済み環境では `profile.md`・`stop-rules.md`・`records.md` の参照先と口調指定を注入する |
+| `board-guard` | `PreToolUse`（Artifact への書き込み） | 人の未処理の返事を上書き・削除する書き込み、AI による返事欄の書き込み、項番や対象の重複、根拠や待ち先が欠けた項目を止める |
+| `stop-check` | `Stop` | セッション内でコミットしたブランチに未 push のコミットが残っていれば、1 回止める。窓口が人への問いを会話にだけ書き、ボードに載せていなければ、1 回止める |
+| `session-start` | `SessionStart` | `profile.md`・`stop-rules.md`・`records.md` の場所と口調の指定を、セッションに渡す |
 
-## 対象外と前提条件
+## 守らないもの
 
-- Bash や MCP ツールの実行可否は Claude Code の `permissions` / `autoMode`、個人フック、対象リポジトリ側の保護設定で制御します。
-- 本人によるフック迂回、確認画面（`ask`）での許可、ローカルファイル（`~/.your-turn/config/` の設定と `~/.your-turn/state/` の内部状態を含む）や Artifact DB の直接編集は防ぎません。設定や内部状態の編集を止めたいときは、Claude Code の `permissions` で制限します。
-- Codex・Antigravity などのスキル単体利用では同梱フックは動作しません。`PreToolUse` フック（`board-guard`）の異常終了やタイムアウトは `onFailure: "block"` で遮断されます（`yt.py setup check` は必須ツールと設定ファイルの静的点検であり、フックの配線と実行時の素通りは確かめません）。
+- 本人によるフックの迂回、確認画面での許可、`~/.your-turn/` や Artifact の直接編集。止めたいときは Claude Code の `permissions` で制限します。
+- Codex・Antigravity などのスキル単体利用では、同梱フックは動きません。
 
 ## 主な実装ファイル
 

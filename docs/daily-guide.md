@@ -35,4 +35,4 @@
 ## Tips：スマホから操作するとき
 
 - パソコンのターミナルで `claude remote-control --permission-mode auto` を実行すると、パソコンのブラウザ（`claude.ai/code`）からもスマートフォンの Claude アプリ（Code タブのセッション一覧）からも操作できるセッションが立ち上がります。REPLIED に `Send to Claude` ボタンが出ない画面では、返事を保存したあとチャット画面で「答えた」と送ります。
-- `--permission-mode auto` は操作の実行可否を Claude Code の自動審査（`autoMode`）に委ねるモードです。人が決める境界は `profile.md` と Claude Code の `permissions` / `autoMode`（および対象リポジトリの Rulesets・CI）で定まり、一覧ページ上の判断は保存済みの返事に従って進みます。信頼できるフォルダでのみ使ってください。
+- `--permission-mode auto` は、操作を実行してよいかを Claude Code の自動審査に任せるモードです。信頼できるフォルダでだけ使ってください。

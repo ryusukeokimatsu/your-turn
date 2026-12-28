@@ -6,9 +6,13 @@
 
 <p align="center"><strong>Open your board in the morning to find the decisions waiting on you — each with sources and options ready to pick.</strong><br><a href="README.md">日本語</a></p>
 
-YOUR TURN!!! is a Claude Code plugin that gathers pending human decisions from connected tools (GitHub, Linear, Slack, calendar, etc.) and parallel worker sessions onto one personal board. A single hub session collects the items, reads your replies, and dispatches worker sessions. Review the linked sources, recommendation, and full outgoing draft, save your choice, and press "Send to Claude" (or send "Replied" in chat) to run approved actions or dispatch worker sessions from your saved reply. Where the AI stops to ask starts from four bundled default conditions, and you add to or subtract from them in `profile.md`.
+A Claude Code plugin that gathers the decisions waiting on you onto one personal board.
 
-Daily replies, agreements, and failed autonomous runs stay in your local decision history so you can reread them later. Reread the replies you corrected and the failures to turn recurring failures into guardrails, spread effective rules across repositories or teams, retire constraints you no longer need, and widen what you hand to AI starting from areas where failures can be detected ([Decision History Examples](docs/output-usage.md) / [Production Decision-Log Study on Zenn (JA)](https://zenn.dev/ryskokmt/articles/db91969413acf9)).
+- **One board**: Pending items from GitHub, Linear, Slack, your calendar, and parallel worker sessions line up with source links, options, and a recommendation.
+- **One hub**: A single hub session collects items, reads your replies, and starts worker sessions. Pick an option on the board, press "Send to Claude", and work proceeds from your reply.
+- **A record you can reread**: Replies, agreements, and failed autonomous runs stay in your local decision history ([examples](docs/output-usage.md) / [production decision-log study on Zenn (JA)](https://zenn.dev/ryskokmt/articles/db91969413acf9)).
+
+Where the AI stops to ask starts from four bundled default conditions; you add to or subtract from them in `profile.md`.
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! board view"></p>
 
@@ -21,7 +25,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-After installing, run `/your-turn:setup` in the Claude Code desktop app to configure your connectors, human decision boundary (`~/.your-turn/config/config.json`, `profile.md`), and board URL (version pinning: [docs/configuration.md](docs/configuration.md#版を固定して入れる); mobile use: [docs/daily-guide.en.md](docs/daily-guide.en.md#tips-operating-from-your-phone)).
+After installing, run `/your-turn:setup` in the Claude Code desktop app. It walks you through connectors, stop conditions, and the board.
 
 ## Docs
 

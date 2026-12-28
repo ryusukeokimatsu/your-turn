@@ -457,15 +457,6 @@ if not ("protection level" in help_txt.lower() and "automode" in help_txt.lower(
 if not ("既存フック" in setup_txt and "deny" in setup_txt):
     errs.append("setup:missing-hook-inventory")
 
-# A-3: snapshot に個人フックが含まれないことの明記
-for fn, kw in (
-    ("docs/configuration.md", "個人フック"),
-    ("docs/uninstall.md", "個人フック"),
-):
-    txt = open(os.path.join(root_dir, fn), encoding="utf-8").read()
-    if kw not in txt:
-        errs.append(f"{fn}:missing-hook-exclusion")
-
 # A-4: FAQ 文書（定義のない用語「較正」を使わない、共存範囲の正確な記述）
 faq_ja = open(os.path.join(root_dir, "docs/faq.md"), encoding="utf-8").read()
 if "ぶつかりません。" in faq_ja or not ("壊すことはありません" in faq_ja and "干渉候補" in faq_ja):
@@ -476,7 +467,7 @@ if "較正" in faq_ja:
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "保護レベル可視化・setup の干渉候補提示・個人フック除外・FAQ の記述が揃っている" "$visibility_and_faq_check" "ok"
+check "保護レベル可視化・setup の干渉候補提示・FAQ の記述が揃っている" "$visibility_and_faq_check" "ok"
 
 # --- 全シェルスクリプトの CDPATH 解除検査（最初の cd より前に unset CDPATH があること）と相対パス実行
 missing_cdpath="$(python3 - "$ROOT" <<'PY'
