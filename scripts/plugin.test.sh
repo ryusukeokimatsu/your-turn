@@ -115,7 +115,7 @@ import json, sys
 h = json.load(open(sys.argv[1], encoding="utf-8")).get("hooks", {})
 errs = []
 pre = h.get("PreToolUse", [])
-if len(pre) != 2:
+if len(pre) != 1:
     errs.append(f"PreToolUse count={len(pre)}")
 for i, entry in enumerate(pre):
     hks = entry.get("hooks", [])
@@ -134,7 +134,7 @@ for ev, entries in h.items():
 print("ok" if not errs else "; ".join(errs))
 PY
 )"
-  check "hooks.json の PreToolUse 2 フックのみ onFailure: block が付いている" "$on_failure_check" "ok"
+  check "hooks.json の PreToolUse 1 フックのみ onFailure: block が付いている" "$on_failure_check" "ok"
   check "SessionStart が startup|resume|clear|compact を受ける" \
     "$(jq -r '.hooks.SessionStart[0].matcher // empty' "$HJ")" "startup|resume|clear|compact"
 fi
@@ -158,7 +158,7 @@ if [ -f "$YT" ]; then
   check "注入文に stop-rules.md のパスが含まれる" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'skills/board/references/stop-rules.md')" "1"
   check "注入文に records.md のパスが含まれる" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | sed -n 's/^置き場の決まり: \([^（]*\)（.*/\1/p')" "$ROOT/skills/principles/references/records.md"
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | sed -n 's/^置き場の決まり: \([^（]*\)（.*/\1/p')" "$ROOT/skills/board/references/records.md"
   check "口調未指定の profile.md では口調を注入しない" \
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c '^会話の口調:')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_set" 2>/dev/null | grep -c 'ギャルの口調')" "0-0"
 
@@ -213,19 +213,17 @@ WF="$ROOT/.github/workflows/test.yml"
 check "test.yml が scripts/test.sh と gitleaks を回す" \
   "$(grep -c 'bash scripts/test.sh' "$WF" 2>/dev/null)-$(grep -c 'gitleaks:' "$WF" 2>/dev/null)" "1-1"
 SETUP_MD="$ROOT/skills/setup/SKILL.md"
-check "setup に Recommended 付き 2 段対話選択（Auto Mode・基本項目・詳細分岐・口調）と自己点検 yt.py setup check がある" \
-  "$(grep -c 'AskUserQuestion' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '(Recommended)' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=4)?"yes":"no"}')-$(grep -c 'defaultMode.*auto' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=3)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '会話の口調' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=2)?"yes":"no"}')" "yes-yes-yes-yes-yes-yes"
+check "setup に Recommended 付きの 3 問（使う連携・止まる所・Auto Mode）、聞かずに既定値で書く項目、自己点検 yt.py setup check がある" \
+  "$(grep -c 'AskUserQuestion' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '(Recommended)' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=4)?"yes":"no"}')-$(grep -c 'defaultMode.*auto' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '会話の口調' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=2)?"yes":"no"}')" "yes-yes-yes-yes-yes-yes"
 RETRO="$ROOT/skills/retro/SKILL.md"
 check "現行の文書・スキルが、廃止した集計（retro reversals・正規表現の watch・振り返りの促し・撤回判定ウィンドウ）を案内していない" \
   "$(grep -rnE 'retro reversals|--signal watch|--seed-id|insights --nudge|撤回判定ウィンドウ|振り返りの促し|Reversal window' "$ROOT/README.md" "$ROOT/README.en.md" "$ROOT/CONTRIBUTING.md" "$ROOT/CLAUDE.md" "$ROOT/docs" "$ROOT/skills" "$ROOT/.github" 2>/dev/null | wc -l | tr -d ' ')" "0"
 check "retro が、承認境界を広げる案に failed_autonomy 0 件と失敗の検出方法を求めている" \
   "$(grep -c '`failed_autonomy` が 0 件であることと、失敗を検出する方法' "$RETRO" 2>/dev/null)" "1"
 skills_list="$(python3 -B -c 'import os, sys; root=os.path.join(sys.argv[1],"skills"); print(" ".join(sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root,d)))))' "$ROOT")"
-check "同梱スキル一覧が Core 6 + Optional 2 の 8 スキルである" "$skills_list" "board help pair principles retro review setup work"
+check "同梱スキル一覧が 6 スキルである" "$skills_list" "board help retro review setup work"
 check "retro に disable-model-invocation: true がある" \
   "$(awk '/^---$/{n++; next} n==1' "$RETRO" | grep -c '^disable-model-invocation: true$')" "1"
-check "pair スキル配下に旧具体モデル ID がハードコードされていない" \
-  "$(grep -rnE 'gpt-6\.2-|gemini-4-|claude-opus-5-' "$ROOT/skills/pair" 2>/dev/null | wc -l | tr -d ' ')" "0"
 missing_doc_refs="$(python3 - "$ROOT" <<'PY'
 import os, re, sys, unicodedata
 
@@ -325,22 +323,6 @@ print(",".join(bad) if bad else "ok")
 PY
 )"
 check "docs/threat-model.md の強制手段ポインタがすべて実在する" "$arch_ptrs" "ok"
-
-failopen_claim="$(python3 - "$ROOT" <<'PY'
-import os, re, sys
-root = sys.argv[1]
-bad = []
-for fn, pat in (
-    ("docs/threat-model.md", r"fail-open\s*とし[、,]\s*\x60?(?:self-check|yt\.py\s+setup\s+check)"),
-    ("docs/faq.md", r"fail-open\s*とし[、,]\s*\x60?(?:self-check|yt\.py\s+setup\s+check)"),
-):
-    txt = open(os.path.join(root, fn), encoding="utf-8").read()
-    if re.search(pat, txt, re.I):
-        bad.append(fn)
-print(",".join(bad) if bad else "ok")
-PY
-)"
-check "yt.py setup check が実行時 fail-open を検知するという事実と異なる記述がない" "$failopen_claim" "ok"
 
 daily_jargon="$(python3 - "$ROOT" <<'PY'
 import os, re, sys
@@ -464,11 +446,11 @@ errs = []
 setup_txt = open(os.path.join(root_dir, "skills", "setup", "SKILL.md"), encoding="utf-8").read()
 help_txt = open(os.path.join(root_dir, "skills", "help", "SKILL.md"), encoding="utf-8").read()
 
-# A-1: setup / help の保護レベル可視化（フック実効状態、autoMode 等の実行境界分担、Codex・Antigravity 単体フック不在、実行時 fail-open 範囲外）
+# A-1: setup / help の保護レベル可視化（同梱フックの有無、autoMode 等の実行境界分担、Codex・Antigravity 単体フック不在）
 for name, txt in (("setup", setup_txt), ("help", help_txt)):
-    if not ("保護レベル" in txt and "autoMode" in txt and "Codex" in txt and "Antigravity" in txt and "fail-open" in txt and "setup check" in txt):
+    if not ("保護レベル" in txt and "autoMode" in txt and "Codex" in txt and "Antigravity" in txt):
         errs.append(f"{name}:missing-protection-level-ja")
-if not ("protection level" in help_txt.lower() and "automode" in help_txt.lower() and "codex" in help_txt.lower() and "antigravity" in help_txt.lower() and "fail-open" in help_txt.lower() and "setup check" in help_txt.lower()):
+if not ("protection level" in help_txt.lower() and "automode" in help_txt.lower() and "codex" in help_txt.lower() and "antigravity" in help_txt.lower()):
     errs.append("help:missing-protection-level-en")
 
 # A-2: setup 手順 1 の既存フック一覧・干渉候補（deny・承認系）指摘
@@ -486,7 +468,7 @@ for fn, kw in (
 
 # A-4: FAQ 文書（定義のない用語「較正」を使わない、共存範囲の正確な記述）
 faq_ja = open(os.path.join(root_dir, "docs/faq.md"), encoding="utf-8").read()
-if "ぶつかりません。" in faq_ja or not ("壊すことはありません" in faq_ja and "棚卸し" in faq_ja):
+if "ぶつかりません。" in faq_ja or not ("壊すことはありません" in faq_ja and "干渉候補" in faq_ja):
     errs.append("docs/faq.md:inaccurate-conflict-answer")
 if "較正" in faq_ja:
     errs.append("docs/faq.md:undefined-calibration")
@@ -494,7 +476,7 @@ if "較正" in faq_ja:
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "保護レベル可視化・setup 棚卸し・個人フック除外・FAQ の記述が揃っている" "$visibility_and_faq_check" "ok"
+check "保護レベル可視化・setup の干渉候補提示・個人フック除外・FAQ の記述が揃っている" "$visibility_and_faq_check" "ok"
 
 # --- 全シェルスクリプトの CDPATH 解除検査（最初の cd より前に unset CDPATH があること）と相対パス実行
 missing_cdpath="$(python3 - "$ROOT" <<'PY'
@@ -535,12 +517,10 @@ check "CDPATH=. 環境での相対パス実行（check-skills.sh・check-third-p
 # --- スキル整合性検査
 check "check-skills.sh が通る" "$(bash "$ROOT/scripts/check-skills.sh" >/dev/null 2>&1 && echo ok || echo ng)" "ok"
 
-# --- v3.4.1: 廃止した旧交代条件（応答 80 回）の残存禁止と decidePairReview 既定値の契約検査
+# --- v3.4.1: 廃止した旧交代条件（応答 80 回）の残存禁止
 doc_code_sync="$(python3 -B - "$ROOT" "$WORK" <<'PY'
-import glob, json, os, sys
-root, work = sys.argv[1], sys.argv[2]
-sys.path.insert(0, os.path.join(root, "scripts"))
-from yt.config import decide_pair_mode
+import os, sys
+root = sys.argv[1]
 errs = []
 for base in ("skills", "docs"):
     for dirpath, _, files in os.walk(os.path.join(root, base)):
@@ -549,28 +529,10 @@ for base in ("skills", "docs"):
                 p = os.path.join(dirpath, fn)
                 if "応答 80 回" in open(p, encoding="utf-8").read():
                     errs.append("stale-80:" + os.path.relpath(p, root))
-cfg_md = open(os.path.join(root, "docs", "configuration.md"), encoding="utf-8").read()
-if "| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `\"off\"` |" not in cfg_md:
-    errs.append("configuration.md:decidePairReview-default")
-d_off = os.path.join(work, "dpr-off")
-d_on = os.path.join(work, "dpr-on")
-d_all = os.path.join(work, "dpr-all")
-os.makedirs(d_off, exist_ok=True)
-os.makedirs(d_on, exist_ok=True)
-os.makedirs(d_all, exist_ok=True)
-open(os.path.join(d_off, "config.json"), "w", encoding="utf-8").write(json.dumps({"boardUrl": "https://claude.ai/code/artifact/1"}))
-open(os.path.join(d_on, "config.json"), "w", encoding="utf-8").write(json.dumps({"boardUrl": "https://claude.ai/code/artifact/1", "packs": {"pair": True}}))
-open(os.path.join(d_all, "config.json"), "w", encoding="utf-8").write(json.dumps({"boardUrl": "https://claude.ai/code/artifact/1", "decidePairReview": "all"}))
-if decide_pair_mode(os.path.join(d_off, "config.json")) != "off":
-    errs.append("decide_pair_mode:default-not-off")
-if decide_pair_mode(os.path.join(d_on, "config.json")) != "off":
-    errs.append("decide_pair_mode:pair-true-default-not-off")
-if decide_pair_mode(os.path.join(d_all, "config.json")) != "all":
-    errs.append("decide_pair_mode:explicit-all-not-all")
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "skills/・docs/ に旧交代条件が残らず decidePairReview 既定値が文書・実装で一致する" "$doc_code_sync" "ok"
+check "skills/・docs/ に旧交代条件が残っていない" "$doc_code_sync" "ok"
 
 # --- Claude CLI が手元にあれば公式バリデータも通す
 CLAUDE_BIN=""

@@ -145,11 +145,10 @@ help_errs=""
 for pair in \
   "board:pending" "check:missing" "watch-pr:owner/repo" "github:inspect-pr" \
   "retro insights:--state-dir" \
-  "retro audit:--out-messages" "retro record:--kind" "retro watch:add" \
+  "retro messages:--out" "retro record:--kind" "retro watch:add" \
   "setup check:--prereq-only" \
   "hook session-start:usage: yt hook session-start" \
   "hook board-guard:usage: yt hook board-guard" \
-  "hook path-guard:usage: yt hook path-guard" \
   "hook stop-check:usage: yt hook stop-check"; do
   cmd="${pair%%:*}"
   needle="${pair#*:}"
@@ -271,13 +270,13 @@ ln -s "$ROOT/.claude-plugin" "$mut_work/.claude-plugin" || exit 1
 ln -s "$ROOT/scripts/yt" "$mut_work/scripts/yt" || exit 1
 cp "$ROOT/scripts/yt.py" "$mut_work/scripts/yt.py" || exit 1
 chmod +x "$mut_work/scripts/yt.py" || exit 1
-for tname in yt-board-guard.test.sh yt-path-guard.test.sh yt-stop-check.test.sh; do
+for tname in yt-board-guard.test.sh yt-stop-check.test.sh; do
   cp "$ROOT/scripts/$tname" "$mut_work/scripts/$tname" || exit 1
 done
 
 mut_errs=""
-# 1. 複製環境での正常対照（未改変 yt.py で 3 本すべて通過することを先に証明し、環境不備による偽合格を排除する）
-for tname in yt-board-guard.test.sh yt-path-guard.test.sh yt-stop-check.test.sh; do
+# 1. 複製環境での正常対照（未改変 yt.py で 2 本とも通過することを先に証明し、環境不備による偽合格を排除する）
+for tname in yt-board-guard.test.sh yt-stop-check.test.sh; do
   if ! "${TEST_BASH:-/bin/bash}" "$mut_work/scripts/$tname" >/dev/null 2>&1; then
     mut_errs="${mut_errs} ${tname}(control:unexpected-fail)"
   fi
@@ -288,8 +287,6 @@ if [ -z "$mut_errs" ]; then
   for pair_spec in \
     "board-guard:yt-board-guard.test.sh:exit1" \
     "board-guard:yt-board-guard.test.sh:badjson" \
-    "path-guard:yt-path-guard.test.sh:exit1" \
-    "path-guard:yt-path-guard.test.sh:badjson" \
     "stop-check:yt-stop-check.test.sh:noop" \
     "stop-check:yt-stop-check.test.sh:exit1" \
     "stop-check:yt-stop-check.test.sh:badjson"; do
@@ -319,7 +316,7 @@ EOF
 fi
 rm -rf "$mut_work"
 if [ -z "$mut_errs" ]; then
-  echo "ok   AC4-3: 複製対照確認のうえ全フック個別（board-guard/path-guard/stop-check）故障注入時に確実に失敗する"
+  echo "ok   AC4-3: 複製対照確認のうえ全フック個別（board-guard/stop-check）故障注入時に確実に失敗する"
 else
   echo "FAIL AC4-3: 故障注入検査に失敗したフックテストがある:$mut_errs"
   FAILED=1

@@ -1082,6 +1082,7 @@ def load_non_board_decisions(out_dir: Optional[str] = None) -> List[Dict[str, An
     return rows
 
 
+# path-guard は廃止したフック。過去の停止ログを台帳で数えられるよう名前だけ残す
 BUILTIN_STOP_LOG_HOOKS = ("board-guard", "path-guard", "stop-check")
 
 

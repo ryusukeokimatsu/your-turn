@@ -596,39 +596,16 @@ check "v5.0.0: 不正な domain は board writes で exit 1 になる" "$v5_bad_
 v5_cb_dep="$(echo '{"rel-acme-3": {"column": "you", "title": "廃止CB", "ask": "?", "choices": ["マージ"], "choiceBindings": {"マージ": {"action": "merge", "target": "acme/app#1"}}, "rank": 1, "rankReason": "r"}}' | python3 -B "$YT" board writes --board "$V5_DOM_DIR" --changes - 2>&1; echo "exit=$?")"
 check "v5.0.0: 廃止された choiceBindings を渡すと domain/stopReason への移行案内を出して exit 1 になる" "$v5_cb_dep" "choiceBindings は v5.0.0 で廃止されました" yes
 
-# --- Issue #103 ②: board writes の pair CLEAR と board.html の formatPair ---
-PAIR_DIR="$WORK/pair-board"
-mkdir -p "$PAIR_DIR"
-cat >"$PAIR_DIR/issue-P1.json" <<'EOF'
-{"title":"P1","column":"you","ask":"旧質問","detail":"旧本文","pair":{"peer":"Codex","verdict":"指摘なし"},"handledAt":""}
-EOF
-echo '{"issue-P1": {"ask": "新質問", "detail": "新本文", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/pair-clear.json"
-pair_clear_out="$(python3 -B "$YT" board writes --board "$PAIR_DIR" --changes "$WORK/pair-clear.json")"
-check "Issue#103: ask 変更時に未指定の pair 欄は CLEAR で null になる" "$(jq -r '.[0].data | has("pair") and .pair == null' <<<"$pair_clear_out")" "true" yes
-if command -v node >/dev/null 2>&1; then
-  pair_html_chk="$(node -e '
-const fs = require("fs");
-const html = fs.readFileSync(process.argv[1], "utf8");
-const m = html.match(/function formatPair\(p\)\{[\s\S]*?\n  \}/);
-const fn = new Function(m[0] + "\nreturn formatPair;")();
-console.log([
-  fn({peer:"Codex", verdict:"指摘なし"}),
-  fn({peer:"sub", verdict:"採用", unreached:"Gemini"}),
-  fn({exempt:"事実確認"}),
-  fn(null),
-].join("|"));
-' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
-  check "Issue#103: board.html の formatPair が構造化 pair を整形する" "$pair_html_chk" "Pair: Codex / 指摘なし|Pair: sub / 採用 (unreached: Gemini)|Pair (exempt): 事実確認|" yes
-fi
+echo '{"issue-P1": {"ask": "新質問", "detail": "新本文", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/ask-change.json"
 
 # --- Issue #143: fail-closed 読み込み・epoch 比較・ORDER_ONLY handledAt 省略・decide column 省略事前検査・board.html ---
-no_dir_out="$(python3 -B "$YT" board writes --board "$WORK/no-such-board" --changes "$WORK/pair-clear.json" 2>&1; echo "exit=$?")"
+no_dir_out="$(python3 -B "$YT" board writes --board "$WORK/no-such-board" --changes "$WORK/ask-change.json" 2>&1; echo "exit=$?")"
 check "Issue#143: 存在しない --board フォルダは fail-closed（exit 1）で止める" "$no_dir_out" "exit=1" yes
 
 ARR_BOARD="$WORK/arr-board"
 mkdir -p "$ARR_BOARD"
 printf '[]\n' >"$ARR_BOARD/pr-arr.json"
-arr_out="$(python3 -B "$YT" board writes --board "$ARR_BOARD" --changes "$WORK/pair-clear.json" 2>&1; echo "exit=$?")"
+arr_out="$(python3 -B "$YT" board writes --board "$ARR_BOARD" --changes "$WORK/ask-change.json" 2>&1; echo "exit=$?")"
 check "Issue#143: ルートが配列の JSON を含む --board は fail-closed（exit 1）で止める" "$arr_out" "exit=1" yes
 
 ISO_BOARD="$WORK/iso-board"
@@ -652,28 +629,9 @@ check "Issue#143: repliedAt(.500Z) > handledAt(Z) の未処理返事あり項目
 
 DEC_BOARD="$WORK/dec-nocol-board"
 mkdir -p "$DEC_BOARD"
-cat >"$DEC_BOARD/issue-DEC-1.json" <<'EOF'
-{"title":"DEC-1","column":"you","ask":"旧質問","detail":"おすすめ: 案A\n読んだもの: a.py\n根拠: a.py:1\n残す先: Issue","pair":{"peer":"Codex","verdict":"指摘なし"},"handledAt":""}
-EOF
 cat >"$DEC_BOARD/issue-DEC-WAIT.json" <<'EOF'
 {"title":"DEC-WAIT","column":"waiting","waitFor":"owner/repo#9","ask":"旧質問","detail":"おすすめ: 案A\n読んだもの: a.py\n根拠: a.py:1\n残す先: Issue","handledAt":""}
 EOF
-cat >"$DEC_BOARD/issue-DEC-NOCOLKEY.json" <<'EOF'
-{"title":"DEC-NOCOLKEY","ask":"旧質問","detail":"おすすめ: 案A\n読んだもの: a.py\n根拠: a.py:1\n残す先: Issue","pair":{"peer":"Codex","verdict":"指摘なし"},"handledAt":""}
-EOF
-echo '{"boardUrl":"https://claude.ai/code/artifact/1","decidePairReview":"all"}' >"$WORK/cfg-dec-all.json"
-echo '{"issue-DEC-1": {"ask": "新質問", "detail": "おすすめ: 案B\n読んだもの: a.py\n根拠: a.py:2\n残す先: Issue"}}' >"$WORK/dec-ask-only.json"
-dec_nocol_out="$(YOUR_TURN_CONFIG="$WORK/cfg-dec-all.json" python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-ask-only.json" 2>&1; echo "exit=$?")"
-check "Issue#143: 既存 decide(you) 項目の column 省略 ask 更新で pair 欠落を事前停止する" "$dec_nocol_out" "exit=1" yes
-echo '{"issue-DEC-1": {"detail": "おすすめ: 案A\n読んだもの: a.py\n根拠: a.py:2\n残す先: Issue"}}' >"$WORK/dec-detail-only.json"
-dec_det_out="$(YOUR_TURN_CONFIG="$WORK/cfg-dec-all.json" python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-detail-only.json")"
-check "Issue#143: 構造化 pair 付き decide(you) 項目の detail のみ部分更新は既存 pair を保持して通す" "$(jq -r '.[0].doc_id' <<<"$dec_det_out")" "issue-DEC-1" yes
-echo '{"issue-DEC-1": {"pair": null}}' >"$WORK/dec-pair-null.json"
-dec_pnull_out="$(YOUR_TURN_CONFIG="$WORK/cfg-dec-all.json" python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-pair-null.json" 2>&1; echo "exit=$?")"
-check "Issue#143: decide(you) 項目の pair: null 単独消去を事前停止する" "$dec_pnull_out" "exit=1" yes
-echo '{"issue-DEC-NOCOLKEY": {"ask": "新質問", "detail": "おすすめ: 案B\n読んだもの: a.py\n根拠: a.py:2\n残す先: Issue"}}' >"$WORK/dec-nocolkey-ask.json"
-dec_nck_out="$(YOUR_TURN_CONFIG="$WORK/cfg-dec-all.json" python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-nocolkey-ask.json" 2>&1; echo "exit=$?")"
-check "Issue#143: column キー省略の既存 decide 項目でも ask 更新時の pair 欠落を事前停止する" "$dec_nck_out" "exit=1" yes
 echo '{"issue-DEC-WAIT": {"ask": "新質問", "detail": "おすすめ: 案B\n読んだもの: a.py\n根拠: a.py:2\n残す先: Issue"}}' >"$WORK/dec-wait-ask.json"
 dec_wait_out="$(python3 -B "$YT" board writes --board "$DEC_BOARD" --changes "$WORK/dec-wait-ask.json")"
 check "Issue#143: 既存 waiting 項目の column 省略 ask 更新は誤ブロックせず通す" "$(jq -r '.[0].doc_id' <<<"$dec_wait_out")" "issue-DEC-WAIT" yes
@@ -777,21 +735,21 @@ s2_stdin_r="$(printf '%s\n' '[{"name":"github","status":"ok","found":1,"placed":
 check "Step2: board writes --changes - と board receipt --sources - が標準入力から JSON を受け取る" \
   "${s2_stdin_w}|${s2_stdin_r}" "issue-STDIN-1|_receipt" yes
 
-# --- v3.4.0 & v5.0.0: pair 削除 tombstone、PR番号相乗り阻止、external_post 全文必須、ON HOLD セッション集約、board.html links/domain 保存 ---
+# --- v3.4.0 & v5.0.0: 入れ子キー削除 tombstone、PR番号相乗り阻止、external_post 全文必須、ON HOLD セッション集約、board.html links/domain 保存 ---
 mkdir -p "$WORK/v340-board/items"
 cat >"$WORK/v340-board/items/pr-acme-app-10.json" <<'EOF'
-{"column":"you","title":"PR 10","url":"https://github.com/acme/app/pull/10","ask":"進める？","choices":["旧選択肢","やらない"],"domain":"pr_merge","stopReason":"irreversible","pair":{"peer":"Codex","verdict":"指摘なし","unreached":"Gemini"},"detail":"おすすめ: 旧選択肢\n根拠: `a.py:1`\n読んだもの: a.py\n残す先: Issue","handledAt":""}
+{"column":"you","title":"PR 10","url":"https://github.com/acme/app/pull/10","ask":"進める？","choices":["旧選択肢","やらない"],"domain":"pr_merge","stopReason":"irreversible","choiceWork":{"旧選択肢":"pr-fix","やらない":"decide"},"detail":"おすすめ: 旧選択肢\n根拠: `a.py:1`\n読んだもの: a.py\n残す先: Issue","handledAt":""}
 EOF
 cat >"$WORK/v340-board/items/issue-hold-1.json" <<'EOF'
 {"column":"you","hold":true,"holdAt":"2026-12-01T00:00:00Z","session":"session_hold_abc","title":"保留中案件","updatedAt":"2026-12-01T00:00:00Z"}
 EOF
 v340_upd="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF'
-{"pr-acme-app-10": {"choices": ["新選択肢", "やらない"], "pair": {"exempt": "事実を確かめる Issue"}, "detail": "おすすめ: 新選択肢\n根拠: `a.py:2`\n読んだもの: a.py\n残す先: Issue"}}
+{"pr-acme-app-10": {"choices": ["新選択肢", "やらない"], "choiceWork": {"新選択肢": "pr-fix"}, "detail": "おすすめ: 新選択肢\n根拠: `a.py:2`\n読んだもの: a.py\n残す先: Issue"}}
 EOF
 )"
-check "v3.4.0: board writes(update) が消えた pair キーに {\"__delete__\": true} を補完する" \
-  "$(jq -r '.[0].data | [.pair.peer.__delete__, .pair.unreached.__delete__, .pair.exempt] | join("|")' <<<"$v340_upd")" \
-  "true|true|事実を確かめる Issue" yes
+check "v3.4.0: board writes(update) が消えた choiceWork のキーに {\"__delete__\": true} を補完する" \
+  "$(jq -r '.[0].data.choiceWork | [.["旧選択肢"].__delete__, .["やらない"].__delete__, .["新選択肢"]] | join("|")' <<<"$v340_upd")" \
+  "true|true|pr-fix" yes
 
 v340_set="$(python3 -B "$YT" board writes --board "$WORK/v340-board" --changes - <<'EOF'
 {"pr-acme-app-11": {"column": "you", "url": "https://github.com/acme/app/pull/11", "title": "PR 11", "ask": "マージ？", "choices": ["マージする", "やらない"], "domain": "pr_merge", "stopReason": "irreversible", "detail": "おすすめ: マージする\n根拠: `a.py:1`\n読んだもの: a.py", "rank": 1, "rankReason": "期限が 12/10"}}
@@ -829,16 +787,10 @@ if command -v node >/dev/null 2>&1; then
 const fs = require("fs");
 const html = fs.readFileSync(process.argv[1], "utf8");
 const hasLinksInSave = /var entry = \{[\s\S]*?links:\s*Array\.isArray\(cur\.links\)\s*\?\s*cur\.links\s*:\s*\[\]/.test(html);
-const m = html.match(/function formatPair\(p\)\{[\s\S]*?\n  \}/);
-const formatPair = new Function(m[0] + "\nreturn formatPair;")();
-console.log([
-  hasLinksInSave,
-  formatPair({__delete__: true}),
-  formatPair({exempt: "事実確認", peer: {__delete__: true}}),
-].join("|"));
+console.log(String(hasLinksInSave));
 ' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
-  check "v3.4.0: board.html の saveReply が replies[] に links を保存し formatPair が __delete__ を無視する" \
-    "$html_links_chk" "true||Pair (exempt): 事実確認" yes
+  check "v3.4.0: board.html の saveReply が replies[] に links を保存する" \
+    "$html_links_chk" "true" yes
 fi
 
 # --- v3.4.2: 疎ランク自動維持・No-Op 差分除去（60 件 TODO ボードでの書き込み圧縮・手並べ保全・レガシー補完・check missing 互換） ---

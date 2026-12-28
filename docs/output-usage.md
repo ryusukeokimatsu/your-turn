@@ -44,24 +44,15 @@
 
 ### 4. 不要になった制約を外す
 
-`yt.py retro insights` の台帳（フックの発火件数）と、`yt.py retro audit` の未使用一覧を読みます。
+`yt.py retro insights` の台帳（フックの発火件数）を読みます。
 
 ```text
 ## 3. ガードレール・文書ルールの台帳（active: 1 件）
 - ⚪ `staging-env-guard`（staging 環境変数フック / 2026-12-01 以降 / `staging-env-guard` / 置き場 `~/.claude/hooks/staging-env-guard.sh`）: 発火 0 件 → 不要化・廃止候補の点検対象
 ```
 
-```text
-# 振り返り棚卸し監査（2026-12-01、UTC+09:00）
-- 集計期間: 2026-12-01 〜 2026-12-18（18 日間）
-## 0 呼び出しの MCP サーバー
-- `pagerduty` (0 calls)
-## 未使用候補の permissions.allow ルール（読み取り専用・自動削除なし）
-- `Bash(npm run db-seed *)`
-```
-
-- **分かること**: MCP `pagerduty` と `db-seed` の常時許可は 18 日間 0 回、個人フック `staging-env-guard` も停止記録が 0 件である（正常に通過した操作は停止ログに載らないため、保護対象の環境自体が廃止済みかをあわせて確認する）。
-- **すること**: 不要になったフック・未使用 MCP・`permissions.allow` を設定から削除し、`yt.py retro watch close` で台帳を閉じる。
+- **分かること**: 個人フック `staging-env-guard` は導入日以降の停止記録が 0 件である（正常に通過した操作は停止ログに載らないため、保護対象の環境自体が廃止済みかをあわせて確認する）。
+- **すること**: 不要になったフックを設定から削除し、`yt.py retro watch close` で台帳を閉じる。
 
 ## コマンド一覧
 
@@ -70,7 +61,7 @@
 | コマンド | 出るもの | 主な使い道 |
 |---|---|---|
 | `retro insights` | 修正して採用・別案・補足メモ付きの返事の一覧、ボード外の記録の一覧、台帳（`--board` で同期、`--update-cursor` でカーソル更新） | 読み返して、任せる範囲の見直し、CI / lint 化、横展開、廃止を決める |
-| `retro audit` | 期間内に 0 呼び出しの MCP、未使用スキル、未使用 `permissions.allow`、フック停止件数（`--out-messages` で人の発言抽出） | 使っていない連携・権限・フックを棚卸しし、注意発言を抽出する |
+| `retro messages` | 期間内に人が打った発言の一覧（`--out` で指定したファイルへ書き出す） | AI への注意や差し戻しの発言を拾い、繰り返しを数える |
 | `retro record` | 会話での合意（`agreed`）や自律失敗（`failed_autonomy`）の履歴追記 | ボード外の重要合意や自律失敗を、振り返りで読む一覧に載せる |
 | `retro watch` | ルールやフックの台帳への登録（`add`）・一覧（`list`）・終了（`close`）。`--signal stop-log:<hook>` で登録したフックは発火件数を数える | 入れた直しを振り返りのたびに点検し、定着や廃止を決める |
 

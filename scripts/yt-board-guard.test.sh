@@ -19,7 +19,7 @@ unset BOARD_GUARD_CLAUDE_MD
 export YOUR_TURN_CONFIG="$WORK/config.json"
 FAILED=0
 BOARD="https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001"
-jq -nc --arg u "$BOARD" '{boardUrl: $u, packs: {pair: true}, decidePairReview: "all"}' >"$YOUR_TURN_CONFIG"
+jq -nc --arg u "$BOARD" '{boardUrl: $u}' >"$YOUR_TURN_CONFIG"
 PAST="2020-01-01T00:00:00.000Z"
 FUTURE="2999-01-01T00:00:00Z"
 
@@ -282,46 +282,14 @@ printf 'やることボード: https://claude.ai/code/artifact/old-board\n- YOUR
 check "旧形式の前の名前どうしでは、YOUR TURN? の行を先に使う" "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/prev.md" run "$(call s10 "$T_ASK")")")" deny
 check "ボードが決まっていなければ何もしない" "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/none.md" decision "$(YOUR_TURN_CONFIG="$WORK/no-config.json" BOARD_GUARD_CLAUDE_MD="$WORK/none.md" run "$(call s8 "$T_ASK")")")" none
 
-# --- decide のおすすめ（「残す先:」のある項目）と構造化 pair 欄 JSON の検証 ---
+# --- decide のおすすめ（「残す先:」のある項目）は、ほかの項目と同じ検査だけを受ける ---
 DEC_BASE='おすすめ: 案 B にする\n根拠: `docs/ops.md:12` に前提がある\n読んだもの: docs/ops.md\n残す先: 設計の文書の監視の節'
 dec() { printf '{"column":"you","handledAt":"","detail":"%s"}' "$1"; }
-dcheck() { check "decide: $1" "$(decision "$(run "$(call s20 "$(one update "$(dec "$2")")")")")" "$3"; }
-dcheck "pair が無ければ止める" "$DEC_BASE" deny
-dcheck "英語の Record to: で decide と見分ける" 'Recommended: option B\nEvidence: `docs/ops.md:12`\nSources: docs/ops.md\nRecord to: design doc' deny
-dcheck "「・ 残す先:」でも decide と見分ける" 'おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n・ 残す先: Issue' deny
-dcheck "残す先の無い項目（build・PR）は見ない" 'おすすめ: マージする\n根拠: CI 通過、PR #3\n読んだもの: PR #3' none
-D_DEC_NULLCOL='{"column":null,"rank":1,"rankReason":"r","handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
-check "decide: column が null の set は、ボードが TODO に出すので見る" "$(decision "$(run "$(call s20 "$(one set "$D_DEC_NULLCOL")")")")" deny
-D_DEC_WAIT='{"column":"waiting","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n残す先: Issue"}'
-D_DEC_YOU_WAITFOR='{"column":"you","handledAt":"","waitFor":"owner/repo#3","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
-D_DEC_NOCOL='{"rank":1,"rankReason":"r","handledAt":"","detail":"おすすめ: 案 B\n根拠: `docs/ops.md:12`\n読んだもの: docs/ops.md\n残す先: Issue"}'
-check "decide: 同じ項目は再送しても止め続ける" "$(decision "$(run "$(call s20 "$(one update "$(dec "$DEC_BASE")")")")")" deny
-check "decide: column が you なら waitFor が残っていても見る" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_YOU_WAITFOR")")")")" deny
-check "decide: 列を書かない update は、WAITING かもしれないので見ない" "$(decision "$(run "$(call s21 "$(one update "$D_DEC_NOCOL")")")")" none
-check "decide: 列を書かない set は TODO なので見る" "$(decision "$(run "$(call s20 "$(one set "$D_DEC_NOCOL")")")")" deny
-check "decide: 待ちの項目は見ない" "$(decision "$(run "$(call s20 "$(one update "$D_DEC_WAIT")")")")" none
+check "decide: 残す先のある項目に、レビューの記録欄を求めない" "$(decision "$(run "$(call s20 "$(one update "$(dec "$DEC_BASE")")")")")" none
+D_OLD_PAIR="$(jq -nc --arg det "$(printf '%b' "$DEC_BASE")" '{column:"you",handledAt:"",detail:$det,pair:{peer:"self",verdict:"x"}}')"
+check "decide: 廃止した pair 欄が書かれていても中身を検査しない" "$(decision "$(run "$(call s22 "$(one update "$D_OLD_PAIR")")")")" none
 
-pcheck() {
-  local name="$1" pair_json="$2" want="$3"
-  local doc
-  doc="$(jq -nc --arg det "$(printf '%b' "$DEC_BASE")" --argjson p "$pair_json" '{column:"you",handledAt:"",detail:$det,pair:$p}')"
-  check "decide pair JSON: $name" "$(decision "$(run "$(call s22 "$(one update "$doc")")")")" "$want"
-}
-pcheck "peer + verdict を通す" '{"peer":"Codex","verdict":"指摘なし"}' none
-pcheck "peer + verdict + unreached を通す" '{"peer":"subagent","verdict":"指摘1件を採用","unreached":"Gemini (CLI未設定)"}' none
-pcheck "exempt を通す" '{"exempt":"事実を確かめる Issue"}' none
-pcheck "peer が self なら止める" '{"peer":"self","verdict":"指摘なし"}' deny
-pcheck "verdict に採否語が無ければ止める" '{"peer":"Codex","verdict":"あとで確認"}' deny
-pcheck "未知キーがあれば止める" '{"peer":"Codex","verdict":"指摘なし","extra":"x"}' deny
-pcheck "exempt と peer の混在を止める" '{"exempt":"事実確認","peer":"Codex"}' deny
-pcheck "空の unreached を止める" '{"peer":"Codex","verdict":"指摘なし","unreached":"  "}' deny
-pcheck "文字列の pair を止める" '"Codex"' deny
-# pair: null は decide 以外（CLEAR）では許可し、decide 項目ではペア欠落として止める
-D_NONDEC_PAIRNULL='{"column":"you","handledAt":"","detail":"通常の詳細","pair":null}'
-check "decide pair JSON: 非 decide 項目の pair: null（CLEAR）は通す" "$(decision "$(run "$(call s22 "$(one update "$D_NONDEC_PAIRNULL")")")")" none
-pcheck "decide 項目の pair: null はペア欠落として止める" 'null' deny
-
-# --- Issue #143: ISO epoch 比較・decide column 省略 pair:null・fail-closed ---
+# --- Issue #143: ISO epoch 比較・fail-closed ---
 D_FWD_SUBSEC_OK='{"forwardedAt":"2026-12-12T00:00:00.500Z","handledAt":"2026-12-12T00:00:00Z"}'
 check "Issue#143: forwardedAt(.500Z) > handledAt(Z) は epoch 比較で通す" "$(decision "$(run "$(call s23 "$(one update "$D_FWD_SUBSEC_OK")")")")" none
 D_FWD_TZ_DENY='{"forwardedAt":"2026-12-12T00:00:00Z","handledAt":"2026-12-12T09:00:00+09:00"}'
@@ -341,23 +309,6 @@ check "Step1: recommendedChoice が choices に含まれなければ hard deny" 
 D_REC_EXPLICIT_NONE='{"column":"you","rank":1,"rankReason":"r","handledAt":"","choices":["案A","案B"],"detail":"おすすめ: なし\n根拠: `docs/a.md:1`\n読んだもの: docs/a.md"}'
 check "Step1: おすすめ: なし は recommendedChoice 未指定でも通す" "$(decision "$(run "$(call s24 "$(one set "$D_REC_EXPLICIT_NONE")")")")" none
 
-# --- v4.2.0: decidePairReview 既定 "off"（強制しない）と "all" / "auto" 明示指定 ---
-mkdir -p "$WORK/cfg-default" "$WORK/cfg-prof-pair" "$WORK/cfg-pair-auto" "$WORK/cfg-force-all"
-jq -nc --arg u "$BOARD" '{boardUrl: $u}' >"$WORK/cfg-default/config.json"
-jq -nc --arg u "$BOARD" '{boardUrl: $u}' >"$WORK/cfg-prof-pair/config.json"
-printf '# profile\n- 外部モデル（pair）: 使う\n' >"$WORK/cfg-prof-pair/profile.md"
-jq -nc --arg u "$BOARD" '{boardUrl: $u, packs: {pair: true}, decidePairReview: "auto"}' >"$WORK/cfg-pair-auto/config.json"
-jq -nc --arg u "$BOARD" '{boardUrl: $u, packs: {pair: false}, decidePairReview: "all"}' >"$WORK/cfg-force-all/config.json"
-D_DEC_NO_PAIR="$(jq -nc --arg det "$(printf '%b' "$DEC_BASE")" '{column:"you",handledAt:"",detail:$det}')"
-check "v4.2.0: 既定環境（decidePairReview 未指定=off）では pair 欠落の decide 項目を通す" \
-  "$(decision "$(YOUR_TURN_CONFIG="$WORK/cfg-default/config.json" run "$(call s25a "$(one update "$D_DEC_NO_PAIR")")")")" none
-check "v4.2.0: profile.md で外部モデル（pair）が「使う」でも decidePairReview 未指定なら pair 欠落を通す" \
-  "$(decision "$(YOUR_TURN_CONFIG="$WORK/cfg-prof-pair/config.json" run "$(call s25b "$(one update "$D_DEC_NO_PAIR")")")")" none
-check "v4.2.0: packs.pair=false でも decidePairReview=all 明示時は pair 欠落を止める" \
-  "$(decision "$(YOUR_TURN_CONFIG="$WORK/cfg-force-all/config.json" run "$(call s25c "$(one update "$D_DEC_NO_PAIR")")")")" deny
-check "v4.2.0: packs.pair=true かつ decidePairReview=auto 明示時は pair 欠落を止める" \
-  "$(decision "$(YOUR_TURN_CONFIG="$WORK/cfg-pair-auto/config.json" run "$(call s25 "$(one update "$D_DEC_NO_PAIR")")")")" deny
-
 # --- v3.3.21: session_id 空・ドット入りでも hard deny を実行し、読取不可 file_path は fail-closed（exit 1） ---
 D_BAD_REPLY='{"reply":"偽造"}'
 check "v3.3.21: session_id が空やドット入りでも返事欄書き込みを hard deny する" \
@@ -367,8 +318,8 @@ bg_bad_fp_rc="$(rc=0; [ -n "$bg_bad_fp_req" ] || { echo "bad-input"; exit 0; }; 
 check "v3.3.21: write_db の file_path が読めないときはスキップせず fail-closed（exit 1）にする" "$bg_bad_fp_rc" "1"
 
 # --- v3.4.0 & v5.0.0: __delete__ (set拒否/update許可・rank:null許可)・PR番号不一致阻止・external_post 全文強制・スナップショット連動直 write_db・domain/stopReason 検証 ---
-D_SET_DEL='{"column":"you","rank":1,"rankReason":"r","handledAt":"","choices":["A"],"pair":{"peer":{"__delete__":true}},"url":"https://github.com/acme/app/pull/1","detail":"ok"}'
-D_UPD_DEL='{"column":"you","handledAt":"","choices":["A"],"pair":{"peer":"Codex","verdict":"指摘なし","unreached":{"__delete__":true}},"url":"https://github.com/acme/app/pull/1","detail":"ok"}'
+D_SET_DEL='{"column":"you","rank":1,"rankReason":"r","handledAt":"","choices":["A"],"choiceWork":{"A":{"__delete__":true}},"url":"https://github.com/acme/app/pull/1","detail":"ok"}'
+D_UPD_DEL='{"column":"you","handledAt":"","choices":["A"],"choiceWork":{"A":"pr-fix","B":{"__delete__":true}},"url":"https://github.com/acme/app/pull/1","detail":"ok"}'
 D_SET_RANK_NULL='{"column":"done","handledAt":"","rank":null,"rankReason":"","detail":"ok"}'
 Req_RECEIPT_DEL="$(call s27 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"set",collection:"items",doc_id:"_receipt",data:{sources:[],stale:{"__delete__":true}}}')")"
 check "v3.4.0: op=set で __delete__（_receipt 含む）は hard deny し、rank:null の op=set と op=update の __delete__ は通す" \

@@ -18,7 +18,7 @@ license: MIT
 2. **材料を集める。** 日付境界がぶれないよう、実行環境のローカルタイムゾーン（例: `--tz +09:00`）を各コマンドで揃えて渡す。生の会話を含む出力先は **リポジトリ外の一時フォルダ** に置く。
    - ボードがあれば `read_db`（`out_dir` に一時フォルダを指定）で `items` と `archive` を書き出す。
    - `yt.py retro insights --since <始める日> --tz <TZ>`（ボード書き出しがあれば `--board <一時フォルダ>` を付与し、前回カーソル以降のみを見るときは `--since` の代わりに `--since-cursor` を使う）を実行し、判断履歴（`~/.your-turn/state/decisions-YYYY-MM.jsonl`）から、修正して採用・別案・補足メモ付きの返事の一覧、ボード外の記録の一覧、台帳（`watches`）を取得する。
-   - `yt.py retro audit --since <始める日> --tz <TZ> --out-messages <一時フォルダ>/messages.jsonl` を実行し、未使用の MCP・スキル・`permissions.allow`、フック発火数（`hookFires` / `zeroFireHooks`）、および期間内の人の発言一覧を取得する。
+   - `yt.py retro messages --since <始める日> --tz <TZ> --out <一時フォルダ>/messages.jsonl` を実行し、期間内に人が打った発言の一覧を取得する。
    - `messages.jsonl` から人の注意発言・複数往復で合意した設計判断・自律実行の失敗・メモの学び候補（`Accepted` / `Rejected` / `Backlog`）を拾う。
 
 3. **注意を数え、ボード外の合意・失敗を残す。**
@@ -28,7 +28,7 @@ license: MIT
 4. **繰り返しを見つける。** 2 回以上出た種類（または重大な `failed_autonomy`）ごとに、いま守らせている仕組みの有無を確かめる。
 
 5. **前に入れた直しと既存ガードレールの要否を確かめる。**
-   - 計測日が来た項目、`retro insights` の `watches`（`stop-log:<hook>` / `manual`）、`retro audit` の `hookFires` / `zeroFireHooks` ごとに、導入前後の注意件数・差し戻し件数・発火件数を比べる（principles スキルの `references/choose-by-numbers.md` に従い、導入前のばらつき幅と変更後の平均を比較する）。
+   - 計測日が来た項目と、`retro insights` の `watches`（`stop-log:<hook>` / `manual`）ごとに、導入前後の注意件数・差し戻し件数・発火件数を比べる（1 回の差で決めず、導入前のばらつき幅と変更後の平均を比較する）。
    - 導入日以降の一覧に同じ直しが出ている台帳項目は、手順 6 で機械的検査へ押し下げる。期間内発火 0 件（⚪）のフック・過剰摩擦を生むガード・機械計測の無い `manual` ルールは不要になっていないか点検し、定着または撤去した台帳項目は `yt.py retro watch close <id> --reason <理由>` で閉じる。
    - **仕組みを足した直し**: 変更後の平均が幅の外で良くなっていれば残して待ち項目を DONE にし、それ以外（幅の中・悪化・計測不可）は外す案を TODO に出して人が決める。
    - **仕組みを外した直し**: 変更後の平均が幅の外で悪くなっていれば戻す案を出し、それ以外はそのまま維持する。
@@ -46,4 +46,4 @@ license: MIT
    - 読んだ記録の要点・案（却下案も `Rejected` と理由を明記）・迷った項目を、置き場フォルダ使用時は `<振り返りの日>.md` へ書く（`なし` のときは会話出力）。
    - 手順 5 の計測と案の提示まで終えた時点で `yt.py retro insights --since <始める日> --tz <TZ> --update-cursor`（`--since` 省略時は `--since-cursor --update-cursor`、個別計測を終えたボード項目があれば `--measured-item <項目ID>` 付き）を実行し、案ごとに採否を聞く。導入は承認された案のみ行う。
 
-出典: 強さの階層・学びの 3 値仕分けは pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/principles/references/pstack-LICENSE.txt`）の `skills/correct/SKILL.md`・`skills/reflect/SKILL.md` を参考にした。
+出典: 強さの階層・学びの 3 値仕分けは pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/board/references/pstack-LICENSE.txt`）の `skills/correct/SKILL.md`・`skills/reflect/SKILL.md` を参考にした。

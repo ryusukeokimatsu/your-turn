@@ -8,10 +8,7 @@
 
 - **Claude Code**: 別セッション起動と Artifact ツールを使うためデスクトップアプリを推奨。Artifact 非対応環境では会話への Markdown 出力で動作する
 - **必須ツール**: Python 3.9 以上の `python3`, および `gh auth login` で認証済みの `gh` と `git`（config.json で packs.github を false にした場合は `gh`・`git` とも不要）
-- **使う連携ごとの前提**: `profile.md` で有効にした連携についてのみ必要となり、使わない連携は不要
-  - **MCP 連携**: `Linear`, `Jira`, `Notion`, `Slack`, `Chatwork`, `Discord`, `Teams`, `Google Calendar`, `Outlook` のうち使うものの MCP サーバー接続と本人ログイン
-  - **外部モデル CLI**: 外部モデル連携を有効にしたときだけ、`codex` または `agy` と本人ログインが必要。`~/.claude/settings.json` の `permissions.deny` でも遮断できる
-  - **ローカルの置き場**: `profile.md` で `なし` 以外を指定した場合のみ、`メモの置き場` と `振り返りの置き場` のフォルダが必要
+- **使う連携ごとの前提**: `profile.md` に書いた連携だけに必要で、使わない連携は不要。課題の置き場・連絡ツール・予定ツールは MCP サーバーの接続と本人ログイン、メモと振り返りの置き場はフォルダの用意を、利用者が済ませておく（`setup check` は確かめない）
 
 ### 作られるもの
 
@@ -31,10 +28,7 @@
 | **連携ツールと読む範囲** | `profile.md` | 接続済みツールから自動選択 | `課題の置き場`・`連絡ツール`・`予定ツール`・`メモの置き場`・`振り返りの置き場` を箇条書きで指定し、使わない項目は `なし` と書く |
 | **会話の口調** | `profile.md` の `- 会話の口調:` | 標準文体（注入なし） | `ギャル口調` や任意の口調を書く。未記入・`標準`・`なし` では注入せず、コード・PR・Issue・文書は常に標準文体になる |
 | **止まる条件と委任の強さ** | `profile.md` の `- 委任の強さ:` と `- 優先する規則:` | [stop-rules.md](../skills/board/references/stop-rules.md) の 4 条件を下限とし、`標準` | `標準` は 4 条件で止まり draft PR 作成や bot 対応は自動で進める。`慎重` は PR の draft 解除と Issue の状態変更でも確認し、`最小委任` は外部に残る書き込み全般で確認する |
-| **スキルの基準** | `config.json` の `requiredSkills` と `profile.md` | 同梱の `principles`・`pair` | 併用は `["your-turn:principles", "my-plugin:principles"]` のように並べ、差し替えは自前スキル名のみを指定する（`principles`・`pair` とも空配列にしない） |
-| **任意機能パック** | `config.json` の `packs`（`github`・`pair`） | `github: true`、`pair: false` | `packs.github: false` で GitHub 収集・PR 操作・`gh` 点検を省略する。`packs.pair` は外部モデル CLI 利用の有効・無効で、`profile.md` より優先する |
-| **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | `packs.pair` 未指定時に参照する。`codex` や `agy` を呼ぶ場合は `使う` と書く |
-| **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `"off"` | TODO に出す `decide` おすすめ項目（「残す先:」を含む項目）への `pair` 欄の要求。`"all"` で常時要求、`"auto"` で外部モデル有効時のみ要求する |
+| **GitHub 連携** | `config.json` の `packs.github` | `true` | `false` で GitHub 収集・PR 操作・`gh` 点検を省略する |
 | **証跡 URL 接頭辞** | `config.json` の `evidenceUrlPrefixes` | `[]` | `https://...` の接頭辞配列。補足（`replyNote`）がこの URL のみの返事を、補足メモ付きの返事として扱わない（`outcome` は `adopted_clean` になり、`retro insights` の一覧に出ない） |
 | **定型の投稿操作** | `profile.md` の `## 優先する規則` 配下の `- 定型の投稿操作:`（続きは字下げした箇条書き） | なし | 優先規則が AI 実行を許した、手順に定められたリアクション・定型の通知を書く。`board brief dispatch` がそのまま依頼文に埋めて人への投稿の禁止の対象外と書き、`check done` が `定型操作: 済み` の無い反映済み（`release_deploy`）の DONE 項目を出す。無ければどちらも今のまま |
 | **同時作業セッション上限** | `profile.md` の `- 同時作業セッション上限:` | `5` | 窓口以外に同時稼働させる作業セッションの上限数。上限到達分は枠が空いてから起動する |
@@ -45,10 +39,7 @@
 
 ```json
 {
-  "boardUrl": "https://claude.ai/code/artifact/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-  "requiredSkills": {
-    "principles": ["your-turn:principles", "my-plugin:principles"]
-  }
+  "boardUrl": "https://claude.ai/code/artifact/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 }
 ```
 
@@ -65,15 +56,14 @@
 - 予定ツール: Google Calendar
 - メモの置き場: `~/notes`
 - 振り返りの置き場: `~/notes/retro`
-- 外部モデル（pair）: 使わない
 
 ## 優先する規則
 - 委任の強さ: 標準
 - 会話の口調: 標準
 - 優先する規則: `~/.claude/CLAUDE.md` の「範囲と承認」を `stop-rules.md` に重ねる
 
-## スキル別の個人拡張
-- スキルの拡張・差し替え: `principles` で `~/dotfiles/principles/` もあわせて読む
+## その他の個人運用
+- なし
 ```
 
 ### 確認アラートを減らしボードに集約する `autoMode` と `permissions` の例
@@ -124,11 +114,11 @@
 ### Codex CLI・Antigravity・Agent Skills 単体利用
 
 1. リポジトリをクローンして `skills/*` をリンクするか、`gh skill install` で導入します。
-   - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、`~/.codex/AGENTS.md` から [stop-rules.md](../skills/board/references/stop-rules.md) と [records.md](../skills/principles/references/records.md) を参照させる
+   - **Codex CLI**: `~/.agents/skills/` に `your-turn/skills/*` をリンクし、`~/.codex/AGENTS.md` から [stop-rules.md](../skills/board/references/stop-rules.md) と [records.md](../skills/board/references/records.md) を参照させる
    - **Antigravity**: `~/.gemini/config/skills/` に `your-turn/skills/*` をリンクし、`~/.gemini/config/AGENTS.md` から同じ 2 ファイルを参照させる
    - **`gh skill` で導入する**: `--agent` には対象エージェント（`claude-code` や `codex` など）を指定する。`gh skill` はスキルファイルのみを配置し `scripts/yt.py` と同梱フックを含まないため、`setup` や `board` / `retro` のスクリプトを使う場合は手元のクローンも残して併用する
      ```bash
-     for s in setup help board work retro principles review pair; do
+     for s in setup help board work retro review; do
        gh skill install ryusukeokimatsu/your-turn "$s" --agent <対象エージェント> --scope user
      done
      ```

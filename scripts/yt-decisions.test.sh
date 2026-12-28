@@ -338,11 +338,10 @@ PY
 )"
 check "英語冠詞 A・skip 実務返事・replyNote 見送り・issue 上の PR マージ/Slack 題名分類が正確" "$guard_out" "|unresolved_choice|deferred|deferred|freeform|pr_merge|issue_triage"
 
-# 11. 実運用回帰: extract_recommendation 多段照合・freeform 分離・--reconcile 非破壊追記・連打統合（別 askVersion は非統合）・audit Bash
+# 11. 実運用回帰: extract_recommendation 多段照合・freeform 分離・--reconcile 非破壊追記・連打統合（別 askVersion は非統合）
 REGR_CHECK="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK" "$YT" <<'PY'
 import json, os, subprocess, sys
 from yt.decisions import extract_recommendation, coalesce_replies, classify_outcome, sync_board_decisions, load_decisions
-from yt.retro_audit import _bash_rule_matched, run_audit
 
 work, yt = sys.argv[1], sys.argv[2]
 
@@ -386,13 +385,10 @@ n2 = sync_board_decisions([r_board], out_dir=r_state, reconcile=True)
 loaded = load_decisions(r_state)
 assert n1 == 1 and n2 == 0 and len(loaded) == 1 and loaded[0]["recommended"] == "draft を外す（窓口が外す）" and loaded[0]["schemaVersion"] == 2
 
-# (e) audit の Bash(cmd *) 引数なし・環境変数プレフィックス・短期間 confidence
-assert _bash_rule_matched("npm run test *", ["FOO=1 npm run test"])
-
 print("ALL_OK")
 PY
 )"
-check "実運用回帰（多段照合・freeform分離・--reconcile・連打統合・audit Bash）がすべて通る" "$REGR_CHECK" "ALL_OK"
+check "実運用回帰（多段照合・freeform分離・--reconcile・連打統合）がすべて通る" "$REGR_CHECK" "ALL_OK"
 
 # --- yt retro watch（ガードレール・文書ルールの台帳） ---
 WSTATE="$WORK/watch-state"

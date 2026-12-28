@@ -27,6 +27,7 @@ license: MIT
 - 項目の書き方（ID、聞き方、選択肢、順番、列を移すとき）: [references/items.md](references/items.md)
 - 止まる所（承認が要る操作の下限）: [references/stop-rules.md](references/stop-rules.md)。`profile.md` の優先規則を重ねる
 - 返事の扱い: [playbooks/answer.md](playbooks/answer.md) の「返事の扱い」
+- 置き場の決まり（決めたこと・調べもの・頼まれごとを残す先）: [references/records.md](references/records.md)
 - 待ちを見張る（PR の購読、時刻での起動）: [references/watch.md](references/watch.md)
 - 作業のセッションの決まり: [worker.md](worker.md)
 - 欄の一覧と形: [assets/board.html](assets/board.html) のスクリプトの冒頭のコメント
@@ -56,7 +57,7 @@ YOUR TURN!!! の返事を 1 回分進めてほしい。先に ~/.your-turn/confi
 2. 返事で決まったこと（置き場に残す候補）。無ければ「なし」
 ```
 
-窓口は、報告の 1 を項目ごとに会話で出し（返事のない項目には触れない）、2 は principles スキルの `references/records.md` に従って置き場に残す案を出す。任された側が道具を呼べないと返したときと、任せる相手を立てられないときだけ、窓口が [playbooks/answer.md](playbooks/answer.md) を読んで手順 1 から進める。
+窓口は、報告の 1 を項目ごとに会話で出し（返事のない項目には触れない）、2 は [references/records.md](references/records.md) に従って置き場に残す案を出す。任された側が道具を呼べないと返したときと、任せる相手を立てられないときだけ、窓口が [playbooks/answer.md](playbooks/answer.md) を読んで手順 1 から進める。
 
 ## 窓口の決まり
 

@@ -35,10 +35,10 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("watch-pr", help="PR の動きと CI を監視", add_help=False)
     sub.add_parser("github", help="GitHub PR 状態・patch-id 一括照会 (inspect-pr)", add_help=False)
 
-    retro = sub.add_parser("retro", help="振り返りの材料 (insights/audit/record/watch)")
+    retro = sub.add_parser("retro", help="振り返りの材料 (insights/messages/record/watch)")
     retro_sub = retro.add_subparsers(dest="retro_cmd", required=True)
     retro_sub.add_parser("insights", help="判断履歴の同期と、振り返りで読む記録の一覧（修正して採用・別案・補足メモ・ボード外の記録・台帳）", add_help=False)
-    retro_sub.add_parser("audit", help="未使用 MCP・スキル・権限ルール・フック発火棚卸しと人の発言抽出", add_help=False)
+    retro_sub.add_parser("messages", help="期間内に人が打った発言の書き出し", add_help=False)
     retro_sub.add_parser("record", help="会話での合意・自律実行失敗・開発判断の追記", add_help=False)
     retro_sub.add_parser("watch", help="ガードレール・文書ルールの台帳 (add/list/close)", add_help=False)
 
@@ -50,7 +50,6 @@ def _build_parser() -> argparse.ArgumentParser:
     hook_sub = hook.add_subparsers(dest="hook_cmd", required=True)
     hook_sub.add_parser("session-start", add_help=False)
     hook_sub.add_parser("board-guard", add_help=False)
-    hook_sub.add_parser("path-guard", add_help=False)
     hook_sub.add_parser("stop-check", add_help=False)
     return p
 
@@ -109,7 +108,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         return github_pack.main_github(rest)
     if group == "retro":
-        if rest and rest[0] in ("insights", "audit", "record", "watch"):
+        if rest and rest[0] in ("insights", "messages", "record", "watch"):
             rc, rem = rest[0], rest[1:]
         else:
             args, rem = p.parse_known_args(raw)
@@ -118,10 +117,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             from yt import decisions
 
             return decisions.main_insights(rem)
-        if rc == "audit":
-            from yt import retro_audit
+        if rc == "messages":
+            from yt import retro_messages
 
-            return retro_audit.main(rem)
+            return retro_messages.main(rem)
         if rc == "record":
             from yt import decisions
 
@@ -144,7 +143,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         if rest and rest[0] in (
             "session-start",
             "board-guard",
-            "path-guard",
             "stop-check",
         ):
             hc, rem = rest[0], rest[1:]
@@ -154,7 +152,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             args, rem = p.parse_known_args(raw)
             hc = args.hook_cmd
-        if hc in ("board-guard", "path-guard", "stop-check"):
+        if hc in ("board-guard", "stop-check"):
             return _run_logged_hook(hc)
         return _run_hook(hc)
 
@@ -191,10 +189,6 @@ def _run_hook(hc: str) -> int:
         from yt import board_guard
 
         return board_guard.main()
-    if hc == "path-guard":
-        from yt import path_guard
-
-        return path_guard.main()
     if hc == "stop-check":
         from yt import stop_check
 
