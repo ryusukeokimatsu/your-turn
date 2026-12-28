@@ -2,6 +2,20 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [9.1.0] - 2026-12-28
+
+### 変更
+- **自分が作成した PR の draft 解除を、条件なしで聞かずに行うようにしました**（[#330](https://github.com/ryusukeokimatsu/your-turn/pull/330)・`skills/board/references/stop-rules.md`・`skills/work/playbooks/pr-fix.md`）。今までは `CODEOWNERS` による自動のレビュー依頼だけのときに限っていました。CI が通り、未確認事項を本文に書いたあとに解除します。`委任の強さ` が `慎重`・`最小委任` のときは、今までどおり解除の前に聞きます。
+- **作業のセッションが、担当 Issue への記録を聞かずに行うようにしました**（[#330](https://github.com/ryusukeokimatsu/your-turn/pull/330)・`skills/board/worker.md`）。本文の書き換え、完了・取消を除く状態の変更、人のメンションの無い記録コメントが対象です。依頼文に埋め込む決まりに書かれておらず、手元にスキルの無いセッションは進捗コメントの前で止まっていました。
+- **`session-start` フックが、`CLAUDE_ENV_FILE` へ `CLAUDE_SESSION_ID`・`CLAUDE_TRANSCRIPT_PATH` を書き出さなくなりました**（[#330](https://github.com/ryusukeokimatsu/your-turn/pull/330)・`scripts/yt/session_start.py`）。同梱のコードはこの 2 つを読みません。個人のスクリプトで使っている場合は、フック入力の `session_id`・`transcript_path` を読んでください。
+
+### 修正・改善
+- **窓口が「反映済みで定型の投稿操作が未実施の DONE 項目」を進められるようにしました**（[#330](https://github.com/ryusukeokimatsu/your-turn/pull/330)・`skills/board/playbooks/collect/waiting.md`）。`board pending --plan` が出すこの区分の進め方が、手順にありませんでした。
+- **ボードの保存メッセージを直しました**（[#330](https://github.com/ryusukeokimatsu/your-turn/pull/330)・`skills/board/assets/board.html`）。`Send to Claude` ボタンがある表示では、会話で「答えた」と送る案内を出しません。ボードのページを同じ `boardUrl` に公開し直すと反映されます。
+- **`- 聞かずに進めてよい操作:`・`- 定型の投稿操作:` は `## 優先する規則` の下に書いたものだけが効くことを、設定の表と setup・retro の手順に書きました**（[#330](https://github.com/ryusukeokimatsu/your-turn/pull/330)・`docs/configuration.md`）。別の節に書いた行は読まれません。
+- **`board-guard` の表示文と `-h` の usage を、実際の動きに合わせました**（[#330](https://github.com/ryusukeokimatsu/your-turn/pull/330)）。`board-guard` は、直すまで毎回止めます（「初回だけ止める」と読める文を直しました）。`yt.py board`・`yt.py check` の usage にコマンド群の名前が出ます。
+- **README と `docs/` を、判断と操作に要ることだけに絞って短くしました**（[#329](https://github.com/ryusukeokimatsu/your-turn/pull/329)。動きは変わりません）。
+
 ## [9.0.1] - 2026-12-28
 
 ### 修正・改善
