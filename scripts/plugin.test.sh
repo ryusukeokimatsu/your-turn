@@ -216,8 +216,10 @@ SETUP_MD="$ROOT/skills/setup/SKILL.md"
 check "setup に Recommended 付き 2 段対話選択（Auto Mode・基本項目・詳細分岐・口調）と自己点検 yt.py setup check がある" \
   "$(grep -c 'AskUserQuestion' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '(Recommended)' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=4)?"yes":"no"}')-$(grep -c 'defaultMode.*auto' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=3)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '会話の口調' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=2)?"yes":"no"}')" "yes-yes-yes-yes-yes-yes"
 RETRO="$ROOT/skills/retro/SKILL.md"
-check "retro の撤回判定ウィンドウが既定 7 日・日英設定変更可・期間未満除外・採用推奨限定になっている" \
-  "$(grep -c '既定は \*\*7 日\*\*' "$RETRO" 2>/dev/null)-$(grep -c '撤回判定ウィンドウ:' "$RETRO" 2>/dev/null)-$(grep -c 'Reversal window:' "$RETRO" 2>/dev/null)-$(grep -c '判定ウィンドウの日数がたっていない返事は、分母に入れず' "$RETRO" 2>/dev/null)-$(grep -c '採用された推奨への撤回チェックにのみ適用し、仕組み・方針の変更' "$RETRO" 2>/dev/null)-$(grep -E -c '(^|[^0-9])30[[:space:]]*日' "$RETRO" 2>/dev/null)" "1-1-1-1-1-0"
+check "現行の文書・スキルが、廃止した集計（retro reversals・正規表現の watch・振り返りの促し・撤回判定ウィンドウ）を案内していない" \
+  "$(grep -rnE 'retro reversals|--signal watch|--seed-id|insights --nudge|撤回判定ウィンドウ|振り返りの促し|Reversal window' "$ROOT/README.md" "$ROOT/README.en.md" "$ROOT/CONTRIBUTING.md" "$ROOT/CLAUDE.md" "$ROOT/docs" "$ROOT/skills" "$ROOT/.github" 2>/dev/null | wc -l | tr -d ' ')" "0"
+check "retro が、承認境界を広げる案に failed_autonomy 0 件と失敗の検出方法を求めている" \
+  "$(grep -c '`failed_autonomy` が 0 件であることと、失敗を検出する方法' "$RETRO" 2>/dev/null)" "1"
 skills_list="$(python3 -B -c 'import os, sys; root=os.path.join(sys.argv[1],"skills"); print(" ".join(sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root,d)))))' "$ROOT")"
 check "同梱スキル一覧が Core 6 + Optional 2 の 8 スキルである" "$skills_list" "board help pair principles retro review setup work"
 check "retro に disable-model-invocation: true がある" \
@@ -482,11 +484,11 @@ for fn, kw in (
     if kw not in txt:
         errs.append(f"{fn}:missing-hook-exclusion")
 
-# A-4: FAQ 文書（較正の初出定義、共存範囲の正確な記述）
+# A-4: FAQ 文書（定義のない用語「較正」を使わない、共存範囲の正確な記述）
 faq_ja = open(os.path.join(root_dir, "docs/faq.md"), encoding="utf-8").read()
 if "ぶつかりません。" in faq_ja or not ("壊すことはありません" in faq_ja and "棚卸し" in faq_ja):
     errs.append("docs/faq.md:inaccurate-conflict-answer")
-if "較正の資産" in faq_ja or "見直す仕組みである「較正」" not in faq_ja:
+if "較正" in faq_ja:
     errs.append("docs/faq.md:undefined-calibration")
 
 print(",".join(errs) if errs else "ok")

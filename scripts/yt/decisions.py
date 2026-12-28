@@ -11,8 +11,7 @@ import sys
 import tempfile
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from yt.config import config_paths, is_pure_evidence_note, state_dir
-from yt.markdown_util import iter_non_fenced_lines
+from yt.config import is_pure_evidence_note, state_dir
 from yt.stop_log import summarize_stop_log
 
 CURRENT_SCHEMA_VERSION = 2
@@ -670,10 +669,6 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
                 snaps[doc_id] = entry
                 changed = True
     return changed
-DEFAULT_NUDGE_MIN_DECISIONS = 20
-DEFAULT_NUDGE_MIN_DAYS = 14
-NUDGE_DISABLE_VALUES = {"なし", "none", "off", "false", "disable", "disabled", "無効", "しない", "使わない", "no"}
-NUDGE_DEFAULT_VALUES = {"既定", "デフォルト", "標準", "default", "auto"}
 
 
 def _resolve_state_dir(override: Optional[str] = None) -> str:
@@ -1097,19 +1092,6 @@ def _normalize_stop_log_hook(hk_name: str) -> str:
     return s
 
 
-def count_multi_round_board_items(rows: List[Dict[str, Any]]) -> int:
-    by_id: Dict[str, Set[str]] = {}
-    decided_ids: Set[str] = set()
-    for r in rows:
-        did = str(r.get("id") or "").strip()
-        av = str(r.get("askVersion") or "").strip()
-        if did and av:
-            by_id.setdefault(did, set()).add(av)
-            if classify_outcome(r) != "deferred":
-                decided_ids.add(did)
-    return sum(1 for did, avs in by_id.items() if len(avs) >= 2 and did in decided_ids)
-
-
 def load_retro_state(out_dir: Optional[str] = None) -> Dict[str, Any]:
     sdir = _resolve_state_dir(out_dir)
     path = os.path.join(sdir, "retro-state.json")
@@ -1142,7 +1124,6 @@ def _merge_retro_state_fields(
     last_retro_at: str = "",
     summarized_keys: Optional[List[str]] = None,
     last_run_at: Optional[str] = None,
-    last_nudged_at: Optional[str] = None,
     measured_items: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     updated = dict(cur)
@@ -1152,9 +1133,6 @@ def _merge_retro_state_fields(
     if last_run_at:
         existing_run = str(updated.get("last_run_at") or "").strip()
         updated["last_run_at"] = _ts_max(existing_run, last_run_at)
-    if last_nudged_at:
-        existing_nudged = str(updated.get("last_nudged_at") or "").strip()
-        updated["last_nudged_at"] = _ts_max(existing_nudged, last_nudged_at)
     if summarized_keys is not None:
         merged_keys = {str(k) for k in (updated.get("summarized_keys") or []) if isinstance(k, str) and k}
         merged_keys.update(str(k) for k in summarized_keys if str(k))
@@ -1193,7 +1171,6 @@ def save_retro_state(
     summarized_keys: Optional[List[str]] = None,
     out_dir: Optional[str] = None,
     last_run_at: Optional[str] = None,
-    last_nudged_at: Optional[str] = None,
     measured_items: Optional[Dict[str, str]] = None,
 ) -> None:
     sdir = _resolve_state_dir(out_dir)
@@ -1208,7 +1185,6 @@ def save_retro_state(
                 last_retro_at=last_retro_at,
                 summarized_keys=summarized_keys,
                 last_run_at=last_run_at,
-                last_nudged_at=last_nudged_at,
                 measured_items=measured_items,
             )
             _write_retro_state_unlocked(sdir, updated)
@@ -1218,15 +1194,6 @@ def save_retro_state(
 
 def _decision_key(row: Dict[str, Any]) -> str:
     return f"{row.get('id') or ''}\0{row.get('repliedAt') or ''}"
-
-
-def _strip_parens(text: str) -> str:
-    prev = None
-    cur = text
-    while prev != cur:
-        prev = cur
-        cur = re.sub(r"（[^（）]*）|\([^()]*\)", "", cur)
-    return cur
 
 
 def _select_unsummarized(
@@ -1246,163 +1213,6 @@ def _select_unsummarized(
         ]
         label = f"{cursor} より後" if cursor else "全期間"
     return rows, label
-
-
-def load_nudge_config(profile_path: Optional[str] = None) -> Tuple[bool, int, int]:
-    """profile.md の `- 振り返りの促し:` / `- Retro nudge:` を読み取り `(enabled, min_decisions, min_days)` を返す。"""
-    p = os.path.expanduser(profile_path) if profile_path is not None else config_paths()[2]
-    if not p or not os.path.isfile(p):
-        return True, DEFAULT_NUDGE_MIN_DECISIONS, DEFAULT_NUDGE_MIN_DAYS
-
-    raw_val: Optional[str] = None
-    with open(p, encoding="utf-8", errors="ignore") as f:
-        for _, line in iter_non_fenced_lines(f):
-            s = line.rstrip("\r\n")
-            m = re.match(
-                r"^[ \t]*-[ \t]*(?:\*\*)?(?:振り返りの促し|Retro nudge)(?:\*\*)?[ \t]*[:：][ \t]*(.*)$",
-                s,
-                re.I,
-            )
-            if m:
-                raw_val = m.group(1).strip()
-
-    if raw_val is None:
-        return True, DEFAULT_NUDGE_MIN_DECISIONS, DEFAULT_NUDGE_MIN_DAYS
-
-    head = _strip_parens(raw_val).strip()
-    head_clean = head.strip("`\"' ").lower()
-    if head_clean in NUDGE_DISABLE_VALUES:
-        return False, DEFAULT_NUDGE_MIN_DECISIONS, DEFAULT_NUDGE_MIN_DAYS
-    if not head_clean or head_clean in NUDGE_DEFAULT_VALUES:
-        return True, DEFAULT_NUDGE_MIN_DECISIONS, DEFAULT_NUDGE_MIN_DAYS
-
-    min_decisions = DEFAULT_NUDGE_MIN_DECISIONS
-    min_days = DEFAULT_NUDGE_MIN_DAYS
-    mc = re.search(r"(?<![A-Za-z0-9_.\-+])([1-9]\d*)\s*(?:件|decisions?|items?)(?![A-Za-z0-9_])", head, re.I)
-    if mc:
-        min_decisions = int(mc.group(1))
-    md = re.search(r"(?<![A-Za-z0-9_.\-+])([1-9]\d*)\s*(?:日|days?|d(?![A-Za-z]))", head, re.I)
-    if md:
-        min_days = int(md.group(1))
-    return True, min_decisions, min_days
-
-
-def _evaluate_nudge_with_state(
-    state: Dict[str, Any],
-    all_rows: List[Dict[str, Any]],
-    now_dt: datetime.datetime,
-    enabled: bool,
-    min_decisions: int,
-    min_days: int,
-) -> Dict[str, Any]:
-    rows, _ = _select_unsummarized(all_rows, state)
-    unsummarized = len(rows)
-    non_adopted = sum(1 for r in rows if str(r.get("recommended") or "").strip() and not r.get("adopted"))
-
-    candidates: List[Tuple[datetime.datetime, str, str]] = []
-    for key in ("last_run_at", "last_retro_at", "last_nudged_at"):
-        ts = str(state.get(key) or "").strip()
-        if ts:
-            dt_val = _parse_iso_utc(ts)
-            if dt_val is not None:
-                candidates.append((dt_val, ts, key))
-
-    anchor_dt: Optional[datetime.datetime] = None
-    anchor_at = ""
-    anchor_source = ""
-    if candidates:
-        anchor_dt, anchor_at, anchor_source = max(
-            candidates,
-            key=lambda x: (x[0], 1 if x[2] == "last_nudged_at" else 0),
-        )
-    else:
-        oldest_pair: Optional[Tuple[datetime.datetime, str]] = None
-        for r in rows:
-            rat = str(r.get("repliedAt") or "").strip()
-            dt_r = _parse_iso_utc(rat)
-            if dt_r is not None and (oldest_pair is None or dt_r < oldest_pair[0]):
-                oldest_pair = (dt_r, rat)
-        if oldest_pair is not None:
-            anchor_dt, anchor_at = oldest_pair
-            anchor_source = "oldest_unsummarized"
-
-    elapsed_days: Optional[int] = None
-    if anchor_dt is not None:
-        elapsed_days = max(0, int((now_dt - anchor_dt).total_seconds() // 86400))
-
-    should_nudge = False
-    if not enabled:
-        reason = "disabled"
-    elif unsummarized < min_decisions:
-        reason = "below_decision_threshold"
-    elif elapsed_days is None:
-        reason = "no_anchor_timestamp"
-    elif elapsed_days < min_days:
-        reason = "below_day_threshold"
-    else:
-        should_nudge = True
-        reason = "threshold_met"
-
-    message = (
-        f"振り返りの目安: 未集計の判断が {unsummarized} 件（うち推奨非採用 {non_adopted} 件、{elapsed_days} 日経過）溜まっています。必要なら /your-turn:retro を実行してください"
-        if should_nudge
-        else ""
-    )
-
-    return {
-        "shouldNudge": should_nudge,
-        "reason": reason,
-        "enabled": enabled,
-        "minDecisions": min_decisions,
-        "minDays": min_days,
-        "unsummarized": unsummarized,
-        "nonAdopted": non_adopted,
-        "elapsedDays": elapsed_days,
-        "anchorAt": anchor_at,
-        "anchorSource": anchor_source,
-        "recorded": False,
-        "message": message,
-    }
-
-
-def evaluate_retro_nudge(
-    state_dir_override: Optional[str] = None,
-    profile_path: Optional[str] = None,
-    now_iso: Optional[str] = None,
-    record: bool = False,
-) -> Dict[str, Any]:
-    if now_iso is not None:
-        if not str(now_iso).strip():
-            raise ValueError("--now に空文字列は指定できません")
-        now_dt = _parse_iso_utc(now_iso)
-        if now_dt is None:
-            raise ValueError(f"--now の日時形式が不正です: {now_iso}")
-    else:
-        now_dt = datetime.datetime.now(datetime.timezone.utc)
-    now_str = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    sdir = _resolve_state_dir(state_dir_override)
-    enabled, min_decisions, min_days = load_nudge_config(profile_path)
-    all_rows = load_decisions(out_dir=sdir)
-
-    if not record:
-        state = load_retro_state(out_dir=sdir)
-        return _evaluate_nudge_with_state(state, all_rows, now_dt, enabled, min_decisions, min_days)
-
-    os.makedirs(sdir, mode=0o700, exist_ok=True)
-    lock_path = os.path.join(sdir, ".decisions.lock")
-    with open(lock_path, "a+", encoding="utf-8") as lock_f:
-        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
-        try:
-            state = _load_retro_state_strict(sdir)
-            res = _evaluate_nudge_with_state(state, all_rows, now_dt, enabled, min_decisions, min_days)
-            if res["shouldNudge"]:
-                updated = _merge_retro_state_fields(state, last_nudged_at=now_str)
-                _write_retro_state_unlocked(sdir, updated)
-                res["recorded"] = True
-            return res
-        finally:
-            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
 
 def record_non_board_decision(
@@ -1571,373 +1381,37 @@ def _summarize_non_board(nb_rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
-_GITHUB_URL_RE = re.compile(r"https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/|$)", re.I)
-_SLACK_URL_RE = re.compile(r"https?://[^/\s]+\.slack\.com/archives/([A-Za-z0-9_]+)(?:/|$)", re.I)
-_LINEAR_URL_RE = re.compile(r"https?://linear\.app/[^/\s]+/issue/([A-Z][A-Z0-9]*-\d+)", re.I)
-
-
-def _extract_source_key(row: Dict[str, Any]) -> str:
-    """URL 優先で発生源キーを抽出し、無い場合のみ ID プレフィックスにフォールバックする。"""
-    url = str(row.get("url") or "").strip()
-    if url:
-        m = _GITHUB_URL_RE.match(url)
-        if m:
-            return f"github:{m.group(1).lower()}"
-        m = _SLACK_URL_RE.match(url)
-        if m:
-            return f"slack:{m.group(1)}"
-        m = _LINEAR_URL_RE.match(url)
-        if m:
-            team = m.group(1).split("-", 1)[0].upper()
-            return f"linear:{team}"
-    did = str(row.get("id") or "").strip()
-    if not did:
-        return "unknown"
-    m = re.match(r"^(slack|chatwork|discord|teams)-([A-Za-z0-9_]+)(?:-|$)", did, re.I)
-    if m:
-        return f"{m.group(1).lower()}:{m.group(2)}"
-    m = re.match(r"^issue-([A-Za-z][A-Za-z0-9]*)-\d+", did, re.I)
-    if m:
-        return f"issue:{m.group(1).upper()}"
-    for prefix in ("chat", "note", "proposal", "measure", "pr", "issue", "slack", "chatwork", "discord", "teams"):
-        if did.lower().startswith(prefix + "-") or did.lower() == prefix:
-            return prefix
-    return did.split("-", 1)[0].lower()
-
-
-def _format_cell_counts(e: Dict[str, Any]) -> str:
-    parts = [f"評価 {e['evaluated']} 件"]
-    if e.get("unresolvedCount"):
-        parts.append(f"未解決 {e['unresolvedCount']} 件")
-    if e.get("noRecommendationCount"):
-        parts.append(f"推奨なし {e['noRecommendationCount']} 件")
-    if e.get("freeformCount"):
-        parts.append(f"自由相談 {e['freeformCount']} 件")
-    if len(parts) > 1:
-        parts.append(f"計 {e['total']} 件")
-    return " / ".join(parts)
-
-
 def build_insights(
     rows: List[Dict[str, Any]],
-    days: int = 7,
-    now_dt: Optional[datetime.datetime] = None,
-    trend_rows: Optional[List[Dict[str, Any]]] = None,
-    min_trend_sample: int = 3,
     non_board_rows: Optional[List[Dict[str, Any]]] = None,
-    raw_board_rows: Optional[List[Dict[str, Any]]] = None,
-    all_non_board_rows: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """判断履歴から 4 象限アウトカム・委譲マップ・仕組み化候補・ノイズ発生源・期間トレンド・計器健全性を集計する。"""
-    if now_dt is None:
-        now_dt = datetime.datetime.now(datetime.timezone.utc)
-    nb_list = list(non_board_rows or [])
-    nb_all_list = list(all_non_board_rows) if all_non_board_rows is not None else nb_list
-    nb_summary = _summarize_non_board(nb_list)
-    multi_round_n = count_multi_round_board_items(raw_board_rows if raw_board_rows is not None else rows)
-    failed_by_domain: Dict[str, List[Dict[str, Any]]] = {}
-    for nbr in nb_list:
-        if row_kind(nbr) == "failed_autonomy":
-            f_dom = classify_domain(nbr)
-            failed_by_domain.setdefault(f_dom, []).append(nbr)
-    all_failed_by_domain: Dict[str, List[Dict[str, Any]]] = {}
-    for nbr in nb_all_list:
-        if row_kind(nbr) == "failed_autonomy":
-            f_dom = classify_domain(nbr)
-            all_failed_by_domain.setdefault(f_dom, []).append(nbr)
-    counts = {
-        "adopted_clean": 0,
-        "adopted_modified": 0,
-        "rejected": 0,
-        "deferred": 0,
-        "unresolved_choice": 0,
-        "no_recommendation": 0,
-        "freeform": 0,
-    }
-    matrix: Dict[Tuple[str, str], Dict[str, Any]] = {}
-    source_stats: Dict[str, Dict[str, int]] = {}
-    steering_examples: List[Dict[str, Any]] = []
-    steering_other_note = 0
-    legacy_unresolved = 0
-    recent_cut = now_dt - datetime.timedelta(days=days)
-    prev_cut = now_dt - datetime.timedelta(days=days * 2)
-    recent_counts = {k: 0 for k in counts}
-    prev_counts = {k: 0 for k in counts}
-
-    for tr_row in (trend_rows if trend_rows is not None else rows):
-        dt = _parse_iso_utc(str(tr_row.get("repliedAt") or ""))
-        if dt is None:
-            continue
-        tr_out = classify_outcome(tr_row)
-        if recent_cut <= dt <= now_dt:
-            recent_counts[tr_out] = recent_counts.get(tr_out, 0) + 1
-        elif prev_cut <= dt < recent_cut:
-            prev_counts[tr_out] = prev_counts.get(tr_out, 0) + 1
-
+    """判断履歴から、振り返りで読む記録（修正して採用・別案・補足メモ付きの返事と、ボード外の記録）の一覧を作る。"""
+    reading: List[Dict[str, Any]] = []
+    unresolved = 0
     for r in rows:
         out = classify_outcome(r)
-        dom = classify_domain(r)
-        sr = classify_stop_reason(r)
-        counts[out] = counts.get(out, 0) + 1
-        if out == "unresolved_choice" and int(r.get("schemaVersion") or 1) < CURRENT_SCHEMA_VERSION:
-            legacy_unresolved += 1
-
-        skey = _extract_source_key(r)
-        r_item_id = str(r.get("id") or "")
-        ss = source_stats.setdefault(skey, {"total": 0, "deferred": 0, "item_ids": set(), "deferred_ids": set()})
-        ss["total"] += 1
-        if r_item_id:
-            ss["item_ids"].add(r_item_id)
-        if out == "deferred":
-            ss["deferred"] += 1
-            if r_item_id:
-                ss["deferred_ids"].add(r_item_id)
-
-        cell = matrix.setdefault(
-            (dom, sr),
-            {
-                "domain": dom,
-                "stopReason": sr,
-                "total": 0,
-                "adopted_clean": 0,
-                "adopted_modified": 0,
-                "rejected": 0,
-                "deferred": 0,
-                "deferred_ids": set(),
-                "unresolved_choice": 0,
-                "no_recommendation": 0,
-                "freeform": 0,
-                "explicit_routine": 0,
-                "repos": set(),
-                "repo_friction": {},
-                "examples": [],
-            },
-        )
-        cell["total"] += 1
-        cell[out] += 1
-        if out == "deferred" and r_item_id:
-            cell["deferred_ids"].add(r_item_id)
-        if skey.startswith("github:"):
-            repo_slug = skey[7:]
-            cell["repos"].add(repo_slug)
-            if out in ("rejected", "adopted_modified"):
-                cell["repo_friction"][repo_slug] = cell["repo_friction"].get(repo_slug, 0) + 1
-        if out in ("adopted_clean", "adopted_modified", "rejected", "deferred") and sr == "routine" and r.get("stopReasonExplicit") is True:
-            cell["explicit_routine"] += 1
-
+        if out == "unresolved_choice":
+            unresolved += 1
         raw_note = str(r.get("replyNote") or "").strip()
         note = "" if (raw_note and is_pure_evidence_note(raw_note)) else raw_note
         if out in ("adopted_modified", "rejected") or note:
-            if out not in ("adopted_modified", "rejected"):
-                steering_other_note += 1
-            ex = {
-                "id": str(r.get("id") or ""),
-                "repliedAt": str(r.get("repliedAt") or ""),
-                "domain": dom,
-                "stopReason": sr,
-                "outcome": out,
-                "recommended": str(r.get("recommended") or ""),
-                "reply": str(r.get("reply") or ""),
-                "replyNote": note,
-            }
-            steering_examples.append(ex)
-            if out in ("adopted_modified", "rejected"):
-                cell["examples"].insert(0, ex)
-                del cell["examples"][3:]
-            elif out == "deferred" and len(cell["examples"]) < 3:
-                cell["examples"].append(ex)
-        elif out == "deferred" and len(cell["examples"]) < 3:
-            cell["examples"].append(
+            reading.append(
                 {
                     "id": str(r.get("id") or ""),
                     "repliedAt": str(r.get("repliedAt") or ""),
-                    "domain": dom,
-                    "stopReason": sr,
+                    "domain": classify_domain(r),
+                    "stopReason": classify_stop_reason(r),
                     "outcome": out,
                     "recommended": str(r.get("recommended") or ""),
                     "reply": str(r.get("reply") or ""),
                     "replyNote": note,
                 }
             )
-
-    total = len(rows)
-    structured_denom = total - counts["freeform"] - counts["no_recommendation"]
-    unresolved = counts["unresolved_choice"]
-    unresolved_rate = (unresolved / structured_denom) if structured_denom > 0 else 0.0
-    health_ok = unresolved_rate <= 0.05
-
-    delegate_candidates = []
-    automate_candidates = []
-    human_owned = []
-    monitoring = []
-    seen_domains_in_matrix: Set[str] = set()
-    for key in sorted(matrix):
-        c = matrix[key]
-        seen_domains_in_matrix.add(c["domain"])
-        failed_n = len(failed_by_domain.get(c["domain"], []))
-        failed_all_n = len(all_failed_by_domain.get(c["domain"], []))
-        eval_n = c["adopted_clean"] + c["adopted_modified"] + c["rejected"] + c["deferred"]
-        clean_rate: Optional[float] = (c["adopted_clean"] / eval_n) if eval_n > 0 else None
-        friction = c["adopted_modified"] + c["rejected"]
-        friction_rate = (friction / eval_n) if eval_n > 0 else 0.0
-        is_human_owned = c["stopReason"] != "routine" or (eval_n >= 3 and friction_rate >= 0.3)
-        blocked_by_failed = (not is_human_owned) and (failed_n > 0 or failed_all_n > 0)
-        entry = {
-            "domain": c["domain"],
-            "stopReason": c["stopReason"],
-            "total": c["total"],
-            "evaluated": eval_n,
-            "unresolvedCount": c["unresolved_choice"],
-            "noRecommendationCount": c["no_recommendation"],
-            "freeformCount": c["freeform"],
-            "cleanRate": round(clean_rate, 4) if clean_rate is not None else None,
-            "frictionCount": friction,
-            "deferredCount": c["deferred"],
-            "failedAutonomyCount": failed_n,
-            "historicalFailedAutonomyCount": failed_all_n,
-            "blockedByFailedAutonomy": blocked_by_failed,
-            "humanOwnedOverlap": is_human_owned,
-            "repos": sorted(c["repos"]),
-            "frictionRepos": [
-                repo for repo, cnt in sorted(c["repo_friction"].items(), key=lambda kv: (-kv[1], kv[0])) if cnt >= 2
-            ],
-            "examples": c["examples"],
-        }
-        if is_human_owned:
-            human_owned.append(entry)
-        elif eval_n >= 10 and clean_rate is not None and clean_rate > 0.90 and c["explicit_routine"] == eval_n and failed_all_n == 0:
-            delegate_candidates.append(entry)
-        else:
-            monitoring.append(entry)
-        def_uniq_n = len(c["deferred_ids"]) if c["deferred_ids"] else c["deferred"]
-        if friction >= 2 or def_uniq_n >= 3 or failed_n >= 1:
-            automate_candidates.append(entry)
-
-    for f_dom, f_rows in sorted(failed_by_domain.items()):
-        if f_dom in seen_domains_in_matrix:
-            continue
-        f_examples = [
-            {
-                "id": str(fr.get("id") or ""),
-                "repliedAt": str(fr.get("repliedAt") or ""),
-                "domain": f_dom,
-                "stopReason": classify_stop_reason(fr),
-                "outcome": "failed_autonomy",
-                "recommended": "",
-                "reply": str(fr.get("title") or ""),
-                "replyNote": str(fr.get("replyNote") or ""),
-            }
-            for fr in f_rows[:3]
-        ]
-        automate_candidates.append(
-            {
-                "domain": f_dom,
-                "stopReason": classify_stop_reason(f_rows[0]),
-                "total": 0,
-                "evaluated": 0,
-                "unresolvedCount": 0,
-                "noRecommendationCount": 0,
-                "freeformCount": 0,
-                "cleanRate": None,
-                "frictionCount": 0,
-                "deferredCount": 0,
-                "failedAutonomyCount": len(f_rows),
-                "blockedByFailedAutonomy": True,
-                "humanOwnedOverlap": False,
-                "repos": [],
-                "frictionRepos": [],
-                "examples": f_examples,
-            }
-        )
-
-    noise_sources = []
-    for skey, ss in source_stats.items():
-        d_cnt = ss["deferred"]
-        d_uniq = len(ss["deferred_ids"]) if ss["deferred_ids"] else d_cnt
-        t_cnt = ss["total"]
-        u_total = len(ss["item_ids"]) if ss["item_ids"] else t_cnt
-        d_rate = (d_cnt / t_cnt) if t_cnt > 0 else 0.0
-        u_rate = (d_uniq / u_total) if u_total > 0 else 0.0
-        if d_uniq >= 3 or (d_uniq >= 2 and d_rate >= 0.5 and u_rate >= 0.5):
-            noise_sources.append(
-                {
-                    "sourceKey": skey,
-                    "deferred": d_cnt,
-                    "total": t_cnt,
-                    "deferredRate": round(d_rate, 4),
-                }
-            )
-    noise_sources.sort(key=lambda x: (-int(x["deferred"]), -float(x["deferredRate"]), str(x["sourceKey"])))
-
-    def _pct_map(cdict: Dict[str, int]) -> Dict[str, Any]:
-        tot = sum(cdict.values())
-        struct_n = tot - cdict["freeform"] - cdict.get("no_recommendation", 0)
-        eval_n = cdict["adopted_clean"] + cdict["adopted_modified"] + cdict["rejected"] + cdict["deferred"]
-        return {
-            "total": tot,
-            "structured": struct_n,
-            "evaluated": eval_n,
-            "counts": dict(cdict),
-            "cleanPct": round(cdict["adopted_clean"] * 100.0 / eval_n, 1) if eval_n > 0 else None,
-            "modifiedPct": round(cdict["adopted_modified"] * 100.0 / eval_n, 1) if eval_n > 0 else None,
-            "rejectedPct": round(cdict["rejected"] * 100.0 / eval_n, 1) if eval_n > 0 else None,
-            "deferredPct": round(cdict["deferred"] * 100.0 / eval_n, 1) if eval_n > 0 else None,
-        }
-
-    rec_pct_map = _pct_map(recent_counts)
-    prv_pct_map = _pct_map(prev_counts)
-    with_rec_n = counts["adopted_clean"] + counts["adopted_modified"] + counts["rejected"]
-    adopted_n = counts["adopted_clean"] + counts["adopted_modified"]
-    adoption_rate = round(adopted_n * 100.0 / with_rec_n, 1) if with_rec_n > 0 else None
-    non_adopted = [
-        {
-            "id": ex["id"],
-            "repliedAt": ex["repliedAt"],
-            "recommended": ex["recommended"],
-            "reply": ex["reply"],
-        }
-        for ex in steering_examples
-        if ex["outcome"] == "rejected"
-    ]
     return {
-        "total": total,
-        "structured": structured_denom,
-        "withRecommendation": with_rec_n,
-        "adopted": adopted_n,
-        "rejected": counts["rejected"],
-        "deferred": counts["deferred"],
+        "total": len(rows),
         "unresolvedChoice": unresolved,
-        "noRecommendation": counts["no_recommendation"],
-        "freeform": counts["freeform"],
-        "adoptionRate": adoption_rate,
-        "nonAdopted": non_adopted,
-        "healthOk": health_ok,
-        "multiRoundBoardCount": multi_round_n,
-        "nonBoard": nb_summary,
-        "health": {
-            "ok": health_ok,
-            "unresolvedChoice": unresolved,
-            "legacySchemaUnresolved": legacy_unresolved,
-            "unresolvedRatePct": round(unresolved_rate * 100.0, 1),
-            "steeringWithNoteOrReject": len(steering_examples),
-            "steeringOtherNote": steering_other_note,
-        },
-        "overall": _pct_map(counts),
-        "trend": {
-            "windowDays": days,
-            "minSample": min_trend_sample,
-            "sufficientSample": (rec_pct_map["evaluated"] >= min_trend_sample and prv_pct_map["evaluated"] >= min_trend_sample),
-            "recent": rec_pct_map,
-            "previous": prv_pct_map,
-        },
-        "delegationMap": {
-            "delegateCandidates": delegate_candidates,
-            "humanOwned": human_owned,
-            "monitoring": monitoring,
-            "automateCandidates": automate_candidates,
-        },
-        "noiseSources": noise_sources,
-        "steeringExamples": steering_examples,
+        "steeringExamples": reading,
+        "nonBoard": _summarize_non_board(list(non_board_rows or [])),
     }
 
 
@@ -1952,23 +1426,23 @@ def _emit_json_out(target: str, payload: Dict[str, Any]) -> None:
             f.write(dumped)
 
 
+def _clip(text: Any, limit: int) -> str:
+    one = " ".join(str(text or "").split())
+    return one if len(one) <= limit else one[: limit - 1] + "…"
+
+
 def main_insights(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="yt retro insights")
-    p.add_argument("--since", default="", help="この日時以降の判断を集計（YYYY-MM-DD または ISO8601）")
-    p.add_argument("--since-cursor", action="store_true", help="前回振り返り（retro-state.json）以降の未集計判断のみを集計する")
+    p.add_argument("--since", default="", help="この日時以降の判断を対象にする（YYYY-MM-DD または ISO8601）")
+    p.add_argument("--since-cursor", action="store_true", help="前回振り返り（retro-state.json）以降の未読の判断だけを対象にする")
     p.add_argument("--tz", default="+00:00", help="--since が YYYY-MM-DD のときの日付境界時差（例: +09:00、既定 +00:00）")
     p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
-    p.add_argument("--board", action="append", default=[], help="集計前に同期するボード書き出しディレクトリ（複数指定可）")
+    p.add_argument("--board", action="append", default=[], help="先に判断履歴へ同期するボード書き出しディレクトリ（複数指定可）")
     p.add_argument("--reconcile", action="store_true", help="--board 同期時に未解決・旧スキーマレコードを再解決追記する（非破壊）")
-    p.add_argument("--update-cursor", action="store_true", help="対象期間の履歴を集計済みとして retro-state.json に記録する")
+    p.add_argument("--update-cursor", action="store_true", help="対象期間の履歴を振り返り済みとして retro-state.json に記録する")
     p.add_argument("--measured-item", action="append", default=[], help="個別計測完了を retro-state.json に記録するボード項目 ID（複数指定可）")
-    p.add_argument("--nudge", action="store_true", help="未集計判断件数と経過日数に基づく振り返り案内 1 行の判定を行う")
-    p.add_argument("--record", action="store_true", help="--nudge 通知時に last_nudged_at を retro-state.json に記録する")
-    p.add_argument("--profile", default=None, help="--nudge 時の profile.md パス上書き")
-    p.add_argument("--days", type=int, default=7, help="トレンド比較の窓日数（既定 7）")
     p.add_argument("--now", default=None, help="基準日時の上書き（YYYY-MM-DD または ISO8601）")
     p.add_argument("--json", dest="json_out", nargs="?", const="-", default="", help="JSON を出力する（引数省略または - で標準出力、パス指定でファイル出力）")
-    p.add_argument("--strict", action="store_true", help="計器健全性ゲート（未解決率 5%% 超）で終了コード 1 を返す")
     args = p.parse_args(argv)
 
     sdir = _resolve_state_dir(args.state_dir or None)
@@ -1980,29 +1454,6 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
                 print(f"--board のディレクトリが存在しません: {bdir}", file=sys.stderr)
                 return 2
         synced_count = sync_board_decisions(board_dirs, out_dir=sdir, reconcile=bool(args.reconcile))
-
-    if args.nudge:
-        try:
-            nudge_res = evaluate_retro_nudge(
-                state_dir_override=sdir,
-                profile_path=args.profile,
-                now_iso=args.now,
-                record=args.record,
-            )
-        except ValueError as e:
-            print(str(e), file=sys.stderr)
-            return 2
-        except RuntimeError as e:
-            print(str(e), file=sys.stderr)
-            return 1
-        if synced_count is not None:
-            nudge_res["synced"] = synced_count
-        if args.json_out:
-            _emit_json_out(args.json_out, nudge_res)
-            return 0
-        if nudge_res["shouldNudge"]:
-            print(nudge_res["message"])
-        return 0
 
     if args.since and args.since_cursor:
         print("--since と --since-cursor は同時に指定できません", file=sys.stderr)
@@ -2018,9 +1469,6 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         elif not ISO_DATE_RE.match(since) or _parse_iso_utc(since) is None:
             print(f"--since は実在する YYYY-MM-DD（または ISO8601）で指定してください: {since}", file=sys.stderr)
             return 2
-    if args.days <= 0:
-        print("--days は 1 以上で指定してください", file=sys.stderr)
-        return 2
     if args.now is not None:
         now_dt = _parse_iso_utc(args.now) if str(args.now).strip() else None
         if now_dt is None:
@@ -2034,19 +1482,13 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         return 2
 
     all_rows = load_decisions(sdir)
-    raw_all_rows = load_decisions(sdir, coalesce=False)
     all_nb_rows = load_non_board_decisions(sdir)
     as_of_rows = all_rows
-    raw_as_of = raw_all_rows
     nb_as_of = all_nb_rows
     if args.now is not None:
         now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         as_of_rows = [
             r for r in all_rows
-            if not str(r.get("repliedAt") or "") or not _ts_gt(str(r.get("repliedAt") or ""), now_iso)
-        ]
-        raw_as_of = [
-            r for r in raw_all_rows
             if not str(r.get("repliedAt") or "") or not _ts_gt(str(r.get("repliedAt") or ""), now_iso)
         ]
         nb_as_of = [
@@ -2062,36 +1504,24 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         else:
             since_cmp = since
         rows = [r for r in as_of_rows if _ts_ge(str(r.get("repliedAt") or ""), since_cmp)]
-        raw_rows = [r for r in raw_as_of if _ts_ge(str(r.get("repliedAt") or ""), since_cmp)]
         nb_rows = [r for r in nb_as_of if _ts_ge(str(r.get("repliedAt") or ""), since_cmp)]
         window_label = f"{since} 以降"
     elif args.since_cursor:
         rows, window_label = _select_unsummarized(as_of_rows, state)
-        raw_rows, _ = _select_unsummarized(raw_as_of, state)
         nb_rows, _ = _select_unsummarized(nb_as_of, state)
     else:
         rows = as_of_rows
-        raw_rows = raw_as_of
         nb_rows = nb_as_of
         window_label = "全期間"
 
-    res = build_insights(
-        rows,
-        days=args.days,
-        now_dt=now_dt,
-        trend_rows=as_of_rows,
-        non_board_rows=nb_rows,
-        raw_board_rows=raw_rows,
-        all_non_board_rows=nb_as_of,
-    )
+    res = build_insights(rows, non_board_rows=nb_rows)
     res["window"] = window_label
     if synced_count is not None:
         res["synced"] = synced_count
         res["reconcile"] = bool(args.reconcile)
     raw_watches = state.get("watches") if isinstance(state.get("watches"), list) else []
-    res["watches"] = evaluate_watches(as_of_rows, raw_watches, now_dt=now_dt if args.now is not None else None)
+    res["watches"] = evaluate_watches(raw_watches, now_dt=now_dt if args.now is not None else None)
 
-    strict_failed = bool(args.strict and not res["health"]["ok"])
     if args.json_out and args.json_out != "-":
         try:
             _emit_json_out(args.json_out, res)
@@ -2100,7 +1530,7 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             return 1
 
     measured_ids = [str(x).strip() for x in (args.measured_item or []) if str(x).strip()]
-    if not strict_failed and (args.update_cursor or measured_ids):
+    if args.update_cursor or measured_ids:
         run_now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         mi_map = {mid: run_now for mid in measured_ids} if measured_ids else None
         try:
@@ -2134,235 +1564,69 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
     if args.json_out == "-":
         _emit_json_out("-", res)
     elif not args.json_out:
-        h = res["health"]
-        ov = res["overall"]
-        tr = res["trend"]
-        lines = [
-            f"# 判断育成インサイト（期間: {window_label} / 対象: {res['total']} 件 / 構造化分母: {res['structured']} 件 / 評価分母: {ov['evaluated']} 件）",
-            "",
-        ]
-        if not h["ok"]:
-            legacy_note = (
-                f"（うち旧スキーマ＝出題スナップショット導入前の追記履歴が {h['legacySchemaUnresolved']} 件）"
-                if h.get("legacySchemaUnresolved")
-                else ""
-            )
+        reading = res["steeringExamples"]
+        nb = res["nonBoard"]
+        lines = [f"# 振り返りで読む記録（期間: {window_label} / ボードの返事: {res['total']} 件）", ""]
+        if res["unresolvedChoice"]:
             lines.append(
-                f"⚠️ **計器異常**: 選択肢形式なのに `recommended` 未解決が **{h['unresolvedChoice']} 件（{h['unresolvedRatePct']}%）** あります（5% 超）{legacy_note}。出題スナップショットまたは表記照合を確認してください。"
+                f"⚠️ 推奨と照合できなかった返事が {res['unresolvedChoice']} 件あります（選択肢形式なのに `recommended` を解決できず、下の一覧に入っていません）。出題スナップショットまたは表記照合を確認してください。"
             )
             lines.append("")
+        lines.append(f"## 1. 修正して採用・別案・補足メモ付きの返事（{len(reading)} 件）")
+        if reading:
+            for ex in reading:
+                note_s = f" / メモ `{_clip(ex['replyNote'], 160)}`" if ex["replyNote"] else ""
+                lines.append(
+                    f"- {ex['id']} ({ex['repliedAt'][:10]}, `{ex['domain']} × {ex['stopReason']}`, `{ex['outcome']}`): "
+                    f"おすすめ `{_clip(ex['recommended'], 60)}` → 返事 `{_clip(ex['reply'], 60)}`{note_s}"
+                )
         else:
-            lines.append(f"- 計器健全性: OK（未解決選択肢 {h['unresolvedChoice']} 件 / {h['unresolvedRatePct']}%）")
-        if res["withRecommendation"]:
-            lines.append(
-                f"- おすすめ採用: {res['adopted']}/{res['withRecommendation']} 件（{res['adoptionRate']:.1f}%）"
-            )
-        else:
-            lines.append("- おすすめ採用: 0 件（母数なし）")
-        c = ov["counts"]
+            lines.append("- （該当なし）")
+        lines.append("")
         lines.append(
-            f"- 軌道修正・非採用・補足メモ付き: {h['steeringWithNoteOrReject']} 件（条件付き採用 {c['adopted_modified']} + 別案 {c['rejected']} + その他補足メモ付き {h['steeringOtherNote']}）"
+            f"## 2. ボード外の記録（{nb['total']} 件: 合意 `agreed` {nb['agreed']} 件 / 自律実行の失敗 `failed_autonomy` {nb['failedAutonomy']} 件 / その他の判断 `other_decision` {nb['otherDecision']} 件）"
         )
-        if res.get("multiRoundBoardCount"):
-            lines.append(f"- ボード複数往復合意（askVersion 2 以上）: {res['multiRoundBoardCount']} 件")
-        nb = res["nonBoard"]
-        if nb["total"]:
-            lines.append(
-                f"- ボード外の判断・失敗記録（分母外）: {nb['total']} 件"
-                f"（合意 `agreed`: {nb['agreed']} 件 / 自律失敗 `failed_autonomy`: {nb['failedAutonomy']} 件 / その他判断 `other_decision`: {nb['otherDecision']} 件）"
-            )
-        if res["nonAdopted"]:
-            lines.append("- 非採用の内訳:")
-            for r_na in res["nonAdopted"][:20]:
+        if nb["items"]:
+            for it in nb["items"]:
+                note_s = f" / メモ `{_clip(it['note'], 160)}`" if it["note"] else ""
                 lines.append(
-                    f"  - {r_na.get('id')} ({r_na.get('repliedAt')}): おすすめ `{r_na.get('recommended')}` → 選択 `{r_na.get('reply')}`"
-                )
-        lines.append("")
-        lines.append(f"## 1. 4 象限アウトカム（判断の質 / 分母: 評価対象＋見送り {ov['evaluated']} 件）")
-        lines.append(f"- 無修正採用 (`adopted_clean`): {c['adopted_clean']} 件" + (f"（{ov['cleanPct']}%）" if ov["cleanPct"] is not None else ""))
-        lines.append(f"- 条件付き採用 (`adopted_modified`): {c['adopted_modified']} 件" + (f"（{ov['modifiedPct']}%）" if ov["modifiedPct"] is not None else ""))
-        lines.append(f"- 別案選択 (`rejected`): {c['rejected']} 件" + (f"（{ov['rejectedPct']}%）" if ov["rejectedPct"] is not None else ""))
-        lines.append(f"- 見送り・やらない (`deferred`): {c['deferred']} 件" + (f"（{ov['deferredPct']}%）" if ov["deferredPct"] is not None else ""))
-        lines.append(
-            f"- 未解決選択肢 (`unresolved_choice`): {c['unresolved_choice']} 件 / 推奨なし・報告 (`no_recommendation`): {c.get('no_recommendation', 0)} 件 / 自由相談 (`freeform`): {c['freeform']} 件"
-        )
-        rec_p, prv_p = tr["recent"], tr["previous"]
-        if rec_p["evaluated"] > 0 and prv_p["evaluated"] > 0:
-            dc = round((rec_p["cleanPct"] or 0.0) - (prv_p["cleanPct"] or 0.0), 1)
-            sign = "+" if dc >= 0 else ""
-            sample_warn = "" if tr.get("sufficientSample") else f" ※標本不足（N<{tr.get('minSample', 3)} のため参考値）"
-            lines.append(
-                f"- 期間トレンド（直近 {tr['windowDays']} 日 N={rec_p['evaluated']} vs 前 {tr['windowDays']} 日 N={prv_p['evaluated']}）: "
-                f"無修正採用 {rec_p['cleanPct']}%（{sign}{dc}pt）{sample_warn}"
-            )
-        else:
-            if rec_p["evaluated"] == 0 and prv_p["evaluated"] > 0:
-                missing_lbl = "直近期間の評価対象データなし"
-            elif rec_p["evaluated"] > 0 and prv_p["evaluated"] == 0:
-                missing_lbl = "比較対象の前期間データなし"
-            else:
-                missing_lbl = "直近・前期間ともに評価対象データなし"
-            lines.append(
-                f"- 期間トレンド（直近 {tr['windowDays']} 日 N={rec_p['evaluated']} vs 前 {tr['windowDays']} 日 N={prv_p['evaluated']}）: "
-                f"{missing_lbl}"
-            )
-        lines.append("")
-        lines.append("## 2. 委譲マップ（domain × stopReason / 責任軸は排他 3 分類・漏れなし）")
-        dm = res["delegationMap"]
-        def _fmt_clean_rate(e: Dict[str, Any]) -> str:
-            return f"{e['cleanRate']*100:.1f}%" if e.get("cleanRate") is not None else "-"
-
-        lines.append("### 🟢 AI 委譲候補（routine 限定・評価 10 件以上・見送り含む無修正採用 > 90%。確定撤回 0 件は retro reversals で別途確認）")
-        if dm["delegateCandidates"]:
-            for e in dm["delegateCandidates"]:
-                lines.append(
-                    f"- `{e['domain']} × {e['stopReason']}`: 無修正採用 {_fmt_clean_rate(e)}（{_format_cell_counts(e)}）"
+                    f"- {it['id']} ({it['repliedAt'][:10]}, `{it['kind']}`, `{it['domain']}`): {_clip(it['title'], 80)}{note_s}"
                 )
         else:
             lines.append("- （該当なし）")
-        lines.append("### 🔴 人間が握るべき領域（停止下限＝routine 以外すべて、または摩擦 30% 以上）")
-        if dm["humanOwned"]:
-            for e in dm["humanOwned"]:
-                lines.append(
-                    f"- `{e['domain']} × {e['stopReason']}`: {_format_cell_counts(e)}（無修正 {_fmt_clean_rate(e)} / 修正・非採用 {e['frictionCount']} 件 / 見送り {e['deferredCount']} 件）"
-                )
-        else:
-            lines.append("- （該当なし）")
-        lines.append("### ⚪ データ蓄積・様子見（routine で委譲基準未達、または自律失敗の反証あり）")
-        if dm["monitoring"]:
-            for e in dm["monitoring"]:
-                fail_tag = f" / ⚠️自律失敗 {e['failedAutonomyCount']} 件" if e.get("failedAutonomyCount") else ""
-                lines.append(
-                    f"- `{e['domain']} × {e['stopReason']}`: {_format_cell_counts(e)}（無修正 {_fmt_clean_rate(e)} / 修正・非採用 {e['frictionCount']} 件 / 見送り {e['deferredCount']} 件{fail_tag}）"
-                )
-        else:
-            lines.append("- （該当なし）")
-        lines.append("### 🟡 要仕組み化・較正（別軸のアクション候補：修正・非採用 2 件以上、見送り 3 件以上、または自律失敗 1 件以上）")
-        if dm["automateCandidates"]:
-            lines.append("※修正・非採用・自律失敗が集中する対象リポは CI・Rulesets・Environments・lint・CODEOWNERS への PR 提案（使うリポジトリを育てる）を第 1 優先、見送り由来は収集フィルタ・通知条件の較正を検討してください。")
-            for e in dm["automateCandidates"]:
-                overlap = " [🔴判断は人間維持・前段のフィルタ/材料集めを仕組み化]" if e.get("humanOwnedOverlap") else ""
-                fail_s = f"・自律失敗 {e['failedAutonomyCount']} 件" if e.get("failedAutonomyCount") else ""
-                friction_repos = e.get("frictionRepos") or []
-                if friction_repos:
-                    repo_hint = f" → 対象リポ `{', '.join(friction_repos[:3])}` の CI/Rulesets/lint 強化 PR を検討"
-                elif e.get("failedAutonomyCount"):
-                    repo_hint = " → 自律失敗の再発防止ガードレール（lint/テスト/境界見直し）を検討"
-                elif e["frictionCount"] < 2 and e["deferredCount"] >= 3:
-                    repo_hint = " → 収集フィルタ・通知条件の較正を検討（見送り由来）"
-                else:
-                    repo_hint = ""
-                lines.append(
-                    f"- `{e['domain']} × {e['stopReason']}`: 修正/非採用 {e['frictionCount']} 件・見送り {e['deferredCount']} 件{fail_s}（{_format_cell_counts(e)}）{overlap}{repo_hint}"
-                )
-                for ex in e["examples"][:2]:
-                    detail = ex["replyNote"] or ex["reply"]
-                    lines.append(f"  - {ex['id']} ({ex['outcome']}): `{detail[:70]}`")
-        else:
-            lines.append("- （該当なし）")
-        lines.append("")
-        lines.append("## 3. 不要提案・見送り（ノイズ）の発生源分析")
-        ns = res["noiseSources"]
-        shown_deferred = sum(int(item["deferred"]) for item in ns)
-        if ns:
-            lines.append(
-                f"※表示条件: 見送り 3 件以上、または見送り率 50% 以上かつ 2 件以上の発生源（計 {shown_deferred}/{c['deferred']} 件。残りは 1 件散発）。標準収集外の独自拡張（`profile.md` の追加チャンネル等）やフィルタの緩さがノイズ源になっていないか確認し、収集条件を較正してください。"
-            )
-            for item in ns:
-                lines.append(
-                    f"- `{item['sourceKey']}`: 見送り {item['deferred']}/{item['total']} 件（見送り率 {item['deferredRate']*100:.1f}%）"
-                )
-        else:
-            lines.append(f"- （表示条件［見送り 3 件以上、または見送り率 50% 以上かつ 2 件以上］を満たす発生源はありません。全見送り {c['deferred']} 件）")
         ws = res.get("watches") or []
         if ws:
             lines.append("")
-            lines.append(f"## 4. ガードレール・文書ルール台帳と再発・廃止監視（active: {len(ws)} 件）")
+            lines.append(f"## 3. ガードレール・文書ルールの台帳（active: {len(ws)} 件）")
             for w in ws:
                 since_disp = str(w.get("since") or "")[:10]
-                sig = str(w.get("signal") or "watch")
+                sig = str(w.get("signal") or "manual")
                 tgt = f" / 置き場 `{w['target']}`" if w.get("target") else ""
-                if sig == "manual":
+                if not sig.startswith("stop-log:"):
                     lines.append(
                         f"- ⏳ `{w['id']}`（{w['label']} / {since_disp} 以降{tgt}）: 手動点検対象（機械計測 `unknown` — 振り返り時に要否を確認）"
                     )
                     continue
-                if sig.startswith("stop-log:"):
-                    hk_name = str(w.get("hook") or sig.split(":", 1)[1])
-                    if w.get("evaluation") == "unknown":
-                        lines.append(
-                            f"- ⏳ `{w['id']}`（{w['label']} / {since_disp} 以降 / `{hk_name}`{tgt}）: 停止ログ未生成・読取不可（機械計測 `unknown` — 廃止候補には入れません）"
-                        )
-                    else:
-                        fire_n = int(w.get("fireCount") or 0)
-                        if fire_n == 0:
-                            lines.append(
-                                f"- ⚪ `{w['id']}`（{w['label']} / {since_disp} 以降 / `{hk_name}`{tgt}）: 発火 0 件 → 不要化・廃止候補の点検対象"
-                            )
-                        else:
-                            lines.append(
-                                f"- 🛡️ `{w['id']}`（{w['label']} / {since_disp} 以降 / `{hk_name}`{tgt}）: 発火 {fire_n} 件（稼働中・高頻度なら上流設計への押し下げも検討）"
-                            )
-                    continue
-                rec_n = int(w.get("recurrenceCount") or 0)
-                base_n = int(w.get("baselineCount") or 0)
-                exp_n = int(w.get("exposureCount") or 0)
-                m_exp_n = int(w.get("matchedExposureCount") or 0)
-                mod_hits = w.get("modifiedHits") or []
-                ff_hits = w.get("freeformHits") or []
-                ref_parts = []
-                if mod_hits:
-                    ref_parts.append(f"条件付き採用一致 {len(mod_hits)} 件")
-                if ff_hits:
-                    ref_parts.append(f"自由記述一致 {len(ff_hits)} 件")
-                ref_note = f" / 参考: {'・'.join(ref_parts)}" if ref_parts else ""
-                exp_label = f"監視期間の通過判断: {exp_n} 件（対象一致 {m_exp_n} 件）"
-                if rec_n > 0:
-                    if base_n > 0 or rec_n >= 2:
-                        lines.append(
-                            f"- 🔴 `{w['id']}`（{w['label']} / {since_disp} 以降{tgt}）: **再発 {rec_n} 件**（導入前ベースライン: {base_n} 件 / {exp_label}{ref_note}）→ **2 回目到達：散文追記ではなくフィルタ・CI・検査へ押し下げ対象**"
-                        )
-                    else:
-                        lines.append(
-                            f"- 🟡 `{w['id']}`（{w['label']} / {since_disp} 以降{tgt}）: **発生 {rec_n} 件**（導入前ベースライン: 0 件 / {exp_label}{ref_note}）→ **初回発生（累計 1 件）：次回再発でフィルタ・CI・検査へ押し下げ対象**"
-                        )
-                    for hit in (w.get("hits") or [])[:3]:
-                        note_s = f" / `{hit['replyNote'][:60]}`" if hit.get("replyNote") else ""
-                        lines.append(
-                            f"  - {hit['id']} ({str(hit.get('repliedAt') or '')[:10]}, `{hit['outcome']}`): 推奨 `{str(hit.get('recommended') or '')[:40]}` → 返事 `{str(hit.get('reply') or '')[:40]}`{note_s}"
-                        )
-                elif mod_hits or ff_hits:
+                hk_name = str(w.get("hook") or sig.split(":", 1)[1])
+                if w.get("evaluation") == "unknown":
                     lines.append(
-                        f"- 🟡 `{w['id']}`（{w['label']} / {since_disp} 以降{tgt}）: 再発 0 件だが補足一致あり（導入前ベースライン: {base_n} 件 / {exp_label}{ref_note}）"
+                        f"- ⏳ `{w['id']}`（{w['label']} / {since_disp} 以降 / `{hk_name}`{tgt}）: 停止ログ未生成・読取不可（機械計測 `unknown` — 廃止候補には入れません）"
                     )
-                elif exp_n == 0 or m_exp_n == 0:
+                    continue
+                fire_n = int(w.get("fireCount") or 0)
+                if fire_n == 0:
                     lines.append(
-                        f"- ⏳ `{w['id']}`（{w['label']} / {since_disp} 以降{tgt}）: 未観測（対象一致 0 件 / ドメイン通過 {exp_n} 件 / 導入前ベースライン: {base_n} 件）"
+                        f"- ⚪ `{w['id']}`（{w['label']} / {since_disp} 以降 / `{hk_name}`{tgt}）: 発火 0 件 → 不要化・廃止候補の点検対象"
                     )
                 else:
                     lines.append(
-                        f"- ✅ `{w['id']}`（{w['label']} / {since_disp} 以降{tgt}）: 再発 0 件（導入前ベースライン: {base_n} 件 / {exp_label}）"
+                        f"- 🛡️ `{w['id']}`（{w['label']} / {since_disp} 以降 / `{hk_name}`{tgt}）: 発火 {fire_n} 件（稼働中・高頻度なら上流設計への押し下げも検討）"
                     )
         print("\n".join(lines))
-
-    if args.strict and not res["health"]["ok"]:
-        return 1
     return 0
 
 
 WATCH_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-WATCH_PUSHBACK_OUTCOMES = ("rejected", "deferred")
-WATCH_EXPOSURE_OUTCOMES = ("adopted_clean", "adopted_modified", "rejected", "deferred")
-
-
-def _watch_match_text(row: Dict[str, Any]) -> str:
-    # detail には注意書き自体が入って自己ヒットする恐れがあるため、title/recommended/reply/replyNote/url の 5 欄に限定する
-    return "\n".join(str(row.get(k) or "") for k in ("title", "recommended", "reply", "replyNote", "url"))
-
-
-def _watch_proposal_text(row: Dict[str, Any]) -> str:
-    # AI 提案側の 3 欄（人間の言い換え返事でも取りこぼさない正規表現かを検証するために使う）
-    return "\n".join(str(row.get(k) or "") for k in ("title", "recommended", "url"))
 
 
 def _parse_watch_domains(domain_raw: str) -> Set[str]:
@@ -2385,164 +1649,51 @@ def _normalize_watch_since(raw: str) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _watch_row_summary(row: Dict[str, Any], outcome: str) -> Dict[str, Any]:
-    return {
-        "id": str(row.get("id") or ""),
-        "repliedAt": str(row.get("repliedAt") or ""),
-        "outcome": outcome,
-        "recommended": str(row.get("recommended") or ""),
-        "reply": str(row.get("reply") or ""),
-        "replyNote": str(row.get("replyNote") or ""),
-    }
+def _watch_signal(w: Dict[str, Any]) -> str:
+    """台帳項目の signal を返す。stop-log:<hook> 以外（v8.0.0 で廃止した signal=watch の残りを含む）は manual として扱う。"""
+    sig = str(w.get("signal") or "").strip()
+    return sig if STOP_LOG_SIGNAL_RE.fullmatch(sig) else "manual"
 
 
 def evaluate_watches(
-    all_rows: List[Dict[str, Any]],
     watches: List[Dict[str, Any]],
     now_dt: Optional[datetime.datetime] = None,
     stop_log_path: str = "",
 ) -> List[Dict[str, Any]]:
-    """active な再発・廃止監視ルールを評価し、watch / stop-log:<hook> / manual それぞれの観測結果を返す。"""
+    """active な台帳項目を返す。stop-log:<hook> はフックの発火件数を数え、それ以外は機械計測なし（unknown）とする。"""
     now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if now_dt is not None else ""
     results: List[Dict[str, Any]] = []
     for w in watches:
         if not isinstance(w, dict) or str(w.get("status") or "active") != "active":
             continue
         wid = str(w.get("id") or "").strip()
-        sig = str(w.get("signal") or "watch").strip() or "watch"
-        target_s = str(w.get("target") or "").strip()
-        pattern_s = str(w.get("match") or "")
+        sig = _watch_signal(w)
         since_s = str(w.get("since") or "").strip()
         if not wid or not since_s:
             continue
-        if sig == "manual":
-            results.append(
-                {
-                    "id": wid,
-                    "label": str(w.get("label") or wid),
-                    "signal": "manual",
-                    "target": target_s,
-                    "since": since_s,
-                    "domain": str(w.get("domain") or ""),
-                    "evaluation": "unknown",
-                }
-            )
-            continue
+        base = {
+            "id": wid,
+            "label": str(w.get("label") or wid),
+            "target": str(w.get("target") or "").strip(),
+            "since": since_s,
+            "domain": str(w.get("domain") or ""),
+        }
         m_sl = STOP_LOG_SIGNAL_RE.fullmatch(sig)
-        if m_sl:
-            from yt.stop_log import stop_log_available
+        if not m_sl:
+            results.append({**base, "signal": "manual", "evaluation": "unknown"})
+            continue
+        from yt.stop_log import stop_log_available
 
-            hk_name = m_sl.group(1)
-            if not stop_log_available(stop_log_path):
-                results.append(
-                    {
-                        "id": wid,
-                        "label": str(w.get("label") or wid),
-                        "signal": sig,
-                        "hook": hk_name,
-                        "target": target_s,
-                        "since": since_s,
-                        "domain": str(w.get("domain") or ""),
-                        "evaluation": "unknown",
-                    }
-                )
-                continue
-            sl_counts = summarize_stop_log(since_iso=since_s, log_path=stop_log_path, until_iso=now_iso)
-            canon_hk = _normalize_stop_log_hook(hk_name)
-            fire_n = int(sl_counts.get(canon_hk, 0))
-            if canon_hk != hk_name:
-                fire_n += int(sl_counts.get(hk_name, 0))
-            results.append(
-                {
-                    "id": wid,
-                    "label": str(w.get("label") or wid),
-                    "signal": sig,
-                    "hook": canon_hk,
-                    "target": target_s,
-                    "since": since_s,
-                    "domain": str(w.get("domain") or ""),
-                    "fireCount": fire_n,
-                    "zeroFire": fire_n == 0,
-                }
-            )
+        hk_name = m_sl.group(1)
+        if not stop_log_available(stop_log_path):
+            results.append({**base, "signal": sig, "hook": hk_name, "evaluation": "unknown"})
             continue
-        if not pattern_s:
-            continue
-        try:
-            rx = re.compile(pattern_s, re.I)
-        except re.error:
-            continue
-        domains = _parse_watch_domains(str(w.get("domain") or ""))
-        baseline_q_keys: Set[Tuple[str, str]] = set()
-        for r in all_rows:
-            ts = str(r.get("repliedAt") or "")
-            if not ts or _ts_ge(ts, since_s):
-                continue
-            if now_iso and _ts_gt(ts, now_iso):
-                continue
-            if domains and classify_domain(r) not in domains:
-                continue
-            if classify_outcome(r) in WATCH_PUSHBACK_OUTCOMES and rx.search(_watch_match_text(r)):
-                rid_b = str(r.get("id") or "").strip()
-                q_sig_b = str(r.get("askVersion") or "").strip() or str(r.get("recommended") or "").strip()
-                if rid_b:
-                    baseline_q_keys.add((rid_b, q_sig_b))
-        baseline = 0
-        exposure = 0
-        matched_exposure = 0
-        hits: List[Dict[str, Any]] = []
-        modified_hits: List[Dict[str, Any]] = []
-        freeform_hits: List[Dict[str, Any]] = []
-        for r in all_rows:
-            ts = str(r.get("repliedAt") or "")
-            if not ts:
-                continue
-            if now_iso and _ts_gt(ts, now_iso):
-                continue
-            if domains and classify_domain(r) not in domains:
-                continue
-            out = classify_outcome(r)
-            in_watch = _ts_ge(ts, since_s)
-            matched = bool(rx.search(_watch_match_text(r)))
-            rid_cur = str(r.get("id") or "").strip()
-            q_sig_cur = str(r.get("askVersion") or "").strip() or str(r.get("recommended") or "").strip()
-            is_baseline_dup = bool(rid_cur and (rid_cur, q_sig_cur) in baseline_q_keys)
-            if in_watch and out in WATCH_EXPOSURE_OUTCOMES and not is_baseline_dup:
-                exposure += 1
-                if matched:
-                    matched_exposure += 1
-            if out in WATCH_PUSHBACK_OUTCOMES:
-                if matched:
-                    if in_watch:
-                        if not is_baseline_dup:
-                            hits.append(_watch_row_summary(r, out))
-                    else:
-                        baseline += 1
-            elif out == "adopted_modified":
-                if in_watch and matched:
-                    modified_hits.append(_watch_row_summary(r, out))
-            elif out == "freeform" and str(r.get("replyNote") or "").strip():
-                if in_watch and matched:
-                    freeform_hits.append(_watch_row_summary(r, out))
-        results.append(
-            {
-                "id": wid,
-                "label": str(w.get("label") or wid),
-                "signal": "watch",
-                "target": target_s,
-                "since": since_s,
-                "match": pattern_s,
-                "domain": str(w.get("domain") or ""),
-                "seedId": str(w.get("seedId") or ""),
-                "baselineCount": baseline,
-                "recurrenceCount": len(hits),
-                "exposureCount": exposure,
-                "matchedExposureCount": matched_exposure,
-                "hits": hits,
-                "modifiedHits": modified_hits,
-                "freeformHits": freeform_hits,
-            }
-        )
+        sl_counts = summarize_stop_log(since_iso=since_s, log_path=stop_log_path, until_iso=now_iso)
+        canon_hk = _normalize_stop_log_hook(hk_name)
+        fire_n = int(sl_counts.get(canon_hk, 0))
+        if canon_hk != hk_name:
+            fire_n += int(sl_counts.get(hk_name, 0))
+        results.append({**base, "signal": sig, "hook": canon_hk, "fireCount": fire_n, "zeroFire": fire_n == 0})
     return results
 
 
@@ -2550,25 +1701,21 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="yt retro watch")
     sub = p.add_subparsers(dest="watch_cmd", required=True)
 
-    p_add = sub.add_parser("add", help="ガードレール・文書ルール導入後の再発・廃止監視（watch）を登録する")
+    p_add = sub.add_parser("add", help="追加したガードレール・文書ルールを台帳に登録する")
     p_add.add_argument("--id", required=True, help="監視 ID（英数字と ._- のみ）")
-    p_add.add_argument("--label", required=True, help="監視対象ルールの短い説明")
-    p_add.add_argument("--signal", default="watch", help="観測信号: watch（既定: ボード判断正規表現）/ stop-log:<hook>（フック発火）/ manual（機械計測なし）")
+    p_add.add_argument("--label", required=True, help="対象ルールの短い説明")
+    p_add.add_argument("--signal", default="manual", help="観測信号: manual（既定: 機械計測なし・振り返りで要否を確認）/ stop-log:<hook>（フックの発火件数）")
     p_add.add_argument("--target", default="", help="ガードレールの置き場パスや URL（見直し・廃止提案の参照先）")
-    p_add.add_argument("--match", default="", help="signal=watch 時に 5 欄に当てる正規表現（AI 提案側 title/recommended/url の汎用語を含める）")
     p_add.add_argument("--since", default="", help="ルール導入日時（YYYY-MM-DD または ISO8601。省略時は現在 UTC）")
-    p_add.add_argument("--domain", default="", help="対象 domain の絞り込み（カンマ区切り可）")
-    p_add.add_argument("--seed-id", default="", help="1 回目の押し戻し項目 ID（signal=watch 登録時セルフテストで一致を強制検証）")
-    p_add.add_argument("--allow-zero-baseline", action="store_true", help="導入前ベースライン 0 件での登録を明示許可する")
-    p_add.add_argument("--reply-only", action="store_true", help="AI 提案側 3 欄に一致せず reply/replyNote のみ一致する正規表現を明示許可する")
+    p_add.add_argument("--domain", default="", help="対象 domain（カンマ区切り可）")
     p_add.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
 
-    p_list = sub.add_parser("list", help="登録済みの監視ルール一覧を表示する")
+    p_list = sub.add_parser("list", help="台帳の一覧を表示する")
     p_list.add_argument("--all", action="store_true", help="closed 済みも含めて表示する")
     p_list.add_argument("--json", action="store_true", help="JSON 形式で出力する")
     p_list.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
 
-    p_close = sub.add_parser("close", help="機械化完了または撤去した監視ルールを閉じる")
+    p_close = sub.add_parser("close", help="機械化完了または撤去した項目を閉じる")
     p_close.add_argument("id", help="閉じる監視 ID")
     p_close.add_argument("--reason", default="", help="終了理由（機械化先 PR・フック名・撤去理由など）")
     p_close.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
@@ -2581,20 +1728,23 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
         watches = state.get("watches") if isinstance(state.get("watches"), list) else []
         shown = [w for w in watches if isinstance(w, dict) and (args.all or str(w.get("status") or "active") == "active")]
         if args.json:
-            print(json.dumps(shown, ensure_ascii=False, indent=2))
+            listed = [
+                {**{k: v for k, v in w.items() if k not in ("match", "seedId")}, "signal": _watch_signal(w)}
+                for w in shown
+            ]
+            print(json.dumps(listed, ensure_ascii=False, indent=2))
             return 0
         if not shown:
             print("登録済みの監視ルールはありません")
             return 0
         for w in shown:
             st = str(w.get("status") or "active")
-            sig_s = str(w.get("signal") or "watch")
-            sig_part = f" signal={sig_s}" if sig_s != "watch" else ""
+            sig_s = _watch_signal(w)
+            sig_part = f" signal={sig_s}" if sig_s != "manual" else ""
             tgt_part = f" target={w['target']}" if w.get("target") else ""
             dom = f" domain={w['domain']}" if w.get("domain") else ""
-            match_part = f" match=/{w.get('match')}/" if w.get("match") else ""
             rsn = f" reason={w['closedReason']}" if w.get("closedReason") else ""
-            print(f"- [{st}] {w.get('id')}: {w.get('label')} (since={w.get('since')}{sig_part}{tgt_part}{dom}{match_part}{rsn})")
+            print(f"- [{st}] {w.get('id')}: {w.get('label')} (since={w.get('since')}{sig_part}{tgt_part}{dom}{rsn})")
         return 0
 
     if args.watch_cmd == "add":
@@ -2605,10 +1755,16 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
         if not str(args.label or "").strip():
             print("--label は空にできません", file=sys.stderr)
             return 2
-        sig = str(args.signal or "watch").strip()
-        if sig != "watch" and sig != "manual" and not STOP_LOG_SIGNAL_RE.fullmatch(sig):
+        sig = str(args.signal or "manual").strip()
+        if sig == "watch":
             print(
-                f"--signal は watch / manual / stop-log:<hook> のいずれかで指定してください: {sig}",
+                "--signal watch（判断履歴への正規表現の監視）は v8.0.0 で廃止しました。manual か stop-log:<hook> を指定してください",
+                file=sys.stderr,
+            )
+            return 2
+        if sig != "manual" and not STOP_LOG_SIGNAL_RE.fullmatch(sig):
+            print(
+                f"--signal は manual / stop-log:<hook> のいずれかで指定してください: {sig}",
                 file=sys.stderr,
             )
             return 2
@@ -2627,98 +1783,13 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
             )
             return 2
 
-        baseline_rows: List[Dict[str, Any]] = []
-        proposal_match_count = 0
-        if sig == "watch":
-            if not str(args.match or "").strip():
-                print("--match は空または空白のみにできません", file=sys.stderr)
-                return 2
-            try:
-                rx = re.compile(args.match, re.I)
-            except re.error as e:
-                print(f"--match の正規表現が不正です: {e}", file=sys.stderr)
-                return 2
-            if rx.search("") or rx.search(_watch_match_text({})):
-                print(
-                    "--match が空文字または空白・改行のみに一致するため全レコードに誤爆します（末尾の '|' や '.*'・'\\s+' 単体を確認してください）",
-                    file=sys.stderr,
-                )
-                return 2
-            all_rows = load_decisions(out_dir=sdir)
-            baseline_rows = [
-                r
-                for r in all_rows
-                if str(r.get("repliedAt") or "")
-                and not _ts_ge(str(r.get("repliedAt") or ""), since_iso)
-                and (not domains or classify_domain(r) in domains)
-                and classify_outcome(r) in WATCH_PUSHBACK_OUTCOMES
-                and bool(rx.search(_watch_match_text(r)))
-            ]
-            proposal_match_count = sum(1 for r in baseline_rows if rx.search(_watch_proposal_text(r)))
-
-            if args.seed_id:
-                seed_rows = [r for r in all_rows if str(r.get("id") or "") == args.seed_id]
-                if not seed_rows:
-                    print(f"--seed-id の項目が判断履歴に見つかりません: {args.seed_id}", file=sys.stderr)
-                    return 2
-                pushback_seeds = [
-                    r
-                    for r in seed_rows
-                    if (not domains or classify_domain(r) in domains)
-                    and classify_outcome(r) in WATCH_PUSHBACK_OUTCOMES
-                    and bool(rx.search(_watch_match_text(r)))
-                ]
-                if not pushback_seeds:
-                    print(
-                        f"登録時セルフテスト失敗: --seed-id {args.seed_id} に押し戻し（rejected/deferred）かつ 5 欄（title/recommended/reply/replyNote/url）一致のレコードがありません",
-                        file=sys.stderr,
-                    )
-                    return 2
-                before_since = [
-                    r for r in pushback_seeds if str(r.get("repliedAt") or "") and not _ts_ge(str(r.get("repliedAt") or ""), since_iso)
-                ]
-                if not before_since:
-                    latest_seed_ts = max(str(r.get("repliedAt") or "") for r in pushback_seeds)
-                    print(
-                        f"登録時セルフテスト失敗: --seed-id {args.seed_id} の時刻（{latest_seed_ts}）が --since（{since_iso}）以降のため、1 回目自身が再発として誤計上されます。--since を省略するか {latest_seed_ts} より後の ISO8601 時刻を指定してください",
-                        file=sys.stderr,
-                    )
-                    return 2
-                if not args.reply_only and not any(rx.search(_watch_proposal_text(r)) for r in before_since):
-                    print(
-                        f"登録時セルフテスト失敗: --seed-id {args.seed_id} の AI 提案側 3 欄（title/recommended/url）に --match が一致せず、reply/replyNote のみに当たっています（次回「やらない」等と言い換えられるとすり抜けます）。AI 提案側の汎用語を含めるか --reply-only を明示してください",
-                        file=sys.stderr,
-                    )
-                    return 2
-            elif not args.allow_zero_baseline:
-                if not baseline_rows:
-                    print(
-                        f"登録時セルフテスト失敗: {since_iso} より前の押し戻し履歴に --match が 0 件一致しました（嘘の『再発 0 件』を防ぐため拒否します）。正規表現を見直すか、新規予防ルールなら --allow-zero-baseline を明示してください",
-                        file=sys.stderr,
-                    )
-                    return 2
-                if not args.reply_only and proposal_match_count == 0:
-                    print(
-                        f"登録時セルフテスト失敗: 導入前一致 {len(baseline_rows)} 件のうち AI 提案側 3 欄（title/recommended/url）への一致が 0 件です（reply/replyNote のみに当たっており言い換えですり抜けます）。AI 提案側の汎用語を含めるか --reply-only を明示してください",
-                        file=sys.stderr,
-                    )
-                    return 2
-        elif str(args.match or "").strip():
-            try:
-                re.compile(args.match, re.I)
-            except re.error as e:
-                print(f"--match の正規表現が不正です: {e}", file=sys.stderr)
-                return 2
-
         entry = {
             "id": wid,
             "label": str(args.label).strip(),
             "signal": sig,
             "target": str(args.target or "").strip(),
             "since": since_iso,
-            "match": str(args.match or ""),
             "domain": ",".join(sorted(domains)),
-            "seedId": str(args.seed_id or "").strip(),
             "status": "active",
             "closedAt": "",
             "closedReason": "",
@@ -2742,11 +1813,7 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
                 _write_retro_state_unlocked(sdir, cur)
             finally:
                 fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
-        out_summary = dict(entry)
-        if sig == "watch":
-            out_summary["baselineCount"] = len(baseline_rows)
-            out_summary["proposalMatchCount"] = proposal_match_count
-        print(json.dumps(out_summary, ensure_ascii=False))
+        print(json.dumps(entry, ensure_ascii=False))
         return 0
 
     if args.watch_cmd == "close":

@@ -1599,7 +1599,7 @@ def _normalized_reply_entries(doc: dict) -> list:
     if not rep_s.strip() and not note_s.strip():
         return []
     # replies 配列が無い処理済み DONE 項目の detail / choices / recommendedChoice は完了後に上書きされた値であり、
-    # 回答時点のスナップショットではないためコピーしない（判断履歴の採用率母数を汚染しないため）。
+    # 回答時点のスナップショットではないためコピーしない（判断履歴に、回答時点のものではないおすすめと選択肢を残さないため）。
     entry = {
         "repliedAt": rep_at,
         "reply": rep_s,
