@@ -34,7 +34,7 @@ license: MIT
 
 ## ボード
 
-- `~/.your-turn/config/config.json` の `boardUrl`（空なら `profile.md` の記載）のボードを使う。無ければ setup スキルで用意する。Artifact を使えない環境では、同じ分け方で会話に出す。
+- `~/.your-turn/config/config.json` の `boardUrl` のボードを使う。無ければ setup スキルで用意する。Artifact を使えない環境では、同じ分け方で会話に出す。
 - 項目は collection `items` に、対象 1 つにつき 1 文書を置く。
 
 ## 返事を任せる

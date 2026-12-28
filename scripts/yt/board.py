@@ -385,8 +385,7 @@ def pending(args, github_provider=None):
         detail_full = str(item.get("detail") or "")
         ask_s = str(item.get("ask") or "")
         has_ext_post = (
-            str(item.get("domain") or "") == "external_post"
-            or "\n---" in detail_full
+            "\n---" in detail_full
             or (bool(POST_ASK_RE.search(ask_s)) and not bool(BOT_REPLY_ASK_RE.search(ask_s)))
         )
         full_detail = has_ext_post
@@ -683,8 +682,7 @@ def writes(args):
             old_ask_s = str(old.get("ask") or "")
             old_det_s = str(old.get("detail") or "")
             old_has_ext_post = (
-                str(old.get("domain") or "") == "external_post"
-                or "\n---" in old_det_s
+                "\n---" in old_det_s
                 or (bool(POST_ASK_RE.search(old_ask_s)) and not bool(BOT_REPLY_ASK_RE.search(old_ask_s)))
             )
             guarded_keys = (
