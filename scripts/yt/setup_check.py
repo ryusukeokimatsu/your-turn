@@ -8,7 +8,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from typing import Any, List, Optional
 
 from yt.config import config_paths, pack_enabled
@@ -16,7 +15,7 @@ from yt.markdown_util import iter_non_fenced_lines
 
 PREREQ_REQUIRED_CMDS = ("python3",)
 PREREQ_REQUIRED_AUTH_CMDS = ("gh",)
-PREREQ_GITHUB_CMDS = ("git",)  # packs.github 有効時だけ点検する（stop-check の未 push 検知は packs.github によらず git を使う）
+PREREQ_GITHUB_CMDS = ("git",)  # packs.github 有効時だけ点検する
 # 廃止済みの設定キー（残っていても無視し、WARN で知らせる）
 REMOVED_CONFIG_KEYS = ("requiredSkills", "decidePairReview")
 
@@ -124,10 +123,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         for gcmd in PREREQ_GITHUB_CMDS:
             if shutil.which(gcmd) is not None:
-                ok(f"必須コマンド ({gcmd}): 利用可能（stop-check フックの未 push 確認と、PR・ブランチ操作が使う）")
+                ok(f"必須コマンド ({gcmd}): 利用可能（PR・ブランチ操作が使う）")
                 continue
             ng(
-                f"必須コマンド ({gcmd}): 未導入 — stop-check フックが未 push のコミットと remote を確かめるのと、PR・ブランチ操作に必要です。"
+                f"必須コマンド ({gcmd}): 未導入 — PR・ブランチ操作に必要です。"
                 f"直し方: [承認後実行可] {_pkg_install_hint(gcmd)}"
             )
         for auth_cmd in PREREQ_REQUIRED_AUTH_CMDS:
@@ -181,14 +180,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                     for k, v in pk.items():
                         if not isinstance(v, bool):
                             bad_packs_parts.append(f"{k}(boolean以外)")
-            bad_evidence_prefixes_keys: List[str] = []
-            for ev_key in ("evidenceUrlPrefixes", "approvalEvidenceUrlPrefixes"):
-                if ev_key in cfg_data:
-                    from yt.config import is_valid_evidence_url_prefix
-
-                    ev_cfg = cfg_data[ev_key]
-                    if not isinstance(ev_cfg, list) or any(not is_valid_evidence_url_prefix(el) for el in ev_cfg):
-                        bad_evidence_prefixes_keys.append(ev_key)
             legacy_removed_keys = [k for k in REMOVED_CONFIG_KEYS if k in cfg_data]
             if isinstance(cfg_data.get("packs"), dict) and "pair" in cfg_data["packs"]:
                 legacy_removed_keys.append("packs.pair")
@@ -198,9 +189,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                 cfg_has_err = True
             if bad_packs_parts:
                 ng(f"config.json の packs が不正です: {' '.join(bad_packs_parts)}（各パックの値は true/false のみ）")
-                cfg_has_err = True
-            for ev_key in bad_evidence_prefixes_keys:
-                ng(f"config.json の {ev_key} は 'https://' で始まる URL 接頭辞の文字列配列で指定してください")
                 cfg_has_err = True
             if legacy_removed_keys:
                 warn(f"config.json に廃止されたキーが残っています（無視されます）: {', '.join(legacy_removed_keys)}")

@@ -10,9 +10,9 @@ import re
 import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from yt.config import is_pure_evidence_note, state_dir
+from yt.config import state_dir
 from yt.stop_log import summarize_stop_log
-from yt.util import iso_ge, iso_gt, iso_max, iter_board_docs, parse_iso_utc, save_json_atomic
+from yt.util import iso_ge, iso_gt, iso_max, iter_board_docs, parse_iso_utc, parse_tz_arg, save_json_atomic
 
 CURRENT_SCHEMA_VERSION = 2
 EXCLUDED_REPLIES = {"already done", "済んだ"}
@@ -35,141 +35,10 @@ def compute_ask_version(detail: Any, choices: Optional[List[Any]] = None) -> str
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
 
-_CIRCLED_MAP = str.maketrans("①②③④⑤⑥⑦⑧⑨", "123456789")
-_CHOICE_KEY_RE = re.compile(
-    r"^\s*(?:案\s*|Option\s+|Choice\s+)?([A-Za-z][0-9①-⑨]?|[0-9]|[①-⑨])(?:\s*[:：.)）】、（(\s]|$)",
-    re.I,
-)
-_REC_KEY_RE = re.compile(
-    r"^\s*(?:[「『（(])?(?:"
-    r"(?:案\s*|Option\s+|Choice\s+)([A-Za-z][0-9①-⑨]?|[0-9]|[①-⑨])(?:\s*[:：.)）】、\s「（(]|に|を|$)"
-    r"|([A-Za-z][0-9①-⑨]?|[0-9]|[①-⑨])(?:\s*[:：.)）】、（(]|に|を|案|$)"
-    r")",
-    re.I,
-)
-_REC_KEY_SPACE_RE = re.compile(
-    r"^\s*(?:[「『（(])?(?:案\s*|[Oo]ption\s+|[Cc]hoice\s+)?([A-Z][0-9①-⑨]?|[0-9]|[①-⑨])\s+(?![a-z])"
-)
-_REC_KEY_WA_RE = re.compile(r"^\s*([A-Z])\s*は\s*([0-9①-⑨])")
-_EXPLICIT_NONE_RE = re.compile(
-    r"^\s*[*_`「『（(]*\s*(?:なし|無し|特になし|おすすめなし|推奨なし|none|n/a|no recommendation)(?:[\s（(。、.,:：\-—*`」』）)]|$)",
-    re.I,
-)
-_NEGATIVE_REC_RE = re.compile(
-    r"^\s*[*_`「『（(]*(?:なし|無し|見送|やらない|保留|スキップ|none|skip|defer|won'?t)",
-    re.I,
-)
-_PARENS_RE = re.compile(r"[（(][^（）()]*[）)]")
-_REASON_SPLIT_RE = re.compile(
-    r"(?:[。\n]\s*(?:根拠|理由|背景|注意|補足|Reason|Because|Note)\s*[:：]|(?:\s+(?:根拠|理由)\s*[:：]))",
-    re.I,
-)
-
-
-def _norm_choice_key(raw: str) -> str:
-    return raw.translate(_CIRCLED_MAP).upper()
-
-
-def _strip_parens_compact(text: str) -> str:
-    prev = None
-    cur = text
-    while cur != prev:
-        prev = cur
-        cur = _PARENS_RE.sub("", cur)
-    return re.sub(r"\s+", " ", cur).strip()
-
-
-def extract_recommendation(detail: Any, choices: Any, recommended_choice: str = "") -> Tuple[str, str]:
-    """recommendedChoice（上流構造化欄）または detail と choices から (recommended_choice, status) を返す。"""
-    valid_choices = [c for c in (choices or []) if isinstance(c, str) and c]
+def resolve_recommendation(choices: Any, recommended_choice: Any) -> str:
+    """recommendedChoice が choices の 1 つならその値、そうでなければ空文字（おすすめ無し）を返す。"""
     rc_s = str(recommended_choice or "").strip()
-    if rc_s and rc_s in valid_choices:
-        return rc_s, "resolved"
-    detail_s = detail if isinstance(detail, str) else ""
-    if not detail_s.strip():
-        return "", "missing_detail"
-    lines = detail_s.splitlines()
-    found_heading = False
-    explicit_none_seen = False
-    for idx, line in enumerate(lines):
-        m = re.match(
-            r"^\s*(?:>\s*)*(?:(?:#{1,6}|[-*+]|\d+[.)])\s+)?[*_]{0,3}(?:おすすめ|推奨|Recommended|Recommendation)[*_]{0,3}\s*(?::|：)(.*)$",
-            line,
-            re.I,
-        )
-        rest = ""
-        if m:
-            rest = m.group(1)
-        else:
-            mh = re.match(
-                r"^\s*(?:>\s*)*(?:(?:#{1,6}|[-*+]|\d+[.)])\s+)?[*_]{0,3}(?:おすすめ|推奨|Recommended|Recommendation)[*_]{0,3}\s*$",
-                line,
-                re.I,
-            )
-            if not mh:
-                continue
-        found_heading = True
-        if not rest.strip():
-            for nxt in lines[idx + 1 :]:
-                s = nxt.strip()
-                if not s:
-                    continue
-                if re.match(r"^#{1,6}\s", s):
-                    break
-                rest = nxt
-                break
-        rest_s = rest.strip()
-        if not rest_s:
-            continue
-        if _EXPLICIT_NONE_RE.match(rest_s):
-            explicit_none_seen = True
-            continue
-        if not valid_choices:
-            continue
-        hits = [(rest.find(c), -len(c), c) for c in valid_choices if c in rest]
-        if hits:
-            return min(hits)[2], "resolved"
-        claim = _REASON_SPLIT_RE.split(rest_s, maxsplit=1)[0].strip()
-        claim_first = claim.split("。", 1)[0].strip() or claim
-        claim_core = _strip_parens_compact(claim_first)
-        if len(claim_core) >= 2:
-            exact_core = [c for c in valid_choices if _strip_parens_compact(c) == claim_core]
-            if len(exact_core) == 1:
-                return exact_core[0], "resolved"
-        if len(claim_core) >= 3:
-            core_matches = []
-            for c in valid_choices:
-                cc = _strip_parens_compact(c)
-                if len(cc) >= 3 and (cc in claim_core or claim_core in cc):
-                    core_matches.append(c)
-            if len(core_matches) == 1:
-                return core_matches[0], "resolved"
-        keyed_choices = []
-        for c in valid_choices:
-            ck = _CHOICE_KEY_RE.match(c)
-            if ck:
-                keyed_choices.append((_norm_choice_key(ck.group(1)), c))
-        wa_m = _REC_KEY_WA_RE.match(rest_s)
-        if wa_m and keyed_choices:
-            want_wa = _norm_choice_key(wa_m.group(1) + wa_m.group(2))
-            wa_matches = [c for k, c in keyed_choices if k == want_wa]
-            if len(wa_matches) == 1:
-                return wa_matches[0], "resolved"
-        rk = _REC_KEY_RE.match(rest_s)
-        if not rk and len(keyed_choices) >= 2:
-            rk = _REC_KEY_SPACE_RE.match(rest_s)
-        if rk:
-            want_key = _norm_choice_key(rk.group(1) or (rk.group(2) if rk.lastindex and rk.lastindex >= 2 else ""))
-            key_matches = [c for k, c in keyed_choices if k == want_key]
-            if len(key_matches) == 1:
-                return key_matches[0], "resolved"
-        if len(valid_choices) == 1 and not _NEGATIVE_REC_RE.match(claim):
-            return valid_choices[0], "resolved"
-    if not found_heading:
-        return "", "absent"
-    if explicit_none_seen:
-        return "", "explicit_none"
-    return "", "unmatched"
+    return rc_s if rc_s and rc_s in [c for c in (choices or []) if isinstance(c, str) and c] else ""
 
 
 def _clean_str(v: Any) -> str:
@@ -249,14 +118,8 @@ def doc_replies(doc_id: Any, data: Any) -> List[Dict[str, Any]]:
         stop_reason = _clean_str(h.get("stopReason")).strip() if keep_snapshot else ""
         if not stop_reason and same_current_ask:
             stop_reason = _clean_str(data.get("stopReason")).strip()
-        domain_val = _clean_str(h.get("domain")).strip() if keep_snapshot else ""
-        if not domain_val and same_current_ask:
-            domain_val = _clean_str(data.get("domain")).strip()
         rc_hint = _clean_str(h.get("recommendedChoice")) if in_history else _clean_str(data.get("recommendedChoice"))
-        if in_history or unmoved_single:
-            rec, rec_status = extract_recommendation(detail, choices, recommended_choice=rc_hint)
-        else:
-            rec, rec_status = "", ("missing_detail" if not detail else "absent")
+        rec = resolve_recommendation(choices, rc_hint) if (in_history or unmoved_single) else ""
         rec_out: Dict[str, Any] = {
             "id": doc_id_s,
             "repliedAt": ra,
@@ -270,7 +133,6 @@ def doc_replies(doc_id: Any, data: Any) -> List[Dict[str, Any]]:
             "detail": detail,
             "choices": choices,
             "recommended": rec,
-            "recommendedStatus": rec_status,
             "adopted": bool(rec) and reply_s == rec,
         }
         if rc_hint and (in_history or unmoved_single):
@@ -281,8 +143,6 @@ def doc_replies(doc_id: Any, data: Any) -> List[Dict[str, Any]]:
             rec_out["askVersion"] = ask_ver
         if stop_reason:
             rec_out["stopReason"] = stop_reason
-        if domain_val:
-            rec_out["domain"] = domain_val
         links_u = _extract_link_urls(h.get("links") if in_history else None) or _extract_link_urls(data.get("links"))
         if links_u:
             rec_out["links"] = links_u
@@ -350,9 +210,7 @@ def coalesce_replies(rows: List[Dict[str, Any]], window_sec: int = 900, reclick_
                 "links",
                 "recommended",
                 "recommendedChoice",
-                "recommendedStatus",
                 "stopReason",
-                "domain",
                 "askVersion",
                 "replyId",
             ):
@@ -372,13 +230,9 @@ DEFERRED_RE = re.compile(
     r"|(?:skip|defer|later|won'?t do|not now|cancel)(?:\s+(?:for now|this|it))?\s*(?:[.,!?:;（(]|$))",
     re.I,
 )
-IRREVERSIBLE_RE = re.compile(r"マージ|merge|force.?push|強制.?push|デプロイ|deploy|リリース|release|削除|delete|destroy", re.I)
-EXTERNAL_RE = re.compile(r"投稿|送信|返信|コメント|共有|通知|slack|gmail|email|post|send|reply|comment", re.I)
-POLICY_RE = re.compile(r"方針|設計|案|比較|優先|残す|外す|ルール|仕組み|整理|policy|design|architecture|option", re.I)
 SNAPSHOT_LIMIT = 500
 NON_BOARD_KINDS = ("agreed", "failed_autonomy", "other_decision")
 NON_BOARD_SOURCES = ("chat", "retro")
-KNOWN_DOMAINS = ("pr_merge", "pr_review", "external_post", "issue_triage", "design_policy", "release_deploy", "other")
 VALID_STOP_REASON_VALUES = ("irreversible", "external", "policy", "scope", "routine")
 STOP_LOG_SIGNAL_RE = re.compile(r"^stop-log:([A-Za-z0-9._:-]+)$")
 
@@ -390,105 +244,23 @@ def row_kind(row: Dict[str, Any]) -> str:
     return "board_reply"
 
 
-def classify_domain(row: Dict[str, Any]) -> str:
-    existing = str(row.get("domain") or "").strip()
-    if existing in KNOWN_DOMAINS:
-        return existing
-    did = str(row.get("id") or "").lower()
-    reply_or_rec = f"{row.get('reply') or ''} {row.get('recommended') or ''}"
-    text = f"{row.get('title') or ''} {reply_or_rec}"
-    url_s = str(row.get("url") or "").strip().lower()
-    if did.startswith(("release-", "deploy-")) or "/releases/" in url_s or (not did.startswith("pr-") and re.search(r"デプロイ|deploy", text, re.I)):
-        return "release_deploy"
-    if re.search(r"マージ|merge", reply_or_rec, re.I):
-        return "pr_merge"
-    if did.startswith("pr-") or any(seg in url_s for seg in ("/pull/", "/pulls/", "/merge_requests/")):
-        return "pr_merge" if re.search(r"マージ|merge", text, re.I) else "pr_review"
-    if did.startswith(("slack-", "chatwork-", "discord-", "teams-")) or ".slack.com/" in url_s or "chatwork.com/" in url_s:
-        return "external_post"
-    if did.startswith("issue-") or any(seg in url_s for seg in ("/issues/", "/issue/", "/browse/")):
-        return "issue_triage"
-    if did.startswith(("chat-", "proposal-", "note-", "measure-")):
-        return "design_policy"
-    if re.search(r"投稿|送信|slack|gmail|メール", text, re.I):
-        return "external_post"
-    if re.search(r"(?<![A-Za-z0-9_])issue(?![A-Za-z0-9_])|起票|トリアージ", text, re.I):
-        return "issue_triage"
-    if re.search(r"(?<![A-Za-z0-9_])pr(?![A-Za-z0-9_])|pull\s*request|レビュー", text, re.I):
-        return "pr_review"
-    if re.search(r"方針|設計|アーキテクチャ|スキーマ|規約", text, re.I):
-        return "design_policy"
-    return "other"
-
-
-_ENV_WORD_RE = re.compile(
-    r"(?:(?<![A-Za-z0-9_])(?:prod|production|staging|stg)(?![A-Za-z0-9_])|本番|商用)",
-    re.I,
-)
-_MUTATE_ACTION_RE = re.compile(
-    r"(?:(?<![A-Za-z0-9_])(?:deploy|apply|push|release|migrate|migration|destroy|delete|drop|truncate|rollback|merge)(?![A-Za-z0-9_])"
-    r"|デプロイ|反映|適用|削除|マイグレーション|ロールバック|マージ)",
-    re.I,
-)
-
-
-def classify_stop_reason(row: Dict[str, Any]) -> str:
-    existing = str(row.get("stopReason") or "").strip()
-    # "routine" は後続の安全下限ガードで上位分類へ昇格できるよう短絡しない
-    if existing in ("irreversible", "external", "policy", "scope"):
-        return existing
-    did = str(row.get("id") or "").lower()
-    dom_raw = str(row.get("domain") or "").strip()
-    action_text = f"{row.get('reply') or ''} {row.get('recommended') or ''}"
-    text = f"{row.get('title') or ''} {action_text}"
-    if dom_raw in ("pr_merge", "release_deploy") or IRREVERSIBLE_RE.search(text):
-        return "irreversible"
-    if _ENV_WORD_RE.search(action_text) and _MUTATE_ACTION_RE.search(action_text):
-        return "irreversible"
-    if dom_raw == "external_post" or did.startswith(("slack-", "chatwork-", "discord-", "teams-")) or EXTERNAL_RE.search(text):
-        return "external"
-    if dom_raw == "design_policy" or did.startswith(("chat-", "proposal-", "note-", "measure-")) or POLICY_RE.search(text):
-        return "policy"
-    return "routine"
-
-
 def classify_outcome(row: Dict[str, Any]) -> str:
     reply = str(row.get("reply") or "").strip()
-    raw_note = str(row.get("replyNote") or "").strip()
-    note = "" if (raw_note and is_pure_evidence_note(raw_note)) else raw_note
+    note = str(row.get("replyNote") or "").strip()
     rec = str(row.get("recommended") or "").strip()
     adopted = bool(row.get("adopted")) or (bool(rec) and reply == rec)
-    choices = row.get("choices") if isinstance(row.get("choices"), list) else []
-    rec_status = str(row.get("recommendedStatus") or "").strip()
     # 選択肢を選ばずに自由入力欄（replyNote）だけを返した場合は、見送り語なら deferred、それ以外は freeform（相談・結果貼り付け・補足）
     if not reply:
-        if raw_note and DEFERRED_RE.match(raw_note):
+        if note and DEFERRED_RE.match(note):
             return "deferred"
         return "freeform"
-    # AI 自身が見送りを推奨しユーザーがそのまま同意した場合は「採用」として扱う（証跡 URL のみの replyNote は無修正採用として扱う）
+    # AI 自身が見送りを推奨しユーザーがそのまま同意した場合は「採用」として扱う
     if rec and adopted:
         return "adopted_modified" if note else "adopted_clean"
     if DEFERRED_RE.match(reply):
         return "deferred"
     if rec:
         return "rejected"
-    if rec_status in ("explicit_none", "absent", "no_recommendation"):
-        return "no_recommendation"
-    if reply or choices:
-        return "unresolved_choice"
-    return "freeform"
-
-
-def classify_recommended_status(row: Dict[str, Any]) -> str:
-    rec = str(row.get("recommended") or "").strip()
-    if rec:
-        return "resolved"
-    existing = str(row.get("recommendedStatus") or "").strip()
-    if existing in ("explicit_none", "absent", "unmatched", "missing_detail", "no_recommendation"):
-        return existing
-    outcome = classify_outcome(row)
-    if outcome == "unresolved_choice":
-        return "unmatched"
     return "no_recommendation"
 
 
@@ -527,11 +299,9 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
             choices = [c for c in (data.get("choices") or []) if isinstance(c, str) and c]
             if not detail and not choices:
                 continue
-            rc_val = str(data.get("recommendedChoice") or "").strip()
-            rec_guess = extract_recommendation(detail, choices, recommended_choice=rc_val)[0] if (detail or rc_val) and choices else ""
+            rec_guess = resolve_recommendation(choices, data.get("recommendedChoice"))
             ask_ver = str(data.get("askVersion") or "").strip() or compute_ask_version(detail, choices)
             stop_reason = str(data.get("stopReason") or "").strip()
-            domain_snap = str(data.get("domain") or "").strip()
             raw_links = data.get("links") if isinstance(data.get("links"), list) else []
             snap_links = [
                 (e.get("url") if isinstance(e, dict) else e).strip()
@@ -543,7 +313,6 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
                 "state": str(data.get("state") or ""),
                 "askVersion": ask_ver,
                 "stopReason": stop_reason,
-                "domain": domain_snap,
                 "choices": choices,
                 "links": snap_links,
                 "recommended": rec_guess,
@@ -554,7 +323,6 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
                 or prev.get("state") != entry["state"]
                 or prev.get("askVersion") != entry["askVersion"]
                 or prev.get("stopReason") != entry["stopReason"]
-                or prev.get("domain") != entry.get("domain")
                 or prev.get("choices") != entry["choices"]
                 or prev.get("links") != entry["links"]
                 or prev.get("recommended") != entry["recommended"]
@@ -769,14 +537,9 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -
                 choices_val = [c for c in (r.get("choices") or []) if isinstance(c, str) and c]
                 reply_val = str(r.get("reply") or "")
                 rec_val = str(r.get("recommended") or "")
-                rec_status = str(r.get("recommendedStatus") or "").strip()
-                rc_hint = str(r.get("recommendedChoice") or "").strip()
-                if (detail_val or rc_hint) and (not rec_val or not rec_status):
-                    rec_val, rec_status = extract_recommendation(detail_val, choices_val, recommended_choice=rc_hint)
                 adopted_val = bool(rec_val) and reply_val == rec_val
                 snap = snaps.get(key[0])
                 explicit_sr = str(r.get("stopReason") or "").strip()
-                explicit_dom = str(r.get("domain") or "").strip()
                 r_av = str(r.get("askVersion") or "").strip()
                 links_val = [str(u) for u in r["links"] if isinstance(u, str) and u][:20] if isinstance(r.get("links"), list) else []
                 if isinstance(snap, dict):
@@ -795,12 +558,9 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -
                             choices_val = [c for c in snap["choices"] if isinstance(c, str) and c]
                         if not rec_val and snap.get("recommended"):
                             rec_val = str(snap["recommended"])
-                            rec_status = "resolved"
                             adopted_val = bool(rec_val) and reply_val == rec_val
                         if not explicit_sr and snap.get("stopReason"):
                             explicit_sr = str(snap["stopReason"]).strip()
-                        if not explicit_dom and snap.get("domain"):
-                            explicit_dom = str(snap["domain"]).strip()
                         if not links_val and isinstance(snap.get("links"), list):
                             links_val = [str(u) for u in snap["links"] if isinstance(u, str) and u][:20]
                 rec: Dict[str, Any] = {
@@ -825,24 +585,12 @@ def sync_board_decisions(board_dirs: List[str], out_dir: Optional[str] = None) -
                     rec["links"] = links_val
                 if detail_val:
                     rec["detail"] = detail_val[:4000]
-                if rec_status:
-                    rec["recommendedStatus"] = rec_status
                 if str(r.get("replyId") or "").strip():
                     rec["replyId"] = str(r.get("replyId") or "").strip()
                 if r_av:
                     rec["askVersion"] = r_av
-                if explicit_dom in KNOWN_DOMAINS:
-                    rec["domain"] = explicit_dom
                 rec["outcome"] = classify_outcome(rec)
-                rec["domain"] = classify_domain(rec)
-                # stopReason は上流明示値と下流下限ガードの強い方を採用する
-                sr_rank = {"": 0, "routine": 1, "scope": 2, "policy": 2, "external": 3, "irreversible": 4}
-                inferred_sr = classify_stop_reason(rec)
-                if explicit_sr in VALID_STOP_REASON_VALUES:
-                    rec["stopReason"] = inferred_sr if sr_rank[inferred_sr] > sr_rank[explicit_sr] else explicit_sr
-                else:
-                    rec["stopReason"] = "" if inferred_sr == "routine" else inferred_sr
-                rec["recommendedStatus"] = classify_recommended_status(rec)
+                rec["stopReason"] = explicit_sr if explicit_sr in VALID_STOP_REASON_VALUES else ""
                 seen.add(key)
                 by_month.setdefault(_month_key(key[1]), []).append(rec)
 
@@ -939,31 +687,15 @@ def _merge_retro_state_fields(
     cur: Dict[str, Any],
     last_retro_at: str = "",
     summarized_keys: Optional[List[str]] = None,
-    last_run_at: Optional[str] = None,
-    measured_items: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     updated = dict(cur)
     existing_cursor = str(updated.get("last_retro_at") or "").strip()
     if last_retro_at:
         updated["last_retro_at"] = iso_max(existing_cursor, last_retro_at)
-    if last_run_at:
-        existing_run = str(updated.get("last_run_at") or "").strip()
-        updated["last_run_at"] = iso_max(existing_run, last_run_at)
     if summarized_keys is not None:
         merged_keys = {str(k) for k in (updated.get("summarized_keys") or []) if isinstance(k, str) and k}
         merged_keys.update(str(k) for k in summarized_keys if str(k))
         updated["summarized_keys"] = sorted(merged_keys)
-    if measured_items:
-        merged_mi = {
-            str(k).strip(): str(v).strip()
-            for k, v in (updated.get("measuredItems") or {}).items()
-            if str(k).strip() and str(v).strip()
-        } if isinstance(updated.get("measuredItems"), dict) else {}
-        for mk, mv in measured_items.items():
-            ks, vs = str(mk).strip(), str(mv).strip()
-            if ks and vs:
-                merged_mi[ks] = iso_max(merged_mi.get(ks, ""), vs)
-        updated["measuredItems"] = merged_mi
     return updated
 
 
@@ -976,8 +708,6 @@ def save_retro_state(
     last_retro_at: str,
     summarized_keys: Optional[List[str]] = None,
     out_dir: Optional[str] = None,
-    last_run_at: Optional[str] = None,
-    measured_items: Optional[Dict[str, str]] = None,
 ) -> None:
     sdir = _resolve_state_dir(out_dir)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
@@ -990,8 +720,6 @@ def save_retro_state(
                 cur,
                 last_retro_at=last_retro_at,
                 summarized_keys=summarized_keys,
-                last_run_at=last_run_at,
-                measured_items=measured_items,
             )
             _write_retro_state_unlocked(sdir, updated)
         finally:
@@ -1019,7 +747,6 @@ def record_non_board_decision(
     kind: str,
     title: str,
     item_id: str = "",
-    domain: str = "",
     stop_reason: str = "",
     url: str = "",
     source: str = "chat",
@@ -1036,9 +763,6 @@ def record_non_board_decision(
     src = str(source or "chat").strip()
     if src not in NON_BOARD_SOURCES:
         raise ValueError(f"--source は {', '.join(NON_BOARD_SOURCES)} のいずれかで指定してください: {src}")
-    dom = str(domain or "").strip()
-    if dom and dom not in KNOWN_DOMAINS:
-        raise ValueError(f"--domain は {', '.join(KNOWN_DOMAINS)} のいずれかで指定してください: {dom}")
     sr = str(stop_reason or "").strip()
     if sr and sr not in VALID_STOP_REASON_VALUES:
         raise ValueError(f"--stop-reason は {', '.join(VALID_STOP_REASON_VALUES)} のいずれかで指定してください: {sr}")
@@ -1052,28 +776,12 @@ def record_non_board_decision(
         replied_at = now_iso
     url_s = str(url or "").strip()
     explicit_id = str(item_id or "").strip()
-    probe_pre: Dict[str, Any] = {
-        "id": explicit_id,
-        "title": title_s,
-        "url": url_s,
-        "domain": dom,
-        "stopReason": sr,
-    }
-    final_dom = dom if dom else classify_domain(probe_pre)
     did = explicit_id
     if not did:
         day_stamp = replied_at[:10].replace("-", "")
-        digest = hashlib.sha256(f"{k}\0{final_dom}\0{title_s}\0{url_s}\0".encode("utf-8")).hexdigest()[:8]
+        digest = hashlib.sha256(f"{k}\0{title_s}\0{url_s}\0".encode("utf-8")).hexdigest()[:8]
         did = f"{k}-{day_stamp}-{digest}"
 
-    probe: Dict[str, Any] = {
-        "id": did,
-        "title": title_s,
-        "url": url_s,
-        "domain": final_dom,
-        "stopReason": sr,
-    }
-    final_sr = sr if sr else classify_stop_reason(probe)
     rec: Dict[str, Any] = {
         "schemaVersion": CURRENT_SCHEMA_VERSION,
         "kind": k,
@@ -1083,8 +791,7 @@ def record_non_board_decision(
         "reply": "",
         "replyNote": "",
         "url": url_s,
-        "domain": final_dom,
-        "stopReason": final_sr,
+        "stopReason": sr,
         "source": src,
         "recordedAt": now_iso,
     }
@@ -1117,7 +824,6 @@ def main_record(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--kind", required=True, choices=NON_BOARD_KINDS, help="記録種別 (agreed / failed_autonomy / other_decision)")
     p.add_argument("--title", required=True, help="合意・失敗・判断の短い要約")
     p.add_argument("--id", default="", help="任意の識別子（省略時は時刻と内容から自動生成）")
-    p.add_argument("--domain", default="", help=f"対象領域 ({', '.join(KNOWN_DOMAINS)})")
     p.add_argument("--stop-reason", default="", help=f"停止理由 ({', '.join(VALID_STOP_REASON_VALUES)})")
     p.add_argument("--url", default="", help="関連する PR / Issue / チャットの URL")
     p.add_argument("--source", default="chat", choices=NON_BOARD_SOURCES, help="記録経路 (chat / retro)")
@@ -1129,7 +835,6 @@ def main_record(argv: Optional[List[str]] = None) -> int:
             kind=args.kind,
             title=args.title,
             item_id=args.id,
-            domain=args.domain,
             stop_reason=args.stop_reason,
             url=args.url,
             source=args.source,
@@ -1155,8 +860,7 @@ def _summarize_non_board(nb_rows: List[Dict[str, Any]]) -> Dict[str, Any]:
                 "id": str(r.get("id") or ""),
                 "kind": k,
                 "repliedAt": str(r.get("repliedAt") or ""),
-                "domain": classify_domain(r),
-                "stopReason": classify_stop_reason(r),
+                "stopReason": str(r.get("stopReason") or ""),
                 "title": str(r.get("title") or ""),
                 "note": str(r.get("replyNote") or ""),
                 "url": str(r.get("url") or ""),
@@ -1178,20 +882,15 @@ def build_insights(
 ) -> Dict[str, Any]:
     """判断履歴から、振り返りで読む記録（修正して採用・別案・補足メモ付きの返事と、ボード外の記録）の一覧を作る。"""
     reading: List[Dict[str, Any]] = []
-    unresolved = 0
     for r in rows:
         out = classify_outcome(r)
-        if out == "unresolved_choice":
-            unresolved += 1
-        raw_note = str(r.get("replyNote") or "").strip()
-        note = "" if (raw_note and is_pure_evidence_note(raw_note)) else raw_note
+        note = str(r.get("replyNote") or "").strip()
         if out in ("adopted_modified", "rejected") or note:
             reading.append(
                 {
                     "id": str(r.get("id") or ""),
                     "repliedAt": str(r.get("repliedAt") or ""),
-                    "domain": classify_domain(r),
-                    "stopReason": classify_stop_reason(r),
+                    "stopReason": str(r.get("stopReason") or ""),
                     "outcome": out,
                     "recommended": str(r.get("recommended") or ""),
                     "reply": str(r.get("reply") or ""),
@@ -1200,7 +899,6 @@ def build_insights(
             )
     return {
         "total": len(rows),
-        "unresolvedChoice": unresolved,
         "steeringExamples": reading,
         "nonBoard": _summarize_non_board(list(non_board_rows or [])),
     }
@@ -1226,11 +924,10 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="yt retro insights")
     p.add_argument("--since", default="", help="この日時以降の判断を対象にする（YYYY-MM-DD または ISO8601）")
     p.add_argument("--since-cursor", action="store_true", help="前回振り返り（retro-state.json）以降の未読の判断だけを対象にする")
-    p.add_argument("--tz", default="+00:00", help="--since が YYYY-MM-DD のときの日付境界時差（例: +09:00、既定 +00:00）")
+    p.add_argument("--tz", default="", help="--since が YYYY-MM-DD のときの日付境界時差（例: +09:00。省くと実行環境の時差）")
     p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
     p.add_argument("--board", action="append", default=[], help="先に判断履歴へ同期するボード書き出しディレクトリ（複数指定可）")
     p.add_argument("--update-cursor", action="store_true", help="対象期間の履歴を振り返り済みとして retro-state.json に記録する")
-    p.add_argument("--measured-item", action="append", default=[], help="個別計測完了を retro-state.json に記録するボード項目 ID（複数指定可）")
     p.add_argument("--now", default=None, help="基準日時の上書き（YYYY-MM-DD または ISO8601）")
     p.add_argument("--json", dest="json_out", nargs="?", const="-", default="", help="JSON を出力する（引数省略または - で標準出力、パス指定でファイル出力）")
     args = p.parse_args(argv)
@@ -1266,10 +963,7 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             return 2
     else:
         now_dt = datetime.datetime.now(datetime.timezone.utc)
-    tz_ins = (args.tz or "+00:00").strip()
-    if tz_ins and not re.fullmatch(r"(?:Z|[+-]\d{2}:\d{2})", tz_ins):
-        print("--tz は +09:00 または Z の形で指定してください", file=sys.stderr)
-        return 2
+    tz = parse_tz_arg(args.tz)
 
     all_rows = load_decisions(sdir)
     all_nb_rows = load_non_board_decisions(sdir)
@@ -1289,8 +983,8 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
     state = load_retro_state(out_dir=sdir)
     if since:
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
-            since_tz = "Z" if tz_ins in ("", "Z", "+00:00", "-00:00") else tz_ins
-            since_cmp = f"{since}T00:00:00{since_tz}"
+            since_day = datetime.datetime.combine(datetime.date.fromisoformat(since), datetime.time(), tzinfo=tz)
+            since_cmp = since_day.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         else:
             since_cmp = since
         rows = [r for r in as_of_rows if iso_ge(str(r.get("repliedAt") or ""), since_cmp)]
@@ -1318,28 +1012,16 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             print(str(e), file=sys.stderr)
             return 1
 
-    measured_ids = [str(x).strip() for x in (args.measured_item or []) if str(x).strip()]
-    if args.update_cursor or measured_ids:
-        run_now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        mi_map = {mid: run_now for mid in measured_ids} if measured_ids else None
+    if args.update_cursor:
         try:
-            if args.update_cursor:
-                merged_keys = {str(k) for k in (state.get("summarized_keys") or []) if isinstance(k, str)}
-                cursor = str(state.get("last_retro_at") or "").strip()
-                merged_keys.update(_decision_key(r) for r in rows)
-                merged_keys.update(_decision_key(r) for r in nb_rows)
-                new_cursor = cursor
-                for r in list(rows) + list(nb_rows):
-                    new_cursor = iso_max(new_cursor, str(r.get("repliedAt") or ""))
-                save_retro_state(
-                    new_cursor,
-                    summarized_keys=sorted(merged_keys),
-                    out_dir=sdir,
-                    last_run_at=run_now,
-                    measured_items=mi_map,
-                )
-            else:
-                save_retro_state("", out_dir=sdir, measured_items=mi_map)
+            merged_keys = {str(k) for k in (state.get("summarized_keys") or []) if isinstance(k, str)}
+            cursor = str(state.get("last_retro_at") or "").strip()
+            merged_keys.update(_decision_key(r) for r in rows)
+            merged_keys.update(_decision_key(r) for r in nb_rows)
+            new_cursor = cursor
+            for r in list(rows) + list(nb_rows):
+                new_cursor = iso_max(new_cursor, str(r.get("repliedAt") or ""))
+            save_retro_state(new_cursor, summarized_keys=sorted(merged_keys), out_dir=sdir)
         except RuntimeError as e:
             print(str(e), file=sys.stderr)
             return 1
@@ -1350,17 +1032,13 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
         reading = res["steeringExamples"]
         nb = res["nonBoard"]
         lines = [f"# 振り返りで読む記録（期間: {window_label} / ボードの返事: {res['total']} 件）", ""]
-        if res["unresolvedChoice"]:
-            lines.append(
-                f"⚠️ 推奨と照合できなかった返事が {res['unresolvedChoice']} 件あります（選択肢形式なのに `recommended` を解決できず、下の一覧に入っていません）。出題スナップショットまたは表記照合を確認してください。"
-            )
-            lines.append("")
         lines.append(f"## 1. 修正して採用・別案・補足メモ付きの返事（{len(reading)} 件）")
         if reading:
             for ex in reading:
                 note_s = f" / メモ `{_clip(ex['replyNote'], 160)}`" if ex["replyNote"] else ""
+                sr_s = f"`{ex['stopReason']}`, " if ex["stopReason"] else ""
                 lines.append(
-                    f"- {ex['id']} ({ex['repliedAt'][:10]}, `{ex['domain']} × {ex['stopReason']}`, `{ex['outcome']}`): "
+                    f"- {ex['id']} ({ex['repliedAt'][:10]}, {sr_s}`{ex['outcome']}`): "
                     f"おすすめ `{_clip(ex['recommended'], 60)}` → 返事 `{_clip(ex['reply'], 60)}`{note_s}"
                 )
         else:
@@ -1373,7 +1051,7 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             for it in nb["items"]:
                 note_s = f" / メモ `{_clip(it['note'], 160)}`" if it["note"] else ""
                 lines.append(
-                    f"- {it['id']} ({it['repliedAt'][:10]}, `{it['kind']}`, `{it['domain']}`): {_clip(it['title'], 80)}{note_s}"
+                    f"- {it['id']} ({it['repliedAt'][:10]}, `{it['kind']}`): {_clip(it['title'], 80)}{note_s}"
                 )
         else:
             lines.append("- （該当なし）")
@@ -1410,10 +1088,6 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
 
 
 WATCH_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-
-
-def _parse_watch_domains(domain_raw: str) -> Set[str]:
-    return {d.strip() for d in str(domain_raw or "").split(",") if d.strip()}
 
 
 def _normalize_watch_since(raw: str) -> str:
@@ -1459,7 +1133,6 @@ def evaluate_watches(
             "label": str(w.get("label") or wid),
             "target": str(w.get("target") or "").strip(),
             "since": since_s,
-            "domain": str(w.get("domain") or ""),
         }
         m_sl = STOP_LOG_SIGNAL_RE.fullmatch(sig)
         if not m_sl:
@@ -1490,7 +1163,6 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
     p_add.add_argument("--signal", default="manual", help="観測信号: manual（既定: 機械計測なし・振り返りで要否を確認）/ stop-log:<hook>（フックの発火件数）")
     p_add.add_argument("--target", default="", help="ガードレールの置き場パスや URL（見直し・廃止提案の参照先）")
     p_add.add_argument("--since", default="", help="ルール導入日時（YYYY-MM-DD または ISO8601。省略時は現在 UTC）")
-    p_add.add_argument("--domain", default="", help="対象 domain（カンマ区切り可）")
     p_add.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
 
     p_list = sub.add_parser("list", help="台帳の一覧を表示する")
@@ -1522,9 +1194,8 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
             sig_s = _watch_signal(w)
             sig_part = f" signal={sig_s}" if sig_s != "manual" else ""
             tgt_part = f" target={w['target']}" if w.get("target") else ""
-            dom = f" domain={w['domain']}" if w.get("domain") else ""
             rsn = f" reason={w['closedReason']}" if w.get("closedReason") else ""
-            print(f"- [{st}] {w.get('id')}: {w.get('label')} (since={w.get('since')}{sig_part}{tgt_part}{dom}{rsn})")
+            print(f"- [{st}] {w.get('id')}: {w.get('label')} (since={w.get('since')}{sig_part}{tgt_part}{rsn})")
         return 0
 
     if args.watch_cmd == "add":
@@ -1548,14 +1219,6 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
         if not since_iso:
             print(f"--since の形式が不正です: {args.since}", file=sys.stderr)
             return 2
-        domains = _parse_watch_domains(args.domain)
-        unknown_domains = sorted(domains - set(KNOWN_DOMAINS))
-        if unknown_domains:
-            print(
-                f"--domain に未知の値が含まれています: {', '.join(unknown_domains)}（有効値: {', '.join(KNOWN_DOMAINS)}）",
-                file=sys.stderr,
-            )
-            return 2
 
         entry = {
             "id": wid,
@@ -1563,7 +1226,6 @@ def main_watch(argv: Optional[List[str]] = None) -> int:
             "signal": sig,
             "target": str(args.target or "").strip(),
             "since": since_iso,
-            "domain": ",".join(sorted(domains)),
             "status": "active",
             "closedAt": "",
             "closedReason": "",

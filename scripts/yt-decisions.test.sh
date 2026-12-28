@@ -23,7 +23,7 @@ check() {
     FAILED=1
   fi
 }
-# 結果別の件数（そのまま採用|修正して採用|別案|見送り|照合できず|推奨なし|自由記述）。
+# 結果別の件数（そのまま採用|修正して採用|別案|見送り|推奨なし|自由記述）。
 # 分類（classify_outcome）の検査用で、製品の出力には無い。$1: 状態ディレクトリ, $2: この時刻以降だけ数える（省略可）
 outcome_counts() {
   PYTHONPATH="$ROOT/scripts" python3 -B - "$1" "${2:-}" <<'PY'
@@ -35,7 +35,7 @@ rows = decisions.load_decisions(sys.argv[1])
 if sys.argv[2]:
     rows = [r for r in rows if iso_ge(str(r.get("repliedAt") or ""), sys.argv[2])]
 c = collections.Counter(decisions.classify_outcome(r) for r in rows)
-print("|".join(str(c.get(k, 0)) for k in ("adopted_clean", "adopted_modified", "rejected", "deferred", "unresolved_choice", "no_recommendation", "freeform")))
+print("|".join(str(c.get(k, 0)) for k in ("adopted_clean", "adopted_modified", "rejected", "deferred", "no_recommendation", "freeform")))
 PY
 }
 
@@ -50,6 +50,7 @@ cat >"$WORK/board/pr-o-r-1.json" <<'EOF'
   "ask": "マージしますか？",
   "choices": ["マージする", "保留する"],
   "detail": "おすすめ: マージする\n根拠: PR #1 CI 緑",
+  "recommendedChoice": "マージする",
   "reply": "マージする",
   "replyNote": "",
   "repliedAt": "2026-12-01T10:00:00Z",
@@ -63,6 +64,7 @@ cat >"$WORK/board/pr-o-r-2.json" <<'EOF'
   "ask": "進めますか？",
   "choices": ["進める", "差し戻す"],
   "detail": "おすすめ: 進める\n根拠: PR #2 確認済み",
+  "recommendedChoice": "進める",
   "reply": "差し戻す",
   "replyNote": "条件見直し",
   "repliedAt": "2026-12-02T11:00:00Z",
@@ -132,6 +134,7 @@ cat >"$WORK/board/note-late.json" <<'EOF'
   "ask": "反映しますか？",
   "choices": ["反映する", "待つ"],
   "detail": "おすすめ: 反映する\n根拠: doc チェック完了",
+  "recommendedChoice": "反映する",
   "reply": "反映する",
   "repliedAt": "2026-12-01T08:00:00Z",
   "handledAt": ""
@@ -151,6 +154,7 @@ cat >"$WORK/board/note-5.json" <<'EOF'
   "ask": "公開しますか？",
   "choices": ["公開する", "待つ"],
   "detail": "おすすめ: 公開する\n根拠: doc チェック完了",
+  "recommendedChoice": "公開する",
   "reply": "公開する",
   "repliedAt": "2026-12-03T09:00:00Z",
   "handledAt": ""
@@ -212,6 +216,7 @@ cat >"$WORK/tz-collect-board/item-tz.json" <<'EOF'
   "ask": "進めますか？",
   "choices": ["進める", "待つ"],
   "detail": "おすすめ: 進める\n根拠: doc OK",
+  "recommendedChoice": "進める",
   "reply": "進める",
   "repliedAt": "2026-12-08T20:00:00Z",
   "handledAt": "2026-12-09T01:00:00+09:00"
@@ -228,11 +233,11 @@ buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     decisions.main_insights(["--state-dir", sdir, "--json"])
 summary = json.loads(buf.getvalue())
-print(f"{rows[0]['recommended']}|{summary['total']}|{summary['unresolvedChoice']}|{len(summary['steeringExamples'])}")
+print(f"{rows[0]['recommended']}|{summary['total']}|{len(summary['steeringExamples'])}")
 PY
 )"
 check "R5-RegM4: 履歴なし項目でも repliedAt > handledAt を UTC 比較しおすすめを落とさない（そのまま採用として記録される）" \
-  "$tz_collect_out|$(outcome_counts "$WORK/tz-collect-state")" "進める|1|0|0|1|0|0|0|0|0|0"
+  "$tz_collect_out|$(outcome_counts "$WORK/tz-collect-state")" "進める|1|0|1|0|0|0|0|0"
 
 # --- 入力の検証と状態ファイルの保護
 bad_now_rc="$(python3 -B "$YT" retro insights --now "not-a-date" --json >/dev/null 2>&1; echo "$?")"
@@ -265,7 +270,7 @@ check "insights: 実在しない --since 2026-02-30 は拒否し retro-state.jso
   "${bad_since_rc}|$([ ! -e "$BAD_SINCE_STATE/retro-state.json" ] && echo nostate || echo hasstate)" \
   "2|nostate"
 
-# 10. 表記揺れ正規化照合・出題時スナップショット復元・照合できない返事の警告
+# 10. 出題時スナップショット復元
 INS_BOARD="$WORK/ins-board/items"
 INS_STATE="$WORK/ins-state"
 mkdir -p "$INS_BOARD" "$INS_STATE"
@@ -275,7 +280,8 @@ cat >"$INS_BOARD/issue-SNAP-1.json" <<'EOF'
   "column": "you",
   "state": "s1",
   "detail": "おすすめ: 案 A\n根拠: 既存実装と整合",
-  "choices": ["A：既存と同じ方式で書く", "B：新規ライブラリを入れる"]
+  "choices": ["A：既存と同じ方式で書く", "B：新規ライブラリを入れる"],
+  "recommendedChoice": "A：既存と同じ方式で書く"
 }
 EOF
 cat >"$INS_BOARD/issue-CIRC-1.json" <<'EOF'
@@ -285,12 +291,13 @@ cat >"$INS_BOARD/issue-CIRC-1.json" <<'EOF'
   "state": "s2",
   "detail": "おすすめ: ①\n根拠: 差分あり",
   "choices": ["① レビューを依頼する", "② 今は直さない"],
+  "recommendedChoice": "① レビューを依頼する",
   "reply": "① レビューを依頼する",
   "replyNote": "テスト結果も添えて",
   "repliedAt": "2026-12-10T01:00:00Z"
 }
 EOF
-# 1 回目同期: issue-SNAP-1 は未返事なのでスナップショットのみ保存、issue-CIRC-1 は丸数字表記揺れ照合＋条件付き採用で記録
+# 1 回目同期: issue-SNAP-1 は未返事なのでスナップショットのみ保存、issue-CIRC-1 は条件付き採用で記録
 python3 -B "$YT" retro insights --board "$WORK/ins-board" --state-dir "$INS_STATE" --json >/dev/null
 # 2 回目同期: issue-SNAP-1 が列移動（done）＋返事された状態で同期 -> スナップショットから recommended を復元
 cat >"$INS_BOARD/issue-SNAP-1.json" <<'EOF'
@@ -307,58 +314,33 @@ cat >"$INS_BOARD/issue-SNAP-1.json" <<'EOF'
 EOF
 python3 -B "$YT" retro insights --board "$WORK/ins-board" --state-dir "$INS_STATE" --json >/dev/null
 ins_json="$(python3 -B "$YT" retro insights --state-dir "$INS_STATE" --now "2026-12-10T12:00:00Z" --json -)"
-check "表記揺れ（案A・①）と列移動後スナップショット復元により、そのまま採用 1 件・修正して採用 1 件に分類され、照合できない返事が残らない" \
-  "$(jq -r '[.unresolvedChoice, (.steeringExamples | map(.id + ":" + .outcome) | join(","))] | join("|")' <<<"$ins_json")|$(outcome_counts "$INS_STATE")" \
-  "0|issue-CIRC-1:adopted_modified|1|1|0|0|0|0|0"
+check "列移動後もスナップショットからおすすめを復元し、そのまま採用 1 件・修正して採用 1 件に分類する" \
+  "$(jq -r '.steeringExamples | map(.id + ":" + .outcome) | join(",")' <<<"$ins_json")|$(outcome_counts "$INS_STATE")" \
+  "issue-CIRC-1:adopted_modified|1|1|0|0|0|0"
 
-# 推奨と照合できない返事があるときは、一覧から漏れていることを件数つきで知らせる
-BAD_INS_STATE="$WORK/bad-ins-state"
-mkdir -p "$BAD_INS_STATE"
-cat >"$BAD_INS_STATE/decisions-2026-12.jsonl" <<'EOF'
-{"id":"issue-U-1","repliedAt":"2026-12-10T01:00:00Z","reply":"A：方式1","replyNote":"","recommended":"","adopted":false,"title":"未解決"}
-{"id":"slack-U-2","repliedAt":"2026-12-10T02:00:00Z","reply":"やらない","replyNote":"","recommended":"","adopted":false,"title":"見送り"}
-EOF
-bad_ins_out="$(python3 -B "$YT" retro insights --state-dir "$BAD_INS_STATE" --now "2026-12-10T12:00:00Z")"
-bad_ins_json="$(python3 -B "$YT" retro insights --state-dir "$BAD_INS_STATE" --now "2026-12-10T12:00:00Z" --json)"
-check "推奨と照合できない返事があるときは、件数つきの警告を出す" \
-  "$(grep -c '推奨と照合できなかった返事が 1 件' <<<"$bad_ins_out")|$(jq -r '.unresolvedChoice' <<<"$bad_ins_json")|$(outcome_counts "$BAD_INS_STATE")" \
-  "1|1|0|0|0|1|1|0|0"
-
-# 誤爆防止＆分類精度: 英語冠詞 A、skip 実務返事、replyNote での「やらない」、issue 項目上の PR マージ承認
+# 分類精度: skip 実務返事、replyNote での「やらない」
 guard_out="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
-from yt.decisions import extract_recommendation, classify_outcome, classify_domain
-r1 = extract_recommendation("Recommended: A simple script works", ["A: 全面書き換え", "B: そのまま"])[0]
+from yt.decisions import classify_outcome
 o1 = classify_outcome({"reply": "skip していたテストを有効化する", "recommended": "", "adopted": False, "replyNote": ""})
 o2 = classify_outcome({"reply": "skip for now", "recommended": "", "adopted": False, "replyNote": ""})
 o3 = classify_outcome({"reply": "", "recommended": "", "adopted": False, "replyNote": "やらない"})
 o4 = classify_outcome({"reply": "", "recommended": "", "adopted": False, "replyNote": "ここはどう思う？"})
-d1 = classify_domain({"id": "issue-APP-10", "title": "バグ修正", "reply": "マージする", "recommended": "マージする"})
-d2 = classify_domain({"id": "issue-APP-11", "title": "Slack通知の設計", "reply": "A案", "recommended": "A案"})
-print(f"{r1}|{o1}|{o2}|{o3}|{o4}|{d1}|{d2}")
+print(f"{o1}|{o2}|{o3}|{o4}")
 PY
 )"
-check "英語冠詞 A・skip 実務返事・replyNote 見送り・issue 上の PR マージ/Slack 題名分類が正確" "$guard_out" "|unresolved_choice|deferred|deferred|freeform|pr_merge|issue_triage"
+check "skip 実務返事・replyNote 見送り・自由記述の分類が正確" "$guard_out" "no_recommendation|deferred|deferred|freeform"
 
-# 11. 実運用回帰: extract_recommendation 多段照合・freeform 分離・連打統合（別 askVersion は非統合）
+# 11. 実運用回帰: freeform 分離・連打統合（別 askVersion は非統合）
 REGR_CHECK="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK" "$YT" <<'PY'
-import json, os, subprocess, sys
-from yt.decisions import extract_recommendation, coalesce_replies, classify_outcome
+import sys
+from yt.decisions import coalesce_replies, classify_outcome
 
 work, yt = sys.argv[1], sys.argv[2]
-
-# (a) extract_recommendation 上流 recommendedChoice 優先・基本照合 & 5値ステータス
-assert extract_recommendation("おすすめ: draft を外す", ["draft を外す（窓口が外す）", "自分で外した"]) == ("draft を外す（窓口が外す）", "resolved")
-assert extract_recommendation("おすすめ: A 見送り", ["A 見送りのまま", "B 確認を足す"]) == ("A 見送りのまま", "resolved")
-assert extract_recommendation("おすすめ: A は②", ["A①: 案1", "A②: 案2", "B: 案3"]) == ("A②: 案2", "resolved")
-assert extract_recommendation("おすすめ: Approve する", ["Approve を投稿する", "自分で投稿する", "Approve しない"], recommended_choice="Approve を投稿する") == ("Approve を投稿する", "resolved")
-assert extract_recommendation("おすすめ: なし（判断材料不足）", ["起票する", "待つ"]) == ("", "explicit_none")
-assert extract_recommendation("手順の確認をお願いします。", ["完了した", "未完了"]) == ("", "absent")
-assert extract_recommendation("おすすめ: plan を承認する", ["plan の承認を押した"]) == ("plan の承認を押した", "resolved")
 
 # (b) 選択肢未選択の自由入力（ログ貼り付け・相談）は rejected でなく freeform
 assert classify_outcome({"reply": "", "replyNote": "$ terraform output ...", "recommended": "A", "choices": ["A", "B"]}) == "freeform"
 assert classify_outcome({"reply": "", "replyNote": "やらない", "recommended": "A", "choices": ["A", "B"]}) == "deferred"
-assert classify_outcome({"reply": "完了した", "replyNote": "", "recommended": "", "recommendedStatus": "absent", "choices": ["完了した"]}) == "no_recommendation"
+assert classify_outcome({"reply": "完了した", "replyNote": "", "recommended": "", "choices": ["完了した"]}) == "no_recommendation"
 
 # (c) 連打重複統合（同一 id・同一質問の短時間再保存を 1 件化し、別 askVersion は潰さない）
 coal = coalesce_replies([
@@ -375,23 +357,23 @@ assert len(coal_diff_av) == 2
 print("ALL_OK")
 PY
 )"
-check "実運用回帰（多段照合・freeform分離・連打統合）がすべて通る" "$REGR_CHECK" "ALL_OK"
+check "実運用回帰（freeform分離・連打統合）がすべて通る" "$REGR_CHECK" "ALL_OK"
 
 # --- yt retro watch（ガードレール・文書ルールの台帳） ---
 WSTATE="$WORK/watch-state"
 mkdir -p "$WSTATE"
 cat >"$WSTATE/decisions-2026-12.jsonl" <<'EOF'
-{"id":"pr-acme-1","title":"DB マイグレーション","repliedAt":"2026-12-10T01:00:00Z","recommended":"マージする","reply":"人のレビューを待つ","replyNote":"","adopted":false,"choices":["マージする","人のレビューを待つ"],"domain":"pr_merge"}
-{"id":"pr-acme-2","title":"通常バグ修正","repliedAt":"2026-12-12T02:00:00Z","recommended":"マージする","reply":"マージする","replyNote":"","adopted":true,"choices":["マージする","待つ"],"domain":"pr_merge"}
+{"id":"pr-acme-1","title":"DB マイグレーション","repliedAt":"2026-12-10T01:00:00Z","recommended":"マージする","reply":"人のレビューを待つ","replyNote":"","adopted":false,"choices":["マージする","人のレビューを待つ"]}
+{"id":"pr-acme-2","title":"通常バグ修正","repliedAt":"2026-12-12T02:00:00Z","recommended":"マージする","reply":"マージする","replyNote":"","adopted":true,"choices":["マージする","待つ"]}
 EOF
 
 w_regex="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id old-rx --label "正規表現の監視" --signal watch --since 2026-12-12 2>&1; echo "exit=$?")"
 check "watch add: manual / stop-log:<hook> 以外の --signal は exit 2 で拒否する" "$(grep -c 'exit=2' <<<"$w_regex")" "1"
 
 # --signal 省略時は manual（機械計測なしの台帳）で登録する
-w_ok="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id db-mig --label "DBマイグレーション差し戻し" --since 2026-12-12 --domain pr_merge --target ".github/workflows/ci.yml")"
+w_ok="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id db-mig --label "DBマイグレーション差し戻し" --since 2026-12-12 --target ".github/workflows/ci.yml")"
 check "watch add: --signal 省略時は manual で登録し、正規表現の欄を持たない" \
-  "$(jq -r '"\(.id)|\(.signal)|\(.domain)|\(.target)|\(has("match"))"' <<<"$w_ok")" "db-mig|manual|pr_merge|.github/workflows/ci.yml|false"
+  "$(jq -r '"\(.id)|\(.signal)|\(.target)|\(has("match"))"' <<<"$w_ok")" "db-mig|manual|.github/workflows/ci.yml|false"
 w_dup="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id db-mig --label "重複" --since 2026-12-12 2>&1; echo "exit=$?")"
 check "watch add: 同じ id の二重登録は exit 2 で拒否する" "$(grep -c 'exit=2' <<<"$w_dup")" "1"
 
@@ -400,8 +382,8 @@ python3 -B "$YT" retro insights --state-dir "$WSTATE" --update-cursor >/dev/null
 check "watch list: insights --update-cursor 後も watches が保持される" \
   "$(python3 -B "$YT" retro watch list --state-dir "$WSTATE" --json | jq -r '.[0].id')" "db-mig"
 
-w_ins="$(python3 -B "$YT" retro insights --state-dir "$WSTATE" --since 2026-12-12 --json -)"
-w_md="$(python3 -B "$YT" retro insights --state-dir "$WSTATE" --since 2026-12-12)"
+w_ins="$(python3 -B "$YT" retro insights --state-dir "$WSTATE" --since 2026-12-12 --tz Z --json -)"
+w_md="$(python3 -B "$YT" retro insights --state-dir "$WSTATE" --since 2026-12-12 --tz Z)"
 check "watch insights: manual は機械計測なし（unknown）の手動点検対象として出る" \
   "$(jq -r '.watches[0] | "\(.id)|\(.signal)|\(.evaluation)"' <<<"$w_ins")|$(grep -c '⏳ `db-mig`' <<<"$w_md")" \
   "db-mig|manual|unknown|1"
@@ -422,9 +404,6 @@ mkdir -p "$BROKEN_WSTATE"
 echo "{broken" >"$BROKEN_WSTATE/retro-state.json"
 w_broken="$(python3 -B "$YT" retro watch close db-mig --state-dir "$BROKEN_WSTATE" 2>&1; echo "exit=$?")"
 check "watch close: 破損 retro-state.json ではトレースバックせず exit 1 で止める" "$(grep -c 'exit=1' <<<"$w_broken")" "1"
-
-wb_dom="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id bad-dom --label "typo" --domain pr-merge --since 2026-12-12 2>&1; echo "exit=$?")"
-check "watch add: 未知の --domain は exit 2 で拒否する" "$(grep -c 'exit=2' <<<"$wb_dom")" "1"
 
 # v7 以前に登録された正規表現の監視（signal 欄なし・match あり）が残っていても、落ちずに台帳として出す
 WLEGACY="$WORK/watch-legacy-state"
@@ -448,17 +427,17 @@ check "watch list: v7 以前の正規表現の監視（signal=watch）は manual
 WBUG="$WORK/watch-bug-state"
 mkdir -p "$WBUG"
 cat >"$WBUG/decisions-2026-12.jsonl" <<'EOF'
-{"id":"pr-b1","title":"CodeRabbit review wait","repliedAt":"2026-12-10T01:00:00Z","recommended":"Wait for CodeRabbit","reply":"Run review now","replyNote":"","adopted":false,"choices":["Wait for CodeRabbit","Run review now"],"domain":"pr_review"}
-{"id":"pr-b2","title":"coderabbit lowercase recurrence","repliedAt":"2026-12-12T02:00:00Z","recommended":"Wait for coderabbit","reply":"Run review now","replyNote":"","adopted":false,"choices":["Wait for coderabbit","Run review now"],"domain":"pr_review"}
-{"id":"pr-b3","title":"CodeRabbit adopted with URL note","repliedAt":"2026-12-12T03:00:00Z","recommended":"Run CodeRabbit","reply":"Run CodeRabbit","replyNote":"https://example.com/comment/1","adopted":true,"choices":["Run CodeRabbit","Skip"],"domain":"pr_review"}
-{"id":"pr-b4","title":"Future release check","repliedAt":"2026-12-15T10:00:00Z","recommended":"Announce","reply":"Skip","replyNote":"","adopted":false,"choices":["Announce","Skip"],"domain":"pr_merge"}
+{"id":"pr-b1","title":"CodeRabbit review wait","repliedAt":"2026-12-10T01:00:00Z","recommended":"Wait for CodeRabbit","reply":"Run review now","replyNote":"","adopted":false,"choices":["Wait for CodeRabbit","Run review now"]}
+{"id":"pr-b2","title":"coderabbit lowercase recurrence","repliedAt":"2026-12-12T02:00:00Z","recommended":"Wait for coderabbit","reply":"Run review now","replyNote":"","adopted":false,"choices":["Wait for coderabbit","Run review now"]}
+{"id":"pr-b3","title":"CodeRabbit adopted with URL note","repliedAt":"2026-12-12T03:00:00Z","recommended":"Run CodeRabbit","reply":"Run CodeRabbit","replyNote":"https://example.com/comment/1","adopted":true,"choices":["Run CodeRabbit","Skip"]}
+{"id":"pr-b4","title":"Future release check","repliedAt":"2026-12-15T10:00:00Z","recommended":"Announce","reply":"Skip","replyNote":"","adopted":false,"choices":["Announce","Skip"]}
 EOF
 wb_now="$(python3 -B "$YT" retro insights --state-dir "$WBUG" --now "2026-12-12T06:00:00Z" --json -)"
 check "insights --now: 指定時刻より未来のレコードを対象と読む一覧の両方から除外する" \
   "$(jq -r '"\(.total)|\(.steeringExamples | map(.id) | join(","))"' <<<"$wb_now")" \
   "3|pr-b1,pr-b2,pr-b3"
 
-# --- Issue #144: classify_stop_reason・結果 7 種の分類・docs/output-usage.md 契約テスト ---
+# --- Issue #144: 結果 6 種の分類・docs/output-usage.md 契約テスト ---
 p2_res="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$ROOT" "$WORK" <<'PY'
 import json, os, re, subprocess, sys
 root, work = sys.argv[1], sys.argv[2]
@@ -466,22 +445,13 @@ from yt import decisions as d
 
 errs = []
 
-# 1. classify_stop_reason: 保存済み routine を短絡せず下限ガードを適用
-if d.classify_stop_reason({"id": "x1", "stopReason": "routine", "reply": "prod apply", "recommended": "prod apply"}) != "irreversible":
-    errs.append("stop-reason-prod-apply")
-if d.classify_stop_reason({"id": "x1b", "stopReason": "routine", "reply": "staging環境に反映", "recommended": "staging環境に反映"}) != "irreversible":
-    errs.append("stop-reason-ja-adjacent")
-if d.classify_stop_reason({"id": "x2", "stopReason": "routine", "reply": "reproduce apply", "recommended": "reproduce apply"}) != "routine":
-    errs.append("stop-reason-word-boundary")
-
-# 2. outcome 7 種 enum 全網羅
+# 2. outcome 6 種 enum 全網羅
 enum_cases = {
     "adopted_clean": {"reply": "A", "recommended": "A", "adopted": True},
     "adopted_modified": {"reply": "A", "recommended": "A", "adopted": True, "replyNote": "条件付き"},
     "rejected": {"reply": "B", "recommended": "A", "adopted": False},
     "deferred": {"reply": "やらない", "recommended": "A", "adopted": False},
-    "unresolved_choice": {"reply": "A", "recommended": "", "choices": ["A", "B"]},
-    "no_recommendation": {"reply": "A", "recommended": "", "recommendedStatus": "explicit_none"},
+    "no_recommendation": {"reply": "A", "recommended": "", "choices": ["A", "B"]},
     "freeform": {"reply": "", "replyNote": "相談メモ"},
 }
 for want, row in enum_cases.items():
@@ -493,14 +463,14 @@ for want, row in enum_cases.items():
 if d.classify_outcome({"reply": "やらない", "recommended": "やらない", "adopted": True}) != "adopted_clean":
     errs.append("defer-rec-adopted")
 
-# 3. 4 種の返事（そのまま採用・照合できず・推奨なし・自由記述）の分類と、insights の --json / --json - の一致
+# 3. 返事（そのまま採用・推奨なし・自由記述）の分類と、insights の --json / --json - の一致
 cdir = os.path.join(work, "contract-state")
 os.makedirs(cdir, exist_ok=True)
 rows_421 = [
-    {"schemaVersion": 2, "id": "pr-c-1", "repliedAt": "2026-12-01T01:00:00Z", "reply": "マージする", "replyNote": "", "recommended": "マージする", "adopted": True, "title": "PR 1", "url": "https://github.com/acme/app/pull/1", "choices": ["マージする", "待つ"], "domain": "pr_merge", "stopReason": "irreversible", "recommendedStatus": "resolved"},
-    {"schemaVersion": 2, "id": "pr-c-2", "repliedAt": "2026-12-01T02:00:00Z", "reply": "確認した", "replyNote": "", "recommended": "", "adopted": False, "title": "PR 2", "url": "https://github.com/acme/app/pull/2", "choices": ["確認した", "待つ"], "domain": "pr_merge", "stopReason": "irreversible", "recommendedStatus": "unmatched"},
-    {"schemaVersion": 2, "id": "pr-c-3", "repliedAt": "2026-12-01T03:00:00Z", "reply": "承知", "replyNote": "", "recommended": "", "adopted": False, "title": "PR 3", "url": "https://github.com/acme/app/pull/3", "choices": ["承知"], "domain": "pr_merge", "stopReason": "irreversible", "recommendedStatus": "explicit_none"},
-    {"schemaVersion": 2, "id": "pr-c-4", "repliedAt": "2026-12-01T04:00:00Z", "reply": "", "replyNote": "メモだけ", "recommended": "", "adopted": False, "title": "PR 4", "url": "https://github.com/acme/app/pull/4", "domain": "pr_merge", "stopReason": "irreversible", "recommendedStatus": "no_recommendation"},
+    {"schemaVersion": 2, "id": "pr-c-1", "repliedAt": "2026-12-01T01:00:00Z", "reply": "マージする", "replyNote": "", "recommended": "マージする", "adopted": True, "title": "PR 1", "url": "https://github.com/acme/app/pull/1", "choices": ["マージする", "待つ"], "stopReason": "irreversible", "recommendedStatus": "resolved"},
+    {"schemaVersion": 2, "id": "pr-c-2", "repliedAt": "2026-12-01T02:00:00Z", "reply": "確認した", "replyNote": "", "recommended": "", "adopted": False, "title": "PR 2", "url": "https://github.com/acme/app/pull/2", "choices": ["確認した", "待つ"], "stopReason": "irreversible", "recommendedStatus": "unmatched"},
+    {"schemaVersion": 2, "id": "pr-c-3", "repliedAt": "2026-12-01T03:00:00Z", "reply": "承知", "replyNote": "", "recommended": "", "adopted": False, "title": "PR 3", "url": "https://github.com/acme/app/pull/3", "choices": ["承知"], "stopReason": "irreversible", "recommendedStatus": "explicit_none"},
+    {"schemaVersion": 2, "id": "pr-c-4", "repliedAt": "2026-12-01T04:00:00Z", "reply": "", "replyNote": "メモだけ", "recommended": "", "adopted": False, "title": "PR 4", "url": "https://github.com/acme/app/pull/4", "stopReason": "irreversible", "recommendedStatus": "no_recommendation"},
 ]
 with open(os.path.join(cdir, "decisions-2026-12.jsonl"), "w", encoding="utf-8") as f:
     for r in rows_421:
@@ -512,14 +482,14 @@ ins_j = json.loads(subprocess.check_output([sys.executable, "-B", yt, "retro", "
 ins_md = subprocess.check_output([sys.executable, "-B", yt, "retro", "insights", "--state-dir", cdir], text=True)
 
 got_outcomes = [d.classify_outcome(r) for r in d.load_decisions(cdir)]
-if got_outcomes != ["adopted_clean", "unresolved_choice", "no_recommendation", "freeform"]:
+if got_outcomes != ["adopted_clean", "no_recommendation", "no_recommendation", "freeform"]:
     errs.append(f"outcomes-4-mismatch:{got_outcomes}")
 if sum_j != ins_j:
     errs.append("json-dash-mismatch")
-if (ins_j["total"], ins_j["unresolvedChoice"], [e["id"] for e in ins_j["steeringExamples"]]) != (4, 1, ["pr-c-4"]):
-    errs.append(f"insights-4-mismatch:{ins_j['total']},{ins_j['unresolvedChoice']},{ins_j['steeringExamples']}")
-if "推奨と照合できなかった返事が 1 件" not in ins_md or "pr-c-4" not in ins_md:
-    errs.append("missing-unresolved-warning-or-reading-row")
+if (ins_j["total"], [e["id"] for e in ins_j["steeringExamples"]]) != (4, ["pr-c-4"]):
+    errs.append(f"insights-4-mismatch:{ins_j['total']},{ins_j['steeringExamples']}")
+if "pr-c-4" not in ins_md:
+    errs.append("missing-reading-row")
 
 # 4. 見送り推奨への同意は、そのまま採用として読む一覧に入らない
 ddir = os.path.join(work, "defer-agree-state")
@@ -527,7 +497,7 @@ os.makedirs(ddir, exist_ok=True)
 with open(os.path.join(ddir, "decisions-2026-12.jsonl"), "w", encoding="utf-8") as f:
     f.write(json.dumps({"schemaVersion": 2, "id": "slack-d-1", "repliedAt": "2026-12-01T01:00:00Z", "reply": "やらない", "replyNote": "", "recommended": "やらない", "adopted": True, "title": "見送り推奨", "choices": ["やる", "やらない"]}, ensure_ascii=False) + "\n")
 ds = json.loads(subprocess.check_output([sys.executable, "-B", yt, "retro", "insights", "--state-dir", ddir, "--json"], text=True))
-if ds["total"] != 1 or ds["steeringExamples"] or ds["unresolvedChoice"] != 0:
+if ds["total"] != 1 or ds["steeringExamples"]:
     errs.append(f"defer-agree-mismatch:{ds}")
 
 # 6. docs/output-usage.md JSON コードブロックのキー集合契約テスト
@@ -552,7 +522,7 @@ bdir = os.path.join(work, "contract-board")
 s2dir = os.path.join(work, "contract-sync-state")
 os.makedirs(bdir, exist_ok=True)
 with open(os.path.join(bdir, "pr-acme-payments-42.json"), "w", encoding="utf-8") as f:
-    json.dump({"title": "t", "url": "https://github.com/acme/payments/pull/42", "column": "you", "state": "abc", "detail": "おすすめ: マージする", "choices": ["マージする", "人のレビューを頼む"], "reply": "マージする", "replyNote": "", "repliedAt": "2026-12-09T01:00:00Z"}, f)
+    json.dump({"title": "t", "url": "https://github.com/acme/payments/pull/42", "column": "you", "state": "abc", "detail": "おすすめ: マージする", "choices": ["マージする", "人のレビューを頼む"], "recommendedChoice": "マージする", "reply": "マージする", "replyNote": "", "repliedAt": "2026-12-09T01:00:00Z"}, f)
 d.sync_board_decisions([bdir], out_dir=s2dir)
 actual_dec = json.loads(open(os.path.join(s2dir, "decisions-2026-12.jsonl"), encoding="utf-8").readline())
 actual_dec_keys = set(actual_dec.keys()) - {"detail", "askVersion", "replyId"}  # 任意オプショナル欄
@@ -576,65 +546,44 @@ if av_rec.get("recommended") != "" or av_rec.get("replyId") != "r_old_1" or av_r
 print("errs=" + (",".join(errs) if errs else "none"))
 PY
 )"
-check "Issue#144: stopReason下限・7種enum・4 種の返事の分類・docs JSON契約がすべて成立する" "$p2_res" "errs=none"
-
-# v3.4.0 (AC 3-2/3-3): 証跡 URL のみの replyNote は、そのまま採用として扱い、読む一覧に入れない
-TR_STATE="$WORK/v340-trend-state"
-mkdir -p "$TR_STATE" "$WORK/v340-ev-cfg"
-cat >"$WORK/v340-ev-cfg/config.json" <<'EOF'
-{
-  "boardUrl": "https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001",
-  "approvalEvidenceUrlPrefixes": ["https://chat.example.com/archives/C01/p"]
-}
-EOF
-cat >"$TR_STATE/decisions-2026-12.jsonl" <<'EOF'
-{"id":"pr-acme-app-1","url":"https://github.com/acme/app/pull/1","repliedAt":"2026-12-03T10:00:00Z","recommended":"マージする","reply":"マージする","replyNote":"","adopted":true,"choices":["マージする","待つ"],"schemaVersion":2}
-{"id":"pr-acme-app-2","url":"https://github.com/acme/app/pull/2","repliedAt":"2026-12-04T10:00:00Z","recommended":"マージする","reply":"待つ","replyNote":"先に確認","adopted":false,"choices":["マージする","待つ"],"schemaVersion":2}
-{"id":"pr-acme-app-3","url":"https://github.com/acme/app/pull/3","repliedAt":"2026-12-11T10:00:00Z","recommended":"マージする","reply":"マージする","replyNote":"https://chat.example.com/archives/C01/p1797247847662489","adopted":true,"choices":["マージする","待つ"],"schemaVersion":2}
-{"id":"pr-acme-app-4","url":"https://github.com/acme/app/pull/4","repliedAt":"2026-12-12T10:00:00Z","recommended":"マージする","reply":"マージする","replyNote":"","adopted":true,"choices":["マージする","待つ"],"schemaVersion":2}
-EOF
-tr_json="$(YOUR_TURN_CONFIG="$WORK/v340-ev-cfg/config.json" python3 -B "$YT" retro insights --state-dir "$TR_STATE" --since 2026-12-08 --now 2026-12-14T12:00:00Z --json -)"
-check "v3.4.0: 証跡 URL のみの replyNote は、そのまま採用に分類され、読む一覧に入らない" \
-  "$(jq -r '[.total, (.steeringExamples | length)] | join("|")' <<<"$tr_json")|$(YOUR_TURN_CONFIG="$WORK/v340-ev-cfg/config.json" outcome_counts "$TR_STATE" "2026-12-08T00:00:00Z")" \
-  "2|0|2|0|0|0|0|0|0"
+check "Issue#144: 6種enum・返事の分類・docs JSON契約がすべて成立する" "$p2_res" "errs=none"
 
 
-# v5.0.0: 上流 domain/stopReason(scope)、yt retro record のボード返事との分離、watch --signal stop-log/manual
+# v5.0.0: 上流 stopReason(scope)、yt retro record のボード返事との分離、watch --signal stop-log/manual
 V5_BOARD="$WORK/v5-board"
 V5_STATE="$WORK/v5-state"
 V5_STOPLOG="$WORK/v5-stop-log.jsonl"
 mkdir -p "$V5_BOARD" "$V5_STATE"
 cat >"$V5_BOARD/rel-acme-1.json" <<'EOF'
 {"title":"段階範囲の切り分け","url":"https://github.com/acme/app/issues/99","column":"done","replies":[
-  {"replyId":"r1","askVersion":"av1","repliedAt":"2026-12-16T01:00:00Z","reply":"やり直す","replyNote":"先に既存範囲だけ切る","state":"s1","detail":"おすすめ: 一括で進める","choices":["一括で進める","やり直す"],"domain":"design_policy","stopReason":"scope"},
-  {"replyId":"r2","askVersion":"av2","repliedAt":"2026-12-16T02:00:00Z","reply":"一括で進める","replyNote":"","state":"s2","detail":"おすすめ: 一括で進める","choices":["一括で進める","やり直す"],"domain":"design_policy","stopReason":"scope"}
+  {"replyId":"r1","askVersion":"av1","repliedAt":"2026-12-16T01:00:00Z","reply":"やり直す","replyNote":"先に既存範囲だけ切る","state":"s1","detail":"おすすめ: 一括で進める","choices":["一括で進める","やり直す"],"recommendedChoice":"一括で進める","stopReason":"scope"},
+  {"replyId":"r2","askVersion":"av2","repliedAt":"2026-12-16T02:00:00Z","reply":"一括で進める","replyNote":"","state":"s2","detail":"おすすめ: 一括で進める","choices":["一括で進める","やり直す"],"recommendedChoice":"一括で進める","stopReason":"scope"}
 ]}
 EOF
 for i in $(seq 1 10); do
   idx="$(printf '%02d' "$i")"
   cat >"$V5_BOARD/issue-rt-${idx}.json" <<EOF
 {"title":"定型トリアージ ${idx}","url":"https://github.com/acme/app/issues/${i}","column":"done","replies":[
-  {"replyId":"rt${idx}","askVersion":"avrt${idx}","repliedAt":"2026-12-16T03:${idx}:00Z","reply":"着手する","replyNote":"","state":"","detail":"おすすめ: 着手する","choices":["着手する","見送る"],"domain":"issue_triage","stopReason":"routine"}
+  {"replyId":"rt${idx}","askVersion":"avrt${idx}","repliedAt":"2026-12-16T03:${idx}:00Z","reply":"着手する","replyNote":"","state":"","detail":"おすすめ: 着手する","choices":["着手する","見送る"],"recommendedChoice":"着手する","stopReason":"routine"}
 ]}
 EOF
 done
 python3 -B "$YT" retro insights --board "$V5_BOARD" --state-dir "$V5_STATE" --json >/dev/null
 ins_before_fail="$(python3 -B "$YT" retro insights --state-dir "$V5_STATE" --now 2026-12-17T00:00:00Z --json -)"
-check "v5.0.0: 上流 domain/stopReason(scope) が記録され、別案を選んだ返事が領域つきで読む一覧に出る" \
-  "$(jq -r '[.total, (.steeringExamples | map("\(.id):\(.domain):\(.stopReason):\(.outcome)") | join(","))] | join("|")' <<<"$ins_before_fail")" \
-  "12|rel-acme-1:design_policy:scope:rejected"
+check "v5.0.0: 上流 stopReason(scope) が記録され、別案を選んだ返事が読む一覧に出る" \
+  "$(jq -r '[.total, (.steeringExamples | map("\(.id):\(.stopReason):\(.outcome)") | join(","))] | join("|")' <<<"$ins_before_fail")" \
+  "12|rel-acme-1:scope:rejected"
 
-# yt retro record で agreed / failed_autonomy (--domain 省略でも Issue URL から issue_triage へ分類) / other_decision を追記
-python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind agreed --title "API は v2 パスに切る" --domain design_policy --stop-reason policy --at "2026-12-16T04:00:00Z" >/dev/null
+# yt retro record で agreed / failed_autonomy / other_decision を追記
+python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind agreed --title "API は v2 パスに切る" --stop-reason policy --at "2026-12-16T04:00:00Z" >/dev/null
 python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind failed_autonomy --title "担当 Issue を誤って自動クローズしかけた" --url "https://github.com/acme/app/issues/77" --stop-reason routine --source retro --at "2026-12-10T04:05:00Z" >/dev/null
-python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind other_decision --title "監視しきい値を 5% に維持" --domain other --at "2026-12-16T04:10:00Z" >/dev/null
+python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind other_decision --title "監視しきい値を 5% に維持" --at "2026-12-16T04:10:00Z" >/dev/null
 
 sum_after_rec="$(python3 -B "$YT" retro insights --state-dir "$V5_STATE" --json)"
-ins_after_rec="$(STOP_LOG_FILE="$V5_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V5_STATE" --now 2026-12-17T00:00:00Z --json -)"
-ins_since_rec="$(STOP_LOG_FILE="$V5_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V5_STATE" --since 2026-12-15 --now 2026-12-17T00:00:00Z --json -)"
-check "v5.0.0: retro record の 3 種はボードの返事の件数に混ざらず、--domain 省略+Issue URL の failed_autonomy は issue_triage に分類され、--since より前の記録は対象外になる" \
-  "$(jq -r '[.total, (.steeringExamples | length), .nonBoard.total, .nonBoard.agreed, .nonBoard.failedAutonomy, .nonBoard.otherDecision] | join("|")' <<<"$sum_after_rec")|$(jq -r '.nonBoard.items | map(select(.kind == "failed_autonomy"))[0].domain' <<<"$ins_after_rec")|$(jq -r '[.nonBoard.total, .nonBoard.failedAutonomy] | join("|")' <<<"$ins_since_rec")" \
-  "12|1|3|1|1|1|issue_triage|2|0"
+ins_since_rec="$(STOP_LOG_FILE="$V5_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V5_STATE" --since 2026-12-15 --tz Z --now 2026-12-17T00:00:00Z --json -)"
+check "v5.0.0: retro record の 3 種はボードの返事の件数に混ざらず、--since より前の記録は対象外になる" \
+  "$(jq -r '[.total, (.steeringExamples | length), .nonBoard.total, .nonBoard.agreed, .nonBoard.failedAutonomy, .nonBoard.otherDecision] | join("|")' <<<"$sum_after_rec")|$(jq -r '[.nonBoard.total, .nonBoard.failedAutonomy] | join("|")' <<<"$ins_since_rec")" \
+  "12|1|3|1|1|1|2|0"
 
 # stop-log 未作成時は stop-log:<hook> が廃止候補 (zeroFire=true) にならず unknown になる
 python3 -B "$YT" retro watch add --state-dir "$V5_STATE" --id w-hook-active --label "公開漏れ検査" --signal "stop-log:public-post-guard" --target "hooks/public-post-guard.py" --since 2026-12-16 >/dev/null
@@ -720,7 +669,7 @@ v502_sum="$(python3 -B "$YT" retro insights --state-dir "$V502_STATE" --since 20
 v502_ins="$(STOP_LOG_FILE="$V502_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V502_STATE" --now 2026-12-19T00:00:00Z --json -)"
 check "v5.0.2: Undo 済み返事（別案）が記録から消え、stop-log:board-guard が your-turn:board-guard を数え、--tz +09:00 が効く" \
   "$(jq -r '[.total, (.steeringExamples | length)] | join("|")' <<<"$v502_sum")|$(outcome_counts "$V502_STATE")|$(jq -r '.watches[0] | "\(.signal)|\(.fireCount)|\(.zeroFire)"' <<<"$v502_ins")" \
-  "3|0|1|0|0|2|0|0|0|stop-log:your-turn:board-guard|1|false"
+  "3|0|1|0|0|2|0|0|stop-log:your-turn:board-guard|1|false"
 
 # Undo 前の古いボード書き出しを再同期しても Undo 済み返事が復活しない
 V502_STALE="$WORK/v502-stale-board"
@@ -744,100 +693,17 @@ EOF
 v502_after_stale="$(python3 -B "$YT" retro insights --board "$V502_STALE" --state-dir "$V502_STATE" --since 2026-12-19 --tz +09:00 --json)"
 check "v5.0.2: Undo 前の古いボード書き出しを再同期しても取消済み返事が復活しない" \
   "$(jq -r '[.synced, .total, (.steeringExamples | length)] | join("|")' <<<"$v502_after_stale")|$(outcome_counts "$V502_STATE")" \
-  "0|3|0|1|0|0|2|0|0|0"
+  "0|3|0|1|0|0|2|0|0"
 
-# --- v5.0.3: domain 下限強制(pr_merge×routine→irreversible)、retro record 同日重複防止 ---
-V503_BOARD="$WORK/v503-board/items"
+# --- v5.0.3: retro record 同日重複防止 ---
 V503_STATE="$WORK/v503-state"
-mkdir -p "$V503_BOARD" "$V503_STATE"
-for i in $(seq 1 10); do
-  cat >"$V503_BOARD/pr-acme-app-${i}.json" <<EOF
-{
-  "title": "PR #${i}",
-  "column": "done",
-  "url": "https://github.com/acme/app/pull/${i}",
-  "domain": "pr_merge",
-  "stopReason": "routine",
-  "detail": "おすすめ: マージする\n根拠: PR #${i}\n読んだもの: https://github.com/acme/app/pull/${i}",
-  "choices": ["マージする", "やらない"],
-  "recommendedChoice": "マージする",
-  "reply": "マージする",
-  "replyId": "rid-m-${i}",
-  "repliedAt": "2026-12-18T10:$(printf '%02d' "$i"):00Z",
-  "handledAt": "2026-12-18T10:$(printf '%02d' "$i"):00Z",
-  "replies": [{"replyId": "rid-m-${i}", "repliedAt": "2026-12-18T10:$(printf '%02d' "$i"):00Z", "reply": "マージする", "recommendedChoice": "マージする", "domain": "pr_merge", "stopReason": "routine"}]
-}
-EOF
-done
-cat >"$V503_BOARD/issue-defer-same.json" <<'EOF'
-{
-  "title": "単一保留案件",
-  "column": "you",
-  "domain": "issue_triage",
-  "stopReason": "routine",
-  "detail": "おすすめ: 進める\n根拠: #1",
-  "choices": ["進める", "やらない"],
-  "recommendedChoice": "進める",
-  "reply": "あとで",
-  "repliedAt": "2026-12-18T12:05:00Z",
-  "handledAt": "",
-  "replies": [
-    {"replyId": "rid-d1", "repliedAt": "2026-12-18T12:00:00Z", "reply": "あとで", "recommendedChoice": "進める", "domain": "issue_triage", "stopReason": "routine"},
-    {"replyId": "rid-d2", "repliedAt": "2026-12-18T12:05:00Z", "reply": "あとで", "recommendedChoice": "進める", "domain": "issue_triage", "stopReason": "routine"}
-  ]
-}
-EOF
-cat >"$V503_BOARD/pr-watch-seed.json" <<'EOF'
-{
-  "title": "Watch 種項目 magic-watch-token",
-  "column": "you",
-  "domain": "pr_review",
-  "stopReason": "external",
-  "detail": "おすすめ: 承認する\n根拠: #1",
-  "choices": ["承認する", "差し戻す"],
-  "recommendedChoice": "承認する",
-  "reply": "差し戻す",
-  "repliedAt": "2026-12-17T13:00:00Z",
-  "handledAt": "",
-  "replies": [
-    {"replyId": "rid-ws1", "repliedAt": "2026-12-17T13:00:00Z", "reply": "差し戻す", "choices": ["承認する", "差し戻す"], "recommendedChoice": "承認する", "domain": "pr_review", "stopReason": "external"}
-  ]
-}
-EOF
-python3 -B "$YT" retro insights --board "$WORK/v503-board" --state-dir "$V503_STATE" --json >/dev/null
-cat >"$V503_BOARD/pr-watch-seed.json" <<'EOF'
-{
-  "title": "Watch 種項目 magic-watch-token",
-  "column": "you",
-  "domain": "pr_review",
-  "stopReason": "external",
-  "detail": "おすすめ: 承認する\n根拠: #1",
-  "choices": ["承認する", "差し戻す"],
-  "recommendedChoice": "承認する",
-  "reply": "差し戻す",
-  "repliedAt": "2026-12-18T13:00:00Z",
-  "handledAt": "",
-  "replies": [
-    {"replyId": "rid-ws1", "repliedAt": "2026-12-17T13:00:00Z", "reply": "差し戻す", "choices": ["承認する", "差し戻す"], "recommendedChoice": "承認する", "domain": "pr_review", "stopReason": "external"},
-    {"replyId": "rid-ws2", "repliedAt": "2026-12-18T13:00:00Z", "reply": "差し戻す", "choices": ["承認する", "差し戻す"], "recommendedChoice": "承認する", "domain": "pr_review", "stopReason": "external"}
-  ]
-}
-EOF
-python3 -B "$YT" retro insights --board "$WORK/v503-board" --state-dir "$V503_STATE" --json >/dev/null
-rec1="$(python3 -B "$YT" retro record --state-dir "$V503_STATE" --kind failed_autonomy --title "同一日重複テスト" --domain issue_triage --at 2026-12-18T14:00:00Z)"
-rec2="$(python3 -B "$YT" retro record --state-dir "$V503_STATE" --kind failed_autonomy --title "同一日重複テスト" --domain issue_triage --at 2026-12-18T15:00:00Z)"
-rec3="$(python3 -B "$YT" retro record --state-dir "$V503_STATE" --kind failed_autonomy --title "同一日重複テスト" --domain pr_review --at 2026-12-18T15:05:00Z)"
-v503_sr="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$V503_STATE" <<'PY'
-import sys
-from yt import decisions
-
-rows = [r for r in decisions.load_decisions(sys.argv[1]) if str(r.get("id") or "").startswith("pr-acme-app-")]
-print(f"{len(rows)}|{','.join(sorted({decisions.classify_stop_reason(r) for r in rows}))}")
-PY
-)"
-check "v5.0.3: pr_merge×routine は irreversible に昇格して読まれ、retro record は同日同領域の重複だけを抑止し別領域は記録する" \
-  "${v503_sr}|$(jq -r '.appended' <<<"$rec1")|$(jq -r '.appended' <<<"$rec2")|$(jq -r '.appended' <<<"$rec3")" \
-  "10|irreversible|true|false|true"
+mkdir -p "$V503_STATE"
+rec1="$(python3 -B "$YT" retro record --state-dir "$V503_STATE" --kind failed_autonomy --title "同一日重複テスト" --at 2026-12-18T14:00:00Z)"
+rec2="$(python3 -B "$YT" retro record --state-dir "$V503_STATE" --kind failed_autonomy --title "同一日重複テスト" --at 2026-12-18T15:00:00Z)"
+rec3="$(python3 -B "$YT" retro record --state-dir "$V503_STATE" --kind failed_autonomy --title "別の題名" --at 2026-12-18T15:05:00Z)"
+check "v5.0.3: retro record は同じ日の同じ題名の重複だけを抑止し、別の題名は記録する" \
+  "$(jq -r '.appended' <<<"$rec1")|$(jq -r '.appended' <<<"$rec2")|$(jq -r '.appended' <<<"$rec3")" \
+  "true|false|true"
 
 # --- v7.0.0 回帰: 初回同期前 Undo の古い書き出し再同期非復活、存在しない --board の rc=2 拒否 ---
 V7_UNDO_NOW="$WORK/v7-undo-now"

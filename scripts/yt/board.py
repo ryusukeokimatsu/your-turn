@@ -14,15 +14,12 @@
       書き出しにある項目は update で書く。返事の欄（reply、replyNote、repliedAt、replies）と手で並べた位置（userAfter、userMovedAt）と、変更に書かない
       source・state・work・url・title は、書き込みに入れないので、いまの値のまま残る（書き出したあとに届いた
       返事を消さないため）。column か ask が書き出しの値から変わるときは、CLEAR の欄を、変更に書かなければ空にする（前の聞き方の欄を残さないため）。ただし、
-      column も waitFor も書かなければ、waitFor は書き込まない（今の値が残る）。DONE に移すときは、domain を書かなければ今の値を残す
-      （pending --plan の waiting が反映済みの項目の後始末を見るため）。column も ask も変わらなければ、
+      column も waitFor も書かなければ、waitFor は書き込まない（今の値が残る）。column も ask も変わらなければ、
       変更に書いた欄だけを書き込む。書き出しに無い ID は、set で新しく作る。
       updatedAt は --now（無ければ今の時刻）。ただし、既存の項目に rank と rankReason（TODO の並べる順と、その理由）
       だけを書く変更では、updatedAt を書き込まない（並べ直しで、待っている長さの目安を消さないため）。
-      既存の TODO 項目と前後関係が変わらない rank は元の数値を自動維持し（新規挿入・移動分のみ疎ランク/中間値を採番）、
       書き出し時点から実効差分の無い欄・項目は出力から除外する（手並べ位置 userMovedAt と updatedAt を保全しトークンを圧縮するため）。
-      rank は数か null、rankReason は改行の無い 1 行で、rank を書くときは rankReason も書く。ユーザーが
-      手で並べた位置は、返事の欄と同じく書き込みに入れない。
+      rank は数か null、rankReason は改行の無い 1 行。ユーザーが手で並べた位置は、返事の欄と同じく書き込みに入れない。
       変更のファイルは {"<項目の ID>": {"column": ..., "ask": ..., ...}, ...} の JSON である。
       変更の "handled" は、書き込む欄ではなく指示である。true なら、書き出したときの項目の repliedAt を
       handledAt に入れる。文字列なら、その値を handledAt に入れる。無ければ、書き出したときの
@@ -57,6 +54,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import time
 from typing import Optional
@@ -68,31 +66,18 @@ if _SCRIPTS_DIR not in sys.path:
 from yt.board_guard import (
     BOT_REPLY_ASK_RE,
     POST_ASK_RE,
-    VALID_DOMAINS,
     VALID_STOP_REASONS,
     save_board_snapshot_for_guard,
     specific_target_url,
-    user_action_problem,
     validate_write_docs,
 )
 from yt.config import config_paths, plugin_version, resolve_board_id
 from yt.decisions import compute_ask_version, sync_board_decisions
-from yt.pr_checklist import (
-    PrBodyFetcher,
-    extract_item_pr_refs,
-    extract_unchecked_items,
-    PR_STATE_HEAD_RE,
-    fetch_pr_body,
-    fetch_pr_state,
-    github_pack_enabled,
-    unchecked_digest,
-)
 from yt.util import iso_ge, iso_gt, iter_board_docs, json_files, parse_iso_epoch, parse_tz_arg, read_json_doc
 
 CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "holdAt": "", "doneBy": "",
-         "doneReason": "", "doneUncheckedDigest": "", "donePrUrls": [],
          "rank": None, "rankReason": "",
-         "stopReason": "", "domain": "", "choiceWork": None, "recommendedChoice": "", "askVersion": ""}
+         "stopReason": "", "choiceWork": None, "recommendedChoice": "", "askVersion": ""}
 # choiceWork: 選ぶと作業のセッションで work スキルの手順書を進める選択肢（{"<選択肢>": "build" | "decide" | "pr-fix"}）。
 # push のあとにレビュー・CI の往復がある作業を、窓口やサブエージェントで途切れさせないため（pending --plan の dispatch_session）。
 WORK_PLAYBOOKS = ("build", "decide", "pr-fix")
@@ -107,13 +92,11 @@ ORDER_ONLY = {"rank", "rankReason"}
 
 
 def check_rank(item_id, change):
-    """rank は数か null、rankReason は改行の無い 1 行で、rank を書くときは空にしない。"""
+    """rank は数か null、rankReason は改行の無い 1 行。"""
     if "rank" in change:
         r = change["rank"]
         if r is not None and (isinstance(r, bool) or not isinstance(r, (int, float)) or not math.isfinite(r)):
             sys.exit(f"{item_id}: rank は有限の数か null で書く（{r!r}）")
-        if r is not None and not str(change.get("rankReason") or "").strip():
-            sys.exit(f"{item_id}: rank を書くときは、どの事実で上にしたかを rankReason に 1 行で書く")
     if "rankReason" in change:
         reason = change["rankReason"]
         if not isinstance(reason, str) or "\n" in reason or "\r" in reason:
@@ -434,8 +417,6 @@ def pending(args, github_provider=None):
         }
         if is_stale_reply:
             plan_entry["stale"] = True
-        if str(item.get("domain") or "").strip():
-            plan_entry["domain"] = str(item.get("domain")).strip()
         if str(item.get("stopReason") or "").strip():
             plan_entry["stopReason"] = str(item.get("stopReason")).strip()
         if _valid_no(item.get("no")):
@@ -493,215 +474,6 @@ def _check_board_freshness(folder: str, changes: dict, max_age_minutes: float) -
             "（返事対応時は board pending で新しい返事を確認するか handled に進めた返事の repliedAt 文字列を指定。"
             "意図的に古い書き出しを使うときは --max-age-minutes 0 を指定）"
         )
-
-
-def _check_pr_unchecked_before_done(
-    item_id: str,
-    merged_item: dict,
-    change: dict,
-    pr_body_fetcher: PrBodyFetcher = None,
-) -> tuple:
-    """column=done への遷移時、紐づく PR 本文の未チェック項目（- [ ]）を検査する。
-    (digest_or_None, pr_urls_list) を返す。
-    未チェックあり or PR 本文取得失敗で doneReason が無ければ fail-closed で sys.exit する。
-    取得失敗が 1 件でもあるときは doneUncheckedDigest を記録せず、次回の pending --plan の waiting での再確認対象に残す。
-    """
-    if change.get("doneBy") == "user" or merged_item.get("doneBy") == "user":
-        return None, []
-    pr_refs = extract_item_pr_refs(merged_item)
-    if not pr_refs or not github_pack_enabled():
-        return None, []
-    pr_urls = [f"https://github.com/{o}/{r}/pull/{n}" for o, r, n in pr_refs]
-    raw_reason = change.get("doneReason")
-    has_reason = isinstance(raw_reason, str) and bool(raw_reason.strip())
-    if "doneReason" in change and not has_reason:
-        sys.exit(f"{item_id}: doneReason は空でない理由の文字列で書いてください")
-    fetcher = pr_body_fetcher or fetch_pr_body
-    all_unchecked = []
-    unchecked_details = []
-    failed_urls = []
-    for owner, repo, num in pr_refs:
-        url = f"https://github.com/{owner}/{repo}/pull/{num}"
-        body = fetcher(owner, repo, num)
-        if body is None:
-            failed_urls.append(url)
-            continue
-        items = extract_unchecked_items(body)
-        if items:
-            all_unchecked.extend(items)
-            sample = " / ".join(items[:3]) + (f" ほか {len(items) - 3} 件" if len(items) > 3 else "")
-            unchecked_details.append(f"  - {url} ({len(items)} 件): {sample}")
-    if failed_urls and not has_reason:
-        sys.exit(
-            f"{item_id}: DONE に移す前に PR 本文の未チェック項目を確認できませんでした（取得失敗: {', '.join(failed_urls)}）。"
-            '再試行するか WAITING に残してください。意図的に未確認のまま完了する場合は "doneReason": "<理由>" を指定してください'
-        )
-    if unchecked_details and not has_reason:
-        sys.exit(
-            f"{item_id}: 紐づく PR 本文に未チェックの確認項目（- [ ]）が残っているため DONE にできません:\n"
-            + "\n".join(unchecked_details)
-            + '\n前提待ちの確認なら column: "waiting" と waitFor（残った確認内容と前提）にして残してください。'
-            'テンプレートの選択外項目など意図的に残して完了する場合は "doneReason": "<理由>" を指定してください'
-        )
-    if has_reason and all_unchecked and not failed_urls:
-        return unchecked_digest(all_unchecked), pr_urls
-    return None, pr_urls
-
-
-def _is_valid_num_rank(v) -> bool:
-    return v is not None and not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
-
-
-def _clean_rank_num(v: float):
-    iv = int(v)
-    return iv if float(iv) == v else v
-
-
-def _stabilize_todo_ranks(board: dict, changes: dict) -> dict:
-    """前後関係が変わらない既存 TODO 項目の rank を維持し、新規挿入・順位移動のみ中間値/疎ランクを採番する。"""
-    change_ranked = []
-    for idx, (iid, ch) in enumerate(changes.items()):
-        if str(iid).startswith("_") or not isinstance(ch, dict) or "rank" not in ch or not _is_valid_num_rank(ch["rank"]):
-            continue
-        eff_col = ch.get("column") if "column" in ch else ((board.get(iid) or {}).get("column") or "you")
-        if eff_col == "you":
-            change_ranked.append((idx, iid, float(ch["rank"]), ch["rank"]))
-    if not change_ranked:
-        return changes
-
-    untouched = []
-    for u_idx, (iid, old) in enumerate(board.items()):
-        if str(iid).startswith("_") or not isinstance(old, dict) or not _is_valid_num_rank(old.get("rank")):
-            continue
-        ch = changes.get(iid)
-        eff_col = ch.get("column") if (isinstance(ch, dict) and "column" in ch) else (old.get("column") or "you")
-        if eff_col == "you" and (ch is None or "rank" not in ch) and float(old["rank"]) > 0:
-            untouched.append((u_idx, iid, float(old["rank"]), old["rank"]))
-    has_untouched = bool(untouched)
-    untouched_set = {u[2] for u in untouched}
-
-    combined = [(req_f, 0, idx, iid, raw_r, False) for idx, iid, req_f, raw_r in change_ranked] + [
-        (old_f, 1, u_idx, iid, raw_old, True) for u_idx, iid, old_f, raw_old in untouched
-    ]
-    combined.sort(key=lambda t: (t[0], t[1], t[2]))
-    m = len(combined)
-    weight_u = m + 1
-
-    cand_vals = []
-    seen_u_vals = set()
-    for req_f, _, _, iid, raw_r, is_u in combined:
-        if is_u:
-            if req_f in seen_u_vals:
-                cand_vals.append((None, raw_r, 0))
-            else:
-                seen_u_vals.add(req_f)
-                cand_vals.append((req_f, raw_r, weight_u))
-        else:
-            old = board.get(iid)
-            r_old = old.get("rank") if (isinstance(old, dict) and (old.get("column") or "you") == "you") else None
-            can_anchor = (
-                _is_valid_num_rank(r_old)
-                and float(r_old) > 0
-                and float(r_old) not in untouched_set
-                and (not has_untouched or float(r_old) == req_f)
-            )
-            cand_vals.append((float(r_old), r_old, 1) if can_anchor else (None, None, 0))
-
-    dp = [0] * m
-    prev_idx = [-1] * m
-    best_end = -1
-    for i in range(m):
-        vi, _, wi = cand_vals[i]
-        if vi is None:
-            continue
-        dp[i] = wi
-        for j in range(i):
-            vj = cand_vals[j][0]
-            if vj is not None and vj < vi and dp[j] + wi > dp[i]:
-                dp[i] = dp[j] + wi
-                prev_idx[i] = j
-        if best_end < 0 or dp[i] > dp[best_end]:
-            best_end = i
-
-    anchors = {}
-    cur_a = best_end
-    while cur_a >= 0:
-        anchors[cur_a] = cand_vals[cur_a]
-        cur_a = prev_idx[cur_a]
-
-    assigned = {}
-    need_respace = False
-    anchor_positions = sorted(anchors.keys())
-    bounds = [(-1, None)] + [(p, anchors[p][0]) for p in anchor_positions] + [(m, None)]
-    for pos, (_, raw_old, _) in anchors.items():
-        if not combined[pos][5]:
-            assigned[combined[pos][3]] = raw_old
-
-    for bi in range(len(bounds) - 1):
-        p_left, l_val = bounds[bi]
-        p_right, r_val = bounds[bi + 1]
-        gap = [p for p in range(p_left + 1, p_right) if not combined[p][5]]
-        if not gap:
-            continue
-        reqs = [combined[p][0] for p in gap]
-        low_chk = l_val if l_val is not None else 0.0
-        high_chk = r_val if r_val is not None else float("inf")
-        if (
-            all(low_chk < reqs[j] < high_chk for j in range(len(reqs)))
-            and all(reqs[j] < reqs[j + 1] for j in range(len(reqs) - 1))
-            and all(reqs[j] not in untouched_set for j in range(len(reqs)))
-        ):
-            for p in gap:
-                assigned[combined[p][3]] = combined[p][4]
-            continue
-        k = len(gap)
-        if r_val is not None:
-            low = l_val if l_val is not None else 0.0
-            high = r_val
-            denom = 1
-            while denom <= k:
-                denom <<= 1
-            step = (high - low) / denom
-            vals = [_clean_rank_num(low + step * (j + 1)) for j in range(k)]
-            if (
-                step < 1e-6
-                or not (low < float(vals[0]) and float(vals[-1]) < high)
-                or any(float(vals[j]) >= float(vals[j + 1]) for j in range(k - 1))
-                or any(float(v) in untouched_set for v in vals)
-            ):
-                need_respace = True
-                break
-            for p, v in zip(gap, vals):
-                assigned[combined[p][3]] = v
-        else:
-            cur_v = int(math.floor(l_val)) if l_val is not None else 0
-            for p in gap:
-                cur_v += 1000
-                while float(cur_v) in untouched_set:
-                    cur_v += 1000
-                assigned[combined[p][3]] = cur_v
-
-    patched = dict(changes)
-    if need_respace:
-        for pos, (_, _, _, iid, _, is_u) in enumerate(combined, 1):
-            new_v = pos * 1000
-            if iid in patched and isinstance(patched[iid], dict):
-                d_copy = dict(patched[iid])
-                d_copy["rank"] = new_v
-                if is_u and "rankReason" not in d_copy:
-                    d_copy["rankReason"] = str((board.get(iid) or {}).get("rankReason") or "順位再採番").strip()
-                patched[iid] = d_copy
-            else:
-                old_reason = str((board.get(iid) or {}).get("rankReason") or "順位再採番").strip()
-                patched[iid] = {"rank": new_v, "rankReason": old_reason}
-        return patched
-
-    for iid, new_r in assigned.items():
-        if patched[iid].get("rank") != new_r:
-            d_copy = dict(patched[iid])
-            d_copy["rank"] = new_r
-            patched[iid] = d_copy
-    return patched
 
 
 def _id_kind_prefix(item_id: str) -> str:
@@ -817,6 +589,27 @@ def _coalesce_duplicate_new_items(board: dict, changes: dict, quiet: bool = Fals
 
 
 _GH_PULL_URL_RE = re.compile(r"^https://github\.com/([^/\s?#]+)/([^/\s?#]+)/pull/([1-9][0-9]*)(?:$|[/?#])")
+PR_STATE_RE = re.compile(r"^[0-9a-f]{40}:[^:\s]+:(?:draft|ready)$")
+PR_STATE_HEAD_RE = re.compile(r"^[0-9a-f]{40}(?::|$)")
+
+
+def fetch_pr_state(owner: str, repo: str, num: str, timeout: float = 5.0) -> Optional[str]:
+    """gh CLI で PR の版（`<40 桁の head SHA>:<base ブランチ名>:<draft|ready>`）を組み立てる。失敗・タイムアウト時は None。"""
+    try:
+        proc = subprocess.run(
+            ["gh", "api", f"repos/{owner}/{repo}/pulls/{num}", "--jq",
+             '[.head.sha, .base.ref, (if .draft then "draft" else "ready" end)] | join(":")'],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    out = proc.stdout.strip()
+    return out if PR_STATE_RE.match(out) else None
 
 
 def _fill_pr_state(item_id, cleaned, eff_url):
@@ -841,7 +634,7 @@ def _fill_pr_state(item_id, cleaned, eff_url):
     cleaned["state"] = filled
 
 
-def writes(args, pr_body_fetcher: PrBodyFetcher = None):
+def writes(args):
     _best_effort_sync_decisions(args.board)
     board = load_board(args.board)
     try:
@@ -860,7 +653,6 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             sys.exit(f"{item_id}: _ で始まる文書は変更に書かない（_seq は board writes が、_receipt は board receipt が書く）")
     changes = _coalesce_duplicate_new_items(board, changes)
     _check_board_freshness(args.board, changes, getattr(args, "max_age_minutes", 30.0))
-    changes = _stabilize_todo_ranks(board, changes)
     now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = []
     user_actions = {}
@@ -959,26 +751,14 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             continue
         check_rank(item_id, cleaned)
         _fill_pr_state(item_id, cleaned, eff_url_chk)
-        # userAction は CLEAR に入れない（列を移すだけで消えると、人の操作を残したまま WAITING に置けてしまうため）
-        eff_item = dict(old or {})
-        eff_item.update(cleaned)
-        if "column" not in cleaned and old is None:
-            raw_wait = cleaned.get("waitFor")
-            eff_item["column"] = "waiting" if isinstance(raw_wait, str) and raw_wait.strip() else "you"
-        ua_problem = user_action_problem(eff_item)
-        if ua_problem:
-            sys.exit(f"{item_id}: {ua_problem}")
         # 作業のセッションへ中継しただけの書き込み（forwarded）は、ユーザーが済んだと返した操作を残りとして出さない
-        if str(eff_item.get("userAction") or "").strip() and "forwarded" not in change:
-            user_actions[item_id] = str(eff_item["userAction"]).strip()
+        eff_user_action = cleaned["userAction"] if "userAction" in cleaned else (old or {}).get("userAction")
+        if isinstance(eff_user_action, str) and eff_user_action.strip() and "forwarded" not in change:
+            user_actions[item_id] = eff_user_action.strip()
         if "stopReason" in cleaned:
             sr_val = cleaned["stopReason"]
             if not isinstance(sr_val, str) or sr_val not in VALID_STOP_REASONS:
                 sys.exit(f"{item_id}: stopReason は {' / '.join(x for x in VALID_STOP_REASONS if x)}（または空文字）で書く（{sr_val!r}）")
-        if "domain" in cleaned:
-            dm_val = cleaned["domain"]
-            if not isinstance(dm_val, str) or dm_val not in VALID_DOMAINS:
-                sys.exit(f"{item_id}: domain は {' / '.join(x for x in VALID_DOMAINS if x)}（または空文字）で書く（{dm_val!r}）")
         eff_choices = cleaned.get("choices") if "choices" in cleaned else (None if moved else (old or {}).get("choices"))
         if "choiceWork" in cleaned or ("choices" in cleaned and (old or {}).get("choiceWork") and not moved):
             eff_cw = cleaned["choiceWork"] if "choiceWork" in cleaned else (old or {}).get("choiceWork")
@@ -986,7 +766,7 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         if "recommendedChoice" in cleaned and cleaned["recommendedChoice"] is not None:
             if not isinstance(cleaned["recommendedChoice"], str):
                 sys.exit(f"{item_id}: recommendedChoice は文字列または null で書く")
-        detail_changed = "detail" in cleaned
+        detail_changed = "detail" in cleaned and cleaned["detail"] != (old or {}).get("detail")
         if "recommendedChoice" in cleaned:
             eff_rec = cleaned["recommendedChoice"]
         elif moved or detail_changed:
@@ -999,24 +779,11 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
         if eff_rec and ("recommendedChoice" in cleaned or "choices" in cleaned):
             if not valid_ch or eff_rec not in valid_ch:
                 sys.exit(f"{item_id}: recommendedChoice（{eff_rec!r}）が choices に含まれていません")
-        if not is_order_only_input and not eff_rec and "recommendedChoice" not in cleaned:
-            eff_detail_for_rec = cleaned["detail"] if detail_changed else ("" if moved else (old or {}).get("detail", ""))
-            auto_rec = ""
-            if valid_ch and isinstance(eff_detail_for_rec, str) and eff_detail_for_rec:
-                from yt.decisions import extract_recommendation
-
-                cand_rec, auto_status = extract_recommendation(eff_detail_for_rec, valid_ch)
-                if auto_status == "resolved" and cand_rec:
-                    auto_rec = cand_rec
-            if auto_rec:
-                cleaned["recommendedChoice"] = auto_rec
-            elif detail_changed and not moved and (old or {}).get("recommendedChoice"):
-                cleaned["recommendedChoice"] = ""
+        if "recommendedChoice" not in cleaned and detail_changed and not moved and (old or {}).get("recommendedChoice"):
+            # detail を書き換えたのにおすすめを書き直していなければ、前のおすすめを残さない
+            cleaned["recommendedChoice"] = ""
         keep_updated_at = is_order_only_input
         data = dict(CLEAR) if moved else {}
-        if moved and cleaned.get("column") == "done" and "domain" not in cleaned and (old or {}).get("domain"):
-            # DONE に移しても何の項目だったか（release_deploy など）を残し、pending --plan の waiting が反映済みの後始末を見られるようにする
-            data["domain"] = old["domain"]
         data.update(cleaned)
         old = old or {}
         if change.get("hold") is True and not old.get("hold") and "holdAt" not in cleaned:
@@ -1083,12 +850,6 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
             eff_hnd_s = str(data.get("handledAt") if "handledAt" in data else (old.get("handledAt") or "")).strip()
             if old_fwd_s and ((eff_hnd_s and iso_ge(eff_hnd_s, old_fwd_s)) or change.get("column") == "done"):
                 data["forwardedAt"] = ""
-        # DONE のまま ask だけ更新するときは doneReason / doneUncheckedDigest / donePrUrls を CLEAR で消さない
-        staying_done = old.get("column") == "done" and change.get("column", "done") == "done"
-        if staying_done and moved:
-            for dk in ("doneReason", "doneUncheckedDigest", "donePrUrls"):
-                if dk not in cleaned:
-                    data.pop(dk, None)
         if change.get("column") == "done" and old.get("column") != "done":
             old_rep_done = str(old.get("repliedAt") or "").strip()
             eff_hnd_done = str(data.get("handledAt") if "handledAt" in data else (old.get("handledAt") or "")).strip()
@@ -1096,14 +857,6 @@ def writes(args, pr_body_fetcher: PrBodyFetcher = None):
                 sys.exit(
                     f"{item_id}: 未処理の返事（repliedAt: {old_rep_done}）が残ったまま DONE に移せません。返事を進めて handled を指定してください"
                 )
-            # CLEAR が links を空にする前の old + cleaned から紐づく PR を抽出する
-            merged_for_done = dict(old)
-            merged_for_done.update(cleaned)
-            digest, pr_urls = _check_pr_unchecked_before_done(item_id, merged_for_done, change, pr_body_fetcher=pr_body_fetcher)
-            if digest:
-                data["doneUncheckedDigest"] = digest
-            if pr_urls:
-                data["donePrUrls"] = pr_urls
         if not keep_updated_at:
             data["updatedAt"] = now
             eff_col = data.get("column") or old.get("column") or "you"
@@ -1320,9 +1073,8 @@ def receipt(args):
 ARCHIVE_FIELDS = (
     "title", "column", "no", "ask", "detail", "choices", "links",
     "reply", "replyNote", "repliedAt", "replyId", "replies", "undoneReplies",
-    "state", "diffSha256", "domain", "stopReason", "recommendedChoice",
-    "askVersion", "work", "url", "doneBy", "doneReason", "doneUncheckedDigest",
-    "donePrUrls", "updatedAt",
+    "state", "diffSha256", "stopReason", "recommendedChoice",
+    "askVersion", "work", "url", "doneBy", "updatedAt",
 )
 
 
@@ -1394,9 +1146,6 @@ def _item_matches_active_tokens(
                     cand_urls.append(lk.get("url"))
                 elif isinstance(lk, str):
                     cand_urls.append(lk)
-        done_prs = item.get("donePrUrls")
-        if isinstance(done_prs, list):
-            cand_urls.extend(done_prs)
         if issue_refs and (_extract_issue_keys_from_url_or_ref(item.get("work")) & issue_refs):
             return True
     for u in cand_urls:
@@ -1496,7 +1245,7 @@ def _normalized_reply_entries(doc: dict) -> list:
         "reply": rep_s,
         "replyNote": note_s,
     }
-    for k in ("replyId", "state", "domain", "stopReason"):
+    for k in ("replyId", "state", "stopReason"):
         if k in doc and doc[k] is not None:
             entry[k] = doc[k]
     return [entry]

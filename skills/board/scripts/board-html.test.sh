@@ -9,7 +9,6 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$DIR/../../.." && pwd)"
 HTML="$DIR/../assets/board.html"
 BOARD_PY="$ROOT/scripts/yt/board.py"
-DECISIONS_PY="$ROOT/scripts/yt/decisions.py"
 raw_work="$(mktemp -d)" || exit 1
 [ -n "$raw_work" ] && [ -d "$raw_work" ] || exit 1
 WORK="$(cd "$raw_work" && pwd -P)" || exit 1
@@ -26,18 +25,16 @@ check() {
 }
 
 # --- 1. スキーマ・DOM ID・XSS 防止契約の静的検査
-static_out="$(python3 - "$HTML" "$BOARD_PY" "$DECISIONS_PY" "$WORK/script.js" <<'PY'
+static_out="$(python3 - "$HTML" "$BOARD_PY" "$WORK/script.js" <<'PY'
 import ast
 import re
 import sys
 
-html_path, board_py_path, decisions_py_path, out_js = sys.argv[1:5]
+html_path, board_py_path, out_js = sys.argv[1:4]
 with open(html_path, encoding="utf-8") as f:
     html = f.read()
 with open(board_py_path, encoding="utf-8") as f:
     board_py = f.read()
-with open(decisions_py_path, encoding="utf-8") as f:
-    decisions_py = f.read()
 
 scripts = re.findall(r"<script>([\s\S]*?)</script>", html)
 if len(scripts) != 1:
@@ -79,12 +76,6 @@ clear_contract_ok = {"choices", "links", "detail", "hold", "doneBy"}.issubset(cl
 rank_contract_ok = ({"rank", "rankReason"}.issubset(clear_keys) and {"userAfter", "userMovedAt"}.issubset(forbidden)
                     and all(re.search(r"\b" + k + r"\b", js) for k in ("rank", "rankReason", "userAfter", "userMovedAt")))
 
-tags_m = re.search(r"var\s+TAGS\s*=\s*\{([\s\S]*?)\};", js)
-tag_keys = set(re.findall(r'"([^"]+)"\s*:', tags_m.group(1))) if tags_m else set()
-rec_words = {"おすすめ", "推奨", "recommended", "recommendation"}
-rec_in_decisions = all(w in decisions_py.lower() for w in rec_words)
-rec_contract_ok = rec_words.issubset({k.lower() for k in tag_keys}) and rec_in_decisions
-
 help_aside = re.search(r'<aside\b[^>]*id="help-drawer"[^>]*>', html_without_script)
 help_html_ok = bool(
     re.search(r'<button\b[^>]*id="help-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="help-drawer"', html_without_script)
@@ -99,7 +90,6 @@ print("unsafe=" + (",".join(unsafe) if unsafe else "none"))
 print("reply_contract=" + ("ok" if reply_contract_ok else "ng"))
 print("clear_contract=" + ("ok" if clear_contract_ok else "ng"))
 print("rank_contract=" + ("ok" if rank_contract_ok else "ng"))
-print("rec_contract=" + ("ok" if rec_contract_ok else "ng"))
 print("help_html=" + ("ok" if help_html_ok else "ng"))
 # PROCESSING の欄（sentAt・sentRepliedAt）は窓口の board mark-sent だけが書く。ページのコードでは読むだけにする（キーとして書く・代入する行を置かない）
 js_code = "\n".join(l for l in js.splitlines() if not l.strip().startswith("//"))
@@ -116,7 +106,6 @@ check "innerHTML 等の危険な DOM 挿入を使わない" "$(val_of unsafe)" "
 check "返事欄 4 キーが board.py の FORBIDDEN に含まれ JS 側でも使われている" "$(val_of reply_contract)" "ok"
 check "聞き方のクリア対象欄が board.py の CLEAR と整合する" "$(val_of clear_contract)" "ok"
 check "rank・rankReason が board.py の CLEAR に、userAfter・userMovedAt が FORBIDDEN にあり、JS 側でも使われている" "$(val_of rank_contract)" "ok"
-check "おすすめ見出し語が decisions.py と一致する" "$(val_of rec_contract)" "ok"
 check "実 HTML の Help ドロワー初期属性（hidden・aria-expanded・aria-controls）が正しい" "$(val_of help_html)" "ok"
 check "ページのコードは PROCESSING の欄（sentAt・sentRepliedAt）を書かない（窓口の board mark-sent だけが書く）" "$(val_of hub_field_writes)" "0"
 
@@ -381,7 +370,6 @@ __DOCS = {
     ask: "bot レビュー待ち",
     waitFor: "https://github.com/o/r/pull/2",
     choices: ["マージする", "待つ"],
-    domain: "pr_merge",
     stopReason: "irreversible",
     reply: "マージする",
     repliedAt: "2026-12-01T00:00:00Z",
@@ -809,7 +797,7 @@ __GLOBAL.document.trigger("keydown", {key: "Escape"});
 __assert("非入力中の Escape キーで Help が閉じ内部フォーカス時のみ Help ボタンへ戻す",
   String(__BY_ID["help-drawer"].hidden) + "|" + __BY_ID["help-toggle"].getAttribute("aria-expanded") + "|" + (__BY_ID["help-toggle"]._focusCount - focusBeforeClose), "true|false|1");
 
-// --- おすすめ一致・非おすすめ選択時の理由チップと placeholder 補助（focus 強制なし・decisions.py 境界一致）
+// --- おすすめ一致・非おすすめ選択時の理由チップと placeholder 補助（focus 強制なし）
 __DOCS = {
   "ov-1": {
     title: "PR #99",
@@ -817,61 +805,14 @@ __DOCS = {
     ask: "どうする？",
     detail: "おすすめ: **マージする**\n根拠: CI green",
     choices: ["マージする", "修正を頼む", "待つ"],
-    updatedAt: nowIso
-  },
-  "ov-en": {
-    title: "PR #100",
-    column: "you",
-    ask: "Ship?",
-    detail: "Recommended: Approve and merge",
-    choices: ["Approve", "Approve and merge"],
-    updatedAt: nowIso
-  },
-  "ov-edges": {
-    title: "PR #101",
-    column: "you",
-    ask: "どれにする？",
-    detail: "おすすめ: 1 / B",
-    choices: [1, "B"],
-    updatedAt: nowIso
-  },
-  "ov-linesep": {
-    title: "PR #102",
-    column: "you",
-    ask: "どれにする？",
-    detail: "おすすめ: 未定\u2029根拠: B",
-    choices: ["B"],
-    updatedAt: nowIso
-  },
-  "ov-bom": {
-    title: "PR #103",
-    column: "you",
-    ask: "どれにする？",
-    detail: "\uFEFFおすすめ: B\n背景\u2028おすすめ: C",
-    choices: ["B", "C"],
-    updatedAt: nowIso
-  },
-  "ov-numstr": {
-    title: "PR #105",
-    column: "you",
-    ask: "1と文字列1",
-    detail: "\x1fおすすめ: 1",
-    choices: [1, "1"],
-    updatedAt: nowIso
-  },
-  "ov-arr": {
-    title: "PR #104",
-    column: "you",
-    ask: "配列 detail",
-    detail: ["おすすめ: B"],
-    choices: ["B"],
+    recommendedChoice: "マージする",
     updatedAt: nowIso
   },
   "ov-norec": {
     title: "Slack #1",
     column: "you",
     ask: "どう返す？",
-    detail: "事実のみ記載",
+    detail: "おすすめ: OK\n事実のみ記載",
     choices: ["OK", "後で確認"],
     updatedAt: nowIso
   }
@@ -881,24 +822,6 @@ var ovRow = __todoRow("PR #99");
 var recBtns = __walk(ovRow, function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
 __assert("おすすめ選択肢に data-rec=1 が付き文言は変わらない",
   recBtns.length + "|" + (recBtns[0] ? recBtns[0].textContent : ""), "1|マージする");
-var enRecBtns = __walk(__todoRow("PR #100"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
-__assert("英語版でも最長一致（Approve and merge）を優先して識別する",
-  enRecBtns.length + "|" + (enRecBtns[0] ? enRecBtns[0].textContent : ""), "1|Approve and merge");
-var edgeRecBtns = __walk(__todoRow("PR #101"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
-var lsRecBtns = __walk(__todoRow("PR #102"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
-var bomRecBtns = __walk(__todoRow("PR #103"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
-var numStrRecBtns = __walk(__todoRow("PR #105"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
-var arrRecBtns = __walk(__todoRow("PR #104"), function(x){ return x.tagName === "BUTTON" && x.getAttribute("data-rec") === "1"; });
-__assert("decisions.py と境界一致（非文字列除外・U+2029/U+2028 行分割・U+FEFF 非空白・U+001F 空白・配列 detail 無効）",
-  [
-    edgeRecBtns[0] ? edgeRecBtns[0].textContent : "",
-    lsRecBtns.length,
-    bomRecBtns[0] ? bomRecBtns[0].textContent : "",
-    numStrRecBtns.length,
-    arrRecBtns.length
-  ].join("|"),
-  "B|0|C|1|0");
-
 var ovTa = __walk(ovRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
 var ovChips = __walk(ovRow, function(x){ return /\breason-chips\b/.test(x.className || ""); })[0];
 __buttons(ovRow, "マージする")[0].trigger("click");
@@ -976,7 +899,7 @@ __assert("チップで入力した補足が再描画をまたいで Save reply �
 var noRecRow = __todoRow("Slack #1");
 __buttons(noRecRow, "OK")[0].trigger("click");
 var noRecChips = __walk(noRecRow, function(x){ return /\breason-chips\b/.test(x.className || ""); });
-__assert("おすすめが無い項目では選択肢押下後も理由チップを作らない", noRecChips.length, "0");
+__assert("recommendedChoice が無い項目は、detail に「おすすめ:」の行があってもおすすめ無しとして扱い、理由チップを作らない", noRecChips.length, "0");
 
 // --- #291: Send to Claude は合図だけで状態を変えない。PROCESSING は窓口の mark-sent（sentAt・sentRepliedAt）だけで出る ---
 function __sepsOf(label){ return __walk(__BY_ID["col-you"], function(x){ return /\bsep\b/.test(x.className || "") && x.textContent.indexOf(label) >= 0; }); }

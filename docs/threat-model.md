@@ -15,9 +15,9 @@
 
 | フック | イベント | すること |
 |---|---|---|
-| `board-guard` | `PreToolUse`（Artifact への書き込み） | 人の未処理の返事を上書き・削除する書き込み、AI による返事欄の書き込み、項番や対象の重複、根拠や待ち先が欠けた項目を止める |
-| `stop-check` | `Stop` | セッション内でコミットしたブランチに未 push のコミットが残っていれば、1 回止める。窓口が人への問いを会話にだけ書き、ボードに載せていなければ、1 回止める |
-| `session-start` | `SessionStart` | `profile.md`・`stop-rules.md`・`records.md` の場所と口調の指定を、セッションに渡す |
+| `board-guard` | `PreToolUse`（Artifact への書き込み） | 人の未処理の返事を上書き・削除する書き込み、AI による返事欄の書き込み、項番や対象の重複、待ち先が欠けた項目を止める |
+| `stop-check` | `Stop` | 窓口が人への問いを会話にだけ書き、ボードに載せていなければ、1 回止める |
+| `session-start` | `SessionStart` | `profile.md`・`stop-rules.md` の場所を、セッションに渡す |
 
 ## 守らないもの
 
@@ -28,7 +28,7 @@
 
 | 役割 | 実装 |
 |---|---|
-| 未 push と会話でだけ出した問いの検知 | `scripts/yt/stop_check.py` |
+| 会話でだけ出した問いの検知 | `scripts/yt/stop_check.py` |
 | ボード書き込み検査・項番・状態遷移 | `scripts/yt/board.py` · `scripts/yt/board_guard.py` · `scripts/yt/board_check.py` · `skills/board/assets/board.html` |
 | GitHub PR 一括照会・動き監視（任意パック） | `scripts/yt/packs/github.py` |
 | 判断履歴・振り返り・停止ログ | `scripts/yt/decisions.py` · `scripts/yt/retro_messages.py` · `scripts/yt/stop_log.py` |

@@ -1,7 +1,7 @@
 #!/bin/bash
 # your-turn 単体 1 ループ E2E 検証（v5.0.0）:
-#   出題（board writes + hook board-guard + domain/stopReason）→ Artifact DB 反映（set / update + __delete__）→
-#   選択肢変更（手並べ userMovedAt と返事欄の保全）→ 実 board.html saveReply（links + 証跡 URL replyNote + domain/stopReason 保存）→
+#   出題（board writes + hook board-guard + stopReason）→ Artifact DB 反映（set / update + __delete__）→
+#   選択肢変更（手並べ userMovedAt と返事欄の保全）→ 実 board.html saveReply（links + replyNote + stopReason 保存）→
 #   mark-sent PROCESSING ロック → pending --plan（forward_session）→ retro record（agreed / failed_autonomy をボードの返事と分けて記録）→
 #   handled 反映 → decisions-YYYY-MM.jsonl / retro insights の一覧までを一気通貫検証する。
 set -euo pipefail
@@ -24,8 +24,7 @@ mkdir -p "$WORK/cfg" "$WORK/state" "$WORK/bg-state" "$WORK/board/items" "$WORK/b
 
 cat >"$YOUR_TURN_CONFIG" <<EOF
 {
-  "boardUrl": "$BOARD_URL",
-  "evidenceUrlPrefixes": ["https://chat.example.com/archives/C01/p"]
+  "boardUrl": "$BOARD_URL"
 }
 EOF
 printf '# profile\n- 課題の置き場: GitHub Issues\n' >"$WORK/cfg/profile.md"
@@ -197,7 +196,6 @@ w1="$(python3 -B "$YT" board writes --board "$WORK/board" --now "2026-12-14T10:0
     "ask": "マージ方式を選んで進めてよいか",
     "choices": ["旧案でマージする", "保留する"],
     "recommendedChoice": "旧案でマージする",
-    "domain": "pr_merge",
     "stopReason": "irreversible",
     "links": [{"label": "PR #10", "url": "https://github.com/acme/service/pull/10"}],
     "detail": "おすすめ: 旧案でマージする\n根拠: CI 全緑・PR #10 diff 確認済み\n読んだもの: https://github.com/acme/service/pull/10",
@@ -224,18 +222,17 @@ w2="$(python3 -B "$YT" board writes --board "$WORK/board" --now "2026-12-14T10:0
   "pr-acme-service-10": {
     "choices": ["告知後にマージする", "今は見送る"],
     "recommendedChoice": "告知後にマージする",
-    "domain": "pr_merge",
     "stopReason": "irreversible",
     "detail": "おすすめ: 告知後にマージする\n根拠: CI 全緑・PR #10 diff 確認済み\n読んだもの: https://github.com/acme/service/pull/10"
   }
 }
 EOF
 )"
-check "E2E Step2: 選択肢書き換え（update）が通り、domain/stopReason と userMovedAt が保全される" \
-  "$(apply_write_db_batch "$w2")|$(jq -r '[.domain, .stopReason, .userMovedAt] | join("|")' "$WORK/board/items/pr-acme-service-10.json")" \
-  "applied|pr_merge|irreversible|2026-12-14T10:01:00Z"
+check "E2E Step2: 選択肢書き換え（update）が通り、stopReason と userMovedAt が保全される" \
+  "$(apply_write_db_batch "$w2")|$(jq -r '[.stopReason, .userMovedAt] | join("|")' "$WORK/board/items/pr-acme-service-10.json")" \
+  "applied|irreversible|2026-12-14T10:01:00Z"
 
-# Step 3: ユーザーが実 board.html の saveReply JS ロジックを通して回答（証跡 URL を replyNote に添付）
+# Step 3: ユーザーが実 board.html の saveReply JS ロジックを通して回答（replyNote にメモを添付）
 if command -v node >/dev/null 2>&1; then
   python3 -B - "$ROOT/skills/board/assets/board.html" "$WORK/board-script.js" <<'PY'
 import re, sys
@@ -347,7 +344,7 @@ import json, sys
 cur = json.load(open(sys.argv[1], encoding="utf-8"))
 at, rid, reply = "2026-12-14T10:05:00Z", "r_e2e_1", "告知後にマージする"
 note = "https://chat.example.com/archives/C01/p1797247847662489"
-entry = {"replyId": rid, "askVersion": cur.get("askVersion", ""), "repliedAt": at, "reply": reply, "replyNote": note, "state": cur.get("state", ""), "detail": cur.get("detail", ""), "choices": cur.get("choices", []), "links": cur.get("links", []), "recommendedChoice": cur.get("recommendedChoice", ""), "domain": cur.get("domain", ""), "stopReason": cur.get("stopReason", "")}
+entry = {"replyId": rid, "askVersion": cur.get("askVersion", ""), "repliedAt": at, "reply": reply, "replyNote": note, "state": cur.get("state", ""), "detail": cur.get("detail", ""), "choices": cur.get("choices", []), "links": cur.get("links", []), "recommendedChoice": cur.get("recommendedChoice", ""), "stopReason": cur.get("stopReason", "")}
 cur.update({"reply": reply, "replyNote": note, "repliedAt": at, "replyId": rid, "replies": [entry]})
 json.dump(cur, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 PY
@@ -356,13 +353,13 @@ fi
 # Step 4: 会話「答えた」時の PROCESSING ロック（mark-sent）→ board pending --plan が forward_session を返す
 ms_now="$(python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
 ms_batch="$(python3 -B "$YT" board mark-sent --board "$WORK/board" --now "$ms_now")"
-check "E2E Step4: mark-sent が PROCESSING ロックを生成して board-guard を通り、pending --plan が forward_session を返し replies に domain/stopReason が残る" \
-  "$(apply_write_db_batch "$ms_batch")|$(python3 -B "$YT" board pending --board "$WORK/board" --plan | jq -r '.items[0].route')|$(jq -r '[.replies[0].domain, .replies[0].stopReason] | join("|")' "$WORK/board/items/pr-acme-service-10.json")" \
-  "applied|forward_session|pr_merge|irreversible"
+check "E2E Step4: mark-sent が PROCESSING ロックを生成して board-guard を通り、pending --plan が forward_session を返し replies に stopReason が残る" \
+  "$(apply_write_db_batch "$ms_batch")|$(python3 -B "$YT" board pending --board "$WORK/board" --plan | jq -r '.items[0].route')|$(jq -r '.replies[0].stopReason' "$WORK/board/items/pr-acme-service-10.json")" \
+  "applied|forward_session|irreversible"
 
 # Step 5: ボード外の会話合意（agreed）と自律失敗（failed_autonomy）を yt retro record で記録
-python3 -B "$YT" retro record --state-dir "$YOUR_TURN_STATE_DIR" --kind agreed --title "マイグレーションは段階リリースにする" --domain design_policy --stop-reason policy --at "2026-12-14T10:06:00Z" >/dev/null
-python3 -B "$YT" retro record --state-dir "$YOUR_TURN_STATE_DIR" --kind failed_autonomy --title "ステージング反映前に環境変数差分を確認し忘れた" --domain release_deploy --stop-reason irreversible --at "2026-12-14T10:07:00Z" >/dev/null
+python3 -B "$YT" retro record --state-dir "$YOUR_TURN_STATE_DIR" --kind agreed --title "マイグレーションは段階リリースにする" --stop-reason policy --at "2026-12-14T10:06:00Z" >/dev/null
+python3 -B "$YT" retro record --state-dir "$YOUR_TURN_STATE_DIR" --kind failed_autonomy --title "ステージング反映前に環境変数差分を確認し忘れた" --stop-reason irreversible --at "2026-12-14T10:07:00Z" >/dev/null
 
 # Step 6: 完了後に handled: true & column: done を反映し、DB 状態と decisions-*.jsonl / retro insights の一覧（ボードの返事とボード外の記録の分離）を検証
 w3="$(python3 -B "$YT" board writes --board "$WORK/board" --now "2026-12-14T10:10:00Z" --changes - <<'EOF'
@@ -380,9 +377,9 @@ check "E2E Step6a: 完了反映の board writes + board-guard が通り DB 上�
   "applied|done|true"
 
 sum_e2e="$(python3 -B "$YT" retro insights --board "$WORK/board" --state-dir "$YOUR_TURN_STATE_DIR" --since-cursor --json)"
-ins_e2e="$(python3 -B "$YT" retro insights --state-dir "$YOUR_TURN_STATE_DIR" --since 2026-12-14 --now 2026-12-14T12:00:00Z --json -)"
-check "E2E Step6b: ボードの返事は 1 件の無修正採用で、retro record の agreed/failed_autonomy はボードの返事と分かれて nonBoard に出る" \
-  "$(jq -r '[.total, (.steeringExamples | length), .nonBoard.total, .nonBoard.agreed, .nonBoard.failedAutonomy] | join("|")' <<<"$sum_e2e")|$(jq -r '[.total, .unresolvedChoice, (.steeringExamples | length), (.nonBoard.items | map(select(.kind == "failed_autonomy"))[0].domain)] | join("|")' <<<"$ins_e2e")|$(jq -sr 'map(select((.kind // "board_reply") == "board_reply"))[0] | [.outcome, .links[0]] | join("|")' "$YOUR_TURN_STATE_DIR/decisions-2026-12.jsonl")" \
-  "1|0|2|1|1|1|0|0|release_deploy|adopted_clean|https://github.com/acme/service/pull/10"
+ins_e2e="$(python3 -B "$YT" retro insights --state-dir "$YOUR_TURN_STATE_DIR" --since 2026-12-14 --tz Z --now 2026-12-14T12:00:00Z --json -)"
+check "E2E Step6b: ボードの返事は 1 件のメモ付き採用で、retro record の agreed/failed_autonomy はボードの返事と分かれて nonBoard に出る" \
+  "$(jq -r '[.total, (.steeringExamples | length), .nonBoard.total, .nonBoard.agreed, .nonBoard.failedAutonomy] | join("|")' <<<"$sum_e2e")|$(jq -r '[.total, (.steeringExamples | length), (.nonBoard.items | map(select(.kind == "failed_autonomy"))[0].stopReason)] | join("|")' <<<"$ins_e2e")|$(jq -sr 'map(select((.kind // "board_reply") == "board_reply"))[0] | [.outcome, .links[0]] | join("|")' "$YOUR_TURN_STATE_DIR/decisions-2026-12.jsonl")" \
+  "1|1|2|1|1|1|1|irreversible|adopted_modified|https://github.com/acme/service/pull/10"
 
 exit "$FAILED"

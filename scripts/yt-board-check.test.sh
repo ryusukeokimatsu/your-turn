@@ -221,61 +221,24 @@ check "済んだ待ち: 開いている PR の待ちは挙げない" "$out" "pr-
 check "済んだ待ち: 待ちでない項目は見ない" "$out" "pr-o-r-10" no
 check "済んだ待ち: 読めない PR は取得できなかったものに出す" "$out" "pr-o-r-11 の $U/11" yes
 
-# W2 + W3: 収集レシートの未確認発生源と、計測日到来・retro 未実施の検出
+# W2: 収集レシートの未確認発生源の検出
 mkdir -p "$WORK/board3/items"
 cat >"$WORK/board3/items/_receipt.json" <<'EOF'
 {"sources":[{"name":"GitHub PRs","status":"ok","found":1,"placed":1},{"name":"Slack","status":"unverified","found":0,"placed":0,"reason":"認証切れ"}]}
 EOF
-cat >"$WORK/board3/items/wait-retro-due.json" <<'EOF'
-{"column":"waiting","ask":"新ナッジ確認（旧スキル名互換）","waitFor":"2026-12-01 に flow-retro を実施"}
-EOF
-cat >"$WORK/board3/items/wait-retro-new.json" <<'EOF'
-{"column":"waiting","ask":"新ナッジ確認（新スキル名）","waitFor":"2026-12-01 に retro を実施"}
-EOF
-cat >"$WORK/board3/items/wait-retro-future.json" <<'EOF'
-{"column":"waiting","ask":"将来の振り返り","waitFor":"2026-12-20 に retro を実施"}
-EOF
-cat >"$WORK/board3/items/wait-normal-mtg.json" <<'EOF'
-{"column":"waiting","ask":"認証の仕組みを相談する MTG","waitFor":"2026-12-01 の定例 MTG"}
-EOF
 echo '[]' >"$WORK/fx/search_prs_--author=@me_--state=open_-L_100_--json_url,title.json"
 echo '[]' >"$WORK/fx/search_prs_--review-requested=@me_--state=open_-L_100_--json_url,title.json"
 : >"$WORK/empty-issues.txt"
-out_w23="$(python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github,Slack,Linear" --today 2026-12-06)"
+out_w23="$(python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github,Slack,Linear")"
 check "エイリアス正規化で github が GitHub PRs レシートと一致する" "$out_w23" "未確認の発生源: github" no
 check "未確認の発生源（Slack 認証切れ）を missing と取得失敗に浮上させる" "$out_w23" "未確認の発生源: Slack（認証切れ）" yes
 check "期待発生源でレシート未記録のもの（Linear）を未確認として浮上させる" "$out_w23" "未確認の発生源: Linear（収集レシートに記録なし）" yes
-check "計測日到来の retro 未実施項目（旧名 flow-retro 互換）を missing に混ぜる" "$out_w23" "計測日到来（retro 未実施）: wait-retro-due (2026-12-01" yes
-check "計測日到来の retro 未実施項目（新名 retro）を missing に混ぜる" "$out_w23" "計測日到来（retro 未実施）: wait-retro-new (2026-12-01" yes
-check "通常の『仕組み』を含む会議待ちを retro 未実施と誤判定しない" "$out_w23" "wait-normal-mtg" no
-check "まだ計測日が来ていない項目は missing に出さない" "$out_w23" "wait-retro-future" no
-
-# retro-state.json の型不正でも落ちず、last_retro_at だけでは解消せず、retro insights --update-cursor（last_run_at）で解消すること
-mkdir -p "$YOUR_TURN_STATE_DIR"
-printf '[1]\n' >"$YOUR_TURN_STATE_DIR/retro-state.json"
-out_w23_bad="$(python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github" --today 2026-12-06)"
-check "retro-state.json が非辞書 JSON でも落ちずに未実施を出す" "$out_w23_bad" "wait-retro-due" yes
-
-printf '{"last_retro_at":"2026-12-06T00:00:00Z","summarized_keys":[]}\n' >"$YOUR_TURN_STATE_DIR/retro-state.json"
-out_w23_cursor_only="$(python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github" --today 2026-12-06)"
-check "last_retro_at（返事カーソル）だけでは未実施の計測日を消さない" "$out_w23_cursor_only" "wait-retro-due" yes
-
-rm -f "$YOUR_TURN_STATE_DIR/retro-state.json"
-python3 -B "$YT" retro insights --state-dir "$YOUR_TURN_STATE_DIR" --update-cursor >/dev/null
-out_w23_done="$(python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github" --today 2099-12-31)"
-check "yt retro insights --update-cursor 実行後（last_run_at 記録後）は計測済みとして未実施を出さない" "$out_w23_done" "wait-retro-due" no
-
-# JST 午前（UTC で前日 15:30Z = JST 当日 00:30）がローカル日付として比較されること
-printf '{"last_run_at":"2026-11-30T15:30:00Z","summarized_keys":[]}\n' >"$YOUR_TURN_STATE_DIR/retro-state.json"
-out_w23_jst="$(TZ=Asia/Tokyo python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "github" --today 2026-12-06)"
-check "last_run_at の UTC 2026-11-30T15:30:00Z を JST で 2026-12-01 として比較し計測済み扱いにする" "$out_w23_jst" "wait-retro-due" no
-
 # 4. packs.github=false 時は gh を一切呼ばないこと
 mkdir -p "$WORK/nogithub-cfg" "$WORK/fail-bin"
 printf '{"boardUrl":"","packs":{"github":false}}\n' >"$WORK/nogithub-cfg/config.json"
 printf '#!/bin/sh\nexit 1\n' >"$WORK/fail-bin/gh"
 chmod +x "$WORK/fail-bin/gh"
-out_nogh_m="$(YOUR_TURN_CONFIG="$WORK/nogithub-cfg/config.json" PATH="$WORK/fail-bin:$PATH" python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "Slack" --today 2026-12-06)"
+out_nogh_m="$(YOUR_TURN_CONFIG="$WORK/nogithub-cfg/config.json" PATH="$WORK/fail-bin:$PATH" python3 -B "$YT" check missing --board "$WORK/board3" --issues "$WORK/empty-issues.txt" --expected-sources "Slack")"
 check "packs.github=false 時は missing が PR を取得せず Slack だけ検査する" "$out_nogh_m" "自分の開いている PR" no
 out_nogh_w="$(YOUR_TURN_CONFIG="$WORK/nogithub-cfg/config.json" PATH="$WORK/fail-bin:$PATH" sections_out woken "$WORK/board")"
 check "packs.github=false 時は woken が gh 失敗せず なし を返す" "$out_nogh_w" "人の動きがあった待ちの項目" yes
@@ -332,26 +295,6 @@ out74_reg="$(sections_out done "$WORK/board74" 2026-12-10)"
 check "Issue#74 回帰: 非ASCII入り項目IDを途中切断して不在誤判定しない" "$out74_reg" "wait-ja-ref" no
 check "Issue#74 回帰: 非PR文脈の owner/repo#N で pulls API 取得失敗を出さない" "$out74_reg" "pull/999" no
 
-# Issue #145: check missing の個別計測記録対応（watchId / measuredItems がある項目は全体 last_run_at だけで消えない）
-mkdir -p "$WORK/board145/items"
-cat >"$WORK/board145/items/wait-watch-1.json" <<'EOF'
-{"column":"waiting","ask":"ルール効果測定","waitFor":"2026-12-01 に効果測定を実施","watchId":"w-rule-1"}
-EOF
-cat >"$WORK/board145/items/wait-watch-2.json" <<'EOF'
-{"column":"waiting","ask":"ルール効果測定2","waitFor":"2026-12-01 に効果測定を実施","watchId":"w-rule-2"}
-EOF
-cat >"$WORK/board145/items/wait-watch-closed.json" <<'EOF'
-{"column":"waiting","ask":"ルール効果測定3","waitFor":"2026-12-01 に効果測定を実施","watchId":"w-rule-closed"}
-EOF
-printf '{"last_run_at":"2026-12-10T00:00:00Z","watches":[{"id":"w-rule-1","label":"test"},{"id":"w-rule-closed","label":"closed","status":"closed","closedAt":"2026-12-05T00:00:00Z"}],"measuredItems":{"wait-watch-2":"2026-12-05"}}\n' >"$YOUR_TURN_STATE_DIR/retro-state.json"
-out145="$(python3 -B "$YT" check missing --board "$WORK/board145" --issues "$WORK/empty-issues.txt" --today 2026-12-10)"
-check "Issue#145: watchId 付き未計測項目は全体 last_run_at だけでは消えず個別計測未了として残る" "$out145" "計測日到来（個別計測未了）: wait-watch-1 (2026-12-01 / watch:w-rule-1" yes
-check "Issue#145: measuredItems に計測日以降の記録がある項目は解消される" "$out145" "wait-watch-2" no
-check "Issue#145: watch close 済み（closedAt あり）の watchId 項目は自動で解消される" "$out145" "wait-watch-closed" no
-python3 -B "$YT" retro insights --state-dir "$YOUR_TURN_STATE_DIR" --measured-item "wait-watch-1" >/dev/null
-out145_after="$(python3 -B "$YT" check missing --board "$WORK/board145" --issues "$WORK/empty-issues.txt" --today 2099-12-31)"
-check "Issue#145: yt retro insights --measured-item で記録後は個別計測未了が解消される" "$out145_after" "wait-watch-1" no
-
 # Issue #176: ON HOLD 項目の対象クローズ・人の動き・長期保留（>=14日）・紐づくセッション検知
 mkdir -p "$WORK/board176/items"
 cat >"$WORK/board176/items/pr-o-r-176.json" <<'EOF'
@@ -375,35 +318,5 @@ check "Issue#176: ON HOLD のクローズ済み GitHub Issue を done_sections �
 check "Issue#176: 14 日以上動きのない ON HOLD 項目を長期保留として挙げる" "$out176_d" "pr-o-r-176: 2026-12-01 から 14 日経過" yes
 check "Issue#176: 14 日未満の ON HOLD 項目は長期保留に挙げない" "$out176_d" "issue-o-r-177: 2026-12-10 から" no
 check "Issue#176: ON HOLD に紐づくセッション ID を確認対象として挙げる" "$out176_d" "pr-o-r-176: session_hold_176" yes
-
-# 人が行う操作（userAction）が残るのに TODO に無い項目を missing で知らせる
-mkdir -p "$WORK/board-ua"
-echo '{"column":"waiting","title":"ua","ask":"マージ待ち","waitFor":"CI","userAction":"スレッドを resolve する"}' >"$WORK/board-ua/pr-o-r-90.json"
-echo '{"column":"you","title":"ub","ask":"スレッドを resolve する","userAction":"スレッドを resolve する"}' >"$WORK/board-ua/pr-o-r-91.json"
-echo '{"column":"you","title":"uc","ask":"返事を待つ","userAction":"設定を開く"}' >"$WORK/board-ua/pr-o-r-92.json"
-out_ua="$(python3 -B "$YT" check missing --board "$WORK/board-ua" --issues "$WORK/empty-issues.txt")"
-check "userAction が残る WAITING の項目を missing に出す" "$out_ua" "人の操作が TODO に無い: pr-o-r-90" yes
-check "userAction を ask に書いた TODO の項目は出さない" "$out_ua" "pr-o-r-91" no
-check "userAction が ask に無い TODO の項目を missing に出す" "$out_ua" "人の操作が TODO に無い: pr-o-r-92" yes
-
-# --- #313: 反映済み（DONE の release_deploy）なのに定型の投稿操作が済んでいない項目を done_sections が出す ---
-mkdir -p "$WORK/board313" "$WORK/cfg313-with" "$WORK/cfg313-none"
-printf '## 優先する規則\n- 定型の投稿操作: リリース手順の完了リアクションと定型の通知\n' >"$WORK/cfg313-with/profile.md"
-printf '## 優先する規則\n- 委任の強さ: 標準\n' >"$WORK/cfg313-none/profile.md"
-echo '{"column":"done","domain":"release_deploy","detail":"反映済み"}' >"$WORK/board313/chat-rel-todo.json"
-echo '{"column":"done","domain":"release_deploy","detail":"反映済み\n定型操作: 済み"}' >"$WORK/board313/chat-rel-done.json"
-echo '{"column":"done","domain":"release_deploy","doneBy":"user","detail":"反映済み"}' >"$WORK/board313/chat-rel-user.json"
-echo '{"column":"done","domain":"pr_merge","detail":"マージ済み"}' >"$WORK/board313/chat-merge.json"
-echo '{"column":"done","domain":"release_deploy","detail":"リリース中止\n定型操作: 不要"}' >"$WORK/board313/chat-rel-skip.json"
-echo '{"column":"done","domain":"release_deploy","detail":"「定型操作: 済み」はまだ書けない。通知に失敗"}' >"$WORK/board313/chat-rel-fail.json"
-out313="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg313-with" sections_out done "$WORK/board313" 2026-12-25)"
-check "#313: 定型操作が未実施の反映済み項目を出す" "$out313" "- chat-rel-todo: 反映済みなのに定型の投稿操作（リリース手順の完了リアクションと定型の通知）" yes
-check "#313: 「定型操作: 済み」がある項目は出さない" "$out313" "chat-rel-done" no
-check "#313: ユーザーが DONE にした項目は出さない" "$out313" "chat-rel-user" no
-check "#313: 反映でない項目は出さない" "$out313" "chat-merge" no
-check "#313: 「定型操作: 不要」と書いた項目は出さない" "$out313" "chat-rel-skip" no
-check "#313: 文中に印の文字列があるだけの項目は出す" "$out313" "- chat-rel-fail:" yes
-out313_none="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg313-none" sections_out done "$WORK/board313" 2026-12-25)"
-check "#313: 優先規則に定型の投稿操作が無ければ見出しごと出さない（今と同じ出力）" "$out313_none" "定型の投稿操作" no
 
 exit "$FAILED"

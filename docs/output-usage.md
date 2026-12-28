@@ -12,15 +12,15 @@
 # 振り返りで読む記録（期間: 2026-12-06 以降 / ボードの返事: 27 件）
 
 ## 1. 修正して採用・別案・補足メモ付きの返事（2 件）
-- pr-acme-payments-45 (2026-12-10, `pr_merge × irreversible`, `rejected`): おすすめ `マージする` → 返事 `人のレビューを頼む` / メモ `INDEX 作成の CONCURRENTLY 指定漏れ`
-- pr-acme-payments-41 (2026-12-08, `pr_merge × irreversible`, `rejected`): おすすめ `マージする` → 返事 `人のレビューを頼む` / メモ `マイグレーションのロック影響が未確認`
+- pr-acme-payments-45 (2026-12-10, `irreversible`, `rejected`): おすすめ `マージする` → 返事 `人のレビューを頼む` / メモ `INDEX 作成の CONCURRENTLY 指定漏れ`
+- pr-acme-payments-41 (2026-12-08, `irreversible`, `rejected`): おすすめ `マージする` → 返事 `人のレビューを頼む` / メモ `マイグレーションのロック影響が未確認`
 
 ## 2. ボード外の記録（1 件: 合意 `agreed` 0 件 / 自律実行の失敗 `failed_autonomy` 1 件 / その他の判断 `other_decision` 0 件）
-- rec-fail-1 (2026-12-09, `failed_autonomy`, `pr_review`): DDL を含む PR でロック確認前にレビュー依頼を出した
+- rec-fail-1 (2026-12-09, `failed_autonomy`): DDL を含む PR でロック確認前にレビュー依頼を出した
 ```
 
-- **分かること**: 返事 27 件のうち人が直したのは `pr_merge` の 2 件で、どちらもマイグレーションの確認漏れ。`pr_review` には自律実行の失敗が 1 件ある。
-- **すること**: 一覧に出てこず、失敗を CI やテストで検出できる領域から、`profile.md` の `聞かずに進めてよい操作` に足す。`pr_review` は失敗の原因を先に直す。
+- **分かること**: 返事 27 件のうち人が直したのは 2 件で、どちらもマイグレーションの確認漏れ。レビュー依頼には自律実行の失敗が 1 件ある。
+- **すること**: 一覧に出てこず、失敗を CI やテストで検出できる操作から、`profile.md` の `聞かずに進めてよい操作` に足す。レビュー依頼は失敗の原因を先に直す。
 
 ### 2. 繰り返す直しや失敗をガードレールにする
 
@@ -68,7 +68,6 @@
 ### 一覧の前提
 
 - ボード外の記録は、ボードの返事の件数と一覧に混ぜず、別の一覧（`nonBoard`）に出します。
-- おすすめと照合できなかった返事は、直したかどうかを判定せず、件数を `unresolvedChoice` に出します。
 - フックが止めた件数を数えるのは、`--signal stop-log:<hook>` で登録し、停止ログ（`~/.your-turn/state/stop-log.jsonl`）に記録を書くフックです。同梱の `board-guard` と `stop-check` は自動で書きます。停止ログを読めないときは `unknown` と出し、0 件とは扱いません。
 
 ## データの形
@@ -78,12 +77,10 @@
 ```json
 {
   "total": 2,
-  "unresolvedChoice": 0,
   "steeringExamples": [
     {
       "id": "pr-acme-payments-42",
       "repliedAt": "2026-12-10T02:00:00Z",
-      "domain": "pr_merge",
       "stopReason": "irreversible",
       "outcome": "rejected",
       "recommended": "マージする",
@@ -101,7 +98,6 @@
         "id": "rec-20261210-1",
         "kind": "agreed",
         "repliedAt": "2026-12-10T03:00:00Z",
-        "domain": "design_policy",
         "stopReason": "policy",
         "title": "マイグレーションは CONCURRENTLY を必須にする",
         "note": "",
@@ -115,7 +111,7 @@
 }
 ```
 
-`decisions-YYYY-MM.jsonl` のボード回答 1 行（`outcome` は `adopted_clean`・`adopted_modified`・`rejected`・`deferred`・`unresolved_choice`・`no_recommendation`・`freeform`）:
+`decisions-YYYY-MM.jsonl` のボード回答 1 行（`outcome` は `adopted_clean`・`adopted_modified`・`rejected`・`deferred`・`no_recommendation`・`freeform`）:
 
 ```json
 {
@@ -135,15 +131,13 @@
   "recordedAt": "2026-12-09T01:01:00Z",
   "choices": ["マージする", "人のレビューを頼む"],
   "outcome": "adopted_clean",
-  "domain": "pr_merge",
-  "stopReason": "irreversible",
-  "recommendedStatus": "resolved"
+  "stopReason": "irreversible"
 }
 ```
 
-同じ `[.id, .repliedAt]` の行が複数あるときは、末尾の行が最新です。取り消した返事は `"undone": true` の行が足されます。領域（`domain`）と結果（`outcome`）ごとの件数を数える例:
+同じ `[.id, .repliedAt]` の行が複数あるときは、末尾の行が最新です。取り消した返事は `"undone": true` の行が足されます。結果（`outcome`）ごとの件数を数える例:
 
 ```bash
-jq -s -r 'group_by([.id, .repliedAt]) | map(last) | map(select(.undone != true and (.kind // "board_reply") == "board_reply")) | group_by([.domain, .outcome]) | .[] | "\(.[0].domain) | \(.[0].outcome) | \(length) 件"' \
+jq -s -r 'group_by([.id, .repliedAt]) | map(last) | map(select(.undone != true and (.kind // "board_reply") == "board_reply")) | group_by(.outcome) | .[] | "\(.[0].outcome) | \(length) 件"' \
   ~/.your-turn/state/decisions-*.jsonl
 ```

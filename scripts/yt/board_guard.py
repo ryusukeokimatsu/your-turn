@@ -1,9 +1,7 @@
-"""PreToolUse(Artifact) フック: ボードの返事欄保護・根拠・下書き・waitFor を検証する。"""
+"""PreToolUse(Artifact) フック: ボードの返事欄保護・項番と対象の重複・waitFor を検証する。"""
 from contextlib import contextmanager
 import fcntl
-import hashlib
 import json
-import math
 import os
 import re
 import sys
@@ -11,7 +9,6 @@ import time
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from yt.config import board_claims_cache_path, board_handled_cache_path, board_items_cache_path, resolve_board_id
-from yt.markdown_util import FenceTracker
 from yt.util import iso_ge, iso_gt, parse_iso_epoch, save_json_atomic
 
 
@@ -24,28 +21,11 @@ def is_delete_tombstone(val: object) -> bool:
 
 
 VALID_STOP_REASONS = ("", "irreversible", "external", "policy", "scope", "routine")
-VALID_DOMAINS = ("", "pr_merge", "pr_review", "external_post", "issue_triage", "design_policy", "release_deploy", "other")
 PR_ID_NUM_RE = re.compile(r"^pr-[A-Za-z0-9_.-]+-([1-9][0-9]*)$")
 PR_URL_NUM_RE = re.compile(r"/pull/([1-9][0-9]*)(?:$|[/?#])")
 
 SKEW_SECONDS = 120
 FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "replyId", "undoneReplies", "userAfter", "userMovedAt", "sentAt", "sentRepliedAt")
-HEADING_PREFIX = r"(?:^|\n)[ \t>]*(?:(?:#{1,6}|[-*+]|\d+[.)])[ \t]+)?[*_]{0,3}"
-RECOMMEND_RE = re.compile(
-    HEADING_PREFIX + r"(?:おすすめ|推奨|(?i:recommended|recommendation))[*_]{0,3}(?:[ \t]*[:：]|[ \t]*\n(?:[ \t]*\n)*[ \t]*[^\n#\s])"
-)
-SOURCE_RE = re.compile(
-    HEADING_PREFIX + r"(?:読んだもの|原典|出典|(?i:sources?))[*_]{0,3}[ \t]*[:：][ \t]*[^\n\s]"
-)
-URL_STRIP_RE = re.compile(r"<?https?://[^\s<>\"']+>?")
-EVIDENCE_RE = re.compile(
-    HEADING_PREFIX + r"(?:根拠|事実|理由|確認(?:結果)?|(?i:evidence|facts?|reasons?|basis))[*_]{0,3}[ \t]*[:：][ \t]*[^\n\s]"
-    r"|(?<![A-Za-z0-9])#[0-9]+\b"
-    r"|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+\b"
-    r"|[A-Za-z0-9_.-]+\.[A-Za-z0-9_]+:[0-9]+\b"
-    r"|(?:[0-9]+行目?|\b[Ll](?:ine)?\s*#?\s*[0-9]+\b)"
-    r"|`[^`\n]+`"
-)
 BOARD_TODO_ID_RE = re.compile(
     r"(?<![A-Za-z0-9_-])(?:pr|issue|slack|chatwork|discord|teams|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
 )
@@ -58,6 +38,7 @@ USER_WAIT_RE = re.compile(
     r"|[Tt]he user(?:'s)?\s+(?:reply|decision|approval|confirm|input|review|action)"
     r"|[Yy]ou(?:r)?\s+(?:reply|decision|approval|input|review|action)"
 )
+# 文面を送る承認を求める ask。未処理の返事が残るあいだ、承認された文面（detail）の書き換えも止めるために使う
 POST_ASK_RE = re.compile(
     r"(投稿して|送信して|返信して|送って|(レビュー|コメント|文面|案内文)を?(出す|投稿|送信|返信)"
     r"|Slack.*(投稿|送信|返信)|Chatwork.*(投稿|送信|返信)"
@@ -66,22 +47,6 @@ POST_ASK_RE = re.compile(
     r"|[Ss]ubmit.*(comment|review|message))"
 )
 BOT_REPLY_ASK_RE = re.compile(r"bot[の\s]*(?:コメント|指摘).*対応")
-PATH_ONLY_DETAIL_RE = re.compile(
-    r"^(?:[^\n]{0,24}[:：][ \t]*)?(?:(?:~|\./|\.\./|/[A-Za-z0-9._-]+/)[ A-Za-z0-9._/-]*|[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+\.(?:md|txt|json|ya?ml|html))$"
-)
-# 投稿する文面を囲む区切り節の開きの行（例: 「--- 投稿する文面 ---」「--- 返信 1 ---」）。閉じは「---」だけの行
-POST_SECTION_OPEN_RE = re.compile(r"^[ \t]*-{3,}[ \t]*(\S.*?)[ \t]*-{3,}[ \t]*$")
-POST_SECTION_CLOSE_RE = re.compile(r"^[ \t]*-{3,}[ \t]*$")
-# 本文なしの approve は区切り節を置かない（items.md）。本文・コメント付きの approve は文面を求める
-APPROVE_ONLY_RE = re.compile(r"(?i)(?<![A-Za-z])approve(?![A-Za-z])|アプルーブ")
-APPROVE_WITH_BODY_RE = re.compile(r"コメント|本文(?!なし|無し)|文面|返信|comment|body|message", re.I)
-# 返事や投稿を「待つ」かの判断は、送る判断ではない
-WAIT_DECISION_RE = re.compile(r"待つ|待ち|待って|[Ww]ait")
-POST_SECTION_FIX = (
-    "送る文面は、detail に「--- 投稿する文面 ---」の行・全文・「---」の行の順で囲んで入れる"
-    "（クローズ理由は「--- 閉じる理由 ---」、複数件は「--- 返信 1 ---」のように見出し付きで順に囲む。"
-    "「報告にある」のような参照だけでは、ユーザーがボードから文面を読めない。board の「項目の書き方」）"
-)
 
 
 def _save_json_quietly(path: str, data: Any) -> None:
@@ -150,16 +115,6 @@ def _load_docs(tool: Dict[str, Any]) -> List[Dict[str, Any]]:
     return docs
 
 
-def _has_https_link(links: Any) -> bool:
-    if not isinstance(links, list):
-        return False
-    for entry in links:
-        u = entry.get("url") if isinstance(entry, dict) else entry
-        if isinstance(u, str) and re.match(r"^https://[^\s]", u):
-            return True
-    return False
-
-
 def _has_delete_tombstone_recursive(val: Any) -> bool:
     if is_literal_delete_marker(val):
         return True
@@ -168,189 +123,6 @@ def _has_delete_tombstone_recursive(val: Any) -> bool:
     if isinstance(val, list):
         return any(_has_delete_tombstone_recursive(x) for x in val)
     return False
-
-
-def user_action_problem(item: Dict[str, Any]) -> str:
-    """人が行う操作（userAction）が残る項目の置き方の誤りを 1 文で返す（問題が無ければ空文字）。
-
-    ユーザーはボードの TODO だけを見るため、人の操作が残る項目は TODO に置き、ask にその操作をそのまま書く。
-    """
-    action = item.get("userAction")
-    if action is None or action == "":
-        return ""
-    if not isinstance(action, str):
-        return "userAction は文字列で書く（済んだら空文字にする）"
-    action = action.strip()
-    if not action:
-        return ""
-    if (item.get("column") or "you") != "you":
-        return f"ユーザーが行う操作（userAction: {action}）が残る項目は TODO に置く（済んだと返事が来たら userAction を空文字にしてから移す）"
-    if action not in str(item.get("ask") or ""):
-        return f"ユーザーが行う操作（userAction: {action}）が残る項目は、ask にその操作をそのまま書く"
-    return ""
-
-
-# ask・userAction はボードの見出しの行に 1 行で出すため、短い 1 文に限る（手順・URL・コマンドは detail、URL は links に置く）。
-HEADLINE_MAX_CHARS = 120
-HEADLINE_FIELDS = ("ask", "userAction")
-
-
-def _send_decision_texts(item: Dict[str, Any]) -> List[str]:
-    texts: List[str] = []
-    for key in ("ask", "userAction"):
-        v = item.get(key)
-        if isinstance(v, str) and v.strip():
-            texts.append(v)
-    ch = item.get("choices")
-    if isinstance(ch, list):
-        texts.extend(c for c in ch if isinstance(c, str) and c.strip())
-    elif isinstance(ch, str) and ch.strip():
-        texts.append(ch)
-    return texts
-
-
-def asks_send_decision(item: Dict[str, Any]) -> bool:
-    """ask・userAction・choices のどれかが、文面を送るかの判断を求めるか（bot の指摘への対応と、本文なしの approve は除く）。"""
-    for t in _send_decision_texts(item):
-        if not POST_ASK_RE.search(t) or BOT_REPLY_ASK_RE.search(t) or WAIT_DECISION_RE.search(t):
-            continue
-        if APPROVE_ONLY_RE.search(t) and not APPROVE_WITH_BODY_RE.search(t):
-            continue
-        return True
-    return False
-
-
-def has_post_body_section(detail: Any) -> bool:
-    """detail に、見出し付きの区切り行（--- 見出し ---）で始まり、空でない本文を「---」だけの行で閉じる節があるか。"""
-    if not isinstance(detail, str):
-        return False
-    lines = detail.splitlines()
-    for i, ln in enumerate(lines):
-        if not POST_SECTION_OPEN_RE.match(ln):
-            continue
-        has_body = False
-        for body_ln in lines[i + 1:]:
-            if POST_SECTION_CLOSE_RE.match(body_ln) or POST_SECTION_OPEN_RE.match(body_ln):
-                if has_body and POST_SECTION_CLOSE_RE.match(body_ln):
-                    return True
-                break
-            if body_ln.strip():
-                has_body = True
-    return False
-
-
-def headline_problem(key: str, val: Any) -> str:
-    """ask・userAction の文字列が見出しの行に出せない形なら、直し方を 1 文で返す（問題が無ければ空文字）。"""
-    if not isinstance(val, str):
-        return ""
-    s = val.strip()
-    reasons = []
-    if "\n" in val or "\r" in val:
-        reasons.append("改行")
-    if re.search(r"(?i)https?://", s):
-        reasons.append("URL")
-    if "`" in s:
-        reasons.append("コード（`）")
-    if len(s) > HEADLINE_MAX_CHARS:
-        reasons.append(f"{HEADLINE_MAX_CHARS} 字を超える長さ（{len(s)} 字）")
-    if not reasons:
-        return ""
-    return (
-        f"{key} に{'・'.join(reasons)}がある。{key} は見出しの行に出すため、{HEADLINE_MAX_CHARS} 字以内の短い 1 文にし、"
-        "改行・URL・コードを入れない。手順・コマンドは detail に、URL は links（または detail）に書く（board の「項目の書き方」）"
-    )
-
-
-def field_changed(op: str, d: Dict[str, Any], old_item: Optional[Dict[str, Any]], key: str) -> bool:
-    """この書き込みが key を新しく書くか書き換えるか。既存の値をそのまま書き直すだけの書き込みは含めない。
-
-    op=update で既存の項目が分からない（手元に書き出しが無い）ときは、書き換えとして扱う。
-    """
-    if key not in d or is_delete_tombstone(d.get(key)):
-        return False
-    if isinstance(old_item, dict):
-        return d[key] != old_item.get(key)
-    return True
-
-
-_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
-_PIPE_ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
-_QUOTE_PIPE_ROW_RE = re.compile(r"^\s*>\s?\s*\|.*\|\s*$")
-_FULLWIDTH_PIPE_ROW_RE = re.compile(r"^\s*｜.*｜\s*$")
-
-
-def _table_cells(line: str) -> List[str]:
-    """board.html の tableCells と同じ規則でセルに分ける（「\\|」とコードの中の | は区切りにしない）。"""
-    s = line.strip()
-    if s.startswith("|"):
-        s = s[1:]
-    if s.endswith("|") and not s.endswith("\\|"):
-        s = s[:-1]
-    cells, cur, code, k = [], "", False, 0
-    while k < len(s):
-        c = s[k]
-        if c == "\\" and s[k + 1:k + 2] == "|":
-            cur += "|"
-            k += 2
-            continue
-        if c == "`":
-            code = not code
-        if c == "|" and not code:
-            cells.append(cur.strip())
-            cur = ""
-        else:
-            cur += c
-        k += 1
-    cells.append(cur.strip())
-    return cells
-
-
-def _row_shape(line: Optional[str]) -> Tuple[int, bool]:
-    """表の行に見える行の (セルの数, 両端が | か) を返す。表の行に見えない行は (0, False)。"""
-    if line is None or "|" not in line or _QUOTE_PIPE_ROW_RE.match(line):
-        return 0, False
-    if re.match(r"^\s*(?:[-*+・]|\d+[.)]|#{1,6})\s", line):
-        return 0, False
-    n = len(_table_cells(line))
-    return (n, bool(_PIPE_ROW_RE.match(line))) if n >= 2 else (0, False)
-
-
-def detail_table_problem(detail: Any) -> str:
-    """detail の表のつもりの行が、ボード（board.html の markdown()）で表にならない形なら、直し方を 1 文で返す。
-
-    ボードは推測で表にしない。表と見なすのは、| を含む見出しの行の直後に、列の数が同じ区切り行（|---|---|）があるときだけ。
-    表になった見出し・区切り行に続く | を含む行は、ボードと同じく表の本文として読み飛ばす。
-    """
-    if not isinstance(detail, str) or ("|" not in detail and "｜" not in detail):
-        return ""
-    tracker = FenceTracker(allow_indent=True)
-    lines: List[Optional[str]] = []
-    for raw in detail.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        lines.append(None if tracker.feed(raw) else raw)
-    fix = "表は「| 見出し | 見出し |」の行の直後に、同じ列の数の区切り行「|---|---|」を置き、表の行は引用（>）に入れず、半角の | と - で書く（board の「項目の書き方」）"
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        nxt = lines[i + 1] if i + 1 < len(lines) else None
-        if line is None or nxt is None:
-            i += 1
-            continue
-        if "|" in line and "|" in nxt and _TABLE_SEP_RE.match(nxt) and not _TABLE_SEP_RE.match(line):
-            head_n, sep_n = len(_table_cells(line)), len(_table_cells(nxt))
-            if head_n != sep_n:
-                return f"detail の表の見出し（{head_n} 列）と区切り行（{sep_n} 列）の列の数が違い、ボードで表にならない（{line.strip()[:40]}）。{fix}"
-            i += 2
-            while i < len(lines) and lines[i] is not None and "|" in lines[i]:
-                i += 1
-            continue
-        for row_re, label in ((_QUOTE_PIPE_ROW_RE, "引用（>）の中の表"), (_FULLWIDTH_PIPE_ROW_RE, "全角の ｜ で書いた表")):
-            if row_re.match(line) and row_re.match(nxt):
-                return f"detail の{label}はボードで表にならない（{line.strip()[:40]}）。{fix}"
-        (n1, outer1), (n2, outer2) = _row_shape(line), _row_shape(nxt)
-        if n1 and n2 and not _TABLE_SEP_RE.match(line) and ((outer1 and outer2) or n1 == n2):
-            return f"detail の表に区切り行が無い（または「- -」「—」のような区切り行になっている）ため、ボードで表にならない（{line.strip()[:40]}）。{fix}"
-        i += 1
-    return ""
 
 
 def apply_update_patch(old_item: Optional[Dict[str, Any]], patch: Dict[str, Any]) -> Dict[str, Any]:
@@ -664,47 +436,6 @@ def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = 
     return (touched or None), touched_hnd
 
 
-def _missing_todo_rank(
-    doc_id: str,
-    op: str,
-    d: Dict[str, Any],
-    old_item: Optional[Dict[str, Any]],
-    eff_item: Dict[str, Any],
-) -> str:
-    """TODO に置く（新しく置く・ほかの列や保留から戻す・ask を変える）項目に rank と rankReason が無ければ理由を返す。
-
-    rank の無い項目はページで rank のある全項目のあとに出るため、人を止めている項目が一番下に埋もれる。
-    今の項目が分からない update（スナップショットが無い生の write_db）は、列も実効の rank も分からないので判定しない。
-    """
-    if op != "set" and not isinstance(old_item, dict):
-        return ""
-    # ページ（board.html の colOf）は waiting・done 以外の列（未指定を含む）を TODO に出す
-    if eff_item.get("column") in ("waiting", "done"):
-        return ""
-    # 列を書く update は、今の列と違えば戻したものとして見る（列の無い古い項目に you を書くと board writes は rank を空にする）
-    # 保留を外すと、ページは保留の欄から TODO の本体に移す
-    enters_todo = (
-        op == "set"
-        or old_item.get("column") in ("waiting", "done")
-        or ("column" in d and d["column"] != old_item.get("column"))
-        or (old_item.get("hold") is True and eff_item.get("hold") is not True)
-    )
-    ask_changed = isinstance(old_item, dict) and "ask" in d and d["ask"] != old_item.get("ask")
-    # 保留のままの項目も、進めていない返事が残る項目も止める（置く時点で求めないと、あとで保留を外す・
-    # 返事を処理するだけの書き込みのあと、rank の無いまま TODO の本体に出るため）
-    if not (enters_todo or ask_changed):
-        return ""
-    r = eff_item.get("rank")
-    rank_ok = r is not None and not isinstance(r, bool) and isinstance(r, (int, float)) and math.isfinite(r)
-    if rank_ok and isinstance(eff_item.get("rankReason"), str) and eff_item["rankReason"].strip():
-        return ""
-    return (
-        f"- {doc_id}: TODO に置く項目（新しく置く・WAITING や DONE や保留から戻す・ask を変える）に rank（数）と rankReason が無い。"
-        "rank の無い項目はページで一番下に出て、人を止めている項目が埋もれる。"
-        "board の playbooks/collect/rank.md の根拠で rank と、どの事実で上にしたかを 1 行で rankReason に書く"
-    )
-
-
 def _is_valid_mark_sent(
     entry: Dict[str, Any],
     ref_now: float,
@@ -934,19 +665,6 @@ def validate_write_docs(
                 hard_problems.append(
                     f"- {doc_id}: 配送済み返事（forwardedAt: {old_fwd_prev}）を handledAt（{new_hnd_cur}）で完了にする更新では forwardedAt: \"\" も一緒に指定して配送印を消してください"
                 )
-        col = d.get("column") if d.get("column") is not None else (old_item.get("column") if isinstance(old_item, dict) and old_item.get("column") is not None else "you")
-        detail = d.get("detail")
-        wait_for_raw = d["waitFor"] if "waitFor" in d else (old_item.get("waitFor") if isinstance(old_item, dict) else None)
-        wait_for_str = str(wait_for_raw or "").strip() if wait_for_raw is not None else ""
-        eff_links = d["links"] if "links" in d else (old_item.get("links") if isinstance(old_item, dict) else None)
-        if col == "you" and len(wait_for_str) == 0 and isinstance(detail, str) and RECOMMEND_RE.search(detail):
-            has_source = bool(SOURCE_RE.search(detail)) or _has_https_link(eff_links)
-            detail_no_urls = URL_STRIP_RE.sub("", detail)
-            has_evidence = bool(EVIDENCE_RE.search(detail_no_urls))
-            if not (has_source and has_evidence):
-                hard_problems.append(
-                    f"- {doc_id}: detail におすすめがあるのに、原典（読んだもの / Sources / links）と具体的な根拠（ファイル:行・PR/Issue番号・コマンド出力・根拠: …）の両方が揃っていない。links に URL を置くだけでも通らないため、detail に確認した原典と具体的根拠を書く"
-                )
         if isinstance(old_item, dict):
             old_rep_s = str(old_item.get("repliedAt") or "").strip()
             old_hnd_s = str(old_item.get("handledAt") or "").strip()
@@ -980,22 +698,6 @@ def validate_write_docs(
                         f"- {doc_id}: 未処理の返事（repliedAt: {old_rep_s}）が残っている項目の {'・'.join(g_keys)} を handledAt の進行なしで書き換えると、古い返事が新しい内容と混同されます。handledAt に進めた返事の repliedAt を指定してください"
                     )
         eff_item = apply_update_patch(old_item, d) if entry["op"] == "update" else dict(d)
-        problem = _missing_todo_rank(doc_id, entry["op"], d, old_item, eff_item)
-        if problem:
-            hard_problems.append(problem)
-        if any(k in d for k in ("userAction", "column", "ask")):
-            ua_problem = user_action_problem(eff_item)
-            if ua_problem:
-                hard_problems.append(f"- {doc_id}: {ua_problem}")
-        for hl_key in HEADLINE_FIELDS:
-            if field_changed(entry["op"], d, old_item, hl_key):
-                hl_problem = headline_problem(hl_key, d[hl_key])
-                if hl_problem:
-                    hard_problems.append(f"- {doc_id}: {hl_problem}")
-        if field_changed(entry["op"], d, old_item, "detail"):
-            tbl_problem = detail_table_problem(d["detail"])
-            if tbl_problem:
-                hard_problems.append(f"- {doc_id}: {tbl_problem}")
         m_pr_id = PR_ID_NUM_RE.match(doc_id)
         eff_url_s = str(eff_item.get("url") or "").strip()
         m_pr_url = PR_URL_NUM_RE.search(eff_url_s) if eff_url_s else None
@@ -1007,11 +709,6 @@ def validate_write_docs(
             if not isinstance(d["stopReason"], str) or d["stopReason"] not in VALID_STOP_REASONS:
                 hard_problems.append(
                     f"- {doc_id}: stopReason は {' / '.join(x for x in VALID_STOP_REASONS if x)}（または空文字）で書いてください"
-                )
-        if "domain" in d and d["domain"] is not None:
-            if not isinstance(d["domain"], str) or d["domain"] not in VALID_DOMAINS:
-                hard_problems.append(
-                    f"- {doc_id}: domain は {' / '.join(x for x in VALID_DOMAINS if x)}（または空文字）で書いてください"
                 )
         choices_known = ("choices" in d) or isinstance(old_item, dict) or (entry["op"] == "set")
         eff_choices_raw = d["choices"] if "choices" in d else (old_item.get("choices") if isinstance(old_item, dict) else None)
@@ -1030,78 +727,6 @@ def validate_write_docs(
                 hard_problems.append(
                     f"- {doc_id}: recommendedChoice（{eff_rec_choice!r}）が choices に含まれていません。choices のいずれかの文字列をそのまま指定してください"
                 )
-        rec_col = d["column"] if "column" in d else (old_item.get("column") if isinstance(old_item, dict) else ("you" if entry["op"] == "set" else None))
-        rec_detail = d["detail"] if "detail" in d else (old_item.get("detail") if isinstance(old_item, dict) else None)
-        rec_wait = d["waitFor"] if "waitFor" in d else (old_item.get("waitFor") if isinstance(old_item, dict) else "")
-        rec_wait_s = str(rec_wait or "").strip() if rec_wait is not None else ""
-        if (
-            rec_col == "you"
-            and len(rec_wait_s) == 0
-            and valid_ch
-            and isinstance(rec_detail, str)
-            and RECOMMEND_RE.search(rec_detail)
-            and (entry["op"] == "set" or any(k in d for k in ("detail", "choices", "recommendedChoice", "column")))
-        ):
-            from yt.decisions import extract_recommendation
-
-            _, rec_status = extract_recommendation(
-                rec_detail,
-                valid_ch,
-                recommended_choice=eff_rec_choice if isinstance(eff_rec_choice, str) else "",
-            )
-            if rec_status == "unmatched":
-                hard_problems.append(
-                    f"- {doc_id}: detail におすすめがあるのに choices のどれとも一意に一致せず、recommendedChoice も未指定です。recommendedChoice に choices のいずれかの文字列をそのまま指定してください"
-                )
-        is_ext_post_dom = str(eff_item.get("domain") or "") == "external_post"
-        if isinstance(old_item, dict):
-            eff_col_post = eff_item.get("column") if eff_item.get("column") is not None else "you"
-            eff_ask_post = eff_item.get("ask")
-            is_post_ask = (
-                isinstance(eff_ask_post, str)
-                and bool(POST_ASK_RE.search(eff_ask_post))
-                and not bool(BOT_REPLY_ASK_RE.search(eff_ask_post))
-            )
-            touches_post = any(k in d for k in ("ask", "detail", "domain", "column"))
-            if touches_post and eff_col_post not in ("waiting", "done") and (is_post_ask or is_ext_post_dom):
-                raw_ed = eff_item.get("detail")
-                eff_body = raw_ed.strip() if isinstance(raw_ed, str) else ""
-                if len(eff_body) == 0 or bool(PATH_ONLY_DETAIL_RE.match(eff_body)):
-                    hard_problems.append(
-                        f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（board の「項目の書き方」）"
-                    )
-            touches_send = any(k in d for k in ("ask", "userAction", "choices", "detail", "column"))
-            if (
-                touches_send
-                and eff_col_post not in ("waiting", "done")
-                and asks_send_decision(eff_item)
-                and not has_post_body_section(eff_item.get("detail"))
-            ):
-                hard_problems.append(f"- {doc_id}: 文面を送るかの判断を求める項目なのに、detail に文面の区切り節が無い。{POST_SECTION_FIX}")
-        else:
-            ask = d.get("ask")
-            is_post_ask = (
-                "ask" in d
-                and isinstance(ask, str)
-                and bool(POST_ASK_RE.search(ask))
-                and not bool(BOT_REPLY_ASK_RE.search(ask))
-            )
-            implied_waiting_update = entry["op"] == "update" and ("column" not in d) and len(wait_for_str) > 0
-            if col not in ("waiting", "done") and not implied_waiting_update and (is_post_ask or ("domain" in d and is_ext_post_dom)):
-                raw_dd = d.get("detail")
-                body = raw_dd.strip() if isinstance(raw_dd, str) else ""
-                if ("detail" not in d) or len(body) == 0 or bool(PATH_ONLY_DETAIL_RE.match(body)):
-                    hard_problems.append(
-                        f"- {doc_id}: 外部投稿の承認を求める項目なのに、detail に投稿する文面そのものが入っていない（未指定・空・またはファイルパス参照のみ）。ユーザーはボードだけを見て承認するため、投稿文全文を detail に入れる（board の「項目の書き方」）"
-                    )
-            if (
-                col not in ("waiting", "done")
-                and not implied_waiting_update
-                and "detail" in d
-                and asks_send_decision(d)
-                and not has_post_body_section(d.get("detail"))
-            ):
-                hard_problems.append(f"- {doc_id}: 文面を送るかの判断を求める項目なのに、detail に文面の区切り節が無い。{POST_SECTION_FIX}")
         if working_existing is not None:
             working_existing[doc_id] = eff_item
 
@@ -1130,7 +755,7 @@ def validate_write_docs(
                 if not isinstance(wf, str) or not WAIT_TARGET_RE.search(wf):
                     wf_disp = "" if wf is None else str(wf)
                     problems.append(
-                        f"- {doc_id}: waitFor に読み直せる対象が無い（{wf_disp}）。待つ PR・Issue の URL か ID、作業のセッションの ID、会議や計測日なら日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く。レビューを待つなら、PR に依頼先が入っていることを確かめる（board の「項目の書き方」）"
+                        f"- {doc_id}: waitFor に読み直せる対象が無い（{wf_disp}）。待つ PR・Issue の URL か ID、作業のセッションの ID、会議などの日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く。レビューを待つなら、PR に依頼先が入っていることを確かめる（board の「項目の書き方」）"
                     )
                 elif USER_WAIT_RE.search(wf) and not BOARD_TODO_ID_RE.search(wf):
                     problems.append(

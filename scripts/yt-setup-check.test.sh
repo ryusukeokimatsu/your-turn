@@ -110,7 +110,7 @@ out_gh_off_remote="$(PATH="$WORK/probe-gh-bin:$PATH" YOUR_TURN_CONFIG_DIR="$WORK
 check "packs.github=false 時は gh を一切呼ばず OK・rc=0 で検査を省略する" \
   "$([ ! -e "$WORK/gh-called" ] && echo uncalled || echo called)-$(grep -c '^\[NG\]' <<<"$out_gh_off_remote")-$(grep -c '^\[WARN\].*(gh)' <<<"$out_gh_off_remote")-$(grep -c 'packs\.github=false のため検査を省略' <<<"$out_gh_off_remote")-$(tail -n 1 <<<"$out_gh_off_remote")" "uncalled-0-0-1-rc=0"
 
-# packs.github が有効（既定）なら git も必須（stop-check と PR・ブランチ操作が remote を確かめる）。git の無い PATH では NG を出す
+# packs.github が有効（既定）なら git も必須（PR・ブランチ操作が remote を確かめる）。git の無い PATH では NG を出す
 mkdir -p "$WORK/nogit-bin"
 ln -s "$(command -v python3)" "$WORK/nogit-bin/python3"
 cp "$WORK/mock-bin/gh" "$WORK/nogit-bin/gh"
@@ -157,7 +157,6 @@ cat >"$WORK/good-cfg/profile.md" <<'EOF'
 - 予定ツール: なし
 - メモの置き場: なし
 - 振り返りの置き場: なし
-- 会話の口調: 標準
 EOF
 out_good="$(PATH="$WORK/min-bin" YOUR_TURN_CONFIG_DIR="$WORK/good-cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" setup check --project "$WORK/plain-repo" 2>&1; echo "rc=$?")"
 check "正常設定は NG 0・WARN 0・rc=0 になる" \
@@ -275,34 +274,12 @@ PY
 )"
 check "yt.py setup check の確認対象一覧と docs/configuration.md・setup・help の記述が双方向で一致している" "$prereq_sync_check" "ok"
 
-# v5.0.0: evidenceUrlPrefixes（および旧 approvalEvidenceUrlPrefixes）のスキーマ検証と廃止キー警告
-mkdir -p "$WORK/v500-good-cfg" "$WORK/v500-bad-ev-str" "$WORK/v500-bad-ev-http"
-cp "$WORK/good-cfg/profile.md" "$WORK/v500-good-cfg/profile.md"
-cp "$WORK/good-cfg/profile.md" "$WORK/v500-bad-ev-str/profile.md"
-cp "$WORK/good-cfg/profile.md" "$WORK/v500-bad-ev-http/profile.md"
-cat >"$WORK/v500-good-cfg/config.json" <<'EOF'
-{
-  "boardUrl": "https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001",
-  "evidenceUrlPrefixes": ["https://chat.example.com/archives/C01/p"]
-}
-EOF
-cat >"$WORK/v500-bad-ev-str/config.json" <<'EOF'
-{
-  "boardUrl": "https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001",
-  "evidenceUrlPrefixes": "https://chat.example.com/archives/C01/p"
-}
-EOF
-cat >"$WORK/v500-bad-ev-http/config.json" <<'EOF'
-{
-  "boardUrl": "https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001",
-  "approvalEvidenceUrlPrefixes": ["http://insecure.example.com/"]
-}
-EOF
-out_v500_good="$(run_check "$WORK/v500-good-cfg" "$WORK/plain-repo" "$ROOT")"
-out_v500_bad_str="$(run_check "$WORK/v500-bad-ev-str" "$WORK/plain-repo" "$ROOT")"
-out_v500_bad_http="$(run_check "$WORK/v500-bad-ev-http" "$WORK/plain-repo" "$ROOT")"
-check "v5.0.0: evidenceUrlPrefixes の正常設定は rc=0、文字列単独指定や旧キーの http:// 指定は NG・rc=1 になる" \
-  "$(tail -n 1 <<<"$out_v500_good")|$(grep -c '^\[NG\].*evidenceUrlPrefixes' <<<"$out_v500_bad_str")|$(tail -n 1 <<<"$out_v500_bad_str")|$(grep -c '^\[NG\].*approvalEvidenceUrlPrefixes' <<<"$out_v500_bad_http")|$(tail -n 1 <<<"$out_v500_bad_http")" \
-  "rc=0|1|rc=1|1|rc=1"
+# config.json に使わないキーが残っていても、点検は止めない
+mkdir -p "$WORK/unused-key-cfg"
+cp "$WORK/good-cfg/profile.md" "$WORK/unused-key-cfg/profile.md"
+printf '{"boardUrl":"https://claude.ai/code/artifact/00000000-0000-0000-0000-000000000001","evidenceUrlPrefixes":"https://chat.example.com/"}\n' >"$WORK/unused-key-cfg/config.json"
+out_unused_key="$(run_check "$WORK/unused-key-cfg" "$WORK/plain-repo" "$ROOT")"
+check "config.json に使わないキー（evidenceUrlPrefixes）が残っていても NG にせず rc=0 で通す" \
+  "$(grep -c '^\[NG\]' <<<"$out_unused_key")|$(tail -n 1 <<<"$out_unused_key")" "0|rc=0"
 
 exit "$FAILED"

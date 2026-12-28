@@ -1,5 +1,5 @@
 {
-  "description": "YOUR TURN!!! session profile pointer, board write guard, and stop check (unpushed commits, hub questions asked only in chat)",
+  "description": "YOUR TURN!!! session profile pointer, board write guard, and stop check (hub questions asked only in chat)",
   "hooks": {
     "SessionStart": [
       {
