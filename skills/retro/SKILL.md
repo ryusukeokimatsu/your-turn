@@ -15,10 +15,10 @@ license: MIT
    - `~/.your-turn/config/profile.md` の「振り返りの置き場」を読む（`なし`・`none` ならファイルを作らず会話とボードで進め、未記載なら作成か `なし` かを聞く）。
    - 前回文書があればその日から、無ければ開始日を聞く。「メモの置き場」がフォルダ指定なら未処理の仕組み直し案も読む。
 
-2. **材料を集める。** 日付境界がぶれないよう、実行環境のローカルタイムゾーン（例: `--tz +09:00`）を各コマンドで揃えて渡す。生の会話を含む出力先は **リポジトリ外の一時フォルダ** に置く。
+2. **材料を集める。** 生の会話を含む出力先は **リポジトリ外の一時フォルダ** に置く。
    - ボードがあれば `read_db`（`out_dir` に一時フォルダを指定）で `items` と `archive` を書き出す。
-   - `yt.py retro insights --since <始める日> --tz <TZ>`（ボード書き出しがあれば `--board <一時フォルダ>` を付与し、前回カーソル以降のみを見るときは `--since` の代わりに `--since-cursor` を使う）を実行し、判断履歴（`~/.your-turn/state/decisions-YYYY-MM.jsonl`）から、修正して採用・別案・補足メモ付きの返事の一覧、ボード外の記録の一覧、台帳（`watches`）を取得する。
-   - `yt.py retro messages --since <始める日> --tz <TZ> --out <一時フォルダ>/messages.jsonl` を実行し、期間内に人が打った発言の一覧を取得する。
+   - `yt.py retro insights --since <始める日>`（ボード書き出しがあれば `--board <一時フォルダ>` を付与し、前回カーソル以降のみを見るときは `--since` の代わりに `--since-cursor` を使う）を実行し、判断履歴（`~/.your-turn/state/decisions-YYYY-MM.jsonl`）から、修正して採用・別案・補足メモ付きの返事の一覧、ボード外の記録の一覧、台帳（`watches`）を取得する。
+   - `yt.py retro messages --since <始める日> --out <一時フォルダ>/messages.jsonl` を実行し、期間内に人が打った発言の一覧を取得する。
    - `messages.jsonl` から人の注意発言・複数往復で合意した設計判断・自律実行の失敗・メモの学び候補（`Accepted` / `Rejected` / `Backlog`）を拾う。
 
 3. **注意を数え、ボード外の合意・失敗を残す。**
@@ -41,6 +41,6 @@ license: MIT
 
 7. **残して聞く。**
    - 読んだ記録の要点・案（却下案も `Rejected` と理由を明記）・迷った項目を、置き場フォルダ使用時は `<振り返りの日>.md` へ書く（`なし` のときは会話出力）。
-   - 手順 5 の点検と案の提示まで終えた時点で `yt.py retro insights --since <始める日> --tz <TZ> --update-cursor`（`--since` 省略時は `--since-cursor --update-cursor`）を実行し、案ごとに採否を聞く。導入は承認された案のみ行う。
+   - 手順 5 の点検と案の提示まで終えた時点で `yt.py retro insights --since <始める日> --update-cursor`（`--since` 省略時は `--since-cursor --update-cursor`）を実行し、案ごとに採否を聞く。導入は承認された案のみ行う。
 
-出典: 強さの階層・学びの 3 値仕分けは pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/board/references/pstack-LICENSE.txt`）の `skills/correct/SKILL.md`・`skills/reflect/SKILL.md` を参考にした。
+出典: 強さの階層・学びの 3 値仕分けは pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示とライセンスの全文はリポジトリ直下の `THIRD_PARTY_NOTICES.md`）の `skills/correct/SKILL.md`・`skills/reflect/SKILL.md` を参考にした。

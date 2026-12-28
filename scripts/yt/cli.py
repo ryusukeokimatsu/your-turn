@@ -16,7 +16,6 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="group", required=True)
     sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/mark-sent/hub/brief/receipt/html-status/archive)", add_help=False)
     sub.add_parser("check", help="ボードと発生源の突き合わせ (missing)", add_help=False)
-    sub.add_parser("watch-pr", help="PR の動きと CI を監視", add_help=False)
     sub.add_parser("github", help="GitHub PR 状態・patch-id 一括照会 (inspect-pr)", add_help=False)
 
     retro = sub.add_parser("retro", help="振り返りの材料 (insights/messages/record/watch)")
@@ -36,21 +35,6 @@ def _build_parser() -> argparse.ArgumentParser:
     hook_sub.add_parser("board-guard", add_help=False)
     hook_sub.add_parser("stop-check", add_help=False)
     return p
-
-
-def _watch_pr_main(argv: List[str]) -> int:
-    wp = argparse.ArgumentParser(prog="yt watch-pr")
-    wp.add_argument("repo", help="owner/repo")
-    wp.add_argument("pr", help="PR 番号")
-    wp.add_argument("window", nargs="?", type=int, default=1200)
-    wp.add_argument("interval", nargs="?", type=int, default=60)
-    args = wp.parse_args(argv)
-    if not pack_enabled("github", default=True):
-        print("GitHub パックが無効です（config.json の packs.github を確認してください）", file=sys.stderr)
-        return 1
-    from yt.packs import github as github_pack
-
-    return github_pack.watch_pr(args.repo, args.pr, window=args.window, interval=args.interval)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -82,8 +66,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             provider = github_pack.GitHubBoardProvider()
         return board_check.main(rest, github_provider=provider)
-    if group == "watch-pr":
-        return _watch_pr_main(rest)
     if group == "github":
         if not pack_enabled("github", default=True):
             print("GitHub パックが無効です（config.json の packs.github を確認してください）", file=sys.stderr)

@@ -14,7 +14,7 @@
 - TODO の項目には選べる答えを `choices` に入れる。その項目に固有の答えだけを入れ、1 つの選択肢で決める方針は 1 つにする。「やらない」「済んだ」はページが全項目に足す選択肢（Won't do / Already done）で返り、窓口が元の置き場を確かめて進める。「あとで」は補足または保留で返る。
 - おすすめは `choices` の 1 つとし、`recommendedChoice` に書く。事実から言えない項目にはおすすめを付けず、足りない事実を書く。
 - TODO の項目には、止めた理由 `stopReason`（`irreversible` / `external` / `policy` / `scope` / `routine`）を添える。
-- 選ぶと作業のセッションで進める選択肢（Issue 着手、PR への push、PR 作成）には `choiceWork` を添える（例: `{"始める": "build"}`。値は `build` / `decide` / `pr-fix`）。
+- 選ぶと作業のセッションで進める選択肢（Issue 着手、PR への push、PR 作成）には `choiceWork` を添える（例: `{"始める": ""}`。値は作業のセッションに渡す手順の名前を改行の無い 1 行で書き、渡す手順が無ければ空文字にする。決め方は [../playbooks/dispatch.md](../playbooks/dispatch.md)）。
 - 投稿（レビュー、コメント、スレッド返信、起票、連絡ツールへの文面）や理由付きクローズの承認を聞く項目は、送る文面そのもの（参照の URL を落とさない）を `detail` の `---` 区切り行（例: `--- 投稿する文面 ---` … `---`、クローズ理由は `--- 閉じる理由 ---` … `---`）で囲んで全文入れる。
 - 本題と別に決めることや「あわせて」の案を混ぜない。本題のあとに続ける作業なら WAITING の `waitFor` に次の一手として書き、別対象・別セッションの独立した判断なら別の項目にする。ただし、1 個別対象 URL・1 稼働 `session` につきアクティブ項目は 1 件とし、その既存項目がすでに `TODO` で未回答のまま同じ対象 URL または同じ稼働 `session` で別の判断が生じたときは、前の問いを上書きで消さず既存項目に Q1/Q2 として統合する。`ask` は両方をまとめた短い 1 文にし、Q1/Q2 の中身は `detail` に、答えは `choices` に書く。
 
@@ -35,4 +35,4 @@
 - 集める手順で作った項目には `source: "board"` を入れ、ほかの手順やセッションが作った項目（`chat-*` を含む）には入れない。
 - 作業のセッションが自分の仕事について聞く項目には、`session` にそのリモートセッション ID（`session_...` 等。ローカル UUID は不可）を、`state` に聞いた時点の対象の版を入れる（[../worker.md](../worker.md)）。PR の項目で `state` の head が 40 桁の SHA でない（ブランチ名など）ときは、`board writes` が PR の URL から今の版（`<head の SHA>:<base>:<draft|ready>`）に置き換え、取れなければ直し方を添えて止まる。
 
-出典: 受け入れ基準と `unknown` の明記は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/board/references/pstack-LICENSE.txt`）の `skills/ketchup/SKILL.md` を参考に構成した。
+出典: 受け入れ基準と `unknown` の明記は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示とライセンスの全文はリポジトリ直下の `THIRD_PARTY_NOTICES.md`）の `skills/ketchup/SKILL.md` を参考に構成した。

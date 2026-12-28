@@ -80,4 +80,4 @@ YOUR TURN!!! の初期設定と差分更新を対話形式で行い、`~/.your-t
      3. 完了報告には、**前提条件の確認結果の要約**、点検結果（`[NG]` が無いか）、現在の **保護レベル**（手順 1 で確かめた同梱フックの有無と役割分担）、ボード到達確認の結果を簡潔に出す。`[NG]` が残っていれば解消を確認してから完了とする。
    - 最後に、日常運用はボードで選んで「Send to Claude」を押す（またはチャットで「さあやるぞ」「答えた」と送る）だけで完結すること、設定変更はいつでも `/your-turn:setup` の再実行で行えること、一時停止は `/plugin disable your-turn` で行えることを添えて終える。
 
-出典: 推奨既定値つきの対話初期設定は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/board/references/pstack-LICENSE.txt`）の `skills/setup-pstack/SKILL.md` を参考にした。
+出典: 推奨既定値つきの対話初期設定は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示とライセンスの全文はリポジトリ直下の `THIRD_PARTY_NOTICES.md`）の `skills/setup-pstack/SKILL.md` を参考にした。

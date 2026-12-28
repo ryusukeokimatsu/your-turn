@@ -13,14 +13,14 @@ In chat, send "Let's start" or "Update". Claude checks your connected messages, 
 The top section lists only the items you decide. Click an item to open:
 
 - **What needs your call**: A one-sentence question
-- **Recommendation & evidence**: The suggested choice and links to the sources Claude read
+- **Recommendation & evidence**: The suggested choice and links to the material for your decision
 - **Full message draft**: For actions that send to people, the exact outgoing text
 - **Choice buttons**: The options you can pick
 
 ## 3. How to Reply
 
 1. **An option works as is**: Click the option button and press `Save reply` (before sending or processing starts, you can cancel it with `Undo reply`).
-2. **You want to add a note or condition**: Pick an option, type in the box, and press `Save reply`. If the note is context or an evidence link, the approved action proceeds; if it changes conditions or asks a question, Claude updates the item so you can pick again.
+2. **You want to add a note or condition**: Pick an option, type in the box, and press `Save reply`. If the note only adds context, the approved action proceeds; if it changes conditions or asks a question, Claude updates the item so you can pick again.
 3. **Nothing to do, or already handled**: Pick `Won't do` or `Already done` and press `Save reply`. Claude checks the source Issue or PR before moving the item to DONE, and asks whether to close your own Issue or PR if it is still open.
 4. **Later**: Press `Put on hold` to move the item out of your active list.
 5. **Something to say about a WAITING item**: Open the item, type in the box, and press `Save reply`. The item moves to REPLIED and returns to WAITING if it is still waiting after Claude handles it.
@@ -30,7 +30,7 @@ The top section lists only the items you decide. Click an item to open:
 
 - Check waiting items without refreshing the page: "What's the status?"
 - Have Claude inspect a message or document: Paste the URL and say "Check this"
-- Show usage and current settings: "How do I use YOUR TURN?" (pressing `Help` or `?` on your Decision Page opens the quick operation guide)
+- Check how to operate the page: Press `Help` or `?` on your Decision Page
 
 ## Tips: Operating from Your Phone
 

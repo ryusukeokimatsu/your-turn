@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# check-third-party-notices.py のテスト。仮のリポジトリを作り、出典とライセンスの記載の抜けで止まるかを確かめる。
+# check-third-party-notices.py のテスト。仮のリポジトリを作り、出典・著作権表示・許諾文の全文の抜けで止まるかを確かめる。
 #   bash scripts/check-third-party-notices.test.sh
 set -u
 unset CDPATH
@@ -28,7 +28,8 @@ trap 'rm -rf "$WORK"' EXIT
 fixture() {
   local r="$1"
   mkdir -p "$r/skills/a/references"
-  cat >"$r/THIRD_PARTY_NOTICES.md" <<'EOF'
+  {
+    cat <<'EOF'
 # Third-Party Notices
 
 ## foo (example/foo)
@@ -39,9 +40,18 @@ fixture() {
   - `skills/a/references/one.md`
   - `skills/a/references/two.md`
 
-The full license text is included at [foo-LICENSE.txt](skills/a/references/foo-LICENSE.txt).
+Full license text:
+
+```text
+MIT License
+
+Copyright (c) 2026 Someone
+
 EOF
-  printf 'MIT License\n' >"$r/skills/a/references/foo-LICENSE.txt"
+    # 許諾文と免責文は、このリポジトリの LICENSE（MIT）の本文を使う
+    sed -n '/^Permission is hereby granted/,$p' "$REPO/LICENSE"
+    echo '```'
+  } >"$r/THIRD_PARTY_NOTICES.md"
   printf '# one\n\n出典: foo（example/foo、MIT ライセンス）の `x.md` を訳した。\n' >"$r/skills/a/references/one.md"
   printf '# two\n\nSource: adapted from foo (example/foo, MIT License).\n' >"$r/skills/a/references/two.md"
   printf '# mine\n\n自作の文書。\n' >"$r/skills/a/references/mine.md"
@@ -67,8 +77,20 @@ printf '# three\n\n出典: bar（example/bar、MIT ライセンス）を訳し�
 expect "出典を書いたのに NOTICES に載っていないファイルを止める" 1 "skills/a/references/three.md" "$r"
 
 r="$WORK/no-license-text"; fixture "$r"
-rm "$r/skills/a/references/foo-LICENSE.txt"
-expect "ライセンスの全文のファイルが無ければ止める" 1 "foo-LICENSE.txt" "$r"
+sed -i.bak '/^Full license text:$/,$d' "$r/THIRD_PARTY_NOTICES.md"
+expect "許諾文の全文が NOTICES に無ければ止める" 1 "許諾文の全文" "$r"
+
+r="$WORK/partial-license-text"; fixture "$r"
+sed -i.bak '/WITHOUT WARRANTY OF ANY KIND/d' "$r/THIRD_PARTY_NOTICES.md"
+expect "許諾文の一部（免責文の行）が欠けていれば止める" 1 "許諾文の全文" "$r"
+
+r="$WORK/no-copyright-in-text"; fixture "$r"
+sed -i.bak 's/^Copyright (c) 2026 Someone$/Copyright (c) 2026 Other/' "$r/THIRD_PARTY_NOTICES.md"
+expect "許諾文と並べた著作権表示が Copyright の欄と違えば止める" 1 "著作権表示" "$r"
+
+r="$WORK/unregistered-license"; fixture "$r"
+sed -i.bak 's/^- \*\*License:\*\* MIT License$/- **License:** ISC/' "$r/THIRD_PARTY_NOTICES.md"
+expect "全文を登録していないライセンスは確かめられないと止める" 1 "LICENSE_TEXTS" "$r"
 
 r="$WORK/copyleft"; fixture "$r"
 sed -i.bak 's/MIT License$/GPL-3.0/' "$r/THIRD_PARTY_NOTICES.md"
