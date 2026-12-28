@@ -19,4 +19,4 @@
 - **確かめ。** リポジトリの決まりが禁止するコマンドは動かさない。
 - **渡されないもの。** 窓口の会話の経緯は渡されない。足りないことは Issue・PR・リポジトリを読んで確かめ、それでも分からなければ窓口に聞く。
 
-出典: 委任先が承認を拡大解釈しない規約は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/board/references/pstack-LICENSE.txt`）の `skills/poteto-mode/playbooks/worker.md` を参考にした。
+出典: 委任先が承認を拡大解釈しない規約は pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示とライセンスの全文はリポジトリ直下の `THIRD_PARTY_NOTICES.md`）の `skills/poteto-mode/playbooks/worker.md` を参考にした。

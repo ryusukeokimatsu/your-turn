@@ -9,8 +9,15 @@
 A Claude Code plugin that gathers the decisions waiting on you onto one personal board.
 
 - **One board**: Pending items from GitHub, Linear, Slack, your calendar, and parallel worker sessions line up with source links, options, and a recommendation.
-- **One hub**: A single hub session collects items, reads your replies, and starts worker sessions. Pick an option on the board, press "Send to Claude", and work proceeds from your reply.
+- **One hub**: A single hub session collects items, reads your replies, and starts worker sessions.
 - **A record you can reread**: Replies, agreements, and failed autonomous runs stay in your local decision history ([examples](docs/output-usage.md) / [production decision-log study on Zenn (JA)](https://zenn.dev/ryskokmt/articles/db91969413acf9)).
+
+Each item moves through four steps:
+
+1. **Collect**: The hub reads your connected tools and worker sessions, and writes items to TODO.
+2. **Check writes**: A bundled hook checks every write to the board and blocks writes that would overwrite your unhandled replies, as well as any AI write to the reply fields.
+3. **Act on replies**: Pick an option on the board and press "Send to Claude"; the hub acts on your reply or starts a worker session.
+4. **Record**: Replies stay in your decision history, and `/your-turn:retro` rereads them.
 
 Where the AI stops to ask starts from four bundled default conditions; you add to or subtract from them in `profile.md`.
 
@@ -30,13 +37,9 @@ After installing, run `/your-turn:setup` in the Claude Code desktop app. It walk
 ## Docs
 
 - [docs/daily-guide.en.md](docs/daily-guide.en.md) — Daily use
-- [docs/configuration.md](docs/configuration.md) — Configuration (Japanese)
-- [docs/faq.md](docs/faq.md) — FAQ & troubleshooting (Japanese)
-- [docs/uninstall.md](docs/uninstall.md) — Update, export & uninstall (Japanese)
+- [docs/configuration.md](docs/configuration.md) — Configuration, update, export & uninstall, troubleshooting (Japanese)
 - [docs/output-usage.md](docs/output-usage.md) — Using your decision history & examples (Japanese)
 - [docs/threat-model.md](docs/threat-model.md) — Architecture & approval boundaries (Japanese)
-- [docs/lifecycle.md](docs/lifecycle.md) — Item lifecycle (Japanese)
-- [docs/skills.md](docs/skills.md) — Bundled skills (Japanese)
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Contributing (Japanese)
 
 ## License

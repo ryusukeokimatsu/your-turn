@@ -43,4 +43,4 @@ license: MIT
    - 読んだ記録の要点・案（却下案も `Rejected` と理由を明記）・迷った項目を、置き場フォルダ使用時は `<振り返りの日>.md` へ書く（`なし` のときは会話出力）。
    - 手順 5 の点検と案の提示まで終えた時点で `yt.py retro insights --since <始める日> --tz <TZ> --update-cursor`（`--since` 省略時は `--since-cursor --update-cursor`）を実行し、案ごとに採否を聞く。導入は承認された案のみ行う。
 
-出典: 強さの階層・学びの 3 値仕分けは pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示は `skills/board/references/pstack-LICENSE.txt`）の `skills/correct/SKILL.md`・`skills/reflect/SKILL.md` を参考にした。
+出典: 強さの階層・学びの 3 値仕分けは pstack v0.15.51（cursor/plugins、MIT ライセンス。著作権表示とライセンスの全文はリポジトリ直下の `THIRD_PARTY_NOTICES.md`）の `skills/correct/SKILL.md`・`skills/reflect/SKILL.md` を参考にした。

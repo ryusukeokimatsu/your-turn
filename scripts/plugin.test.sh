@@ -234,12 +234,8 @@ doc_files = [
     "docs/daily-guide.md",
     "docs/daily-guide.en.md",
     "docs/configuration.md",
-    "docs/uninstall.md",
-    "docs/faq.md",
     "docs/threat-model.md",
     "docs/output-usage.md",
-    "docs/lifecycle.md",
-    "docs/skills.md",
 ]
 missing = []
 for fn in doc_files:
@@ -298,60 +294,6 @@ PY
 )"
 check "非エンジニア向け 1 枚案内（日・英）に内部用語・専門用語が含まれない" "$daily_jargon" "ok"
 
-svg_check="$(python3 - "$ROOT" <<'PY'
-import os, sys, unicodedata, xml.etree.ElementTree as ET
-
-root_dir = sys.argv[1]
-problems = []
-svg_names = (
-    "lifecycle-ja-light.svg", "lifecycle-ja-dark.svg",
-)
-for fn in svg_names:
-    p = os.path.join(root_dir, "images", fn)
-    if not os.path.isfile(p):
-        problems.append(f"{fn}:missing")
-        continue
-    try:
-        tree = ET.parse(p)
-    except Exception as e:
-        problems.append(f"{fn}:xml({e})")
-        continue
-    svg = tree.getroot()
-    vb = [float(v) for v in (svg.attrib.get("viewBox", "0 0 0 0").split())]
-    vb_w = vb[2] if len(vb) == 4 else 920.0
-    rects = []
-    for el in svg.iter():
-        if el.tag.endswith("rect") and float(el.attrib.get("width", "0")) >= 150:
-            rects.append((
-                float(el.attrib.get("x", "0")),
-                float(el.attrib.get("y", "0")),
-                float(el.attrib.get("width", "0")),
-                float(el.attrib.get("height", "0")),
-            ))
-    for el in svg.iter():
-        if not el.tag.endswith("text"):
-            continue
-        txt = "".join(el.itertext()).strip()
-        if not txt:
-            continue
-        fs = float(el.attrib.get("font-size", "12"))
-        tx = float(el.attrib.get("x", "0"))
-        ty = float(el.attrib.get("y", "0"))
-        anchor = el.attrib.get("text-anchor", "start")
-        est_w = sum(fs * (1.02 if unicodedata.east_asian_width(c) in ("W", "F") else 0.56) for c in txt)
-        box_w = vb_w
-        box_x = 0.0
-        for rx, ry, rw, rh in rects:
-            if rx <= tx <= rx + rw and ry <= ty <= ry + rh and rw < box_w:
-                box_x, box_w = rx, rw
-        avail = (box_w - 12.0) if anchor == "middle" else ((box_x + box_w) - tx - 6.0)
-        if est_w > avail:
-            problems.append(f"{fn}:{txt[:18]}({est_w:.0f}>{avail:.0f})")
-print(",".join(problems) if problems else "ok")
-PY
-)"
-check "images/lifecycle-ja-*.svg が妥当な XML でありテキスト幅が枠内に収まる" "$svg_check" "ok"
-
 assets_and_index_check="$(python3 - "$ROOT" <<'PY'
 import glob, os, re, sys
 
@@ -365,11 +307,6 @@ for fn in ("README.md", "README.en.md"):
     txt = open(os.path.join(root_dir, fn), encoding="utf-8").read()
     if "images/hero.png" not in txt:
         errs.append(f"{fn}:missing-hero-ref")
-for lc_fn, svg_prefix in (("docs/lifecycle.md", "lifecycle-ja-"),):
-    ltxt = open(os.path.join(root_dir, lc_fn), encoding="utf-8").read()
-    for variant in ("dark.svg", "light.svg"):
-        if f"../images/{svg_prefix}{variant}" not in ltxt:
-            errs.append(f"{lc_fn}:missing-{svg_prefix}{variant}")
 
 # images/ および assets/ の全ファイルが現行文書・マニフェスト・スキル・フック（CHANGELOG やテスト自身を除く）のどこかから参照されていること（孤児アセット禁止）
 ref_sources = []
@@ -395,9 +332,9 @@ for asset_dir in ("images", "assets"):
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "README・lifecycle 画像参照が揃い孤児アセットが存在しない" "$assets_and_index_check" "ok"
+check "README の画像参照が揃い孤児アセットが存在しない" "$assets_and_index_check" "ok"
 
-visibility_and_faq_check="$(python3 - "$ROOT" <<'PY'
+visibility_check="$(python3 - "$ROOT" <<'PY'
 import os, sys
 root_dir = sys.argv[1]
 errs = []
@@ -412,17 +349,10 @@ if not ("保護レベル" in setup_txt and "autoMode" in setup_txt and "Codex" i
 if not ("既存フック" in setup_txt and "deny" in setup_txt):
     errs.append("setup:missing-hook-inventory")
 
-# A-4: FAQ 文書（定義のない用語「較正」を使わない、共存範囲の正確な記述）
-faq_ja = open(os.path.join(root_dir, "docs/faq.md"), encoding="utf-8").read()
-if "ぶつかりません。" in faq_ja or not ("壊すことはありません" in faq_ja and "干渉候補" in faq_ja):
-    errs.append("docs/faq.md:inaccurate-conflict-answer")
-if "較正" in faq_ja:
-    errs.append("docs/faq.md:undefined-calibration")
-
 print(",".join(errs) if errs else "ok")
 PY
 )"
-check "保護レベル可視化・setup の干渉候補提示・FAQ の記述が揃っている" "$visibility_and_faq_check" "ok"
+check "setup の保護レベル可視化と干渉候補の提示が揃っている" "$visibility_check" "ok"
 
 # --- 全シェルスクリプトの CDPATH 解除検査（最初の cd より前に unset CDPATH があること）と相対パス実行
 missing_cdpath="$(python3 - "$ROOT" <<'PY'

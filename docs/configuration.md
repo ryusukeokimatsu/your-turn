@@ -12,7 +12,7 @@
 
 | 場所 | 内容 |
 |---|---|
-| Claude Code Plugin | スキル（[skills.md](skills.md)）と同梱フック（[threat-model.md](threat-model.md)） |
+| Claude Code Plugin | スキル（`board`・`setup`・`retro`）と同梱フック（[threat-model.md](threat-model.md)） |
 | `~/.your-turn/config/` | `config.json` と `profile.md` |
 | `claude.ai` | 個人専用のボード（Artifact）。項目と返事は Artifact 側に保存され、同じ `boardUrl` で別の端末からも開けます |
 | `~/.your-turn/state/` | 判断履歴などの内部状態 |
@@ -123,3 +123,54 @@
      done
      ```
 2. 新しいセッションで `setup` スキルを実行します。
+
+## 更新・持ち出し・外し方
+
+### 更新する
+
+```bash
+claude plugin update your-turn@your-turn
+```
+
+ボードのページが新しくなった版では、次に窓口でボードを更新したとき（「さあやるぞ」「更新して」）に、同じ URL のままページが差し替わります。項目と返事は残ります。
+
+### 返事履歴を持ち出す
+
+ボードを消す前に手元へ残すときは、ボードの `items` と `archive` を `read_db`（`out_dir` 指定）で書き出して保存し、判断履歴もコピーします。
+
+```bash
+mkdir -p ~/your-turn-backup && cp -R <itemsフォルダ> <archiveフォルダ> ~/your-turn-backup/
+python3 -B <your-turnのパス>/scripts/yt.py retro insights --board <itemsフォルダ> --board <archiveフォルダ> >/dev/null
+cp ~/.your-turn/state/decisions-*.jsonl ~/your-turn-backup/
+```
+
+### 一時停止する
+
+`/plugin disable your-turn` で、設定とボードを残したままスキルとフックが止まります（再開は `/plugin enable your-turn`）。`setup` で `~/.claude/settings.json` の `autoMode.environment` に `**YOUR TURN!!! board**` の行を足していたときは、止めている間はその行も外します。
+
+### 完全アンインストールする
+
+1. ボードも消すときは、`config.json` の `boardUrl` を `claude.ai` で開いて削除します。残しておけば、入れ直したときに同じボードを使えます。
+2. `claude plugin uninstall your-turn@your-turn` を実行します（marketplace も外すときは `claude plugin marketplace remove your-turn`）。`setup` が `~/.claude/settings.json` に足した `**YOUR TURN!!! board**` の行と `"defaultMode": "auto"` を元に戻します。
+3. 手元の設定と状態を消します。`~/.your-turn/` に振り返りのメモを置いているときは、先に退避します。GitHub・Linear・Slack などの連携先には何も残りません。
+   ```bash
+   rm -rf ~/.your-turn
+   ```
+
+## 困ったとき
+
+### 既存のフックがボードの操作を止める
+
+`Artifact`・`Bash`・`mcp__*` を `deny` や承認要求で止める既存のフックがあると、ボードの読み書きが止まることがあります。`/your-turn:setup` が干渉候補を示します。
+
+### プラグインの更新後に `Plugin directory does not exist` で止まる
+
+更新で古い版のフォルダが消えると、古い版を読み込んだままのセッションはフックを実行できずに止まります。そのセッションは続けず、新しいセッションを立て直してください（作業セッションは [dispatch.md](../skills/board/playbooks/dispatch.md) の「やり直すとき」、窓口は [switch.md](../skills/board/playbooks/switch.md)）。
+
+### 自己点検を手で回す
+
+`yt.py setup check` は、必須ツール・設定ファイル・ボード URL の形式を確かめ、`[NG]` と `[WARN]` の行に直し方を出します。`/your-turn:setup` の最後に実行されます。手動では次のとおりです。
+
+```bash
+python3 -B <your-turnのパス>/scripts/yt.py setup check
+```
