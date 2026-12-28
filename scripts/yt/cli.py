@@ -35,13 +35,12 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("watch-pr", help="PR の動きと CI を監視", add_help=False)
     sub.add_parser("github", help="GitHub PR 状態・patch-id 一括照会 (inspect-pr)", add_help=False)
 
-    retro = sub.add_parser("retro", help="振り返り計測 (insights/reversals/audit/record/watch)")
+    retro = sub.add_parser("retro", help="振り返りの材料 (insights/audit/record/watch)")
     retro_sub = retro.add_subparsers(dest="retro_cmd", required=True)
-    retro_sub.add_parser("insights", help="判断履歴の採用率・4 象限・委譲マップ・仕組み化候補・監視結果", add_help=False)
-    retro_sub.add_parser("reversals", help="採用判断の判定ウィンドウ後 revert 検証と撤回原因確定", add_help=False)
+    retro_sub.add_parser("insights", help="判断履歴の同期と、振り返りで読む記録の一覧（修正して採用・別案・補足メモ・ボード外の記録・台帳）", add_help=False)
     retro_sub.add_parser("audit", help="未使用 MCP・スキル・権限ルール・フック発火棚卸しと人の発言抽出", add_help=False)
     retro_sub.add_parser("record", help="会話での合意・自律実行失敗・開発判断の追記", add_help=False)
-    retro_sub.add_parser("watch", help="ガードレール・文書ルール台帳と再発・廃止監視 (add/list/close)", add_help=False)
+    retro_sub.add_parser("watch", help="ガードレール・文書ルールの台帳 (add/list/close)", add_help=False)
 
     setup = sub.add_parser("setup", help="設定の自己点検 (check)")
     setup_sub = setup.add_subparsers(dest="setup_cmd", required=True)
@@ -110,7 +109,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         return github_pack.main_github(rest)
     if group == "retro":
-        if rest and rest[0] in ("insights", "reversals", "audit", "record", "watch"):
+        if rest and rest[0] in ("insights", "audit", "record", "watch"):
             rc, rem = rest[0], rest[1:]
         else:
             args, rem = p.parse_known_args(raw)
@@ -119,11 +118,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             from yt import decisions
 
             return decisions.main_insights(rem)
-        if rc == "reversals":
-            from yt import retro_reversals
-            from yt.packs.github import collect_gh_commits
-
-            return retro_reversals.main(rem, gh_commit_fetcher=collect_gh_commits)
         if rc == "audit":
             from yt import retro_audit
 

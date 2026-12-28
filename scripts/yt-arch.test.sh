@@ -144,7 +144,7 @@ fi
 help_errs=""
 for pair in \
   "board:pending" "check:missing" "watch-pr:owner/repo" "github:inspect-pr" \
-  "retro insights:--state-dir" "retro reversals:--state-dir" \
+  "retro insights:--state-dir" \
   "retro audit:--out-messages" "retro record:--kind" "retro watch:add" \
   "setup check:--prereq-only" \
   "hook session-start:usage: yt hook session-start" \

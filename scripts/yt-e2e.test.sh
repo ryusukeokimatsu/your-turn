@@ -2,8 +2,8 @@
 # your-turn 単体 1 ループ E2E 検証（v5.0.0）:
 #   出題（board writes + hook board-guard + domain/stopReason）→ Artifact DB 反映（set / update + __delete__）→
 #   選択肢変更（手並べ userMovedAt と返事欄の保全）→ 実 board.html saveReply（links + 証跡 URL replyNote + domain/stopReason 保存）→
-#   mark-sent PROCESSING ロック → pending --plan（forward_session）→ retro record（agreed / failed_autonomy の分母隔離）→
-#   handled 反映 → decisions-YYYY-MM.jsonl / retro insights --strict / retro reversals 計器精度までを一気通貫検証する。
+#   mark-sent PROCESSING ロック → pending --plan（forward_session）→ retro record（agreed / failed_autonomy をボードの返事と分けて記録）→
+#   handled 反映 → decisions-YYYY-MM.jsonl / retro insights の一覧までを一気通貫検証する。
 set -euo pipefail
 unset CDPATH
 
@@ -20,7 +20,7 @@ export YOUR_TURN_CONFIG_DIR="$WORK/cfg"
 export YOUR_TURN_CONFIG="$WORK/cfg/config.json"
 export YOUR_TURN_STATE_DIR="$WORK/state"
 export BOARD_GUARD_STATE_DIR="$WORK/bg-state"
-mkdir -p "$WORK/cfg" "$WORK/state" "$WORK/bg-state" "$WORK/board/items" "$WORK/repo" "$WORK/bin"
+mkdir -p "$WORK/cfg" "$WORK/state" "$WORK/bg-state" "$WORK/board/items" "$WORK/bin"
 
 cat >"$YOUR_TURN_CONFIG" <<EOF
 {
@@ -29,14 +29,6 @@ cat >"$YOUR_TURN_CONFIG" <<EOF
 }
 EOF
 printf '# profile\n- 課題の置き場: GitHub Issues\n' >"$WORK/cfg/profile.md"
-
-git -C "$WORK/repo" init -q
-git -C "$WORK/repo" config user.email "e2e@example.com"
-git -C "$WORK/repo" config user.name "E2E"
-git -C "$WORK/repo" remote add origin "https://github.com/acme/service.git"
-echo "v1" >"$WORK/repo/app.txt"
-git -C "$WORK/repo" add app.txt
-GIT_AUTHOR_DATE="2026-12-01T00:00:00Z" GIT_COMMITTER_DATE="2026-12-01T00:00:00Z" git -C "$WORK/repo" -c commit.gpgsign=false commit -q -m "feat: initial (#10)"
 
 SHA_BASE="0101010101010101010101010101010101010101"
 SHA_INIT="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -372,7 +364,7 @@ check "E2E Step4: mark-sent が PROCESSING ロックを生成して board-guard 
 python3 -B "$YT" retro record --state-dir "$YOUR_TURN_STATE_DIR" --kind agreed --title "マイグレーションは段階リリースにする" --domain design_policy --stop-reason policy --at "2026-12-14T10:06:00Z" >/dev/null
 python3 -B "$YT" retro record --state-dir "$YOUR_TURN_STATE_DIR" --kind failed_autonomy --title "ステージング反映前に環境変数差分を確認し忘れた" --domain release_deploy --stop-reason irreversible --at "2026-12-14T10:07:00Z" >/dev/null
 
-# Step 6: 完了後に handled: true & column: done を反映し、DB 状態と decisions-*.jsonl / retro insights --strict / retro reversals の計器精度・分母隔離を検証
+# Step 6: 完了後に handled: true & column: done を反映し、DB 状態と decisions-*.jsonl / retro insights の一覧（ボードの返事とボード外の記録の分離）を検証
 w3="$(python3 -B "$YT" board writes --board "$WORK/board" --now "2026-12-14T10:10:00Z" --changes - <<'EOF'
 {
   "pr-acme-service-10": {
@@ -388,10 +380,9 @@ check "E2E Step6a: 完了反映の board writes + board-guard が通り DB 上�
   "applied|done|true"
 
 sum_e2e="$(python3 -B "$YT" retro insights --board "$WORK/board" --state-dir "$YOUR_TURN_STATE_DIR" --since-cursor --json)"
-ins_e2e="$(python3 -B "$YT" retro insights --state-dir "$YOUR_TURN_STATE_DIR" --since 2026-12-14 --now 2026-12-14T12:00:00Z --strict --json -)"
-python3 -B "$YT" retro reversals --state-dir "$YOUR_TURN_STATE_DIR" --repo "$WORK/repo" --since 2026-12-14 --today 2026-12-14 --json "$WORK/rev.json" >/dev/null
-check "E2E Step6b: ボード判断は 1 件 clean 採用で分母隔離され、retro record の agreed/failed_autonomy が nonBoard と automateCandidates に反映される" \
-  "$(jq -r '[.total, .adoptionRate, .nonBoard.total, .nonBoard.agreed, .nonBoard.failedAutonomy] | join("|")' <<<"$sum_e2e")|$(jq -r '[.total, .health.ok, .overall.counts.adopted_clean, .overall.counts.adopted_modified, (.delegationMap.automateCandidates | length), .delegationMap.automateCandidates[0].domain] | join("|")' <<<"$ins_e2e")|$(jq -r '[.since, .overall.adopted, .health.adoptedClean, .health.adoptedModified] | join("|")' "$WORK/rev.json")|$(jq -sr 'map(select((.kind // "board_reply") == "board_reply"))[0].links[0]' "$YOUR_TURN_STATE_DIR/decisions-2026-12.jsonl")" \
-  "1|100.0|2|1|1|1|true|1|0|1|release_deploy|2026-12-14|1|1|0|https://github.com/acme/service/pull/10"
+ins_e2e="$(python3 -B "$YT" retro insights --state-dir "$YOUR_TURN_STATE_DIR" --since 2026-12-14 --now 2026-12-14T12:00:00Z --json -)"
+check "E2E Step6b: ボードの返事は 1 件の無修正採用で、retro record の agreed/failed_autonomy はボードの返事と分かれて nonBoard に出る" \
+  "$(jq -r '[.total, (.steeringExamples | length), .nonBoard.total, .nonBoard.agreed, .nonBoard.failedAutonomy] | join("|")' <<<"$sum_e2e")|$(jq -r '[.total, .unresolvedChoice, (.steeringExamples | length), (.nonBoard.items | map(select(.kind == "failed_autonomy"))[0].domain)] | join("|")' <<<"$ins_e2e")|$(jq -sr 'map(select((.kind // "board_reply") == "board_reply"))[0] | [.outcome, .links[0]] | join("|")' "$YOUR_TURN_STATE_DIR/decisions-2026-12.jsonl")" \
+  "1|0|2|1|1|1|0|0|release_deploy|adopted_clean|https://github.com/acme/service/pull/10"
 
 exit "$FAILED"

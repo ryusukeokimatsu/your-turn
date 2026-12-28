@@ -35,9 +35,7 @@
 | **任意機能パック** | `config.json` の `packs`（`github`・`pair`） | `github: true`、`pair: false` | `packs.github: false` で GitHub 収集・PR 操作・`gh` 点検を省略する。`packs.pair` は外部モデル CLI 利用の有効・無効で、`profile.md` より優先する |
 | **外部モデル連携** | `profile.md` の `- 外部モデル（pair）:` | `使わない` | `packs.pair` 未指定時に参照する。`codex` や `agy` を呼ぶ場合は `使う` と書く |
 | **`decide` ペア強制ゲート** | `config.json` の `decidePairReview` | `"off"` | TODO に出す `decide` おすすめ項目（「残す先:」を含む項目）への `pair` 欄の要求。`"all"` で常時要求、`"auto"` で外部モデル有効時のみ要求する |
-| **証跡 URL 接頭辞** | `config.json` の `evidenceUrlPrefixes` | `[]` | `https://...` の接頭辞配列。補足（`replyNote`）がこの URL のみの返事を `retro` で無修正採用（`adopted_clean`）として扱う |
-| **撤回判定ウィンドウ** | `profile.md` の `- 撤回判定ウィンドウ:` | `7日` | `retro reversals` で検証可能な採用を撤回率の分母に入れる経過日数（`14日` のように指定） |
-| **振り返りの促し** | `profile.md` の `- 振り返りの促し:` | `20件 / 14日` | ボード更新報告に `/your-turn:retro` の案内を 1 行添える未集計件数と経過日数の AND 条件。無効化は `なし` |
+| **証跡 URL 接頭辞** | `config.json` の `evidenceUrlPrefixes` | `[]` | `https://...` の接頭辞配列。補足（`replyNote`）がこの URL のみの返事を、補足メモ付きの返事として扱わない（`outcome` は `adopted_clean` になり、`retro insights` の一覧に出ない） |
 | **定型の投稿操作** | `profile.md` の `## 優先する規則` 配下の `- 定型の投稿操作:`（続きは字下げした箇条書き） | なし | 優先規則が AI 実行を許した、手順に定められたリアクション・定型の通知を書く。`board brief dispatch` がそのまま依頼文に埋めて人への投稿の禁止の対象外と書き、`check done` が `定型操作: 済み` の無い反映済み（`release_deploy`）の DONE 項目を出す。無ければどちらも今のまま |
 | **同時作業セッション上限** | `profile.md` の `- 同時作業セッション上限:` | `5` | 窓口以外に同時稼働させる作業セッションの上限数。上限到達分は枠が空いてから起動する |
 
