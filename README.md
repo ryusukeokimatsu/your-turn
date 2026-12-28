@@ -6,9 +6,13 @@
 
 <p align="center"><strong>朝、ボードを開くと「自分が決めること」が根拠と選択肢つきで並んでいる。</strong><br><a href="README.en.md">English</a></p>
 
-GitHub・Linear・Slack・予定表などの連携ツールと並列の作業セッションから、人間の判断待ちを個人用ボード 1 枚に集める Claude Code プラグインです。窓口のセッション 1 つが、集めること・返事を読むこと・作業セッションを立てることを受け持ちます。原典リンク・推奨案・送信前の下書き全文を見て選択肢を保存し、「Send to Claude」を押す（またはチャットで「答えた」と送る）と、保存済みの返事に基づいて承認操作や作業セッションが進みます。どこで止まって聞くかは、同梱の 4 条件を既定に、利用者が `profile.md` で足し引きします。
+人の判断待ちを、個人用のボード 1 枚に集める Claude Code プラグインです。
 
-日々の返事や合意、自律実行の失敗は手元の判断履歴に残り、あとで読み返せます。人が直した返事と失敗を読み返して、繰り返す失敗はガードレールにし、効いたルールはリポジトリやチームへ広げ、不要になった制約は外し、任せる範囲は失敗を検出できる領域から人が広げます（[判断履歴の活用例](docs/output-usage.md) / [実運用での判断ログ計測（Zenn）](https://zenn.dev/ryskokmt/articles/db91969413acf9)）。
+- **ボード 1 枚にまとまる**: GitHub・Linear・Slack・予定表と、並列の作業セッションの確認待ちが、原典リンク・選択肢・おすすめつきで並びます。
+- **窓口 1 つで回る**: 窓口のセッションが、集める・返事を読む・作業セッションを立てる、を受け持ちます。ボードで選んで「Send to Claude」を押すと、返事のとおりに進みます。
+- **記録が残り、読み返せる**: 返事・合意・自律実行の失敗が、手元の判断履歴に残ります（[活用例](docs/output-usage.md) / [実運用での判断ログ計測（Zenn）](https://zenn.dev/ryskokmt/articles/db91969413acf9)）。
+
+どこで止まって聞くかは、同梱の 4 条件を既定に、`profile.md` で足し引きします。
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! のボード画面"></p>
 
@@ -21,7 +25,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-導入後は Claude Code デスクトップアプリで `/your-turn:setup` を実行し、連携ツール・人間が判断する境界（`~/.your-turn/config/config.json`・`profile.md`）とボード URL を作成します（版固定は [docs/configuration.md](docs/configuration.md#版を固定して入れる)、スマートフォンからの操作は [docs/daily-guide.md](docs/daily-guide.md#tipsスマホから操作するとき)）。
+導入後は、Claude Code デスクトップアプリで `/your-turn:setup` を実行します。連携ツール・止まる条件・ボードを対話で設定します。
 
 ## 文書
 

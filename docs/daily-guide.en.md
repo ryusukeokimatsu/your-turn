@@ -35,4 +35,4 @@ The top section lists only the items you decide. Click an item to open:
 ## Tips: Operating from Your Phone
 
 - Run `claude remote-control --permission-mode auto` in a terminal on your computer to start a session accessible from `claude.ai/code` on your computer and from the Code tab in the Claude mobile app. On views where `Send to Claude` is not shown under REPLIED, save your replies on the Decision Page and send "Replied" in chat.
-- `--permission-mode auto` delegates command approval to Claude Code's automatic review (`autoMode`). Human decision boundaries are governed by `profile.md` and Claude Code's `permissions` / `autoMode` (plus target repository Rulesets and CI), while items on your Decision Page proceed from your saved replies. Use it only in trusted folders.
+- `--permission-mode auto` lets Claude Code's automatic review decide whether each action may run. Use it only in trusted folders.
