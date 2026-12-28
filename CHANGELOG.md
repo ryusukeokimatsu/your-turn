@@ -2,6 +2,30 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。3.x 以前の版は GitHub Releases を参照してください。
 
+## [8.0.0] - 2026-12-28
+
+### 破壊的変更（振り返りの集計を消し、読む記録の一覧と台帳だけを残す）
+- **`yt.py retro insights` から、採用率・4 象限・トレンド・委譲マップ（要仕組み化候補を含む）・見送りノイズ源の集計を消しました**（[#321](https://github.com/ryusukeokimatsu/your-turn/pull/321)・`scripts/yt/decisions.py`・`docs/output-usage.md`・`skills/retro/SKILL.md`）:
+  - 出すものは、修正して採用・別案・補足メモ付きの返事の一覧、ボード外の記録（合意・自律実行の失敗）の一覧、ガードレール・文書ルールの台帳の 3 つです。
+  - `--json` のキーは `total`・`unresolvedChoice`・`steeringExamples`・`nonBoard`・`window`・`watches`（`--board` 指定時は `synced`・`reconcile` を追加）になります。`adoptionRate`・`overall`・`trend`・`delegationMap`・`noiseSources`・`health` などのキーは無くなります。
+  - オプション `--nudge`・`--record`・`--profile`・`--days`・`--strict` を消しました（指定すると終了コード 2）。判断履歴の同期（`--board`・`--reconcile`）とカーソルの更新（`--update-cursor`・`--measured-item`）は変わりません。
+  - 領域（`domain`）と結果（`outcome`）ごとの件数が要るときは、`docs/output-usage.md` の `jq` の例で `decisions-YYYY-MM.jsonl` から数えます。
+- **`yt.py retro reversals` を消しました**（[#321](https://github.com/ryusukeokimatsu/your-turn/pull/321)）。`profile.md` の `- 撤回判定ウィンドウ:` は読まれなくなります（行が残っていてもエラーにはなりません）。
+- **`yt.py retro watch` から、判断履歴への正規表現の監視を消しました**（[#321](https://github.com/ryusukeokimatsu/your-turn/pull/321)）:
+  - `--signal watch`・`--match`・`--seed-id`・`--allow-zero-baseline`・`--reply-only` は使えません。`--signal` の既定は `manual` になり、フックの発火件数を数える `stop-log:<hook>` は今までどおり使えます。
+  - 前の版で登録した正規表現の監視は消さず、`manual`（振り返りのときに人が要否を確かめる項目）として出します。
+- **集める回の振り返りの催促を消しました**（[#321](https://github.com/ryusukeokimatsu/your-turn/pull/321)・`skills/board/playbooks/collect.md`）。`profile.md` の `- 振り返りの促し:` は読まれなくなります。計測日が来た待ち項目を TODO に出す動きは変わりません。
+- 個人の振り返り手順書・`profile.md`・外部スクリプトが `retro reversals`、`retro insights --nudge`、消した JSON のキーを使っている場合は、`retro insights` の一覧を読む手順に置き換えてください。
+
+### 追加・改善
+- **窓口が会話でだけ人に問いを出したターンを、`stop-check` が 1 回止めるようにしました**（[#322](https://github.com/ryusukeokimatsu/your-turn/pull/322)・`scripts/yt/stop_check.py`・`docs/threat-model.md`）:
+  - 窓口のセッション（`board hub set` で記録した ID が、いまの窓口の ID と同じセッション）で、最後の応答に人への問いの行があり、同じターンにボードへの書き込みが無いときに、問いを TODO に載せるよう返します。
+  - 問いの行は、行末が `?` / `？`、または「〜ますか」「〜でしょうか」「〜ですか」で終わる行です。コードブロック・引用・表・見出し・ボードの項番で始まる箇条書き・「」で閉じる行は読みません。
+  - 止めるのは 1 回だけです。会話ですぐ答えが返る確認だけなら、そのまま停止を続行できます。Stop フックの入力に `last_assistant_message` が無い Claude Code では働きません。
+
+### 開発者向け
+- PR テンプレートと `CONTRIBUTING.md` の計測値の項目を、「採用率と撤回」から「人が直した件数と自律実行の失敗の件数」に変えました（[#321](https://github.com/ryusukeokimatsu/your-turn/pull/321)）。
+
 ## [7.0.11] - 2026-12-25
 
 ### 修正・改善
