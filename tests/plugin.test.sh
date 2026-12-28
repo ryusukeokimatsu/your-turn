@@ -354,6 +354,20 @@ PY
 )"
 check "setup の保護レベル可視化と干渉候補の提示が揃っている" "$visibility_check" "ok"
 
+# --- 文書のサイズ上限（知らないうちに膨らむのを止める。書き足すときは、ほかを削るか、ここの上限を上げる）
+doc_size_over=""
+size_cap() { # size_cap <上限 bytes> <名前> <ファイル...>
+  local cap="$1" label="$2" total
+  shift 2
+  total="$(cat "$@" | wc -c | tr -d ' ')"
+  [ "$total" -le "$cap" ] || doc_size_over="$doc_size_over $label=${total}>${cap}"
+}
+size_cap 3700 README.md "$ROOT/README.md"
+size_cap 3700 README.en.md "$ROOT/README.en.md"
+size_cap 29000 docs "$ROOT"/docs/*.md
+size_cap 35000 SKILL.md "$ROOT"/skills/*/SKILL.md
+check "README・docs・SKILL.md がサイズ上限に収まる" "${doc_size_over:-none}" "none"
+
 # --- 全シェルスクリプトの CDPATH 解除検査（最初の cd より前に unset CDPATH があること）と相対パス実行
 missing_cdpath="$(python3 - "$ROOT" <<'PY'
 import glob, os, re, sys
