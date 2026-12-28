@@ -15,6 +15,19 @@ def plugin_root() -> str:
     return os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
 
 
+def plugin_version() -> str:
+    """同梱の .claude-plugin/plugin.json の version を返す。読めなければ空文字。"""
+    plugin_json = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".claude-plugin", "plugin.json")
+    try:
+        with open(plugin_json, encoding="utf-8") as f:
+            ver = json.load(f).get("version")
+            if isinstance(ver, str) and ver.strip():
+                return ver.strip()
+    except (OSError, ValueError, AttributeError):
+        pass
+    return ""
+
+
 def config_paths() -> Tuple[str, str, str]:
     """(config_file, config_dir, profile_file) を返す。"""
     env_cfg = os.environ.get("YOUR_TURN_CONFIG") or ""
@@ -219,38 +232,9 @@ def _board_id_from_url(url: str) -> str:
     return u.rsplit("/", 1)[-1] if u else ""
 
 
-def resolve_board_id(config_file: Optional[str] = None, claude_md_override: Optional[str] = None) -> str:
+def resolve_board_id() -> str:
     env_bid = os.environ.get("BOARD_GUARD_BOARD_ID") or ""
     if env_bid:
         return env_bid
-    cfg_path_default, _, prof_path_default = config_paths()
-    cfg_file = config_file or cfg_path_default
-    if os.path.isfile(cfg_file):
-        cfg = load_config(cfg_file) or {}
-        board_url = cfg.get("boardUrl") if isinstance(cfg.get("boardUrl"), str) else ""
-        if not board_url:
-            prof = os.path.join(os.path.dirname(cfg_file), "profile.md") if config_file else prof_path_default
-            if os.path.isfile(prof):
-                try:
-                    with open(prof, encoding="utf-8", errors="ignore") as f:
-                        for line in f:
-                            m = re.search(r"ボード[ \t]*[:：].*(https:[^ \t\r\n)>`]*)", line)
-                            if m:
-                                board_url = m.group(1)
-                                break
-                except OSError:
-                    pass
-        bid = _board_id_from_url(board_url)
-        if bid:
-            return bid
-    md_path = claude_md_override if claude_md_override is not None else (os.environ.get("BOARD_GUARD_CLAUDE_MD") or "")
-    if md_path and os.path.isfile(md_path):
-        try:
-            text = open(md_path, encoding="utf-8", errors="ignore").read()
-            for name in ("YOUR TURN!!!", r"YOUR TURN\?", "やることボード"):
-                m = re.search(rf".*{name}:.*(https:[^ \t\r\n)>]*)", text)
-                if m:
-                    return _board_id_from_url(m.group(1))
-        except OSError:
-            pass
-    return ""
+    cfg = load_config() or {}
+    return _board_id_from_url(cfg.get("boardUrl") if isinstance(cfg.get("boardUrl"), str) else "")

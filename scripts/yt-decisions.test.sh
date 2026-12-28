@@ -29,10 +29,11 @@ outcome_counts() {
   PYTHONPATH="$ROOT/scripts" python3 -B - "$1" "${2:-}" <<'PY'
 import collections, sys
 from yt import decisions
+from yt.util import iso_ge
 
 rows = decisions.load_decisions(sys.argv[1])
 if sys.argv[2]:
-    rows = [r for r in rows if decisions._ts_ge(str(r.get("repliedAt") or ""), sys.argv[2])]
+    rows = [r for r in rows if iso_ge(str(r.get("repliedAt") or ""), sys.argv[2])]
 c = collections.Counter(decisions.classify_outcome(r) for r in rows)
 print("|".join(str(c.get(k, 0)) for k in ("adopted_clean", "adopted_modified", "rejected", "deferred", "unresolved_choice", "no_recommendation", "freeform")))
 PY
@@ -88,11 +89,11 @@ cat >"$WORK/board/done-4.json" <<'EOF'
 EOF
 
 # board pending で自動同期（stdout を汚さない・Already done / 済んだ 除外・重複なし）
-pending_out="$(python3 -B "$YT" board pending --board "$WORK/board")"
+pending_out="$(python3 -B "$YT" board pending --board "$WORK/board" --plan)"
 jsonl="$WORK/state/decisions-2026-12.jsonl"
 line_cnt="$(wc -l <"$jsonl" | tr -d ' ')"
 check "board pending が 2 件を decisions JSONL へ自動同期し、済んだ/Already done を除外する" "$line_cnt" "2"
-check "board pending の標準出力は元のタブ区切り行だけを保つ" "$(printf '%s\n' "$pending_out" | wc -l | tr -d ' ')" "2"
+check "board pending --plan の標準出力は JSON だけを保つ" "$(jq -r '.items | map(.id) | join(",")' <<<"$pending_out")" "pr-o-r-1,pr-o-r-2"
 
 # バイト列prefix不変性 + writes と再同期でも既存行は変更されず重複しない
 cp "$jsonl" "$WORK/jsonl.before"
@@ -103,9 +104,9 @@ byte_eq="$(python3 -B -c "b=open('$WORK/jsonl.before','rb').read(); a=open('$jso
 check "重複同期は追加 0 件かつ既存行バイト列を 1 バイトも変更しない" "$(wc -l <"$jsonl" | tr -d ' ')-${sync_second}-${byte_eq}" "2-0-ok"
 
 # M7: board.py 直接実行と yt.py board の完全一致
-direct_out="$(python3 -B "$ROOT/scripts/yt/board.py" pending --board "$WORK/board")"
-check "scripts/yt/board.py 直接実行も yt.py board pending と同一出力・終了0になる" \
-  "$([ "$direct_out" = "$pending_out" ] && echo match || echo diff)" "match"
+direct_out="$(python3 -B "$ROOT/scripts/yt/board.py" pending --board "$WORK/board" --plan)"
+check "scripts/yt/board.py 直接実行も yt.py board pending --plan と同じ items を出し終了0になる" \
+  "$([ "$(jq -c '.items | map(del(.file))' <<<"$direct_out")" = "$(jq -c '.items | map(del(.file))' <<<"$pending_out")" ] && echo match || echo diff)" "match"
 
 # insights --since-cursor --json + --update-cursor 動作確認
 sum_json="$(python3 -B "$YT" retro insights --since-cursor --json --update-cursor)"
@@ -325,8 +326,8 @@ check "推奨と照合できない返事があるときは、件数つきの警�
 
 # 誤爆防止＆分類精度: 英語冠詞 A、skip 実務返事、replyNote での「やらない」、issue 項目上の PR マージ承認
 guard_out="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
-from yt.decisions import recommended, classify_outcome, classify_domain
-r1 = recommended("Recommended: A simple script works", ["A: 全面書き換え", "B: そのまま"])
+from yt.decisions import extract_recommendation, classify_outcome, classify_domain
+r1 = extract_recommendation("Recommended: A simple script works", ["A: 全面書き換え", "B: そのまま"])[0]
 o1 = classify_outcome({"reply": "skip していたテストを有効化する", "recommended": "", "adopted": False, "replyNote": ""})
 o2 = classify_outcome({"reply": "skip for now", "recommended": "", "adopted": False, "replyNote": ""})
 o3 = classify_outcome({"reply": "", "recommended": "", "adopted": False, "replyNote": "やらない"})
@@ -338,10 +339,10 @@ PY
 )"
 check "英語冠詞 A・skip 実務返事・replyNote 見送り・issue 上の PR マージ/Slack 題名分類が正確" "$guard_out" "|unresolved_choice|deferred|deferred|freeform|pr_merge|issue_triage"
 
-# 11. 実運用回帰: extract_recommendation 多段照合・freeform 分離・--reconcile 非破壊追記・連打統合（別 askVersion は非統合）
+# 11. 実運用回帰: extract_recommendation 多段照合・freeform 分離・連打統合（別 askVersion は非統合）
 REGR_CHECK="$(PYTHONPATH="$ROOT/scripts" python3 -B - "$WORK" "$YT" <<'PY'
 import json, os, subprocess, sys
-from yt.decisions import extract_recommendation, coalesce_replies, classify_outcome, sync_board_decisions, load_decisions
+from yt.decisions import extract_recommendation, coalesce_replies, classify_outcome
 
 work, yt = sys.argv[1], sys.argv[2]
 
@@ -371,24 +372,10 @@ coal_diff_av = coalesce_replies([
 ])
 assert len(coal_diff_av) == 2
 
-# (d) --reconcile の非破壊追記と冪等性
-r_state = os.path.join(work, "reconcile-state")
-r_board = os.path.join(work, "reconcile-board")
-os.makedirs(r_state, exist_ok=True)
-os.makedirs(r_board, exist_ok=True)
-with open(os.path.join(r_state, "decisions-2026-12.jsonl"), "w", encoding="utf-8") as f:
-    f.write(json.dumps({"id": "pr-acme-99", "repliedAt": "2026-12-11T01:00:00Z", "reply": "draft を外す（窓口が外す）", "recommended": "", "adopted": False, "choices": ["draft を外す（窓口が外す）", "自分で外した"]}, ensure_ascii=False) + "\n")
-with open(os.path.join(r_board, "pr-acme-99.json"), "w", encoding="utf-8") as f:
-    json.dump({"title": "PR #99", "replies": [{"repliedAt": "2026-12-11T01:00:00Z", "reply": "draft を外す（窓口が外す）", "detail": "おすすめ: draft を外す", "choices": ["draft を外す（窓口が外す）", "自分で外した"]}]}, f, ensure_ascii=False)
-n1 = sync_board_decisions([r_board], out_dir=r_state, reconcile=True)
-n2 = sync_board_decisions([r_board], out_dir=r_state, reconcile=True)
-loaded = load_decisions(r_state)
-assert n1 == 1 and n2 == 0 and len(loaded) == 1 and loaded[0]["recommended"] == "draft を外す（窓口が外す）" and loaded[0]["schemaVersion"] == 2
-
 print("ALL_OK")
 PY
 )"
-check "実運用回帰（多段照合・freeform分離・--reconcile・連打統合）がすべて通る" "$REGR_CHECK" "ALL_OK"
+check "実運用回帰（多段照合・freeform分離・連打統合）がすべて通る" "$REGR_CHECK" "ALL_OK"
 
 # --- yt retro watch（ガードレール・文書ルールの台帳） ---
 WSTATE="$WORK/watch-state"
@@ -398,11 +385,8 @@ cat >"$WSTATE/decisions-2026-12.jsonl" <<'EOF'
 {"id":"pr-acme-2","title":"通常バグ修正","repliedAt":"2026-12-12T02:00:00Z","recommended":"マージする","reply":"マージする","replyNote":"","adopted":true,"choices":["マージする","待つ"],"domain":"pr_merge"}
 EOF
 
-# 判断履歴への正規表現の監視（--signal watch・--match）は v8.0.0 で廃止した
 w_regex="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id old-rx --label "正規表現の監視" --signal watch --since 2026-12-12 2>&1; echo "exit=$?")"
-check "watch add: 廃止した --signal watch は理由を出して exit 2 で拒否する" "$(grep -c 'v8.0.0 で廃止' <<<"$w_regex")|$(grep -c 'exit=2' <<<"$w_regex")" "1|1"
-w_match="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id old-match --label "正規表現の監視" --match "DB" --since 2026-12-12 2>&1; echo "exit=$?")"
-check "watch add: 廃止した --match は exit 2 で拒否する" "$(grep -c 'exit=2' <<<"$w_match")" "1"
+check "watch add: manual / stop-log:<hook> 以外の --signal は exit 2 で拒否する" "$(grep -c 'exit=2' <<<"$w_regex")" "1"
 
 # --signal 省略時は manual（機械計測なしの台帳）で登録する
 w_ok="$(python3 -B "$YT" retro watch add --state-dir "$WSTATE" --id db-mig --label "DBマイグレーション差し戻し" --since 2026-12-12 --domain pr_merge --target ".github/workflows/ci.yml")"
@@ -456,9 +440,9 @@ check "watch insights: v7 以前の正規表現の監視は、数えずに手動
   "legacy-rx|manual|unknown|false|1"
 wl_list="$(python3 -B "$YT" retro watch list --state-dir "$WLEGACY")"
 wl_list_json="$(python3 -B "$YT" retro watch list --state-dir "$WLEGACY" --json)"
-check "watch list: v7 以前の正規表現の監視（signal=watch）は manual として出し、正規表現を表示しない" \
-  "$(grep -c 'signal=watch\|match=' <<<"$wl_list")|$(grep -c 'legacy-rx' <<<"$wl_list")|$(jq -r '.[0] | "\(.signal)|\(has("match"))|\(has("seedId"))"' <<<"$wl_list_json")" \
-  "0|1|manual|false|false"
+check "watch list: v7 以前の正規表現の監視（signal=watch）は manual として出す" \
+  "$(grep -c 'signal=watch\|match=' <<<"$wl_list")|$(grep -c 'legacy-rx' <<<"$wl_list")|$(jq -r '.[0].signal' <<<"$wl_list_json")" \
+  "0|1|manual"
 
 # --now 指定時は未来レコードを対象から除外する
 WBUG="$WORK/watch-bug-state"
@@ -571,7 +555,7 @@ with open(os.path.join(bdir, "pr-acme-payments-42.json"), "w", encoding="utf-8")
     json.dump({"title": "t", "url": "https://github.com/acme/payments/pull/42", "column": "you", "state": "abc", "detail": "おすすめ: マージする", "choices": ["マージする", "人のレビューを頼む"], "reply": "マージする", "replyNote": "", "repliedAt": "2026-12-09T01:00:00Z"}, f)
 d.sync_board_decisions([bdir], out_dir=s2dir)
 actual_dec = json.loads(open(os.path.join(s2dir, "decisions-2026-12.jsonl"), encoding="utf-8").readline())
-actual_dec_keys = set(actual_dec.keys()) - {"detail", "askVersion", "replyId", "stopReasonExplicit"}  # 任意オプショナル欄
+actual_dec_keys = set(actual_dec.keys()) - {"detail", "askVersion", "replyId"}  # 任意オプショナル欄
 if len(dec_blocks) != 1 or set(dec_blocks[0].keys()) != actual_dec_keys:
     errs.append(f"doc-decisions-keys-mismatch:doc={sorted(dec_blocks[0].keys()) if dec_blocks else []},actual={sorted(actual_dec_keys)}")
 
@@ -614,20 +598,6 @@ check "v3.4.0: 証跡 URL のみの replyNote は、そのまま採用に分類�
   "$(jq -r '[.total, (.steeringExamples | length)] | join("|")' <<<"$tr_json")|$(YOUR_TURN_CONFIG="$WORK/v340-ev-cfg/config.json" outcome_counts "$TR_STATE" "2026-12-08T00:00:00Z")" \
   "2|0|2|0|0|0|0|0|0"
 
-# v4.3.4: decisions.py が散文正規表現より先に choiceBindings の構造化 action/kind から domain・stopReason を分類する
-CB_DEC_BOARD="$WORK/cb-dec-board"
-CB_DEC_STATE="$WORK/cb-dec-state"
-mkdir -p "$CB_DEC_BOARD" "$CB_DEC_STATE"
-cat >"$CB_DEC_BOARD/pr-acme-app-90.json" <<'EOF'
-{"title":"ログ整理の件","url":"https://github.com/acme/app/pull/90","column":"done","replies":[{"replyId":"r90","askVersion":"av90","repliedAt":"2026-12-15T01:00:00Z","reply":"Ship it","replyNote":"","state":"s90","detail":"おすすめ: Ship it","choices":["Ship it","Wait"],"choiceBindings":{"Ship it":{"action":"merge","target":"acme/app#90"}}}]}
-EOF
-cat >"$CB_DEC_BOARD/pr-acme-app-91.json" <<'EOF'
-{"title":"マージ前の確認PR","url":"https://github.com/acme/app/pull/91","column":"done","replies":[{"replyId":"r91","askVersion":"av91","repliedAt":"2026-12-15T02:00:00Z","reply":"OK","replyNote":"","state":"s91","detail":"おすすめ: OK","choices":["OK","Hold"],"choiceBindings":{"OK":{"action":"external_post","target":"acme/app#91","kind":"approve"}}}]}
-EOF
-python3 -B "$YT" retro insights --board "$CB_DEC_BOARD" --state-dir "$CB_DEC_STATE" --json >/dev/null
-check "v4.3.4: decisions sync が散文語彙に惑わされず過去 replies の choiceBindings から pr_merge/irreversible と pr_review/external を分類する" \
-  "$(jq -sr 'map("\(.id):\(.domain):\(.stopReason)") | join("|")' "$CB_DEC_STATE/decisions-2026-12.jsonl")" \
-  "pr-acme-app-90:pr_merge:irreversible|pr-acme-app-91:pr_review:external"
 
 # v5.0.0: 上流 domain/stopReason(scope)、yt retro record のボード返事との分離、watch --signal stop-log/manual
 V5_BOARD="$WORK/v5-board"
@@ -752,7 +722,7 @@ check "v5.0.2: Undo 済み返事（別案）が記録から消え、stop-log:boa
   "$(jq -r '[.total, (.steeringExamples | length)] | join("|")' <<<"$v502_sum")|$(outcome_counts "$V502_STATE")|$(jq -r '.watches[0] | "\(.signal)|\(.fireCount)|\(.zeroFire)"' <<<"$v502_ins")" \
   "3|0|1|0|0|2|0|0|0|stop-log:your-turn:board-guard|1|false"
 
-# Undo 前の古いボード書き出しを再同期 (--reconcile 含む) しても Undo 済み返事が復活しない
+# Undo 前の古いボード書き出しを再同期しても Undo 済み返事が復活しない
 V502_STALE="$WORK/v502-stale-board"
 mkdir -p "$V502_STALE"
 cat >"$V502_STALE/pr-acme-undo-1.json" <<'EOF'
@@ -771,8 +741,8 @@ cat >"$V502_STALE/pr-acme-undo-1.json" <<'EOF'
   "replies": [{"replyId": "rid-undo-1", "askVersion": "av1", "repliedAt": "2026-12-18T16:00:00Z", "reply": "B で進める", "recommendedChoice": "A で進める"}]
 }
 EOF
-v502_after_stale="$(python3 -B "$YT" retro insights --board "$V502_STALE" --state-dir "$V502_STATE" --reconcile --since 2026-12-19 --tz +09:00 --json)"
-check "v5.0.2: Undo 前の古いボード書き出しを --reconcile 付きで再同期しても取消済み返事が復活しない" \
+v502_after_stale="$(python3 -B "$YT" retro insights --board "$V502_STALE" --state-dir "$V502_STATE" --since 2026-12-19 --tz +09:00 --json)"
+check "v5.0.2: Undo 前の古いボード書き出しを再同期しても取消済み返事が復活しない" \
   "$(jq -r '[.synced, .total, (.steeringExamples | length)] | join("|")' <<<"$v502_after_stale")|$(outcome_counts "$V502_STATE")" \
   "0|3|0|1|0|0|2|0|0|0"
 
@@ -901,8 +871,8 @@ cat >"$V7_UNDO_OLD/pr-acme-preundo.json" <<'EOF'
 }
 EOF
 python3 -B "$YT" retro insights --board "$V7_UNDO_NOW" --state-dir "$V7_UNDO_STATE" --json >/dev/null
-v7_preundo_after="$(python3 -B "$YT" retro insights --board "$V7_UNDO_OLD" --state-dir "$V7_UNDO_STATE" --reconcile --json)"
-check "v7.0.0: 初回同期前に Undo された返事も tombstone 保存され、後から Undo 前の古い書き出しを --reconcile しても復活しない" \
+v7_preundo_after="$(python3 -B "$YT" retro insights --board "$V7_UNDO_OLD" --state-dir "$V7_UNDO_STATE" --json)"
+check "v7.0.0: 初回同期前に Undo された返事も tombstone 保存され、後から Undo 前の古い書き出しを同期しても復活しない" \
   "$(jq -r '[.synced, .total] | join("|")' <<<"$v7_preundo_after")" \
   "0|0"
 

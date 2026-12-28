@@ -1,6 +1,5 @@
 """Stop hook: 未 push のコミットと、窓口が会話でだけ人に聞いた問いを、トランスクリプトの増分走査で見つけて 1 回止める。"""
 from contextlib import contextmanager
-import datetime
 import fcntl
 import glob
 import hashlib
@@ -10,12 +9,14 @@ import re
 import shlex
 import subprocess
 import sys
-import tempfile
 import time
 import unicodedata
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from yt.board_brief import read_hub_id
 from yt.config import config_paths, state_dir
+from yt.markdown_util import iter_non_fenced_lines
+from yt.util import parse_iso_epoch, save_json_atomic
 
 SEGMENT_SEP_CHARS = {";", "|", "&", "\n"}
 GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
@@ -76,22 +77,6 @@ def _purge_old_sessions(d: str, now_ts: float, keep_prefix: str = "") -> None:
                 os.unlink(p)
         except OSError:
             pass
-
-
-def _parse_iso_epoch(ts: object) -> Optional[float]:
-    if not isinstance(ts, str) or not ts.strip():
-        return None
-    s = ts.strip()
-    if s.endswith(("Z", "z")):
-        s = s[:-1] + "+00:00"
-    s = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1)[:6]).ljust(6, "0"), s, count=1)
-    try:
-        dt = datetime.datetime.fromisoformat(s)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=datetime.timezone.utc)
-        return dt.timestamp()
-    except ValueError:
-        return None
 
 
 def _split_segments(command: str) -> List[List[str]]:
@@ -343,7 +328,6 @@ _QUESTION_TAIL_STRIP_RE = re.compile(r"[\s\"'）)\]*_`~！!…。.　]+$")
 _HUB_SET_RE = re.compile(r"\bboard\s+hub\s+set\s+(session_[A-Za-z0-9]{8,})")
 _BOARD_WRITE_TOOLS = {"Artifact", "ArtifactData"}
 _QUESTION_PHRASE_RE = re.compile(r"(?:ますか|ましょうか|でしょうか|ですか)$")
-_FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _BOARD_ITEM_LINE_RE = re.compile(r"^[-*+]\s*(?:\*\*|__)?#\d+")
 
 
@@ -367,13 +351,9 @@ def question_lines(text: str) -> List[str]:
     ボードや資料や相手の発言の写しなので問いとして読まない。
     """
     found: List[str] = []
-    in_fence = False
-    for raw in str(text or "").splitlines():
-        if _FENCE_RE.match(raw):
-            in_fence = not in_fence
-            continue
+    for _, raw in iter_non_fenced_lines(str(text or "").splitlines(), allow_indent=True):
         line = raw.strip()
-        if in_fence or not line:
+        if not line:
             continue
         if line[0] in (">", "|", "#") or _BOARD_ITEM_LINE_RE.match(line):
             continue
@@ -385,11 +365,9 @@ def question_lines(text: str) -> List[str]:
 
 def _recorded_hub_id() -> str:
     try:
-        with open(os.path.join(state_dir(), "hub.json"), encoding="utf-8") as f:
-            data = json.load(f)
+        return read_hub_id()
     except (OSError, ValueError):
         return ""
-    return str(data.get("session") or "") if isinstance(data, dict) else ""
 
 
 def hub_question_reason(payload: Dict[str, object], turn: Dict[str, Any]) -> Optional[str]:
@@ -467,7 +445,7 @@ def _scan_transcript_file(
         if not isinstance(obj, dict):
             continue
         row_cwd = str(obj.get("cwd") or fallback_cwd or os.getcwd())
-        row_ts = _parse_iso_epoch(obj.get("timestamp"))
+        row_ts = parse_iso_epoch(obj.get("timestamp"))
         msg = obj.get("message")
         content = msg.get("content") if isinstance(msg, dict) else None
         if turn is not None and obj.get("type") == "user" and obj.get("isMeta") is not True:
@@ -580,20 +558,7 @@ def _unpushed_ref_status(repo_dir: str, ref_name: str) -> Optional[Tuple[int, st
 def _save_state_atomic(sfile: str, state_obj: Dict[str, Any]) -> None:
     sdir = os.path.dirname(sfile)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".sc.", suffix=".tmp", dir=sdir)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(state_obj, f, ensure_ascii=False)
-            f.write("\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, sfile)
-    except Exception:
-        if os.path.exists(tmp):
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-        raise
+    save_json_atomic(sfile, state_obj, newline=True)
 
 
 def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:

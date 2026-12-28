@@ -5,12 +5,14 @@
   yt check missing --board <フォルダ> [--issues <ファイル>] [--notes <フォルダ> ...]
       ボードのどの項目にも載っていない対象を挙げる。対象は、メモの「次にすること」の付いていない項目、
       担当 Issue（Linear または GitHub Issues）、自分の開いている PR、レビューを頼まれた開いている PR である。
-      集めた担当 Issue は --issues（旧名 --linear も可）のファイルに 1 行 1 件で、行の頭に Issue の ID
+      集めた担当 Issue は --issues のファイルに 1 行 1 件で、行の頭に Issue の ID
       （例: "ABC-123 題名" または "owner/repo#42 題名"）を書いて渡す。渡さなければ Issue は見ない。
-  yt check woken --board <フォルダ>
+
+待ちの項目の判定（yt board pending --plan の waiting が使う）:
+  woken_sections
       待ちの項目のうち、待つ対象（url と waitFor、どちらも無ければ links と detail）に書いた PR に、
       項目の updatedAt より後に、人（bot でも自分でもない人）のレビュー・行コメント・PR コメントが付いたものを挙げる。
-  yt check done --board <フォルダ> [--today YYYY-MM-DD]
+  done_sections
       待ちの項目のうち、次のものを挙げる。済んだ待ち・だれも動かない待ちを、AI が覚えていなくても動かせるようにするため。
       - 待つ対象（url と waitFor）に書いた PR（URL、または PR 文脈での owner/repo#N）がマージされたか、マージされずに閉じたもの。links と detail の PR は見ない
       - waitFor に書いた日付（YYYY-MM-DD）がすべて今日より前のもの（会議や振り返り、効きを数える日を待つ項目）
@@ -46,6 +48,7 @@ from yt.board_guard import apply_update_patch, user_action_problem
 from yt.config import profile_routine_post_ops
 from yt.decisions import load_retro_state
 from yt.pr_checklist import extract_item_pr_refs, extract_unchecked_items, unchecked_digest
+from yt.util import iter_board_docs, parse_iso
 
 PR_URL = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/pull/(\d+)")
 GH_ISSUE_URL = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/issues/(\d+)")
@@ -70,6 +73,8 @@ SESSION_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(session_[A-Za-z0-9_-]+)(?![A-Za-
 SESSION_WAIT_RE = re.compile(r"セッション|session", re.I)
 # 作業のセッションが定型の投稿操作を済ませたときに報告・detail に書く印（board brief dispatch の依頼文と同じ文言）
 ROUTINE_DONE_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?定型操作[:：][ \t]*(?:済み|不要)[ \t]*$", re.M)
+# ON HOLD のまま、この日数を過ぎた項目を見直しの対象に挙げる
+HOLD_STALE_DAYS = 14
 
 
 def canonical_source_key(name):
@@ -89,36 +94,19 @@ def canonical_source_key(name):
 
 def load_board(folder):
     """{項目の ID: (項目, 項目を文字列にしたもの)}（_receipt 等の内部メタ文書は除く）"""
-    items = {}
-    for path in glob.glob(os.path.join(folder, "**", "*.json"), recursive=True):
-        doc_id = os.path.splitext(os.path.basename(path))[0]
-        if doc_id.startswith("_"):
-            continue
-        try:
-            with open(path, encoding="utf-8") as f:
-                item = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if isinstance(item, dict) and isinstance(item.get("data"), dict):
-            item = item["data"]
-        if isinstance(item, dict):
-            items[doc_id] = (item, json.dumps(item, ensure_ascii=False))
-    return items
+    return {
+        doc_id: (item, json.dumps(item, ensure_ascii=False))
+        for doc_id, item, _ in iter_board_docs(folder)
+        if not doc_id.startswith("_")
+    }
 
 
 def load_receipt(folder):
     """収集レシート（_receipt.json）があれば辞書で返す。無ければ None。"""
-    for path in glob.glob(os.path.join(folder, "**", "_receipt.json"), recursive=True):
-        try:
-            with open(path, encoding="utf-8") as f:
-                item = json.load(f)
-        except (OSError, ValueError):
-            return None
-        if isinstance(item, dict) and isinstance(item.get("data"), dict):
-            item = item["data"]
-        return item if isinstance(item, dict) else None
+    for doc_id, item, _ in iter_board_docs(folder):
+        if doc_id == "_receipt":
+            return item
     return None
-
 
 
 def on_board(board, item_ids, needle_re):
@@ -270,7 +258,7 @@ def missing(args, github_provider=None):
                 if PR_URL.match(pr["url"]) and not pr_on_board(board, pr["url"]):
                     found.append(f"- {label}: {pr['url']} {pr['title']}")
 
-    issue_file = args.issues or args.linear
+    issue_file = args.issues
     if issue_file:
         try:
             with open(issue_file, encoding="utf-8") as f:
@@ -291,12 +279,10 @@ def missing(args, github_provider=None):
         if not note_on_board(board, path, text):
             found.append(f"- メモ: {path}:{n} {text}")
 
-    # W2: 収集レシート（_receipt.json または --receipt）の未確認発生源・古い確認時刻・期待発生源の欠落を missing として浮上させる
+    # W2: 収集レシート（_receipt.json または --receipt）の未確認発生源・期待発生源の欠落を missing として浮上させる
     receipt_override = getattr(args, "receipt", "")
     receipt_doc = _load_receipt_override(receipt_override) if receipt_override else load_receipt(args.board)
     seen_sources = {}
-    now_dt = parse_time(args.now) if getattr(args, "now", "") else datetime.datetime.now(datetime.timezone.utc)
-    max_age_h = float(getattr(args, "max_receipt_age_hours", 0) or 0)
     if isinstance(receipt_doc, dict) and isinstance(receipt_doc.get("sources"), list):
         for s in receipt_doc["sources"]:
             if not isinstance(s, dict):
@@ -311,12 +297,6 @@ def missing(args, github_provider=None):
                 msg = f"未確認の発生源: {sname}（{reason}）"
                 found.append(f"- {msg}")
                 failed.append(msg)
-            elif max_age_h > 0 and now_dt is not None:
-                chk_dt = parse_time(s.get("checkedAt") or receipt_doc.get("updatedAt") or "")
-                if chk_dt is None or (now_dt - chk_dt).total_seconds() > max_age_h * 3600:
-                    msg = f"未確認の発生源: {sname}（確認時刻が {int(max_age_h)} 時間以上前または不明）"
-                    found.append(f"- {msg}")
-                    failed.append(msg)
 
     expected = [x.strip() for x in (args.expected_sources or "").split(",") if x.strip()]
     for exp in expected:
@@ -340,7 +320,7 @@ def missing(args, github_provider=None):
             return ""
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
             return s
-        dt_v = parse_time(s)
+        dt_v = parse_iso(s)
         if dt_v is not None:
             return dt_v.astimezone().date().isoformat()
         return s[:10] if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", s) else ""
@@ -406,14 +386,6 @@ def missing(args, github_provider=None):
     print("\n".join(f"- {x}" for x in failed) if failed else "なし")
 
 
-def parse_time(s):
-    try:
-        dt = datetime.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
-        return dt.replace(tzinfo=datetime.timezone.utc) if dt.tzinfo is None else dt
-    except ValueError:
-        return None
-
-
 def waiting_prs(item, waited_only=False):
     """待ちの項目に書いた PR（owner、repo、番号）。waited_only なら、待つ対象（url と waitFor）の PR だけにする。
     links と detail には、参考に入れたマージ済みの PR もあるため。"""
@@ -451,7 +423,7 @@ def _primary_hold_issues(item_id, item):
 def _latest_hold_touch(item):
     best = None
     for k in ("holdAt", "updatedAt", "repliedAt", "handledAt"):
-        dt = parse_time(item.get(k, ""))
+        dt = parse_iso(item.get(k, ""))
         if dt is not None and (best is None or dt > best):
             best = dt
     return best
@@ -459,34 +431,21 @@ def _latest_hold_touch(item):
 
 def _hold_start_for_stale(item):
     """ON HOLD 長期保留の起点時刻。holdAt があれば優先し、未記録の旧項目のみ最終更新にフォールバックする。"""
-    dt_hold = parse_time(item.get("holdAt", ""))
+    dt_hold = parse_iso(item.get("holdAt", ""))
     return dt_hold if dt_hold is not None else _latest_hold_touch(item)
 
 
 def _hold_since_for_woken(item):
     """ON HOLD 起床判定の基準時刻。holdAt があれば非回答メタ更新（updatedAt）で前倒しして人の動きを取りこぼさないよう max(holdAt, repliedAt, handledAt) を使う。"""
-    dt_hold = parse_time(item.get("holdAt", ""))
+    dt_hold = parse_iso(item.get("holdAt", ""))
     if dt_hold is None:
         return _latest_hold_touch(item)
     best = dt_hold
     for k in ("repliedAt", "handledAt"):
-        dt = parse_time(item.get(k, ""))
+        dt = parse_iso(item.get(k, ""))
         if dt is not None and dt > best:
             best = dt
     return best
-
-
-def _print_sections(sections, failed_title="取得できなかったもの"):
-    for i, (title, lines) in enumerate(sections):
-        print(("\n" if i else "") + f"## {title}")
-        if title == failed_title:
-            print("\n".join(f"- {x}" for x in lines) if lines else "なし")
-        else:
-            print("\n".join(lines) if lines else "なし")
-
-
-def woken(args, github_provider=None):
-    _print_sections(woken_sections(load_board(args.board), github_provider))
 
 
 def woken_sections(board, github_provider=None):
@@ -501,7 +460,7 @@ def woken_sections(board, github_provider=None):
         is_hold = col == "you" and bool(item.get("hold"))
         if not is_waiting and not is_hold:
             continue
-        since = parse_time(item.get("updatedAt", "")) if is_waiting else _hold_since_for_woken(item)
+        since = parse_iso(item.get("updatedAt", "")) if is_waiting else _hold_since_for_woken(item)
         if since is None:
             failed.append(f"{item_id}（updatedAt を読めない）")
             continue
@@ -522,7 +481,7 @@ def woken_sections(board, github_provider=None):
                 failed.append(f"{item_id} の {url}")
                 continue
             for e in sorted(events, key=lambda e: e["at"]):
-                at = parse_time(e["at"])
+                at = parse_iso(e["at"])
                 if at and at > since:
                     state = f" {e['state']}" if e["kind"] == "review" else ""
                     target_out.append(f"- {item_id}: {url} {e['kind']} {e['login']}{state} {e['at']} {e['url']}")
@@ -539,7 +498,7 @@ def woken_sections(board, github_provider=None):
                     failed.append(f"{item_id} の {iurl}")
                     continue
                 for e in sorted(ievents, key=lambda e: e["at"]):
-                    at = parse_time(e["at"])
+                    at = parse_iso(e["at"])
                     if at and at > since:
                         target_out.append(f"- {item_id}: {iurl} {e['kind']} {e['login']} {e['at']} {e['url']}")
 
@@ -548,11 +507,7 @@ def woken_sections(board, github_provider=None):
     return [("人の動きがあった待ちの項目", found), ("人の動きがあった ON HOLD の項目", hold_found), ("取得できなかったもの", failed)]
 
 
-def done(args, github_provider=None):
-    _print_sections(done_sections(load_board(args.board), args.today, github_provider, getattr(args, "hold_stale_days", 14)))
-
-
-def done_sections(board, today="", github_provider=None, hold_stale_days=14, routine_ops=None):
+def done_sections(board, today="", github_provider=None, routine_ops=None):
     """[(見出し, 行の一覧)]。済んだ待ち・だれも動かない待ち・見直す ON HOLD と、取得できなかったもの。
 
     routine_ops（既定は profile.md の `- 定型の投稿操作:`）があるときだけ、反映済み（DONE の release_deploy）なのに
@@ -565,7 +520,6 @@ def done_sections(board, today="", github_provider=None, hold_stale_days=14, rou
         today_date = datetime.date.fromisoformat(today)
     except ValueError:
         sys.exit(f"--today は有効な YYYY-MM-DD で指定してください（{today!r}）")
-    hold_stale_days = int(hold_stale_days or 14)
     found, dated, unassigned, ci_passed, item_done, session_check, done_unchecked, failed = [], [], [], [], [], [], [], []
     hold_closed, hold_stale, hold_sessions, routine_missing = [], [], [], []
     cache, ci_cache, issue_cache = {}, {}, {}
@@ -611,9 +565,9 @@ def done_sections(board, today="", github_provider=None, hold_stale_days=14, rou
             continue
         if col == "you" and bool(item.get("hold")):
             last_dt = _hold_start_for_stale(item)
-            if last_dt is not None and hold_stale_days > 0:
+            if last_dt is not None:
                 age_days = (today_date - last_dt.date()).days
-                if age_days >= hold_stale_days:
+                if age_days >= HOLD_STALE_DAYS:
                     hold_stale.append(f"- {item_id}: {last_dt.date().isoformat()} から {age_days} 日経過")
             h_sids = set(SESSION_ID_RE.findall(str(item.get("waitFor") or "")))
             raw_hs = str(item.get("session") or "").strip()
@@ -719,22 +673,13 @@ def main(argv=None, github_provider=None) -> int:
     m.add_argument("--changes", default="")
     m.add_argument("--receipt", default="")
     m.add_argument("--issues")
-    m.add_argument("--linear")
     m.add_argument("--notes", action="append")
     m.add_argument("--expected-sources", default="")
-    m.add_argument("--max-receipt-age-hours", type=float, default=0)
-    m.add_argument("--now", default="")
     m.add_argument("--today", default="")
-    w = sub.add_parser("woken")
-    w.add_argument("--board", required=True)
-    d = sub.add_parser("done")
-    d.add_argument("--board", required=True)
-    d.add_argument("--today", default="")
-    d.add_argument("--hold-stale-days", type=int, default=14)
     args = p.parse_args(argv)
     if not os.path.isdir(args.board):
         sys.exit(f"ボードのフォルダが無い: {args.board}")
-    {"missing": missing, "woken": woken, "done": done}[args.cmd](args, github_provider=github_provider)
+    missing(args, github_provider=github_provider)
     return 0
 
 
