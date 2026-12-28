@@ -163,10 +163,14 @@ if [ -f "$YT" ]; then
     "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_tone" 2>/dev/null | grep -c '')-$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_tone" 2>/dev/null | grep -c -E '口調|records\.md|置き場の決まり')" "2-0"
 
   # --- SessionStart の止まる条件の注入
-  printf '# profile\n- 委任の強さ: 標準\n' >"$WORK/cfg/profile.md"
+  printf '# profile\n## 止まる所\n- なし\n' >"$WORK/cfg/profile.md"
   out_floor="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
   check "SessionStart が、同梱 4 条件を既定として profile.md で足し引きすることを注入する" \
-    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_floor" 2>/dev/null | grep -c '同梱の 4 条件を既定とし、profile\.md の委任の強さ・優先規則・聞かずに進めてよい操作で足し引きする')" "1"
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_floor" 2>/dev/null | grep -c '同梱の 4 条件を既定とし、profile\.md の「止まる所」で足し引きする')" "1"
+  printf '# profile\n## 優先する規則\n- 委任の強さ: 慎重\n' >"$WORK/cfg/profile.md"
+  out_legacy="$(YOUR_TURN_CONFIG_DIR="$WORK/cfg" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -B "$YT" hook session-start <<<'{"session_id":"s1"}')"
+  check "SessionStart が、profile.md に読まなくなった書き方が残っていれば、書き直すまで外部に残る書き込みの前に聞かせる" \
+    "$(jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out_legacy" 2>/dev/null | grep -c -e '読まなくなった書き方が残っている（`## 優先する規則`、`- 委任の強さ:`）' -e '書き直すまでは、外部に残る書き込みの前に聞く')" "1"
 fi
 
 # --- CI と仕様文の整合検査
@@ -174,7 +178,7 @@ WF="$ROOT/.github/workflows/test.yml"
 check "test.yml が tests/test.sh と gitleaks を回す" \
   "$(grep -c 'bash tests/test.sh' "$WF" 2>/dev/null)-$(grep -c 'gitleaks:' "$WF" 2>/dev/null)" "1-1"
 SETUP_MD="$ROOT/skills/setup/SKILL.md"
-check "setup に Recommended 付きの 3 問（使う連携・止まる所・Auto Mode）、聞かずに既定値で書く項目、自己点検 yt.py setup check がある" \
+check "setup に Recommended 付きの 2 問（使う連携・Auto Mode）、聞かずに既定値で書く項目、自己点検 yt.py setup check がある" \
   "$(grep -c 'AskUserQuestion' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '(Recommended)' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=4)?"yes":"no"}')-$(grep -c 'defaultMode.*auto' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c '今決めなくてよい' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')-$(grep -c 'yt\.py setup check' "$SETUP_MD" 2>/dev/null | awk '{print ($1>=1)?"yes":"no"}')" "yes-yes-yes-yes-yes"
 RETRO="$ROOT/skills/retro/SKILL.md"
 check "retro が、承認境界を広げる案に failed_autonomy 0 件と失敗の検出方法を求めている" \

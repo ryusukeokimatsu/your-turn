@@ -12,6 +12,7 @@ WORK="$(cd "$raw_work" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 export STOP_LOG_FILE="$WORK/stop-log.jsonl"  # フックが止めた記録を実際の置き場へ書かない
 export YOUR_TURN_STATE_DIR="$WORK/state"
+export YOUR_TURN_CONFIG_DIR="$WORK/config"  # 手元の利用者の config.json・profile.md を読まない
 FAILED=0
 check() {
   if grep -qF -- "$3" <<<"$2"; then r=yes; else r=no; fi
@@ -1622,22 +1623,35 @@ hub_unknown="$(echo '{"purpose":"P","target":"T","playbook":"build","deliverable
 check "#295: dispatch の知らない欄は黙って落とさず、notes に入れるよう言って止める" "$hub_unknown" "notes に入れる" yes
 RP_NONE="$WORK/rp-none"
 mkdir -p "$RP_NONE"
-printf '## 優先する規則\n- 委任の強さ: 標準\n' >"$RP_NONE/profile.md"
+printf '## 集める所\n- 課題の置き場: なし\n\n## 止まる所\n- なし\n' >"$RP_NONE/profile.md"
 rp_spec='{"purpose":"P","target":"T","playbook":"build","deliverable":"D"}'
 rp_base="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$WORK/rp-missing" python3 -B "$YT" board brief dispatch --spec -)"
 rp_none="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_NONE" python3 -B "$YT" board brief dispatch --spec -)"
-# --- 利用者が決めた「聞かずに進めてよい操作」は、依頼文で 4 条件の対象外と書く（無ければ今と同じ出力） ---
+# --- 利用者が profile.md の「止まる所」に書いた行は、依頼文にそのまま埋める（無ければ今と同じ出力） ---
 NA_WITH="$WORK/na-with"
 mkdir -p "$NA_WITH"
-printf '## 優先する規則\n- 委任の強さ: 標準\n- 聞かずに進めてよい操作:\n  - 自分の個人リポジトリ acme/notes の main への push\n  - acme/app の、CI が通った依存更新 PR のマージ\n- 同時作業セッション上限: 3\n\n## メモ\n- 聞かずに進めてよい操作: 節の外の案\n' >"$NA_WITH/profile.md"
+printf '## 集める所\n- 課題の置き場: なし\n\n## 止まる所\n- 聞かずに進める: 自分の個人リポジトリ acme/notes の main への push\n- 聞かずに進める: acme/app の、CI が通った依存更新 PR のマージ\n  - 上の行の続き\n\n- 先に聞く: PR の draft 解除\n\n## メモ\n- 聞かずに進める: 節の外の案\n' >"$NA_WITH/profile.md"
 na_with="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$NA_WITH" python3 -B "$YT" board brief dispatch --spec -)"
-check "聞かずに進めてよい操作が無ければ、依頼文は profile.md が無いときと同じ" "$([ "$rp_none" = "$rp_base" ] && echo same || echo diff)" "same" yes
-check "聞かずに進めてよい操作が無ければ、その見出しの行を出さない" "$rp_none" "聞かずに進めてよい操作（作業のセッションの決まり" no
-check "聞かずに進めてよい操作があれば、止まる 4 条件・マージ前の停止・承認待ちに代えて聞かずに行うと書く" "$na_with" "聞かずに進めてよい操作（作業のセッションの決まりの「止まる 4 条件」「PR に push する作業」「ユーザーが決める操作」に代えて、次の操作に限り、聞かずに行って行ったことを報告する。" yes
-check "聞かずに進めてよい操作に、迷う操作は作業のセッションの決まりに戻して聞くと書く" "$na_with" "当てはまるか迷う操作は作業のセッションの決まりに戻して聞く）:" yes
-check "埋めた決まりのマージ前の停止と承認待ちが、聞かずに進めてよい操作を除外している" "$(grep -c -e '「聞かずに進めてよい操作」に当たるマージは、そこで止まらずに行う' -e '「聞かずに進めてよい操作」に当たるものを除き、下の「ボードで聞く」でユーザーが承認したときだけ行う' <<<"$na_with")" "2" yes
-check "聞かずに進めてよい操作の該当箇所をそのまま埋める" "$na_with" "    - acme/app の、CI が通った依存更新 PR のマージ" yes
-check "聞かずに進めてよい操作の次のキーと、節の外の同じキーは埋めない" "$(grep -cE '同時作業セッション上限|節の外の案' <<<"$na_with")" "0" yes
+check "止まる所に行が無ければ、依頼文は profile.md が無いときと同じ" "$([ "$rp_none" = "$rp_base" ] && echo same || echo diff)" "same" yes
+check "止まる所に行が無ければ、その見出しの行を出さない" "$rp_none" "止まる所の足し引き（" no
+check "止まる所に行があれば、作業のセッションの決まりより先に従うと書く" "$na_with" "止まる所の足し引き（利用者が profile.md に書いたもの。作業のセッションの決まりの「止まる 4 条件」「PR に push する作業」「ユーザーが決める操作」より先に従う。" yes
+check "止まる所の足し引きに、迷う操作は聞くと書く" "$na_with" "当てはまるか迷う操作は聞く）:" yes
+check "埋めた決まりのマージ前の停止と承認待ちが、聞かずに進める操作を除外している" "$(grep -c -e '依頼文の「聞かずに進める」に当たるマージは、そこで止まらずに行う' -e '依頼文の「聞かずに進める」に当たるものを除き、下の「ボードで聞く」でユーザーが承認したときだけ行う' <<<"$na_with")" "2" yes
+check "止まる所の行を、字下げした続きも含めてそのまま埋める" "$(grep -c -e '^    - 聞かずに進める: acme/app の、CI が通った依存更新 PR のマージ$' -e '^      - 上の行の続き$' -e '^    - 先に聞く: PR の draft 解除$' <<<"$na_with")" "3" yes
+check "止まる所の節の外に書いた行は埋めない" "$(grep -c '節の外の案' <<<"$na_with")" "0" yes
+NA_SUB="$WORK/na-sub"
+mkdir -p "$NA_SUB"
+printf '## 集める所\n### 止まる所\n- 聞かずに進める: 小見出しの許可\n\n## 止まる所\n### GitHub\n- 先に聞く: PR の draft 解除\n\n# メモ\n- 先に聞く: 節のあとの案\n' >"$NA_SUB/profile.md"
+na_sub="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$NA_SUB" python3 -B "$YT" board brief dispatch --spec -)"
+check "止まる所の節の中の小見出しの下の行は埋め、ほかの節の同じ名前の小見出しと、次の見出しのあとの行は埋めない" "$(grep -c '^    - 先に聞く: PR の draft 解除$' <<<"$na_sub")-$(grep -c -e '小見出しの許可' -e '節のあとの案' -e '### GitHub' <<<"$na_sub")" "1-0" yes
+RP_OLD="$WORK/rp-old"
+mkdir -p "$RP_OLD"
+printf '## 優先する規則\n- 委任の強さ: 最小委任\n' >"$RP_OLD/profile.md"
+rp_old="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_OLD" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
+check "profile.md に読まなくなった「優先する規則」の節が残っていれば、依頼文を出さずに書き直しを促して止まる" "$(grep -c -e '読まなくなった書き方が残っている（`## 優先する規則`、`- 委任の強さ:`）' -e '^rc=1$' <<<"$rp_old")-$(grep -c '^目的:' <<<"$rp_old")" "2-0" yes
+printf '## 止まる所\n- 委任の強さ: 慎重\n' >"$RP_OLD/profile.md"
+rp_old_key="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_OLD" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
+check "見出しだけ書き換えて古いキーが残っていても、依頼文を出さずに止まる" "$(grep -c -e '読まなくなった書き方が残っている（`- 委任の強さ:`）' -e '^rc=1$' <<<"$rp_old_key")-$(grep -c '^目的:' <<<"$rp_old_key")" "2-0" yes
 # DONE に移しても domain を残し、pending --plan の waiting が反映済みの後始末を見られる
 RD="$WORK/board-rd"; mkdir -p "$RD"
 echo '{"title":"反映","column":"you","ask":"反映する","domain":"release_deploy","stopReason":"irreversible","detail":"d","choices":["反映する"],"rank":1,"rankReason":"r","handledAt":"","updatedAt":"2026-12-25T00:00:00Z"}' >"$RD/chat-rd.json"
