@@ -37,7 +37,7 @@
 スキルは単体で利用できます（[configuration.md](configuration.md#codex-cliantigravityagent-skills-単体利用)）。同梱フックは Claude Code のプラグイン機構で動くため、単体利用では働きません。
 
 ### Q. 保護レベルとは何ですか？
-現在の環境で同梱フック（ボード返事保護・内部状態保護・未 push 検知）が有効かを示す表示で、`setup` と `help` が出します。役割分担は [threat-model.md](threat-model.md) を参照してください。
+現在の環境で同梱フック（ボード返事保護・内部状態保護・未 push 検知・窓口が会話でだけ出した問いの検知）が有効かを示す表示で、`setup` と `help` が出します。役割分担は [threat-model.md](threat-model.md) を参照してください。
 
 ### Q. データはどこに保存されますか？
 ボード項目と返事履歴は本人の `claude.ai` Artifact DB に、設定・判断履歴・内部状態は手元の `~/.your-turn/` 配下に保存されます（[uninstall.md](uninstall.md#完全アンインストールする)）。業務利用では組織のデータ取り扱い基準を確認してください。

@@ -1,4 +1,4 @@
-"""Stop hook checking unpushed commits on repos committed during the session via incremental transcript scan."""
+"""Stop hook: 未 push のコミットと、窓口が会話でだけ人に聞いた問いを、トランスクリプトの増分走査で見つけて 1 回止める。"""
 from contextlib import contextmanager
 import datetime
 import fcntl
@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from yt.config import config_paths, state_dir
@@ -338,6 +339,82 @@ def _record_commit_invocation(
         repo_map[top] = sorted(cur_refs)
 
 
+_QUESTION_TAIL_STRIP_RE = re.compile(r"[\s\"'）)\]*_`~！!…。.　]+$")
+_HUB_SET_RE = re.compile(r"\bboard\s+hub\s+set\s+(session_[A-Za-z0-9]{8,})")
+_BOARD_WRITE_TOOLS = {"Artifact", "ArtifactData"}
+_QUESTION_PHRASE_RE = re.compile(r"(?:ますか|ましょうか|でしょうか|ですか)$")
+_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+_BOARD_ITEM_LINE_RE = re.compile(r"^[-*+]\s*(?:\*\*|__)?#\d+")
+
+
+def _strip_trailing_symbols(line: str) -> str:
+    """行末の絵文字・記号・閉じ括弧・強調記号を落とす（「どうする？✨」を「どうする？」として読むため）。"""
+    out = line.rstrip()
+    while out:
+        ch = out[-1]
+        if unicodedata.category(ch) in ("So", "Sk", "Mn", "Cf", "Cs") or _QUESTION_TAIL_STRIP_RE.fullmatch(ch):
+            out = out[:-1]
+            continue
+        break
+    return out
+
+
+def question_lines(text: str) -> List[str]:
+    """応答の中の、人への問いの行を返す。
+
+    行末（絵文字・記号を除く）が ? か ？、または「〜ますか」「〜でしょうか」「〜ですか」で終わる行を問いとして読む。
+    コードブロック・引用（>）・表（|）・見出し（#）・ボードの項番で始まる箇条書き（- #12 …）・「」で閉じる行は、
+    ボードや資料や相手の発言の写しなので問いとして読まない。
+    """
+    found: List[str] = []
+    in_fence = False
+    for raw in str(text or "").splitlines():
+        if _FENCE_RE.match(raw):
+            in_fence = not in_fence
+            continue
+        line = raw.strip()
+        if in_fence or not line:
+            continue
+        if line[0] in (">", "|", "#") or _BOARD_ITEM_LINE_RE.match(line):
+            continue
+        core = _strip_trailing_symbols(line)
+        if core.endswith("?") or core.endswith("？") or _QUESTION_PHRASE_RE.search(core):
+            found.append(line)
+    return found
+
+
+def _recorded_hub_id() -> str:
+    try:
+        with open(os.path.join(state_dir(), "hub.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("session") or "") if isinstance(data, dict) else ""
+
+
+def hub_question_reason(payload: Dict[str, object], turn: Dict[str, Any]) -> Optional[str]:
+    """窓口のセッションが、ボードに書かずに会話の応答でだけ人に問いを出していれば、止める理由を返す。
+
+    窓口かどうかは、このセッションが `board hub set <ID>` で記録した ID が、いまの hub.json の ID と同じかで決める。
+    """
+    hub_id = str(turn.get("hub") or "")
+    if not hub_id or turn.get("boardWrite") is True or _recorded_hub_id() != hub_id:
+        return None
+    text = payload.get("last_assistant_message")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    asked = question_lines(text)
+    if not asked:
+        return None
+    shown = "\n".join(f"- {ln[:120]}" for ln in asked[:3])
+    return (
+        "この応答は人への問いを含みますが、このターンでボードに書き込んでいません:\n"
+        + shown
+        + "\n承認・選択・あとで答えてよい問いは、ボードの TODO に載せてから止まってください。"
+        "いまの会話の続きですぐ答えが返る確認（言葉の確かめ、会話に出した文面の直し）や、問いではない行だけなら、このまま停止を続行してください。"
+    )
+
+
 def _transcript_targets(transcript_path: str) -> List[str]:
     if not transcript_path:
         return []
@@ -359,6 +436,7 @@ def _scan_transcript_file(
     repo_map: Dict[str, List[str]],
     fallback_cwd: str,
     default_since_ts: float,
+    turn: Optional[Dict[str, Any]] = None,
 ) -> int:
     try:
         st = os.stat(path)
@@ -392,12 +470,27 @@ def _scan_transcript_file(
         row_ts = _parse_iso_epoch(obj.get("timestamp"))
         msg = obj.get("message")
         content = msg.get("content") if isinstance(msg, dict) else None
+        if turn is not None and obj.get("type") == "user" and obj.get("isMeta") is not True:
+            # ツールの結果ではない user 行（人や別のセッションからの発言）で、ターンが切り替わる
+            if isinstance(content, str) or (
+                isinstance(content, list)
+                and not any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)
+            ):
+                turn["boardWrite"] = False
         if not isinstance(content, list):
             continue
         for blk in content:
             if not isinstance(blk, dict):
                 continue
             btype = blk.get("type")
+            if turn is not None and btype == "tool_use":
+                t_inp = blk.get("input") if isinstance(blk.get("input"), dict) else {}
+                if blk.get("name") in _BOARD_WRITE_TOOLS and t_inp.get("action") == "write_db":
+                    turn["boardWrite"] = True
+                elif blk.get("name") == "Bash":
+                    m_hub = _HUB_SET_RE.search(str(t_inp.get("command") or ""))
+                    if m_hub:
+                        turn["hub"] = m_hub.group(1)
             if btype == "tool_use" and blk.get("name") == "Bash":
                 inp = blk.get("input")
                 cmd = str(inp.get("command") or "") if isinstance(inp, dict) else ""
@@ -504,7 +597,7 @@ def _save_state_atomic(sfile: str, state_obj: Dict[str, Any]) -> None:
 
 
 def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
-    """Return block reason if unpushed commits exist in session-committed repos, else None."""
+    """止める理由を返す（未 push のコミットが残る、または窓口が会話でだけ人に問いを出した）。無ければ None。"""
     if not os.path.isfile(config_paths()[0]):
         return None
     if payload.get("stop_hook_active") is True:
@@ -543,6 +636,11 @@ def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
         pending_tools: Dict[str, Dict[str, Any]] = {
             str(k): dict(v) for k, v in raw_pending.items() if isinstance(k, str) and isinstance(v, dict)
         }
+        turn: Dict[str, Any] = {
+            "hub": str(data.get("hub") or ""),
+            "boardWrite": data.get("turnBoardWrite") is True,
+        }
+        main_tp = os.path.abspath(os.path.expanduser(transcript_path)) if transcript_path else ""
         prev_updated = float(data["updatedAt"]) if isinstance(data.get("updatedAt"), (int, float)) else (now_ts - 3600.0)
         default_since_ts = prev_updated - 5.0
 
@@ -556,6 +654,7 @@ def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
                 repo_map,
                 fallback_cwd=fallback_cwd,
                 default_since_ts=default_since_ts,
+                turn=turn if tpath == main_tp else None,
             )
             if new_off != old_off:
                 offsets[tpath] = new_off
@@ -569,11 +668,14 @@ def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
                     "offsets": offsets,
                     "pendingTools": pending_tools,
                     "updatedAt": now_ts,
+                    "hub": turn["hub"],
+                    "turnBoardWrite": turn["boardWrite"],
                 },
             )
 
+        hub_reason = hub_question_reason(payload, turn)
         if not repo_map:
-            return None
+            return hub_reason
 
         pending: List[Tuple[str, str, int, str]] = []
         for rpath in sorted(repo_map):
@@ -583,7 +685,7 @@ def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
                 if st is not None:
                     pending.append((rpath, ref, st[0], st[1]))
         if not pending:
-            return None
+            return hub_reason
 
         sig = hashlib.sha256(
             "\n".join(f"{r}\0{ref}\0{c}\0{h}" for r, ref, c, h in pending).encode("utf-8")
@@ -592,7 +694,7 @@ def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
             try:
                 with open(asked_file, encoding="utf-8") as af:
                     if af.read().strip() == sig:
-                        return None
+                        return hub_reason
             except OSError:
                 pass
 
@@ -611,6 +713,7 @@ def evaluate_stop(payload: Dict[str, object]) -> Optional[str]:
         "このセッションでコミットしたリポジトリに、リモートへ未 push のコミットが残っています:\n"
         + "\n".join(lines)
         + "\npush するか（止まる条件や委任の強さで承認が要る push はボードやユーザーに確認）、このまま止める場合は停止を続行してください。"
+        + (f"\n\n{hub_reason}" if hub_reason else "")
     )
 
 
