@@ -377,7 +377,7 @@ check "E2E Step6a: 完了反映の board writes + board-guard が通り DB 上�
   "applied|done|true"
 
 sum_e2e="$(python3 -B "$YT" retro insights --board "$WORK/board" --state-dir "$YOUR_TURN_STATE_DIR" --since-cursor --json)"
-ins_e2e="$(python3 -B "$YT" retro insights --state-dir "$YOUR_TURN_STATE_DIR" --since 2026-12-14 --now 2026-12-14T12:00:00Z --json -)"
+ins_e2e="$(python3 -B "$YT" retro insights --state-dir "$YOUR_TURN_STATE_DIR" --since 2026-12-14 --tz Z --now 2026-12-14T12:00:00Z --json -)"
 check "E2E Step6b: ボードの返事は 1 件のメモ付き採用で、retro record の agreed/failed_autonomy はボードの返事と分かれて nonBoard に出る" \
   "$(jq -r '[.total, (.steeringExamples | length), .nonBoard.total, .nonBoard.agreed, .nonBoard.failedAutonomy] | join("|")' <<<"$sum_e2e")|$(jq -r '[.total, (.steeringExamples | length), (.nonBoard.items | map(select(.kind == "failed_autonomy"))[0].stopReason)] | join("|")' <<<"$ins_e2e")|$(jq -sr 'map(select((.kind // "board_reply") == "board_reply"))[0] | [.outcome, .links[0]] | join("|")' "$YOUR_TURN_STATE_DIR/decisions-2026-12.jsonl")" \
   "1|1|2|1|1|1|1|irreversible|adopted_modified|https://github.com/acme/service/pull/10"

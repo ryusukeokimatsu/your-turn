@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from yt.config import state_dir
 from yt.stop_log import summarize_stop_log
-from yt.util import iso_ge, iso_gt, iso_max, iter_board_docs, parse_iso_utc, save_json_atomic
+from yt.util import iso_ge, iso_gt, iso_max, iter_board_docs, parse_iso_utc, parse_tz_arg, save_json_atomic
 
 CURRENT_SCHEMA_VERSION = 2
 EXCLUDED_REPLIES = {"already done", "済んだ"}
@@ -924,7 +924,7 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="yt retro insights")
     p.add_argument("--since", default="", help="この日時以降の判断を対象にする（YYYY-MM-DD または ISO8601）")
     p.add_argument("--since-cursor", action="store_true", help="前回振り返り（retro-state.json）以降の未読の判断だけを対象にする")
-    p.add_argument("--tz", default="+00:00", help="--since が YYYY-MM-DD のときの日付境界時差（例: +09:00、既定 +00:00）")
+    p.add_argument("--tz", default="", help="--since が YYYY-MM-DD のときの日付境界時差（例: +09:00。省くと実行環境の時差）")
     p.add_argument("--state-dir", default="", help="decisions JSONL 保存先ディレクトリの上書き")
     p.add_argument("--board", action="append", default=[], help="先に判断履歴へ同期するボード書き出しディレクトリ（複数指定可）")
     p.add_argument("--update-cursor", action="store_true", help="対象期間の履歴を振り返り済みとして retro-state.json に記録する")
@@ -963,10 +963,7 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
             return 2
     else:
         now_dt = datetime.datetime.now(datetime.timezone.utc)
-    tz_ins = (args.tz or "+00:00").strip()
-    if tz_ins and not re.fullmatch(r"(?:Z|[+-]\d{2}:\d{2})", tz_ins):
-        print("--tz は +09:00 または Z の形で指定してください", file=sys.stderr)
-        return 2
+    tz = parse_tz_arg(args.tz)
 
     all_rows = load_decisions(sdir)
     all_nb_rows = load_non_board_decisions(sdir)
@@ -986,8 +983,8 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
     state = load_retro_state(out_dir=sdir)
     if since:
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
-            since_tz = "Z" if tz_ins in ("", "Z", "+00:00", "-00:00") else tz_ins
-            since_cmp = f"{since}T00:00:00{since_tz}"
+            since_day = datetime.datetime.combine(datetime.date.fromisoformat(since), datetime.time(), tzinfo=tz)
+            since_cmp = since_day.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         else:
             since_cmp = since
         rows = [r for r in as_of_rows if iso_ge(str(r.get("repliedAt") or ""), since_cmp)]

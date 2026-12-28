@@ -1,7 +1,6 @@
 """PreToolUse(Artifact) フック: ボードの返事欄保護・項番と対象の重複・waitFor を検証する。"""
 from contextlib import contextmanager
 import fcntl
-import hashlib
 import json
 import os
 import re

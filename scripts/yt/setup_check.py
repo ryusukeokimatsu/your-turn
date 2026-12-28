@@ -8,7 +8,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from typing import Any, List, Optional
 
 from yt.config import config_paths, pack_enabled

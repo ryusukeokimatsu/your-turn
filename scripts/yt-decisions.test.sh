@@ -382,8 +382,8 @@ python3 -B "$YT" retro insights --state-dir "$WSTATE" --update-cursor >/dev/null
 check "watch list: insights --update-cursor 後も watches が保持される" \
   "$(python3 -B "$YT" retro watch list --state-dir "$WSTATE" --json | jq -r '.[0].id')" "db-mig"
 
-w_ins="$(python3 -B "$YT" retro insights --state-dir "$WSTATE" --since 2026-12-12 --json -)"
-w_md="$(python3 -B "$YT" retro insights --state-dir "$WSTATE" --since 2026-12-12)"
+w_ins="$(python3 -B "$YT" retro insights --state-dir "$WSTATE" --since 2026-12-12 --tz Z --json -)"
+w_md="$(python3 -B "$YT" retro insights --state-dir "$WSTATE" --since 2026-12-12 --tz Z)"
 check "watch insights: manual は機械計測なし（unknown）の手動点検対象として出る" \
   "$(jq -r '.watches[0] | "\(.id)|\(.signal)|\(.evaluation)"' <<<"$w_ins")|$(grep -c '⏳ `db-mig`' <<<"$w_md")" \
   "db-mig|manual|unknown|1"
@@ -580,7 +580,7 @@ python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind failed_autonomy --t
 python3 -B "$YT" retro record --state-dir "$V5_STATE" --kind other_decision --title "監視しきい値を 5% に維持" --at "2026-12-16T04:10:00Z" >/dev/null
 
 sum_after_rec="$(python3 -B "$YT" retro insights --state-dir "$V5_STATE" --json)"
-ins_since_rec="$(STOP_LOG_FILE="$V5_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V5_STATE" --since 2026-12-15 --now 2026-12-17T00:00:00Z --json -)"
+ins_since_rec="$(STOP_LOG_FILE="$V5_STOPLOG" python3 -B "$YT" retro insights --state-dir "$V5_STATE" --since 2026-12-15 --tz Z --now 2026-12-17T00:00:00Z --json -)"
 check "v5.0.0: retro record の 3 種はボードの返事の件数に混ざらず、--since より前の記録は対象外になる" \
   "$(jq -r '[.total, (.steeringExamples | length), .nonBoard.total, .nonBoard.agreed, .nonBoard.failedAutonomy, .nonBoard.otherDecision] | join("|")' <<<"$sum_after_rec")|$(jq -r '[.nonBoard.total, .nonBoard.failedAutonomy] | join("|")' <<<"$ins_since_rec")" \
   "12|1|3|1|1|1|2|0"
