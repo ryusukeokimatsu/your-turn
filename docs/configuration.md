@@ -31,11 +31,20 @@
 
 ### 設定ファイルの最小例
 
-`~/.your-turn/config/config.json`:
+`~/.your-turn/config/config.json`（Artifact に置くとき）:
 
 ```json
 {
   "boardUrl": "https://claude.ai/code/artifact/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+}
+```
+
+`~/.your-turn/config/config.json`（手元のフォルダ `boardStore` に置くとき）:
+
+```json
+{
+  "boardStore": "~/.your-turn/board",
+  "boardUrl": "http://127.0.0.1:8787/"
 }
 ```
 
@@ -110,6 +119,17 @@
    ```bash
    python3 -B <your-turnのパス>/scripts/yt.py board serve
    ```
+
+### 手元のボード（`boardStore`）をスマートフォンから開く
+
+`yt.py board serve` は、このマシンの `127.0.0.1` だけで待ち受けます。スマートフォンや別の端末から開くときは、個人 VPN（Tailscale Serve など）や SSH ポート転送で自分の端末だけにそのポートを転送し、転送先のホスト名を `--allow-host` に渡します（`config.json` の `boardUrl` にもその URL を書いておくと、報告の `#<項番>` リンクをスマートフォンからそのまま開けます）。
+
+1. 自分の端末だけに届く転送を張り、そのホスト名を `--allow-host`（ポート番号は書かない）に渡して `board serve` を動かします（例: Tailscale Serve を使う場合）。
+   ```bash
+   tailscale serve --bg 8787
+   python3 -B <your-turnのパス>/scripts/yt.py board serve --allow-host <マシン名>.<tailnet>.ts.net
+   ```
+2. スマートフォンのブラウザで転送先の URL を開いて `Save reply` を押したあと、お使いのエージェントへ届く経路（Claude アプリ＋`claude remote-control`、メッセージング連携、SSH など）からチャットで「答えた」と送ります。
 
 ## 更新・持ち出し・外し方
 
