@@ -123,7 +123,7 @@ check "待ち: GitHub Issue（owner/repo#番号）があれば通す" "$(decisio
 check "待ち: 相対パス（./README.md#2）は対象として通さない" "$(decision "$(run "$(call s12 "$(one update "$D_W_BAD_DOT")")")")" deny
 check "待ち: 複数階層のパス（docs/setup/file.md#12）は対象として通さない" "$(decision "$(run "$(call s12 "$(one update "$D_W_BAD_PATH")")")")" deny
 check "待ち: 番号の後ろに英字が続く形（owner/repo#42abc）は通さない" "$(decision "$(run "$(call s12 "$(one update "$D_W_BAD_TAIL")")")")" deny
-check "待ち: セッションの ID があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_SESSION")")")")" none
+check "待ち: セッション ID だけでは元の置き場を読み直せないので止める" "$(decision "$(run "$(call s12 "$(one update "$D_W_SESSION")")")")" deny
 check "待ち: 日付があれば通す" "$(decision "$(run "$(call s12 "$(one update "$D_W_DATE")")")")" none
 check "待ち: 待ちでない項目は見ない" "$(decision "$(run "$(call s12 "$(one update "$D_W_TODO")")")")" none
 D_W_USER_NO_LINK="{\"column\":\"waiting\",\"handledAt\":\"\",\"waitFor\":\"ユーザーが ABC-123 を確認して答えたら進む\"}"
@@ -168,10 +168,15 @@ D_OLD_PAIR="$(jq -nc --arg det "$(printf '%b' "$DEC_BASE")" '{column:"you",handl
 check "decide: 廃止した pair 欄が書かれていても中身を検査しない" "$(decision "$(run "$(call s22 "$(one update "$D_OLD_PAIR")")")")" none
 
 # --- Issue #143: ISO epoch 比較・fail-closed ---
-D_FWD_SUBSEC_OK='{"forwardedAt":"2026-12-12T00:00:00.500Z","handledAt":"2026-12-12T00:00:00Z"}'
-check "Issue#143: forwardedAt(.500Z) > handledAt(Z) は epoch 比較で通す" "$(decision "$(run "$(call s23 "$(one update "$D_FWD_SUBSEC_OK")")")")" none
-D_FWD_TZ_DENY='{"forwardedAt":"2026-12-12T00:00:00Z","handledAt":"2026-12-12T09:00:00+09:00"}'
-check "Issue#143: forwardedAt(Z) == handledAt(+09:00) は epoch 比較で hard deny する" "$(decision "$(run "$(call s23 "$(one update "$D_FWD_TZ_DENY")")")")" deny
+mkdir -p "$WORK/iso143-board/items" "$WORK/iso143-state"
+cat >"$WORK/iso143-board/items/x.json" <<'EOF'
+{"column":"you","ask":"旧","choices":["A"],"reply":"A","repliedAt":"2026-12-12T00:00:00.500Z","handledAt":"2026-12-12T00:00:00Z"}
+EOF
+BOARD_GUARD_STATE_DIR="$WORK/iso143-state" python3 -B "$YT" board waiting --board "$WORK/iso143-board" >/dev/null
+D_HND_TZ_OK='{"ask":"新","handledAt":"2026-12-12T09:00:00.500+09:00"}'
+D_HND_SUBSEC_DENY='{"ask":"新","handledAt":"2026-12-12T00:00:00Z"}'
+check "Issue#143: handledAt == repliedAt(+09:00 と .500Z) は epoch 比較で通し、サブ秒遅れは deny する" \
+  "$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/iso143-state" run "$(call s23 "$(one update "$D_HND_SUBSEC_DENY")")")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/iso143-state" run "$(call s23 "$(one update "$D_HND_TZ_OK")")")")" "deny|none"
 bg_bad_rc="$(BOARD_GUARD_BOARD_ID="board-test" BOARD_GUARD_STATE_DIR="$WORK/bg-bad" python3 -B "$YT" hook board-guard <<<"{" >/dev/null 2>&1; echo "$?")"
 bg_empty_rc="$(BOARD_GUARD_BOARD_ID="board-test" BOARD_GUARD_STATE_DIR="$WORK/bg-bad" python3 -B "$YT" hook board-guard </dev/null >/dev/null 2>&1; echo "$?")"
 bg_null_rc="$(BOARD_GUARD_BOARD_ID="board-test" BOARD_GUARD_STATE_DIR="$WORK/bg-bad" python3 -B "$YT" hook board-guard <<<"null" >/dev/null 2>&1; echo "$?")"

@@ -4,7 +4,7 @@
 
 ### 前提環境
 
-- **Claude Code**: デスクトップアプリを推奨します（別セッションの起動と Artifact を使うため）。Artifact が使えない環境では、手元のフォルダまたは会話への Markdown 出力で使えます。
+- **エージェント環境**: Claude Code（デスクトップアプリまたは CLI）、Codex CLI、Antigravity、その他の Agent Skills 対応エージェント・オーケストレータで使えます。複数のエージェントで 1 枚のボードを共有するときや Artifact が使えない環境では手元のフォルダ、Claude Code 単体で別端末からも同じ URL で開きたいときは Artifact、どちらも使わない環境では会話への Markdown 出力を選べます。
 - **必須ツール**: `python3`（3.9 以上）。
 - **連携ツール**: `profile.md` に書いた連携先だけ、お使いの MCP サーバーやコマンドの接続とログインを済ませておきます。
 
@@ -66,11 +66,7 @@
   "permissions": {
     "defaultMode": "auto",
     "allow": [
-      "Read(~/.your-turn/config/**)",
-      "mcp__claude-code-remote__list_sessions",
-      "mcp__claude-code-remote__get_session",
-      "mcp__claude-code-remote__subscribe_pr_activity",
-      "mcp__claude-code-remote__watch_url"
+      "Read(~/.your-turn/config/**)"
     ]
   },
   "autoMode": {
@@ -156,7 +152,7 @@ cp ~/.your-turn/state/decisions-*.jsonl ~/your-turn-backup/
 
 ### プラグインの更新後に `Plugin directory does not exist` で止まる
 
-更新で古い版のフォルダが消えると、古い版を読み込んだままのセッションはフックを実行できずに止まります。そのセッションは続けず、新しいセッションを立て直してください（作業セッションは [dispatch.md](../skills/board/playbooks/dispatch.md) の「やり直すとき」、窓口は [switch.md](../skills/board/playbooks/switch.md)）。
+更新で古い版のフォルダが消えると、古い版を読み込んだままのセッションはフックを実行できずに止まります。そのセッションは続けず、新しいセッションを立て直してください（窓口は状態を持たないため、新しいセッションでそのまま「更新して」「答えた」を送れば引き継げます。作業のセッションは [dispatch.md](../skills/board/playbooks/dispatch.md) の「受け渡しと再開」に従って新しいセッションで再開します）。
 
 ### 自己点検を手で回す
 

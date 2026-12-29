@@ -89,14 +89,11 @@ def _reply_locked(old: Dict[str, Any], patch: Dict[str, Any]) -> str:
     """
     if not REPLY_FIELDS & set(patch):
         return ""
-    rep, hnd, fwd = (str(old.get(k) or "").strip() for k in ("repliedAt", "handledAt", "forwardedAt"))
+    rep, hnd = (str(old.get(k) or "").strip() for k in ("repliedAt", "handledAt"))
     sent = str(old.get("sentRepliedAt") or "").strip()
     unhandled = bool(rep) and (not hnd or iso_gt(rep, hnd))
-    dispatched = bool(fwd) and bool(rep) and iso_ge(fwd, rep)
-    if unhandled and not dispatched and old.get("sentAt") and sent and iso_ge(sent, rep):
-        return "Claude is processing this reply"
-    if "undoneReplies" in patch and fwd and (not hnd or iso_gt(fwd, hnd)):
-        return "this reply was dispatched to a work session"
+    if unhandled and old.get("sentAt") and sent and iso_ge(sent, rep):
+        return "processing this reply"
     return ""
 
 

@@ -161,4 +161,38 @@ check "boardStore があれば、--store なしで書ける" \
   "$(yt board apply --writes "$WORK/cfg-upd.json" >/dev/null 2>&1; echo "$?"):$(item note-a .title)" '0:"設定の置き場から書いた"'
 rm -f "$WORK/cfg/config.json"
 
+# --- 作業のセッションの境界保護（board apply --item <ID>）とボード項目経由の引き継ぎ ---
+yt board export --store "$STORE" --out "$WORK/w1" >/dev/null 2>&1
+write_changes "$WORK/w1" '{"issue-343": {"title": "Issue 343", "column": "waiting", "url": "https://example.com/o/r/issues/343", "ask": "作業セッションが実装中", "waitFor": "https://example.com/o/r/issues/343 の作業セッション完了待ち", "detail": "着手"}}'
+check "窓口が WAITING の担当項目を作れる" "$?:$(item issue-343 '[.no, .column]')" '0:[4,"waiting"]'
+
+# 別項目の変更・ID 書き間違いの新規 set（+_seq）・削除・退避は --item で 1 件も書かずに拒否する
+yt board export --store "$STORE" --out "$WORK/w2" >/dev/null 2>&1
+printf '%s' '{"note-a": {"detail": "他項目書き換え"}}' >"$WORK/w-other.chg.json"
+yt board writes --board "$WORK/w2" --changes "$WORK/w-other.chg.json" >"$WORK/w-other.writes.json" 2>/dev/null
+yt board apply --store "$STORE" --item issue-343 --writes "$WORK/w-other.writes.json" >/dev/null 2>"$WORK/w-other.err"
+check "--item 指定時は別項目への update を止めて停止ログに残す" "$?:$(item note-a '.detail'):$(jq -r '.hook + " " + .decision' "$STOP_LOG_FILE" | tail -1)" '1:"本文 A":your-turn:board-guard deny'
+yt board apply --store "$STORE" --item "" --writes "$WORK/w-other.writes.json" >/dev/null 2>&1
+check "--item に空文字を渡したときも無制限 apply に抜けず止める" "$?:$(item note-a '.detail')" '1:"本文 A"'
+
+printf '%s' '{"issue-343-typo": {"title": "誤ID", "ask": "確認？", "choices": ["はい"]}}' >"$WORK/w-typo.chg.json"
+yt board writes --board "$WORK/w2" --changes "$WORK/w-typo.chg.json" >"$WORK/w-typo.writes.json" 2>/dev/null
+yt board apply --store "$STORE" --item issue-343 --writes "$WORK/w-typo.writes.json" >/dev/null 2>&1
+check "--item 指定時は ID 書き間違いによる新規 set と _seq 採番を止める" "$?:$([ -e "$STORE/items/issue-343-typo.json" ] && echo made || echo none):$(item _seq '.lastNo')" "1:none:4"
+
+printf '%s' '[{"op":"delete","collection":"items","doc_id":"issue-343"}]' >"$WORK/w-del.writes.json"
+yt board apply --store "$STORE" --item issue-343 --writes "$WORK/w-del.writes.json" >/dev/null 2>&1
+check "--item 指定時は担当項目の delete も止める" "$?:$([ -e "$STORE/items/issue-343.json" ] && echo left)" "1:left"
+
+# 作業のセッションが担当項目 1 件だけを WAITING -> TODO に update し、人の返事を窓口が pending --plan で拾える
+printf '%s' '{"issue-343": {"column": "you", "ask": "PR #350 をマージするか", "detail": "おすすめ: マージする\n根拠: CI green", "choices": ["マージする", "追加修正する"], "recommendedChoice": "マージする", "choiceWork": {"追加修正する": "build"}, "stopReason": "irreversible", "state": "sha350:main:ready", "rank": 1, "rankReason": "レビュー完了"}}' >"$WORK/w-ok.chg.json"
+yt board writes --board "$WORK/w2" --changes "$WORK/w-ok.chg.json" >"$WORK/w-ok.writes.json" 2>/dev/null
+yt board apply --store "$STORE" --item issue-343 --writes "$WORK/w-ok.writes.json" >/dev/null 2>&1
+check "--item 指定で担当項目 1 件への WAITING -> TODO update が通り項番を保つ" "$?:$(item issue-343 '[.no, .column, .ask]')" '0:[4,"you","PR #350 をマージするか"]'
+
+jq '. + {reply: "マージする", replyNote: "", repliedAt: "2026-01-05T00:00:00Z", replies: [{reply: "マージする", replyNote: "", repliedAt: "2026-01-05T00:00:00Z", state: "sha350:main:ready"}]}' "$STORE/items/issue-343.json" >"$WORK/t.json" && mv "$WORK/t.json" "$STORE/items/issue-343.json"
+yt board export --store "$STORE" --out "$WORK/w3" >/dev/null 2>&1
+check "作業セッションが更新した項目への返事を、窓口が pending --plan の handle として拾える" \
+  "$(yt board pending --board "$WORK/w3" --plan 2>/dev/null | jq -r '.items[] | select(.id == "issue-343") | "\(.route)|\(.replies[0].reply)"')" "handle|マージする"
+
 exit "$FAILED"

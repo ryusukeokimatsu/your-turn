@@ -240,6 +240,52 @@ else
   FAILED=1
 fi
 
+harness_neutral_out="$(python3 -B - "$ROOT" <<'PY'
+import os
+import re
+import sys
+
+root = sys.argv[1]
+errs = []
+
+if os.path.exists(os.path.join(root, "skills", "board", "playbooks", "switch.md")):
+    errs.append("obsolete-file:skills/board/playbooks/switch.md")
+
+RELAY_RE = re.compile(
+    r"\b(board\s+hub|hub\.json|forward_session|handle_in_hub|forwardedAt|isDispatched|hasActiveDispatch|askChangedAfterDispatch|onHoldSessions)\b"
+)
+HARNESS_SESSION_TOOL_RE = re.compile(
+    r"\b(start_session|create_session|list_sessions|get_session|list_events|list_start_targets|send_message|send_later|archive_session|unarchive_session|delete_session|subscribe_pr_activity|unsubscribe_pr_activity|create_trigger|delete_trigger|list_triggers|CronCreate|CronDelete|EnterWorktree|ToolSearch)\b"
+)
+
+scan_targets = [os.path.join(root, "scripts", "yt.py")]
+for base in ("scripts/yt", "skills"):
+    for dp, _, fns in os.walk(os.path.join(root, base)):
+        for fn in sorted(fns):
+            if fn.endswith((".py", ".md", ".html")):
+                scan_targets.append(os.path.join(dp, fn))
+
+for fp in sorted(scan_targets):
+    rel = os.path.relpath(fp, root).replace(os.sep, "/")
+    txt = open(fp, encoding="utf-8").read()
+    m_relay = RELAY_RE.search(txt)
+    if m_relay:
+        errs.append(f"relay-remnant:{rel}:{m_relay.group(0)}")
+    if fp.endswith((".py", ".md")):
+        m_tool = HARNESS_SESSION_TOOL_RE.search(txt)
+        if m_tool:
+            errs.append(f"harness-tool:{rel}:{m_tool.group(0)}")
+
+print("errs=" + (",".join(errs) if errs else "none"))
+PY
+)"
+if [ "$harness_neutral_out" = "errs=none" ]; then
+  echo "ok   scripts/yt と skills に廃止したセッション中継状態・特定ハーネス固有のセッション操作ツール名が無い"
+else
+  echo "FAIL ハーネス非依存境界検査: $harness_neutral_out"
+  FAILED=1
+fi
+
 # AC 4-3: フックテスト空振り防止の自動故障注入（正常対照での全通過確認後に、フック個別で exit 1 空出力・不正 JSON・Stop 無消費を注入し確実に fail すること）
 mut_work="$(mktemp -d)" || exit 1
 [ -n "$mut_work" ] && [ -d "$mut_work" ] || exit 1

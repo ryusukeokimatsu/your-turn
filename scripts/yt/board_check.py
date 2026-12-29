@@ -12,9 +12,8 @@
       ボード JSON だけで決定的に分かる待ち・保留の変化を挙げる:
       - waitFor に書いた日付（YYYY-MM-DD）がすべて今日より前の WAITING 項目
       - waitFor に書いた別のボード項目 ID が DONE またはアーカイブ済み（ボード不在）の WAITING 項目
-      - waitFor または session 欄でセッション完了を待っており状態確認が必要な WAITING 項目
+      - waitFor で作業セッション完了を待っており状態確認が必要な WAITING 項目
       - 保留開始から 14 日以上経過した長期保留の ON HOLD 項目
-      - セッションが紐づいており状態確認が必要な ON HOLD 項目
 """
 import argparse
 import datetime
@@ -31,7 +30,6 @@ DATE = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
 TRACKER_ID = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
 REPO_NUM_ID = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9_.-]+)#(\d+)(?![A-Za-z0-9])")
 BOARD_ITEM_ID = re.compile(r"(?<![^\s,、。()（）「」『』\[\]\"'`])(" + BOARD_TODO_ID_RE.pattern + r")(?![^\s,、。()（）「」『』\[\]\"'`])")
-SESSION_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(session_[A-Za-z0-9_-]+)(?![A-Za-z0-9_-])")
 SESSION_WAIT_RE = re.compile(r"セッション|session", re.I)
 HOLD_STALE_DAYS = 14
 
@@ -279,7 +277,7 @@ def done_sections(board, today=""):
     except ValueError:
         sys.exit(f"--today は有効な YYYY-MM-DD で指定してください（{today!r}）")
     dated, item_done, session_check = [], [], []
-    hold_stale, hold_sessions = [], []
+    hold_stale = []
     for item_id, (item, _) in sorted(board.items()):
         col = item.get("column") or "you"
         if col == "done":
@@ -290,12 +288,6 @@ def done_sections(board, today=""):
                 age_days = (today_date - last_dt.date()).days
                 if age_days >= HOLD_STALE_DAYS:
                     hold_stale.append(f"- {item_id}: {last_dt.date().isoformat()} から {age_days} 日経過")
-            h_sids = set(SESSION_ID_RE.findall(str(item.get("waitFor") or "")))
-            raw_hs = str(item.get("session") or "").strip()
-            if raw_hs:
-                h_sids.add(raw_hs)
-            if h_sids:
-                hold_sessions.append(f"- {item_id}: {', '.join(sorted(h_sids))}")
             continue
         if col != "waiting":
             continue
@@ -311,18 +303,16 @@ def done_sections(board, today=""):
                 item_done.append(f"- {item_id}: 参照先 {ref_id} がアーカイブ済みまたは不在（{wait_for}）")
             elif (ref_entry[0].get("column") or "you") == "done":
                 item_done.append(f"- {item_id}: 参照先 {ref_id} が DONE（{wait_for}）")
-        sess_ids = sorted({m.group(1) for m in SESSION_ID_RE.finditer(wait_for)})
-        if sess_ids:
-            session_check.append(f"- {item_id}: {', '.join(sess_ids)}（{wait_for}）")
-        elif item.get("session") and SESSION_WAIT_RE.search(wait_for):
-            session_check.append(f"- {item_id}: {item['session']}（{wait_for}）")
+        if SESSION_WAIT_RE.search(wait_for):
+            upd = str(item.get("updatedAt") or "").strip()
+            since_s = f"［最終更新 {upd}］" if upd else ""
+            session_check.append(f"- {item_id}: {wait_for}{since_s}")
 
     return [
         ("日付を過ぎた待ちの項目", dated),
         ("参照先の項目が終わった待ちの項目", item_done),
         ("セッション状態の確認が必要な待ちの項目", session_check),
         ("長期保留（見直し対象）の ON HOLD の項目", hold_stale),
-        ("セッション状態の確認が必要な ON HOLD の項目", hold_sessions),
     ]
 
 

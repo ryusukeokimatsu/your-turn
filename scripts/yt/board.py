@@ -30,7 +30,7 @@ CLEAR = {
     "stopReason": "", "choiceWork": None, "recommendedChoice": "", "askVersion": "",
 }
 FORBIDDEN = {
-    "handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId",
+    "handled", "reply", "replyNote", "repliedAt", "replies", "replyId",
     "undoneReplies", "sentAt", "sentRepliedAt", "askVersion", "userAfter", "userMovedAt", "no",
 }
 SEQ_ID = "_seq"
@@ -202,13 +202,11 @@ def _classify_route(item, pending_replies):
     note = str(latest.get("replyNote") or "").strip()
     if rep in CLOSE_WORDS and not note:
         return "close_only"
-    if str(item.get("session") or "").strip():
-        return "forward_session"
     if _dispatch_playbook(item, rep, latest.get("state") if "state" in latest else None) is not None:
         return "dispatch_session"
     if rep == "あとで" and not note:
         return "hold"
-    return "handle_in_hub"
+    return "handle"
 
 
 def _validate_choice_work(item_id, cw, choices):
@@ -224,14 +222,6 @@ def _validate_choice_work(item_id, cw, choices):
             sys.exit(f"{item_id}: choiceWork の {k!r} は、作業のセッションに渡す手順の名前を改行の無い 1 行の文字列で書く（{v!r}）")
         if k not in valid:
             sys.exit(f"{item_id}: choiceWork の {k!r} が choices に無い。choices の文字列をそのまま書く")
-
-
-def _is_forwarded(item, pending_replies):
-    fwd = str(item.get("forwardedAt") or "")
-    if not fwd or not pending_replies:
-        return False
-    latest_at = str(pending_replies[-1].get("repliedAt") or item.get("repliedAt") or "")
-    return bool(latest_at) and iso_ge(fwd, latest_at)
 
 
 def _waiting_findings(folder):
@@ -258,29 +248,13 @@ def pending(args):
     _best_effort_sync_decisions(args.board)
     items_map, paths_map = _load_board_with_paths(args.board)
     plan_items = []
-    on_hold_sessions = []
     for item_id, item in items_map.items():
         if item_id.startswith("_"):
             continue
         uh = unhandled(item)
-        if (item.get("column") or "you") == "you" and bool(item.get("hold")) and not uh:
-            h_sids = set(re.findall(r"session_[A-Za-z0-9_-]+", str(item.get("waitFor") or "")))
-            hold_sess = str(item.get("session") or "").strip()
-            if hold_sess:
-                h_sids.add(hold_sess)
-            for hs in sorted(h_sids):
-                on_hold_sessions.append({
-                    "id": item_id,
-                    "session": hs,
-                    "title": str(item.get("title") or ""),
-                    "holdAt": str(item.get("holdAt") or ""),
-                    "updatedAt": str(item.get("updatedAt") or ""),
-                })
         if not uh:
             continue
         route = _classify_route(item, uh)
-        if _is_forwarded(item, uh):
-            continue
         latest = uh[-1]
         latest_st = str(latest.get("state") or "").strip()
         cur_st = str(item.get("state") or "").strip()
@@ -291,17 +265,14 @@ def pending(args):
             or (latest_av and cur_av and latest_av != cur_av)
         )
         if is_stale_reply and route not in ("close_only", "hold"):
-            route = "handle_in_hub"
-        if route != "handle_in_hub" and len(uh) == 1:
+            route = "handle"
+        if route != "handle" and len(uh) == 1:
             slim = {"id": item_id, "firstRepliedAt": str(uh[0].get("repliedAt") or ""), "route": route,
                     "file": paths_map.get(item_id, "")}
             if _valid_no(item.get("no")):
                 slim["no"] = item["no"]
             if route == "close_only":
-                slim.update({"reply": str(latest.get("reply") or ""), "session": str(item.get("session") or ""),
-                             "url": str(item.get("url") or "")})
-            if route == "forward_session":
-                slim["session"] = str(item.get("session") or "")
+                slim.update({"reply": str(latest.get("reply") or ""), "url": str(item.get("url") or "")})
             elif route == "dispatch_session":
                 slim.update({"playbook": _dispatch_playbook(item, str(latest.get("reply") or "").strip(), latest.get("state") if "state" in latest else None) or "",
                              "title": str(item.get("title") or ""), "url": str(item.get("url") or ""),
@@ -318,7 +289,6 @@ def pending(args):
             "id": item_id,
             "firstRepliedAt": str(uh[0].get("repliedAt") or ""),
             "title": str(item.get("title") or ""),
-            "session": str(item.get("session") or ""),
             "url": str(item.get("url") or ""),
             "work": str(item.get("work") or ""),
             "state": str(item.get("state") or ""),
@@ -354,9 +324,7 @@ def pending(args):
     plan_items.sort(key=lambda x: (_iso_sort_key(x["firstRepliedAt"]), x["id"]))
     for entry in plan_items:
         entry.pop("firstRepliedAt", None)
-    on_hold_sessions.sort(key=lambda x: (_iso_sort_key(x.get("holdAt") or x.get("updatedAt") or ""), x["id"]))
     manifest = {
-        "onHoldSessions": on_hold_sessions,
         "items": plan_items,
         "waiting": _waiting_findings(args.board),
     }
@@ -401,80 +369,45 @@ def _check_board_freshness(folder: str, changes: dict, max_age_minutes: float) -
         )
 
 
-def _extract_wait_target_urls(item: dict) -> set:
-    urls = set()
-    for raw in _RAW_URL_IN_TEXT_RE.findall(str(item.get("waitFor") or "")):
-        tu = specific_target_url(raw)
-        if tu:
-            urls.add(tu)
-    links = item.get("links")
-    if isinstance(links, list):
-        for lk in links:
-            u = lk.get("url") if isinstance(lk, dict) else lk
-            tu = specific_target_url(u)
-            if tu:
-                urls.add(tu)
-    return urls
-
-
 def _coalesce_duplicate_new_items(board: dict, changes: dict, quiet: bool = False) -> dict:
-    """新規 ID（board に未存在）が既存項目と同じ個別対象 url または稼働中 session を指すとき、重複作成せず既存項目の更新へ合流させる。"""
+    """新規 ID（board に未存在）が既存項目と同じ個別対象 url を指すとき、重複作成せず既存項目の更新へ合流させる。"""
     seen_new_urls = {}
-    seen_new_sess = {}
     out = {}
     for raw_id, ch in changes.items():
         if raw_id in board or not isinstance(ch, dict):
             out[raw_id] = ch
             continue
         tu = specific_target_url(ch.get("url"))
-        ts = str(ch.get("session") or "").strip() if (ch.get("column") or "you") != "done" else ""
         if tu:
             if tu in seen_new_urls:
                 sys.exit(f"{raw_id}: 同じ対象 url（{ch.get('url')}）を持つ新規項目 {seen_new_urls[tu]} が同一バッチにあります。1 つの項目にまとめてください")
             seen_new_urls[tu] = raw_id
-        if ts:
-            if ts in seen_new_sess:
-                sys.exit(f"{raw_id}: 同じ session（{ts}）を持つ新規項目 {seen_new_sess[ts]} が同一バッチにあります。1 つの項目にまとめてください")
-            seen_new_sess[ts] = raw_id
         match_id = ""
-        matched_by_url = False
-        if tu or ts:
+        if tu:
             act_matches = []
             done_matches = []
             for ek in sorted(k for k in board if not str(k).startswith("_") and isinstance(board.get(k), dict)):
                 ev = board[ek]
-                is_act = (ev.get("column") or "you") != "done"
-                url_hit = bool(tu and specific_target_url(ev.get("url")) == tu)
-                sess_hit = bool(ts and is_act and str(ev.get("session") or "").strip() == ts)
-                if url_hit or sess_hit:
-                    (act_matches if is_act else done_matches).append((ek, url_hit))
+                if specific_target_url(ev.get("url")) == tu:
+                    is_act = (ev.get("column") or "you") != "done"
+                    (act_matches if is_act else done_matches).append(ek)
             cands = act_matches if act_matches else done_matches
             if len(cands) == 1:
-                match_id, matched_by_url = cands[0]
+                match_id = cands[0]
             elif len(cands) > 1:
-                cand_ids = [ek for ek, _ in cands]
-                sys.exit(f"{raw_id}: 同じ対象（{ch.get('url') or ts}）を持つ既存項目が複数あります（{', '.join(cand_ids)}）。更新したい既存 ID を明示してください")
+                sys.exit(f"{raw_id}: 同じ対象（{ch.get('url')}）を持つ既存項目が複数あります（{', '.join(cands)}）。更新したい既存 ID を明示してください")
         if match_id:
             if match_id in changes or match_id in out:
-                sys.exit(f"{raw_id}: 同じ対象（{ch.get('url') or ts}）を指す既存項目 {match_id} も同じ変更に含まれています。別 ID で重複作成せず {match_id} にまとめてください")
+                sys.exit(f"{raw_id}: 同じ対象（{ch.get('url')}）を指す既存項目 {match_id} も同じ変更に含まれています。別 ID で重複作成せず {match_id} にまとめてください")
             old_ev = board.get(match_id) or {}
             old_col = str(old_ev.get("column") or "you").strip() or "you"
             old_ask = str(old_ev.get("ask") or "").strip()
             new_ask = str(ch.get("ask") or "").strip()
-            old_tu = specific_target_url(old_ev.get("url"))
             if old_col == "you" and old_ask and new_ask and old_ask != new_ask:
                 sys.exit(
-                    f"{raw_id}: 同じ対象（{ch.get('url') or ts}）を持つ既存 TODO 項目 {match_id}（現在の ask: {old_ask}）がすでに回答待ちです。"
+                    f"{raw_id}: 同じ対象（{ch.get('url')}）を持つ既存 TODO 項目 {match_id}（現在の ask: {old_ask}）がすでに回答待ちです。"
                     f"既存の問いを上書きで消さないよう、{match_id} の ask・detail に Q1/Q2 として統合して {match_id} を指定してください"
                 )
-            elif old_col == "waiting" and not matched_by_url and tu:
-                old_wait_urls = _extract_wait_target_urls(old_ev)
-                has_existing_wait = bool(str(old_ev.get("waitFor") or "").strip() or old_tu)
-                if has_existing_wait and tu != old_tu and tu not in old_wait_urls:
-                    sys.exit(
-                        f"{raw_id}: 同じ稼働 session（{ts}）を持つ既存 WAITING 項目 {match_id}（対象/waitFor: {old_ev.get('waitFor') or old_ev.get('url')}）があります。"
-                        f"既存の待ちを上書きしないよう、{match_id} の links・detail にまとめるか、前の対象が完了していれば {match_id} を更新してください"
-                    )
             ch_merged = dict(ch)
             if "column" not in ch_merged:
                 raw_wait = ch_merged.get("waitFor")
@@ -483,7 +416,7 @@ def _coalesce_duplicate_new_items(board: dict, changes: dict, quiet: bool = Fals
                 if not has_wait and (raw_wait is None or isinstance(raw_wait, str)):
                     ch_merged.pop("waitFor", None)
             if not quiet:
-                print(f"警告: {raw_id} は同じ対象（{ch.get('url') or ts}）を持つ既存項目 {match_id} への更新に統合しました", file=sys.stderr)
+                print(f"警告: {raw_id} は同じ対象（{ch.get('url')}）を持つ既存項目 {match_id} への更新に統合しました", file=sys.stderr)
             out[match_id] = ch_merged
         else:
             out[raw_id] = ch
@@ -514,14 +447,6 @@ def writes(args):
     for item_id, change in changes.items():
         if "handledAt" in change:
             sys.exit(f"{item_id}: handledAt は直接書かず handled を使う")
-        if "forwardedAt" in change:
-            sys.exit(f"{item_id}: forwardedAt は直接書かず forwarded を使う")
-        if "forwarded" in change and "handled" in change:
-            sys.exit(
-                f"{item_id}: forwarded と handled は同時に指定できません。"
-                "作業セッションへ中継した返事は handled を付けず forwarded: true のみ指定し、"
-                "作業セッションの完了・差し戻し報告を受けたあとの更新で handled を付けてください"
-            )
         old = board.get(item_id)
         if old is None and len(board) >= READ_DB_EXPORT_CAP:
             sys.exit(
@@ -548,11 +473,11 @@ def writes(args):
                     '選択肢を choices に書くか、意図的に空にするときは "choices": [] を明示してください'
                 )
         cleaned = {k: v for k, v in change.items() if k not in FORBIDDEN}
-        if not cleaned and "handled" not in change and "forwarded" not in change:
+        if not cleaned and "handled" not in change:
             continue
         check_rank(item_id, cleaned)
         eff_user_action = cleaned["userAction"] if "userAction" in cleaned else ("" if moved else (old or {}).get("userAction"))
-        if isinstance(eff_user_action, str) and eff_user_action.strip() and "forwarded" not in change:
+        if isinstance(eff_user_action, str) and eff_user_action.strip():
             user_actions[item_id] = eff_user_action.strip()
         if "stopReason" in cleaned:
             sr_val = cleaned["stopReason"]
@@ -583,8 +508,6 @@ def writes(args):
         data = dict(CLEAR) if moved else {}
         data.update(cleaned)
         old = old or {}
-        if eff_target_col == "done" and "session" not in cleaned and old.get("session"):
-            data["session"] = ""
         if change.get("hold") is True and not old.get("hold") and "holdAt" not in cleaned:
             data["holdAt"] = now
         elif change.get("hold") is False and "holdAt" not in cleaned:
@@ -629,24 +552,8 @@ def writes(args):
             data["handledAt"] = old["repliedAt"]
         elif isinstance(handled, str):
             data["handledAt"] = handled
-        elif not keep_updated_at and "forwarded" not in change:
+        elif not keep_updated_at:
             data["handledAt"] = old.get("handledAt") or ""
-        if "forwarded" in change:
-            forwarded = change.get("forwarded")
-            if forwarded is not True:
-                sys.exit(f"{item_id}: forwarded は true のみ指定できる（書き出しの repliedAt を forwardedAt へ転写する）")
-            old_replied_s = str(old.get("repliedAt") or "")
-            old_handled_s = str(old.get("handledAt") or "")
-            if item_id not in board or not old_replied_s:
-                sys.exit(f"{item_id}: forwarded が true だが、書き出しに repliedAt が無い")
-            if old_handled_s and iso_ge(old_handled_s, old_replied_s):
-                sys.exit(f"{item_id}: forwarded が true だが、書き出しに未処理の返事（repliedAt > handledAt）が無い")
-            data["forwardedAt"] = old_replied_s
-        elif old:
-            old_fwd_s = str(old.get("forwardedAt") or "")
-            eff_hnd_s = str(data.get("handledAt") if "handledAt" in data else (old.get("handledAt") or "")).strip()
-            if old_fwd_s and ((eff_hnd_s and iso_ge(eff_hnd_s, old_fwd_s)) or change.get("column") == "done"):
-                data["forwardedAt"] = ""
         if not keep_updated_at:
             data["updatedAt"] = now
             eff_col = data.get("column") or old.get("column") or "you"
@@ -674,11 +581,11 @@ def writes(args):
             handled_changed = "handledAt" in data and ("handledAt" not in old or old["handledAt"] != data["handledAt"])
             if not eff_changed and not handled_changed:
                 continue
-            if set(change) <= {"handled", "forwarded"} and (old.get("column") or "you") == "waiting":
+            if set(change) <= {"handled"} and (old.get("column") or "you") == "waiting":
                 data.pop("updatedAt", None)
             if not handled_changed and "handled" not in change and not any(k in data for k in ("ask", "column", "choices")):
                 data.pop("handledAt", None)
-            if not handled_changed and eff_changed and eff_changed <= ORDER_ONLY and "handled" not in change and "forwarded" not in change:
+            if not handled_changed and eff_changed and eff_changed <= ORDER_ONLY and "handled" not in change:
                 data.pop("updatedAt", None)
                 data.pop("handledAt", None)
         out.append({"op": op, "collection": "items", "doc_id": item_id, "data": data})
@@ -743,11 +650,7 @@ def mark_sent(args):
             continue
         rep = str(item.get("repliedAt") or "").strip()
         hnd = str(item.get("handledAt") or "").strip()
-        fwd = str(item.get("forwardedAt") or "").strip()
-        col = str(item.get("column") or "you").strip() or "you"
         if not rep or (hnd and iso_ge(hnd, rep)):
-            continue
-        if fwd and col != "done" and iso_ge(fwd, rep):
             continue
         s_at = str(item.get("sentAt") or "").strip()
         s_rep = str(item.get("sentRepliedAt") or "").strip()
@@ -853,7 +756,7 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     pp = sub.add_parser("pending")
     pp.add_argument("--board", required=True)
-    pp.add_argument("--plan", action="store_true", required=True, help="項目ごとのルーティング・session・url・state・choices・detail・ファイルパスを含む JSON マニフェストを出力する")
+    pp.add_argument("--plan", action="store_true", required=True, help="項目ごとのルーティング・url・state・choices・detail・ファイルパスを含む JSON マニフェストを出力する")
     sub.add_parser("waiting").add_argument("--board", required=True)
     w = sub.add_parser("writes")
     w.add_argument("--board", required=True)
@@ -873,15 +776,10 @@ def main(argv=None):
     rc.add_argument("--out", default="", help="writes --out と同じく、中身を <フォルダ>/_receipt.json に置き file_path だけの writes を出す")
     hs = sub.add_parser("html-status")
     hs.add_argument("--board", required=True)
-    hb = sub.add_parser("hub", help="窓口のリモートセッション ID を記録する（連絡文の窓口 ID の正本）")
-    hb_sub = hb.add_subparsers(dest="hub_cmd", required=True)
-    hb_sub.add_parser("set").add_argument("session", help="get_session で確かめた窓口自身の ID（session_...）")
-    bf = sub.add_parser("brief", help="作業のセッションへの連絡文を、記録した窓口 ID を埋めて出す")
-    bf.add_argument("kind", choices=("dispatch", "forward", "retarget"))
-    bf.add_argument("--spec", default="", help="dispatch: {purpose,target,playbook,deliverable,constraints,worktree,notes} の JSON ファイル（- は標準入力）")
-    bf.add_argument("--item", default="", help="forward: 項目の ID")
-    bf.add_argument("--file", default="", help="forward: 書き出しファイル")
-    bf.add_argument("--hub", default=None, help="照合する窓口の ID。記録した ID と違えば止める")
+    bf = sub.add_parser("brief", help="作業のセッションへ渡す依頼文を出す")
+    bf.add_argument("kind", nargs="?", choices=("dispatch",), default="dispatch")
+    bf.add_argument("--spec", required=True, help="{purpose,target,playbook,deliverable,constraints,worktree,notes} の JSON ファイル（- は標準入力）")
+    bf.add_argument("--item", default=None, help="結果を書き込む担当ボード項目の ID")
     ar = sub.add_parser("archive")
     ar.add_argument("--board", required=True)
     ar.add_argument("--changes", default=None, help="今回の変更 JSON ファイル（または -）。指定時はこの回で更新・再オープンする項目を退避・削除対象から除外する")
@@ -901,6 +799,7 @@ def main(argv=None):
     ap = sub.add_parser("apply", help="writes を検査して手元の正本に書く（write_db と board-guard に当たる）")
     ap.add_argument("--store", default="", help="正本の置き場（items/ と archive/ を持つフォルダ）。省くと config.json の boardStore")
     ap.add_argument("--writes", required=True, help="board writes・mark-sent・receipt・archive が出した writes のファイル（- は標準入力）")
+    ap.add_argument("--item", default=None, help="指定した項目 ID 1 件への update だけを許可する（作業のセッションが担当項目だけを更新するときに使う）")
     sv = sub.add_parser("serve", help="手元の正本を、ボードのページで開けるように 127.0.0.1 で配る")
     sv.add_argument("--store", default="", help="正本の置き場（items/ と archive/ を持つフォルダ）。省くと config.json の boardStore")
     sv.add_argument("--port", type=int, default=8787, help="待ち受けるポート（既定 8787。0 は空いている番号）")
@@ -923,10 +822,10 @@ def main(argv=None):
     if a.cmd == "pending":
         pending(a)
         return
-    if a.cmd in ("hub", "brief"):
+    if a.cmd == "brief":
         from yt import board_brief
 
-        (board_brief.main_hub if a.cmd == "hub" else board_brief.main_brief)(a)
+        board_brief.main_brief(a)
         return
     if a.cmd == "archive":
         from yt import board_archive

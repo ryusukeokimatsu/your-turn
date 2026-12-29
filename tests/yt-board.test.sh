@@ -194,14 +194,14 @@ check "Issue#72: _receipt.json が新しくても変更対象項目が古けれ�
 check "Issue#72: --max-age-minutes 0 なら古い書き出しでも明示許可できる" \
   "$(python3 -B "$YT" board writes --board "$B_STALE" --changes "$WORK/clear-detail.json" --max-age-minutes 0 | jq -c '.[0].data.column')" '"waiting"' yes
 
-# --- pending --plan（4 ルート分類・session/url/file マニフェスト一括取得） ---
+# --- pending --plan（4 ルート分類・url/file マニフェスト一括取得、旧 session/forwardedAt 残存互換） ---
 PLAN_DIR="$WORK/plan-board"
 mkdir -p "$PLAN_DIR"
 cat >"$PLAN_DIR/pr-acme-1.json" <<'EOF'
-{"title":"PR #1","session":"session_w1","url":"https://github.com/acme/app/pull/1","work":"acme/app#1","reply":"マージする","repliedAt":"2026-12-10T01:00:00Z","handledAt":""}
+{"title":"PR #1","session":"session_legacy_w1","forwardedAt":"2026-12-10T01:00:00Z","url":"https://github.com/acme/app/pull/1","work":"acme/app#1","choices":["直して再実行","待つ"],"choiceWork":{"直して再実行":"build"},"reply":"直して再実行","repliedAt":"2026-12-10T01:00:00Z","handledAt":""}
 EOF
 cat >"$PLAN_DIR/issue-acme-2.json" <<'EOF'
-{"title":"Issue #2","reply":"やらない","replyNote":"","repliedAt":"2026-12-10T01:01:00Z","handledAt":""}
+{"title":"Issue #2","url":"https://github.com/acme/app/issues/2","reply":"やらない","replyNote":"","repliedAt":"2026-12-10T01:01:00Z","handledAt":""}
 EOF
 cat >"$PLAN_DIR/issue-acme-3.json" <<'EOF'
 {"title":"Issue #3","reply":"あとで","replyNote":"","repliedAt":"2026-12-10T01:02:00Z","handledAt":""}
@@ -210,152 +210,26 @@ cat >"$PLAN_DIR/issue-acme-4.json" <<'EOF'
 {"title":"Issue #4","reply":"A案で進める","replyNote":"テストも追加","repliedAt":"2026-12-10T01:03:00Z","handledAt":""}
 EOF
 plan_json="$(YOUR_TURN_STATE_DIR="$WORK/plan-state" python3 -B "$YT" board pending --board "$PLAN_DIR" --plan)"
-check "pending --plan が 4 ルートを分類し session・url・file パスを 1 発で返す" \
-  "$(jq -r '[(.items | map("\(.id):\(.route)") | join(",")), (.items[0].session), (.items[0].file | endswith("pr-acme-1.json"))] | join("|")' <<<"$plan_json")" \
-  "pr-acme-1:forward_session,issue-acme-2:close_only,issue-acme-3:hold,issue-acme-4:handle_in_hub|session_w1|true" yes
+check "pending --plan が 4 ルートを分類し、古い session/forwardedAt が残る項目も隠さず url・file パスを返す" \
+  "$(jq -r '[(.items | map("\(.id):\(.route)") | join(",")), (.items[0].url), (.items[0].file | endswith("pr-acme-1.json")), (has("onHoldSessions"))] | join("|")' <<<"$plan_json")" \
+  "pr-acme-1:dispatch_session,issue-acme-2:close_only,issue-acme-3:hold,issue-acme-4:handle|https://github.com/acme/app/pull/1|true|false" yes
 
-# --- forwarded / forwardedAt（配送済み 3 状態管理） ---
-echo '{"pr-acme-1": {"forwarded": true}}' >"$WORK/fwd.json"
-fwd_out="$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/fwd.json" --now 2026-12-10T02:00:00Z)"
-fwd_doc="$(jq -c '.[0]' <<<"$fwd_out")"
-check "forwarded: true で repliedAt が forwardedAt に入り handledAt/column/updatedAt を変えない" \
-  "$(jq -r '[.op, .data.forwardedAt, .data.handledAt, (.data | has("column")), (.data | has("updatedAt")), (.data | has("forwarded"))] | join("|")' <<<"$fwd_doc")" \
-  "update|2026-12-10T01:00:00Z||false|false|false" yes
-
-echo '{"pr-acme-1": {"forwardedAt": "2026-12-10T01:00:00Z"}}' >"$WORK/bad-fwdat.json"
-check "changes に forwardedAt を直接書くと止まる" \
-  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwdat.json" 2>&1; echo "exit=$?")" "exit=1" yes
-echo '{"pr-acme-1": {"forwarded": "2026-12-10T01:00:00Z"}}' >"$WORK/bad-fwdstr.json"
-check "changes に forwarded を文字列で書くと止まる（true のみ許可）" \
-  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwdstr.json" 2>&1; echo "exit=$?")" "exit=1" yes
-echo '{"nonexistent-item": {"forwarded": true}}' >"$WORK/bad-fwdnew.json"
-check "書き出しに無い項目に forwarded: true を渡すと止まる" \
-  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwdnew.json" 2>&1; echo "exit=$?")" "exit=1" yes
-
-# forwardedAt >= repliedAt の項目は pending --plan に出さない
-cat >"$PLAN_DIR/pr-acme-1.json" <<'EOF'
-{"title":"PR #1","session":"session_w1","url":"https://github.com/acme/app/pull/1","work":"acme/app#1","reply":"マージする","repliedAt":"2026-12-10T01:00:00Z","forwardedAt":"2026-12-10T01:00:00Z","handledAt":""}
-EOF
-plan_fwd="$(YOUR_TURN_STATE_DIR="$WORK/plan-state" python3 -B "$YT" board pending --board "$PLAN_DIR" --plan)"
-check "pending --plan は配送済み項目を出さない" \
-  "$(jq -r '[(.items | length), (.items | map(select(.id == "pr-acme-1")) | length)] | join("|")' <<<"$plan_fwd")" \
-  "3|0" yes
-
-# board-guard が未来時刻の forwardedAt を拒否する
-req_fut="$(jq -nc '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: [{op: "update", collection: "items", doc_id: "pr-acme-1", data: {forwardedAt: "2099-01-01T00:00:00Z", handledAt: ""}}]}}')"
-d_fut="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" python3 -B "$YT" hook board-guard <<<"$req_fut" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
-check "board-guard が未来時刻の forwardedAt を deny で止める" "${d_fut:-none}" "deny" yes
-
-# --- Issue #117: 未処理/配送済み返事がある項目の column/ask/choices 変更は handled 必須 ---
+# --- Issue #117: 未処理返事がある項目の column/ask/choices 変更は handled 必須 ---
 echo '{"pr-acme-1": {"column": "you", "ask": "版が変わったので聞き直し", "choices": ["新 head で進める", "待つ"]}}' >"$WORK/reask-no-handled.json"
-check "Issue#117: 配送済み未処理返事あり項目の ask/choices 変更を handled 無しで行うと止まる" \
+check "Issue#117: 未処理返事あり項目の ask/choices 変更を handled 無しで行うと止まる" \
   "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/reask-no-handled.json" 2>&1; echo "exit=$?")" "exit=1" yes
 
 echo '{"issue-acme-4": {"ask": "質問を書き換え"}}' >"$WORK/unfwd-no-handled.json"
-check "Issue#117: 未配送の未処理返事あり項目の ask 変更も handled 無しなら止まる" \
+check "Issue#117: 未処理返事あり項目の ask 変更も handled 無しなら止まる" \
   "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/unfwd-no-handled.json" 2>&1; echo "exit=$?")" "exit=1" yes
 
 echo '{"pr-acme-1": {"column": "you", "ask": "版が変わったので聞き直し", "choices": ["新 head で進める", "待つ"], "handled": "2026-12-10T01:00:00Z", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/reask-with-handled.json"
-check "Issue#117: 配送済み項目の聞き直しに handled を付ければ handledAt が埋まり forwardedAt がクリアされて通る" \
-  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/reask-with-handled.json" | jq -r '.[0].data | "\(.column)|\(.handledAt)|\(.forwardedAt)"')" \
-  "you|2026-12-10T01:00:00Z|" yes
-
-# --- Issue #125: forwarded と handled の同時指定禁止・処理時の forwardedAt クリア・board.html フェイルセーフ ---
-echo '{"pr-acme-1": {"forwarded": true, "handled": true}}' >"$WORK/bad-fwd-handled-bool.json"
-check "Issue#125: forwarded: true と handled: true の同時指定を止める" \
-  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwd-handled-bool.json" 2>&1; echo "exit=$?")" "exit=1" yes
-
-echo '{"pr-acme-1": {"forwarded": true, "handled": "2026-12-10T01:00:00Z"}}' >"$WORK/bad-fwd-handled-str.json"
-check "Issue#125: forwarded: true と handled 文字列の同時指定も止める" \
-  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwd-handled-str.json" 2>&1; echo "exit=$?")" "exit=1" yes
-
-cat >"$PLAN_DIR/pr-acme-handled.json" <<'EOF'
-{"title":"PR #9","session":"session_w9","url":"https://github.com/acme/app/pull/9","work":"acme/app#9","reply":"マージする","repliedAt":"2026-12-10T01:00:00Z","handledAt":"2026-12-10T01:00:00Z"}
-EOF
-echo '{"pr-acme-handled": {"forwarded": true}}' >"$WORK/bad-fwd-already-handled.json"
-check "Issue#125: すでに処理済み（handledAt >= repliedAt）の項目への forwarded: true を止める" \
-  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/bad-fwd-already-handled.json" 2>&1; echo "exit=$?")" "exit=1" yes
-rm -f "$PLAN_DIR/pr-acme-handled.json"
-
-echo '{"pr-acme-1": {"handled": true}}' >"$WORK/handled-only-clear-fwd.json"
-check "Issue#125: column/ask を変えない handled: true でも既存の forwardedAt を空にクリアする" \
-  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/handled-only-clear-fwd.json" | jq -r '.[0].data | "\(.handledAt)|\(.forwardedAt)"')" \
-  "2026-12-10T01:00:00Z|" yes
-
-echo '{"pr-acme-1": {"column": "you", "ask": "古い返事だけ部分処理", "handled": "2026-12-10T00:30:00Z", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/partial-handled-keep-fwd.json"
-check "Issue#125: 部分処理（handledAt < forwardedAt）では column/ask 変更時でも進行中の forwardedAt を消さない" \
-  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/partial-handled-keep-fwd.json" | jq -r '.[0].data | "\(.handledAt)|\(has("forwardedAt"))"')" \
-  "2026-12-10T00:30:00Z|false" yes
-
-req_fwd_hnd="$(jq -nc '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: [{op: "update", collection: "items", doc_id: "pr-acme-1", data: {forwardedAt: "2026-12-10T01:00:00Z", handledAt: "2026-12-10T01:00:00Z"}}]}}')"
-d_fwd_hnd="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" python3 -B "$YT" hook board-guard <<<"$req_fwd_hnd" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
-check "Issue#125: board-guard が forwardedAt と handledAt >= forwardedAt の同時書き込みを deny で止める" "${d_fwd_hnd:-none}" "deny" yes
-
-req_fwd_hnd_split="$(jq -nc '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: [{op: "update", collection: "items", doc_id: "pr-acme-1", data: {forwardedAt: "2026-12-10T01:00:00Z"}}, {op: "update", collection: "items", doc_id: "pr-acme-1", data: {handledAt: "2026-12-10T01:00:00Z"}}]}}')"
-d_fwd_hnd_split="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" python3 -B "$YT" hook board-guard <<<"$req_fwd_hnd_split" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
-check "Issue#125: board-guard が同一 batch 内で分割された forwardedAt と handledAt >= forwardedAt も deny で止める" "${d_fwd_hnd_split:-none}" "deny" yes
-
-req_fwd_ok="$(jq -nc '{session_id: "board-test", tool_name: "Artifact", tool_input: {action: "write_db", url: "https://claude.ai/code/artifact/board-test", db_op: "batch", writes: [{op: "update", collection: "items", doc_id: "pr-acme-1", data: {forwardedAt: "2026-12-10T01:00:00Z", handledAt: ""}}]}}')"
-d_fwd_ok="$(BOARD_GUARD_BOARD_ID=board-test BOARD_GUARD_STATE_DIR="$WORK/guard" python3 -B "$YT" hook board-guard <<<"$req_fwd_ok" | jq -r '.hookSpecificOutput.permissionDecision // "none"')"
-check "Issue#125: board-guard が正常な forwardedAt（handledAt 空）を通す" "${d_fwd_ok:-none}" "none" yes
-
-if command -v node >/dev/null 2>&1; then
-  html_check="$(node -e '
-const fs = require("fs");
-const html = fs.readFileSync(process.argv[1], "utf8");
-const m = html.match(/function colOf[\s\S]*?function hasActiveDispatch[^\n]+/);
-if (!m) { console.error("extract failed"); process.exit(1); }
-const COLS = ["you", "waiting", "done"];
-const fn = new Function("COLS", m[0] + "; return {colOf, waitingForClaude, isDispatched, hasActiveDispatch};")(COLS);
-const T1 = "2026-12-10T01:00:00Z", T2 = "2026-12-10T02:00:00Z";
-const res = [
-  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:""}),
-  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:T1}),
-  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:"", handledAt:T1}),
-  fn.isDispatched({column:"done", repliedAt:T1, forwardedAt:T1, handledAt:T1}),
-  fn.isDispatched({column:"you", repliedAt:T2, forwardedAt:T1, handledAt:""}),
-  fn.waitingForClaude({column:"you", repliedAt:T2, forwardedAt:T1, handledAt:""}),
-];
-console.log(res.join("|"));
-' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
-  check "Issue#125: board.html の isDispatched が壊れた handledAt==forwardedAt でも Dispatched 扱いしクリア後/DONE/再返事で適切に切り替わる" \
-    "$html_check" "true|true|false|false|false|true" yes
-
-  # 配送した返事を進めたあと（handledAt >= forwardedAt）に作業のセッションが forwardedAt を残したまま問いを書き換えた項目は、
-  # 新しい問いとして TODO に出す（Dispatched として WAITING に隠さない）。進めていない配送・問いが同じ項目は Dispatched のまま。
-  reask_check="$(node -e '
-const fs = require("fs");
-const html = fs.readFileSync(process.argv[1], "utf8");
-const m = html.match(/function colOf[\s\S]*?function hasActiveDispatch[^\n]+/);
-if (!m) { console.error("extract failed"); process.exit(1); }
-const COLS = ["you", "waiting", "done"];
-const fn = new Function("COLS", m[0] + "; return {isDispatched};")(COLS);
-const T1 = "2026-12-24T17:30:42.401Z";
-const rep = [{repliedAt: T1, askVersion: "v-old"}];
-console.log([
-  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:T1, askVersion:"v-new", replies:rep}),
-  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:T1, askVersion:"", replies:rep}),
-  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:T1, askVersion:"v-old", replies:rep}),
-  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:"", askVersion:"v-new", replies:rep}),
-  fn.isDispatched({column:"you", repliedAt:T1, forwardedAt:T1, handledAt:T1, askVersion:"v-new"}),
-].join("|"));
-' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
-  check "board.html の isDispatched が配送した返事を進めたあとに問いが変わった項目を Dispatched にしない" \
-    "$reask_check" "false|false|true|true|true" yes
-fi
-
-# 境界: handledAt == forwardedAt の項目で、handled を付けずに問いだけ書き換える writes も配送印を消す
-mkdir -p "$WORK/reask-board"
-cat >"$WORK/reask-board/issue-reask-1.json" <<'EOF'
-{"title":"聞き直し","column":"you","ask":"前の問い","reply":"A","repliedAt":"2026-12-24T17:30:42.401Z","handledAt":"2026-12-24T17:30:42.401Z","forwardedAt":"2026-12-24T17:30:42.401Z","askVersion":"v-old","rank":1,"rankReason":"期限が 12/25"}
-EOF
-echo '{"issue-reask-1": {"ask": "新しい問い", "rank": 1, "rankReason": "期限が 12/25"}}' >"$WORK/reask-no-handled.json"
-check "handledAt == forwardedAt の項目を handled なしで聞き直す writes でも forwardedAt を空にする" \
-  "$(python3 -B "$YT" board writes --board "$WORK/reask-board" --changes "$WORK/reask-no-handled.json" 2>/dev/null | jq -r '.[0].data | "\(.handledAt)|\(.forwardedAt)"')" \
-  "2026-12-24T17:30:42.401Z|" yes
+check "Issue#117: 聞き直しに handled を付ければ handledAt が埋まって通る" \
+  "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/reask-with-handled.json" | jq -r '.[0].data | "\(.column)|\(.handledAt)"')" \
+  "you|2026-12-10T01:00:00Z" yes
 
 echo '{"pr-acme-1": {"detail": "補足追記のみ"}}' >"$WORK/fwd-detail-only.json"
-check "Issue#117: 配送済み項目でも column/ask/choices を変えない detail 追記は handled 無しで通る" \
+check "Issue#117: 未処理返事あり項目でも column/ask/choices を変えない detail 追記は handled 無しで通る" \
   "$(python3 -B "$YT" board writes --board "$PLAN_DIR" --changes "$WORK/fwd-detail-only.json" | jq -r '.[0].data.detail')" \
   "補足追記のみ" yes
 
@@ -467,9 +341,6 @@ cat >"$ISO_BOARD/pr-subsec.json" <<'EOF'
 EOF
 check "Issue#143: repliedAt(.500Z) > handledAt(Z) を未処理返事として検出する" \
   "$(python3 -B "$YT" board pending --board "$ISO_BOARD" --plan | jq -r '.items | map(.id) | join(",")')" "pr-subsec" yes
-jq -c '. + {"forwardedAt":"2026-12-12T09:00:00.500+09:00"}' "$ISO_BOARD/pr-subsec.json" >"$ISO_BOARD/pr-subsec.json.new" && mv "$ISO_BOARD/pr-subsec.json.new" "$ISO_BOARD/pr-subsec.json"
-check "Issue#143: forwardedAt(+09:00) == repliedAt(.500Z) を配送済みとして扱う" \
-  "$(python3 -B "$YT" board pending --board "$ISO_BOARD" --plan | jq -r '.items | length')" "0" yes
 
 echo '{"pr-subsec": {"rank": 1, "rankReason": "最優先"}}' >"$WORK/order-only.json"
 order_err_file="$WORK/order-only.err"
@@ -493,18 +364,17 @@ if command -v node >/dev/null 2>&1; then
   iso_html_chk="$(TZ=Asia/Tokyo node -e '
 const fs = require("fs");
 const html = fs.readFileSync(process.argv[1], "utf8");
-const m = html.match(/var NAIVE_ISO_RE[\s\S]*?function hasActiveDispatch\(d\)\{[^\n]+\}/);
-const fn = new Function("var COLS=[\"you\",\"waiting\",\"done\"];function colOf(d){return COLS.indexOf(d.column)>=0?d.column:\"you\";}\n" + m[0] + "\nreturn {waitingForClaude,isDispatched,hasActiveDispatch,isoCmp};")();
+const m = html.match(/var NAIVE_ISO_RE[\s\S]*?function isProcessing\(d\)\{[^\n]+\}/);
+const fn = new Function("var COLS=[\"you\",\"waiting\",\"done\"];function colOf(d){return COLS.indexOf(d.column)>=0?d.column:\"you\";}\n" + m[0] + "\nreturn {waitingForClaude,isProcessing,isoCmp};")();
 console.log([
   fn.waitingForClaude({repliedAt:"2026-12-12T00:00:00.500Z", handledAt:"2026-12-12T00:00:00Z"}),
-  fn.isDispatched({column:"you", repliedAt:"2026-12-12T00:00:00.500Z", forwardedAt:"2026-12-12T09:00:00.500+09:00"}),
-  fn.hasActiveDispatch({forwardedAt:"2026-12-12T00:00:00.500Z", handledAt:"2026-12-12T00:00:00Z"}),
+  fn.isProcessing({repliedAt:"2026-12-12T00:00:00.500Z", handledAt:"", sentAt:"2026-12-12T00:00:01Z", sentRepliedAt:"2026-12-12T09:00:00.500+09:00"}),
   fn.isoCmp("2026-12-12T09:00:00+09:00", "2026-12-12T00:00:00Z"),
   fn.isoCmp("2026-12-12T00:00:00", "2026-12-12T00:00:00Z"),
   fn.isoCmp("2026-12-12T00:00:00.000501Z", "2026-12-12T00:00:00.000500Z") > 0,
 ].join("|"));
 ' "$(cd "$(dirname "$0")/.." && pwd)/skills/board/assets/board.html")"
-  check "Issue#143: board.html の isoCmp がタイムゾーン省略(UTC)・マイクロ秒差を Python と一致させる" "$iso_html_chk" "true|true|true|0|0|true" yes
+  check "Issue#143: board.html の isoCmp がタイムゾーン省略(UTC)・マイクロ秒差を Python と一致させる" "$iso_html_chk" "true|true|0|0|true" yes
 fi
 
 # --- Issue #145 PR 1: askVersion 自動算出・replyId 保護・stopReason バリデーション ---
@@ -617,16 +487,10 @@ EOF
 )"
 check "旧版が残した domain 欄だけでは、返事のあとの detail 更新を拒否しない" "$v10_legacy_dom" "exit=0" yes
 
-python3 -c '
-import json, sys
-with open(sys.argv[1], "w", encoding="utf-8") as f:
-    for i in range(100):
-        f.write(json.dumps({"type": "assistant", "message": {"id": f"msg_{i}", "content": []}}) + "\n")
-' "$WORK/v340-100turns.jsonl"
 v340_plan="$(python3 -B "$YT" board pending --board "$WORK/v340-board" --plan)"
-check "v3.4.0: board pending --plan が ON HOLD のセッション一覧を返す" \
-  "$(jq -r '[has("sessionHealth"), (.onHoldSessions | length), .onHoldSessions[0].session] | join("|")' <<<"$v340_plan")" \
-  "false|1|session_hold_abc" yes
+check "board pending --plan は sessionHealth も onHoldSessions も持たず items と waiting だけを返す" \
+  "$(jq -r '[has("sessionHealth"), has("onHoldSessions"), has("items"), has("waiting")] | join("|")' <<<"$v340_plan")" \
+  "false|false|true|true" yes
 
 if command -v node >/dev/null 2>&1; then
   html_links_chk="$(node -e '
@@ -837,12 +701,12 @@ cat >"$LT/chat-wait-dep.json" <<'EOF'
 EOF
 echo '{"lastNo":23}' >"$LT/_seq.json"  # 全件の書き出しには _seq がある
 lt_plan="$(YOUR_TURN_STATE_DIR="$WORK/lt-state" python3 -B "$YT" board pending --board "$LT" --plan)"
-check "pending --plan が choiceWork の選択肢を選んだ返事を dispatch_session にし、手順書・対象・補足・項目ファイルを返す" \
-  "$(jq -r '.items[] | select(.id=="issue-acme-20") | [.route, .playbook, .url, .work, .replyNote, (.file | endswith("issue-acme-20.json")), has("detail")] | join("|")' <<<"$lt_plan")" \
-  "dispatch_session|build|https://github.com/acme/app/issues/20|acme/app#20|テストも足す|true|false" yes
-check "pending --plan は作業のセッションへ回すだけの項目に detail・choices を載せない" \
-  "$(jq -r '.items[] | select(.id=="pr-acme-app-21") | [.route, .session, has("detail"), has("choices")] | join("|")' <<<"$lt_plan")" \
-  "forward_session|session_w21|false|false" yes
+check "pending --plan が choiceWork の選択肢を選んだ返事を dispatch_session にし、手順書・対象・補足・項目ファイルを返す（detail・choices は載せない）" \
+  "$(jq -r '.items[] | select(.id=="issue-acme-20") | [.route, .playbook, .url, .work, .replyNote, (.file | endswith("issue-acme-20.json")), has("detail"), has("choices")] | join("|")' <<<"$lt_plan")" \
+  "dispatch_session|build|https://github.com/acme/app/issues/20|acme/app#20|テストも足す|true|false|false" yes
+check "pending --plan は窓口が判断する項目（handle）に detail・choices を載せる" \
+  "$(jq -r '.items[] | select(.id=="pr-acme-app-21") | [.route, has("detail"), has("choices")] | join("|")' <<<"$lt_plan")" \
+  "handle|true|true" yes
 check "pending --plan が待ち先の照合で、参照先が DONE になった WAITING の項目を返す" \
   "$(jq -r '.waiting[] | select(.section=="参照先の項目が終わった待ちの項目") | .items[0]' <<<"$lt_plan")" "chat-wait-dep: 参照先 chat-done-dep が DONE" yes
 
@@ -870,7 +734,7 @@ for cw_bad in '"a\nb"' '1' '["build"]'; do
     "$(cw_new "{\"始める\": $cw_bad}" | python3 -B "$YT" board writes --board "$LT" --changes - --max-age-minutes 0 2>&1; echo "exit=$?")" "改行の無い 1 行の文字列で書く" yes
 done
 
-echo '{"issue-acme-20": {"column": "waiting", "ask": "作業のセッションが進める", "waitFor": "session_w20 の報告", "detail": "", "handled": true}, "chat-new-1": {"title": "新規", "column": "you", "ask": "?", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/lt-changes.json"
+echo '{"issue-acme-20": {"column": "waiting", "ask": "作業のセッションが進める", "waitFor": "https://github.com/acme/app/issues/20 の作業セッション完了待ち", "detail": "", "handled": true}, "chat-new-1": {"title": "新規", "column": "you", "ask": "?", "rank": 1, "rankReason": "期限が 12/10"}}' >"$WORK/lt-changes.json"
 lt_full="$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/lt-changes.json" --now 2026-12-10T02:00:00Z --max-age-minutes 0)"
 lt_slim="$(python3 -B "$YT" board writes --board "$LT" --changes "$WORK/lt-changes.json" --now 2026-12-10T02:00:00Z --max-age-minutes 0 --out "$WORK/lt-out")"
 # 新しい項目（chat-new-1）に項番を振るので、項番の最後の番号を残す _seq の書き込みも出る
@@ -901,7 +765,7 @@ cat >"$LT2/issue-acme-41.json" <<'EOF'
 EOF
 lt2_plan="$(YOUR_TURN_STATE_DIR="$WORK/lt2-state" python3 -B "$YT" board pending --board "$LT2" --plan)"
 check "pending --plan は返事のあとに対象の版（state）が変わった choiceWork の返事を作業のセッションへ回さない" \
-  "$(jq -r '.items[] | select(.id=="issue-acme-40") | .route' <<<"$lt2_plan")" "handle_in_hub" yes
+  "$(jq -r '.items[] | select(.id=="issue-acme-40") | .route' <<<"$lt2_plan")" "handle" yes
 check "pending --plan は進めていない返事が 2 つ以上ある項目では、振り分けにかかわらず全部の返事を返す" \
   "$(jq -r '.items[] | select(.id=="issue-acme-41") | [.route, (.replies | length), .replies[0].replyNote] | join("|")' <<<"$lt2_plan")" "hold|2|これは何？" yes
 
@@ -914,27 +778,21 @@ cat >"$WR/pr-acme-app-50.json" <<'EOF'
 EOF
 check "pending --plan は WAITING の項目に保存された補足も窓口で進める返事として返す" \
   "$(YOUR_TURN_STATE_DIR="$WORK/wr-state" python3 -B "$YT" board pending --board "$WR" --plan | jq -r '.items[] | select(.id=="pr-acme-app-50") | [.route, .replies[0].replyNote] | join("|")')" \
-  "handle_in_hub|先方に催促して" yes
+  "handle|先方に催促して" yes
 check "pending --plan は窓口が待ち先を読めるよう、進める返事の項目に column と waitFor を出す" \
   "$(YOUR_TURN_STATE_DIR="$WORK/wr-state" python3 -B "$YT" board pending --board "$WR" --plan | jq -r '.items[] | select(.id=="pr-acme-app-50") | [.column, .waitFor] | join("|")')" \
   "waiting|acme/app#50 のレビュー" yes
 CW="$WORK/close-word-board"
 mkdir -p "$CW"
 cat >"$CW/pr-acme-app-60.json" <<'EOF'
-{"title":"PR 60","column":"waiting","session":"session_worker60","waitFor":"session_worker60","ask":"作業待ち","reply":"やらない","replyNote":"","repliedAt":"2026-12-01T01:00:00Z","handledAt":"","forwardedAt":"","replies":[{"repliedAt":"2026-12-01T01:00:00Z","reply":"やらない","replyNote":"","state":""}]}
+{"title":"PR 60","column":"waiting","url":"https://github.com/acme/app/pull/60","waitFor":"acme/app#60 の作業完了","ask":"作業待ち","reply":"やらない","replyNote":"","repliedAt":"2026-12-01T01:00:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-01T01:00:00Z","reply":"やらない","replyNote":"","state":""}]}
 EOF
 cat >"$CW/issue-acme-61.json" <<'EOF'
 {"title":"Issue 61","column":"you","ask":"始めるか","choices":["始める"],"choiceWork":{"始める":"build"},"reply":"済んだ","replyNote":"","repliedAt":"2026-12-01T01:00:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-01T01:00:00Z","reply":"済んだ","replyNote":"","state":""}]}
 EOF
-cat >"$CW/pr-acme-app-62.json" <<'EOF'
-{"title":"PR 62","column":"waiting","waitFor":"acme/app#62 のレビュー","ask":"待ち","reply":"","replyNote":"催促して","repliedAt":"2026-12-01T01:00:00Z","handledAt":"","forwardedAt":"2026-12-01T01:00:00Z","replies":[{"repliedAt":"2026-12-01T01:00:00Z","reply":"","replyNote":"催促して","state":""}]}
-EOF
 cw_plan="$(YOUR_TURN_STATE_DIR="$WORK/cw-state" python3 -B "$YT" board pending --board "$CW" --plan)"
-check "pending --plan は補足なしの終わりの答え（やらない・済んだ）を、作業のセッションや choiceWork より先に close_only に回す" \
+check "pending --plan は補足なしの終わりの答え（やらない・済んだ）を、choiceWork より先に close_only に回す" \
   "$(jq -r '[.items[] | select(.id=="pr-acme-app-60" or .id=="issue-acme-61") | .route] | join("|")' <<<"$cw_plan")" "close_only|close_only" yes
-check "board writes は配送済みの WAITING の項目を進めて配送印を消すときも updatedAt を進めない" \
-  "$(echo '{"pr-acme-app-62": {"handled": true}}' | python3 -B "$YT" board writes --board "$CW" --changes - 2>/dev/null | jq -r '.[0].data | [has("handledAt"), has("updatedAt")] | map(tostring) | join("|")')" \
-  "true|false" yes
 cat >"$CW/pr-acme-app-64.json" <<'EOF'
 {"title":"PR 64","column":"waiting","waitFor":"acme/app#64 のレビュー","ask":"待ち","choices":["済んだ","見送る"],"choiceBindings":{"済んだ":{"action":"merge","target":"acme/app#64"}},"detail":"おすすめ: 見送る\n根拠: `a.py:1`\n読んだもの: a.py","reply":"","replyNote":"催促して","repliedAt":"2026-12-01T01:00:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-01T01:00:00Z","reply":"","replyNote":"催促して","state":""}]}
 EOF
@@ -942,8 +800,8 @@ check "board writes は前の版で終わりの答えに操作を束ねた項目
   "$(echo '{"pr-acme-app-64": {"handled": true}}' | python3 -B "$YT" board writes --board "$CW" --changes - 2>/dev/null | jq -r '.[0].doc_id')" "pr-acme-app-64" yes
 check "board writes は推奨の自動補完がある WAITING の項目でも、返事を進めただけでは updatedAt を進めない" \
   "$(echo '{"pr-acme-app-64": {"handled": true}}' | python3 -B "$YT" board writes --board "$CW" --changes - 2>/dev/null | jq -r '.[0].data | has("updatedAt") | tostring')" "false" yes
-check "pending --plan は close_only の項目に、分岐と停止の宛先に要る reply・session を出す" \
-  "$(jq -r '.items[] | select(.id=="pr-acme-app-60") | [.reply, .session] | join("|")' <<<"$cw_plan")" "やらない|session_worker60" yes
+check "pending --plan は close_only の項目に、元の置き場の確認に要る reply・url を出す" \
+  "$(jq -r '.items[] | select(.id=="pr-acme-app-60") | [.reply, .url] | join("|")' <<<"$cw_plan")" "やらない|https://github.com/acme/app/pull/60" yes
 check "board writes は WAITING の項目の返事を進めただけでは updatedAt を進めない（その間のレビューを woken_sections が取りこぼさない）" \
   "$(echo '{"pr-acme-app-50": {"handled": true}}' | python3 -B "$YT" board writes --board "$WR" --changes - 2>/dev/null | jq -r '.[0].data | [has("handledAt"), has("updatedAt")] | map(tostring) | join("|")')" \
   "true|false" yes
@@ -1040,7 +898,7 @@ routes_missing=""
 for r in $routes; do
   grep -Eq "^ *\| \`$r\` \|" "$PLAYBOOKS/answer.md" || routes_missing="$routes_missing $r"
 done
-check "answer.md の route の表が board pending --plan の全 route（${routes}）を扱う" "${routes_missing:-none}|$(wc -w <<<"$routes" | tr -d ' ')" "none|5" yes
+check "answer.md の route の表が board pending --plan の全 route（${routes}）を扱う" "${routes_missing:-none}|$(wc -w <<<"$routes" | tr -d ' ')" "none|4" yes
 check "report_refers_items_by_number_link: 返事の報告（answer.md）が項目を項番のリンクで指す" "$(cat "$PLAYBOOKS/answer.md")" '`#<no>` に `<boardUrl>#<no>` へのリンクを付けた項番のリンク' yes
 check "report_refers_items_by_number_link: 集める回の報告の形（collect.md）が項目を項番のリンクで指す" "$(cat "$PLAYBOOKS/collect.md")" '`#<no>` に `<boardUrl>#<no>` へのリンクを付けた項番のリンク' yes
 # --- v5.0.0: 外への操作の選択肢も choiceBindings 不要で domain/stopReason で書ける ---
@@ -1135,9 +993,6 @@ cat >"$MS_DIR/item-unlocked.json" <<EOF
 EOF
 cat >"$MS_DIR/item-already-sent.json" <<EOF
 {"title":"送信済み","column":"you","ask":"進める？","repliedAt":"2026-12-18T01:00:00Z","handledAt":"","sentAt":"2026-12-18T01:01:00Z","sentRepliedAt":"2026-12-18T01:00:00Z","reply":"はい"}
-EOF
-cat >"$MS_DIR/item-dispatched.json" <<EOF
-{"title":"配送済み","column":"waiting","ask":"作業中","waitFor":"session_1","repliedAt":"2026-12-18T01:00:00Z","handledAt":"","forwardedAt":"2026-12-18T01:00:00Z","reply":"はい"}
 EOF
 cat >"$MS_DIR/item-handled.json" <<EOF
 {"title":"処理済み","column":"done","ask":"完了","repliedAt":"2026-12-18T01:00:00Z","handledAt":"2026-12-18T01:00:00Z","reply":"はい"}
@@ -1242,23 +1097,23 @@ check "#265-3: スラッシュ入りリリースタグは別対象として新�
   "$(jq -r '.[] | select(.doc_id=="rel-comp-v2") | .op' <<<"$c265_slash_out")|${c265_resync_d}" \
   "set|none" yes
 
-# --- v5.0.3: 未処理返事後の state 差し替え拒否と、forward_session の state/askVersion 不一致時の handle_in_hub 降格 ---
+# --- v5.0.3: 未処理返事後の state 差し替え拒否と、dispatch_session の state/askVersion 不一致時の handle 降格 ---
 V503_DIR="$WORK/v503-board"
 mkdir -p "$V503_DIR"
 cat >"$V503_DIR/pr-acme-app-70.json" <<'EOF'
-{"title":"PR 70","column":"you","session":"session_w70","state":"sha-current","askVersion":"av-new","ask":"マージする？","choices":["マージする","やらない"],"reply":"マージする","repliedAt":"2026-12-18T01:00:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-18T01:00:00Z","reply":"マージする","state":"sha-old","askVersion":"av-old"}]}
+{"title":"PR 70","column":"you","state":"sha-current","askVersion":"av-new","ask":"直す？","choices":["直す","やらない"],"choiceWork":{"直す":"build"},"reply":"直す","repliedAt":"2026-12-18T01:00:00Z","handledAt":"","replies":[{"repliedAt":"2026-12-18T01:00:00Z","reply":"直す","state":"sha-old","askVersion":"av-old"}]}
 EOF
 v503_state_err="$(echo '{"pr-acme-app-70": {"state": "sha-tampered"}}' | python3 -B "$YT" board writes --board "$V503_DIR" --changes - --max-age-minutes 0 2>&1; echo "exit=$?")"
 v503_plan="$(YOUR_TURN_STATE_DIR="$WORK/v503-state" python3 -B "$YT" board pending --board "$V503_DIR" --plan)"
-check "v5.0.3: 未処理返事のある項目の state 変更を board writes が拒否し、state/askVersion がずれた session 項目を pending --plan が stale=true・handle_in_hub に降格する" \
+check "v5.0.3: 未処理返事のある項目の state 変更を board writes が拒否し、state/askVersion がずれた返事を pending --plan が stale=true・handle に降格する" \
   "$(grep -c 'exit=1' <<<"$v503_state_err")|$(jq -r '.items[] | select(.id=="pr-acme-app-70") | "\(.route)|\(.stale)"' <<<"$v503_plan")" \
-  "1|handle_in_hub|true" yes
+  "1|handle|true" yes
 
-# --- v5.0.4: 配送中項目への追伸返事の mark-sent ロック、chatwork-* 待ち対象許容、handledAt 完了時の forwardedAt 未クリア遮断 ---
+# --- 旧 forwardedAt 残存項目への返事の mark-sent ロック・完了更新互換と、chatwork-* 待ち対象許容 ---
 V504_MS="$WORK/v504-ms-board"
 mkdir -p "$V504_MS"
 cat >"$V504_MS/pr-followup-1.json" <<'EOF'
-{"title":"追伸返事","column":"you","session":"session_w1","ask":"どう進める？","reply":"方針変更","repliedAt":"2026-12-18T02:00:00Z","forwardedAt":"2026-12-18T01:00:00Z","handledAt":""}
+{"title":"旧欄残存返事","column":"you","session":"session_w1","ask":"どう進める？","reply":"方針変更","repliedAt":"2026-12-18T02:00:00Z","forwardedAt":"2026-12-18T01:00:00Z","handledAt":""}
 EOF
 v504_ms_now="$(python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
 v504_ms_out="$(BOARD_GUARD_BOARD_ID=b504 BOARD_GUARD_STATE_DIR="$WORK/guard504" python3 -B "$YT" board mark-sent --board "$V504_MS" --now "$v504_ms_now")"
@@ -1268,9 +1123,9 @@ v504_stale_fwd_req="$(jq -nc '{session_id:"b504",tool_name:"Artifact",tool_input
 v504_stale_fwd_bg="$(BOARD_GUARD_BOARD_ID=b504 BOARD_GUARD_STATE_DIR="$WORK/guard504" python3 -B "$YT" hook board-guard <<<"$v504_stale_fwd_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
 v504_cw_wait_req="$(jq -nc '{session_id:"b504",tool_name:"Artifact",tool_input:{action:"write_db",url:"https://claude.ai/code/artifact/b504",db_op:"set",collection:"items",doc_id:"issue-cw-1",data:{column:"waiting",title:"CW待ち",ask:"返事待ち",waitFor:"chatwork-100-200 の回答待ち",handledAt:""}}}')"
 v504_cw_wait_bg="$(BOARD_GUARD_BOARD_ID=b504 BOARD_GUARD_STATE_DIR="$WORK/guard504" python3 -B "$YT" hook board-guard <<<"$v504_cw_wait_req" | jq -sr '.[0].hookSpecificOutput.permissionDecision // "none"')"
-check "v5.0.4: 配送中項目への新規追伸返事を mark-sent と board-guard が通し、forwardedAt 未クリアの完了更新を deny し、chatwork-* の waitFor を通す" \
+check "旧 forwardedAt が残る項目でも mark-sent・handledAt 完了更新・chatwork-* の waitFor がすべて通る" \
   "$(jq -r 'length' <<<"$v504_ms_out")|${v504_ms_bg}|${v504_stale_fwd_bg}|${v504_cw_wait_bg}" \
-  "1|none|deny|none" yes
+  "1|none|none|none" yes
 
 # --- v5.0.5: board html-status と board receipt --html-synced による公開 HTML 追従状態管理 ---
 V505_HTML_DIR="$WORK/v505-html-board"
@@ -1427,10 +1282,6 @@ v506_samepr_rc=0
 python3 -B "$YT" board writes --board "$V506_P2" --changes - >/dev/null 2>&1 <<'EOF' || v506_samepr_rc=$?
 {"pr-acme-app-9": {"column": "you", "url": "https://github.com/acme/app/pull/9", "domain": "pr_review", "stopReason": "policy", "title": "PR #9", "ask": "指摘Bを直すか", "detail": "おすすめ: 直す\n根拠: `a.py:2`\n読んだもの: https://github.com/acme/app/pull/9", "choices": ["直す", "直さない"], "rank": 2, "rankReason": "r"}}
 EOF
-v506_waitpr_rc=0
-python3 -B "$YT" board writes --board "$V506_P2" --changes - >/dev/null 2>&1 <<'EOF' || v506_waitpr_rc=$?
-{"pr-acme-app-9b": {"column": "you", "url": "https://github.com/acme/app/pull/9", "session": "session_app1", "domain": "pr_review", "stopReason": "policy", "title": "PR #9", "ask": "PR #9 を確認するか", "detail": "おすすめ: 確認\n根拠: `a.py:3`\n読んだもの: https://github.com/acme/app/pull/9", "choices": ["確認", "後で"], "rank": 2, "rankReason": "r"}}
-EOF
 
 # board-guard: スナップショット上で column="you" に再オープンされた項目の delete を拒否
 V506_REOPEN_SNAP="$WORK/v506-reopen-snap"
@@ -1459,9 +1310,9 @@ printf 'APP-77\n' >"$WORK/v506-act-cw.txt"
 printf 'https://www.chatwork.com/#!rid999-888\nhttps://github.com/acme/app/pull/50\n' >"$WORK/v506-ver-cw.txt"
 v506_arc2_with_chg="$(python3 -B "$YT" board archive --board "$V506_ARC2" --changes "$WORK/v506-empty-chg.json" --today 2026-12-19 --tz +09:00 --active-ids "$WORK/v506-act-cw.txt" --keep-user-done --verified-closed "$WORK/v506-ver-cw.txt" --candidates | paste -sd ',' -)"
 v506_arc2_standalone="$(python3 -B "$YT" board archive --board "$V506_ARC2" --today 2026-12-19 --tz +09:00 --keep-user-done --verified-closed "$WORK/v506-ver-cw.txt" --candidates | paste -sd ',' -)"
-check "v5.0.6-6: 同PR別質問TODO・waitFor別PR待ち・非DONE削除・番号なし旧DONE同時採番・Chatwork #!・links内Issue・verified-closed主対象限定がすべて保護される" \
-  "<$([ "$v506_samepr_rc" -ne 0 ] && echo blocked || echo leaked)|$([ "$v506_waitpr_rc" -ne 0 ] && echo blocked || echo leaked)|${v506_del_act_bg}|${v506_arc2_with_chg:-none}|${v506_arc2_standalone}>" \
-  "<blocked|blocked|deny|none|legacy-no-num>" yes
+check "v5.0.6-6: 同PR別質問TODO・非DONE削除・番号なし旧DONE同時採番・Chatwork #!・links内Issue・verified-closed主対象限定がすべて保護される" \
+  "<$([ "$v506_samepr_rc" -ne 0 ] && echo blocked || echo leaked)|${v506_del_act_bg}|${v506_arc2_with_chg:-none}|${v506_arc2_standalone}>" \
+  "<blocked|deny|none|legacy-no-num>" yes
 
 # 人が行う操作（userAction）が残る項目は、board writes が報告用に標準エラーへ出す
 UA="$WORK/board-ua"
@@ -1472,11 +1323,6 @@ echo '{"pr-o-a-9": {"column":"you","ask":"レビュースレッドを resolve �
 ua_ok_err="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-ok.json" 2>&1 >/dev/null)"; ua_ok_rc=$?
 check "userAction: TODO に置き ask に操作を書けば通る" "$ua_ok_rc" "0" yes
 check "userAction: 報告用に残った操作を標準エラーに出す" "$ua_ok_err" "ユーザーの操作: pr-o-a-9=レビュースレッドを resolve する" yes
-
-echo '{"title":"PR UF","column":"you","ask":"スレッドを resolve する","choices":["済んだ"],"userAction":"スレッドを resolve する","rank":1,"rankReason":"r","session":"session_x","url":"https://github.com/o/a/pull/11","reply":"済んだ","replyNote":"対応済み","repliedAt":"2026-12-02T05:30:00Z","handledAt":"","updatedAt":"2026-12-02T05:00:00Z"}' >"$UA/pr-o-a-11.json"
-echo '{"pr-o-a-11": {"forwarded": true}}' >"$WORK/ua-fwd.json"
-ua_fwd_err="$(python3 -B "$YT" board writes --board "$UA" --changes "$WORK/ua-fwd.json" 2>&1 >/dev/null)"
-check "userAction: 作業のセッションへ中継しただけの書き込みでは、済んだと返した操作を残りとして出さない" "$ua_fwd_err" "ユーザーの操作: pr-o-a-11" no
 
 if command -v node >/dev/null 2>&1; then
   # board.html の markdown() が表にする形・しない形（#315）。
@@ -1512,56 +1358,49 @@ console.log(cases.map(isTable).join("|"));
     "$md_table_chk" "true|true|true|false|false|false|false|false|false|false|true" yes
 fi
 
-# --- #295: 作業のセッションへの連絡文の窓口 ID は、窓口が記録した値を yt が埋め、手写しの違いを止める ---
-HUB_STATE="$WORK/hub-state"
-HUB_ID="session_01HubExample0000000000AA"
-hub_none="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief forward --item pr-a-1 --file /tmp/x.json 2>&1; echo "rc=$?")"
-check "#295: 窓口の ID を記録していなければ連絡文を出さずに止まる" "$hub_none" "rc=1" yes
-hub_bad_set="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board hub set 0b1c2d3e-local-uuid 2>&1; echo "rc=$?")"
-check "#295: session_ で始まらない ID（ローカル UUID など）は記録しない" "$hub_bad_set" "rc=1" yes
-YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board hub set "$HUB_ID" >/dev/null
-hub_fwd="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief forward --item pr-a-1 --file /tmp/x.json)"
-check "#295: forward の連絡文に記録した窓口の ID と項目・書き出しファイルを埋める" "$hub_fwd" "\`pr-a-1\` に返事がある（書き出しファイル: \`/tmp/x.json\`）。報告の宛先（窓口）は $HUB_ID。" yes
-hub_typo="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief forward --item pr-a-1 --file /tmp/x.json --hub session_01HubExample0000000000AB 2>&1; echo "rc=$?")"
-check "#295: --hub の 1 文字違いは止める" "$hub_typo" "rc=1" yes
-hub_other="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief retarget --hub session_01ABCDEFGHJKLMNPQRSTUVWX 2>&1; echo "rc=$?")"
-check "#295: --hub が別のセッションなら止める" "$hub_other" "rc=1" yes
-hub_shape="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief retarget --hub "sesion_01HubExample0000000000AA" 2>&1; echo "rc=$?")"
-check "#295: --hub の形が違えば止める" "$hub_shape" "rc=1" yes
-hub_rt="$(YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief retarget --hub "$HUB_ID")"
-check "#295: retarget は一致した --hub で記録した ID を埋める" "$hub_rt" "これからの報告の宛先は $HUB_ID" yes
-hub_disp="$(echo '{"purpose":"P","target":"https://example.com/i/1","playbook":"build","deliverable":"PR","constraints":"packs.github: true","worktree":true}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec -)"
-check "#295: dispatch の依頼文に記録した窓口の ID を埋める" "$hub_disp" "窓口: $HUB_ID（" yes
-check "#295: dispatch の依頼文に worker.md の箇条書きを埋める" "$hub_disp" "- **止まる 4 条件。**" yes
-check "#295: dispatch の依頼文に worker.md の出典行は入れない" "$hub_disp" "出典:" no
+# --- ハーネス非依存の依頼文生成（board brief dispatch --spec [--item <ID>]） ---
+BRIEF_STATE="$WORK/brief-state"
+hub_removed="$(YOUR_TURN_STATE_DIR="$BRIEF_STATE" python3 -B "$YT" board hub set session_01HubExample0000000000AA 2>&1; echo "rc=$?")"
+check "廃止した board hub サブコマンドは非ゼロ終了で拒否する" "$hub_removed" "rc=2" yes
+fwd_removed="$(YOUR_TURN_STATE_DIR="$BRIEF_STATE" python3 -B "$YT" board brief forward --spec - 2>&1 </dev/null; echo "rc=$?")"
+check "廃止した board brief forward は非ゼロ終了で拒否する" "$fwd_removed" "rc=2" yes
+bad_item_brief="$(echo '{"purpose":"P","target":"T","deliverable":"PR"}' | YOUR_TURN_STATE_DIR="$BRIEF_STATE" python3 -B "$YT" board brief dispatch --spec - --item "../escape" 2>&1; echo "rc=$?")"
+check "board brief dispatch の --item に不正な項目 ID（パス区切りや _ 始まり）を渡すと止まる" "$bad_item_brief" "rc=1" yes
+hub_disp="$(echo '{"purpose":"P","target":"https://example.com/i/1","playbook":"build","deliverable":"PR","constraints":"最小範囲","worktree":true}' | YOUR_TURN_STATE_DIR="$BRIEF_STATE" python3 -B "$YT" board brief dispatch --spec - --item issue-acme-1)"
+check "hub.json 無しで dispatch の依頼文に担当ボード項目と board apply --item を埋める" "$hub_disp" "報告先: ボードの項目 issue-acme-1（" yes
+check "dispatch --item の依頼文に board apply --item 案内が入る" "$hub_disp" "board apply --item issue-acme-1" yes
+check "dispatch の依頼文に worker.md の箇条書きを埋める" "$hub_disp" "- **止まる 4 条件。**" yes
+check "dispatch の依頼文に worker.md の出典行は入れない" "$hub_disp" "出典:" no
 check "dispatch の playbook は、対象の次の行に「手順: <名前> に従って進める」で入れる" \
   "$(sed -n '2,3p' <<<"$hub_disp" | tr '\n' '|')" "対象: https://example.com/i/1|手順: build に従って進める|" yes
-hub_any_pb="$(echo '{"purpose":"P","target":"T","playbook":"team-implement","deliverable":"PR"}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec -)"
+hub_no_item="$(echo '{"purpose":"P","target":"T","deliverable":"PR"}' | YOUR_TURN_STATE_DIR="$BRIEF_STATE" python3 -B "$YT" board brief --spec -)"
+check "kind 省略かつ --item 省略でも hub.json 無しで呼び出し元返却案内の依頼文を出せる" "$hub_no_item" "報告先: 終わったとき・質問で止まるとき・ユーザーの判断が要るようになったときは、呼び出し元に結果を返す" yes
+hub_any_pb="$(echo '{"purpose":"P","target":"T","playbook":"team-implement","deliverable":"PR"}' | YOUR_TURN_STATE_DIR="$BRIEF_STATE" python3 -B "$YT" board brief dispatch --spec -)"
 check "dispatch の playbook は任意の 1 行の名前を受ける" "$hub_any_pb" "手順: team-implement に従って進める" yes
 for no_pb in '{"purpose":"P","target":"T","deliverable":"PR"}' '{"purpose":"P","target":"T","playbook":"","deliverable":"PR"}'; do
-  hub_no_pb="$(echo "$no_pb" | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
+  hub_no_pb="$(echo "$no_pb" | YOUR_TURN_STATE_DIR="$BRIEF_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
   check "dispatch の playbook が無い（または空）ときは、手順の文を入れずに依頼文を出す" \
     "$(sed -n '2,3p' <<<"$hub_no_pb" | tr '\n' '|')$(grep -c '^手順:' <<<"$hub_no_pb")|$(tail -1 <<<"$hub_no_pb")" "対象: T|終わりの形: PR|0|rc=0" yes
 done
 for bad_pb in '"a\nb"' '1'; do
-  hub_bad_pb="$(echo "{\"purpose\":\"P\",\"target\":\"T\",\"playbook\":$bad_pb,\"deliverable\":\"PR\"}" | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
+  hub_bad_pb="$(echo "{\"purpose\":\"P\",\"target\":\"T\",\"playbook\":$bad_pb,\"deliverable\":\"PR\"}" | YOUR_TURN_STATE_DIR="$BRIEF_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
   check "dispatch の playbook が改行の無い 1 行の文字列でなければ止める（$bad_pb）" "$hub_bad_pb" "rc=1" yes
 done
-hub_notes="$(echo '{"purpose":"P","target":"T","playbook":"decide","deliverable":"D","notes":"replyNote: 先に A を確かめる"}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec -)"
-check "#295: dispatch の notes（補足・書き出しのパス）を依頼文に入れる" "$hub_notes" "補足: replyNote: 先に A を確かめる" yes
-hub_unknown="$(echo '{"purpose":"P","target":"T","playbook":"build","deliverable":"D","replyNote":"落とすと困る"}' | YOUR_TURN_STATE_DIR="$HUB_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
-check "#295: dispatch の知らない欄は黙って落とさず、notes に入れるよう言って止める" "$hub_unknown" "notes に入れる" yes
+hub_notes="$(echo '{"purpose":"P","target":"T","playbook":"decide","deliverable":"D","notes":"replyNote: 先に A を確かめる"}' | YOUR_TURN_STATE_DIR="$BRIEF_STATE" python3 -B "$YT" board brief dispatch --spec -)"
+check "dispatch の notes（補足・前回の要約）を依頼文に入れる" "$hub_notes" "補足: replyNote: 先に A を確かめる" yes
+hub_unknown="$(echo '{"purpose":"P","target":"T","playbook":"build","deliverable":"D","replyNote":"落とすと困る"}' | YOUR_TURN_STATE_DIR="$BRIEF_STATE" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
+check "dispatch の知らない欄は黙って落とさず、notes に入れるよう言って止める" "$hub_unknown" "notes に入れる" yes
 RP_NONE="$WORK/rp-none"
 mkdir -p "$RP_NONE"
 printf '## 集める所\n- 課題の置き場: なし\n\n## 止まる所\n- なし\n' >"$RP_NONE/profile.md"
 rp_spec='{"purpose":"P","target":"T","playbook":"build","deliverable":"D"}'
-rp_base="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$WORK/rp-missing" python3 -B "$YT" board brief dispatch --spec -)"
-rp_none="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_NONE" python3 -B "$YT" board brief dispatch --spec -)"
+rp_base="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$BRIEF_STATE" YOUR_TURN_CONFIG_DIR="$WORK/rp-missing" python3 -B "$YT" board brief dispatch --spec -)"
+rp_none="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$BRIEF_STATE" YOUR_TURN_CONFIG_DIR="$RP_NONE" python3 -B "$YT" board brief dispatch --spec -)"
 # --- 利用者が profile.md の「止まる所」に書いた行は、依頼文にそのまま埋める（無ければ今と同じ出力） ---
 NA_WITH="$WORK/na-with"
 mkdir -p "$NA_WITH"
 printf '## 集める所\n- 課題の置き場: なし\n\n## 止まる所\n- 聞かずに進める: 自分の個人リポジトリ acme/notes の main への push\n- 聞かずに進める: acme/app の、CI が通った依存更新 PR のマージ\n  - 上の行の続き\n\n- 先に聞く: PR の draft 解除\n\n## メモ\n- 聞かずに進める: 節の外の案\n' >"$NA_WITH/profile.md"
-na_with="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$NA_WITH" python3 -B "$YT" board brief dispatch --spec -)"
+na_with="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$BRIEF_STATE" YOUR_TURN_CONFIG_DIR="$NA_WITH" python3 -B "$YT" board brief dispatch --spec -)"
 check "止まる所に行が無ければ、依頼文は profile.md が無いときと同じ" "$([ "$rp_none" = "$rp_base" ] && echo same || echo diff)" "same" yes
 check "止まる所に行が無ければ、その見出しの行を出さない" "$rp_none" "止まる所の足し引き（" no
 check "止まる所に行があれば、作業のセッションの決まりより先に従うと書く" "$na_with" "止まる所の足し引き（利用者が profile.md に書いたもの。作業のセッションの決まりの「止まる 4 条件」「PR に push する作業」「ユーザーが決める操作」より先に従う。" yes
@@ -1572,15 +1411,15 @@ check "止まる所の節の外に書いた行は埋めない" "$(grep -c '節�
 NA_SUB="$WORK/na-sub"
 mkdir -p "$NA_SUB"
 printf '## 集める所\n### 止まる所\n- 聞かずに進める: 小見出しの許可\n\n## 止まる所\n### GitHub\n- 先に聞く: PR の draft 解除\n\n# メモ\n- 先に聞く: 節のあとの案\n' >"$NA_SUB/profile.md"
-na_sub="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$NA_SUB" python3 -B "$YT" board brief dispatch --spec -)"
+na_sub="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$BRIEF_STATE" YOUR_TURN_CONFIG_DIR="$NA_SUB" python3 -B "$YT" board brief dispatch --spec -)"
 check "止まる所の節の中の小見出しの下の行は埋め、ほかの節の同じ名前の小見出しと、次の見出しのあとの行は埋めない" "$(grep -c '^    - 先に聞く: PR の draft 解除$' <<<"$na_sub")-$(grep -c -e '小見出しの許可' -e '節のあとの案' -e '### GitHub' <<<"$na_sub")" "1-0" yes
 RP_OLD="$WORK/rp-old"
 mkdir -p "$RP_OLD"
 printf '## 優先する規則\n- 委任の強さ: 最小委任\n' >"$RP_OLD/profile.md"
-rp_old="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_OLD" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
+rp_old="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$BRIEF_STATE" YOUR_TURN_CONFIG_DIR="$RP_OLD" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
 check "profile.md に読まなくなった「優先する規則」の節が残っていれば、依頼文を出さずに書き直しを促して止まる" "$(grep -c -e '読まなくなった書き方が残っている（`## 優先する規則`、`- 委任の強さ:`）' -e '^rc=1$' <<<"$rp_old")-$(grep -c '^目的:' <<<"$rp_old")" "2-0" yes
 printf '## 止まる所\n- 委任の強さ: 慎重\n' >"$RP_OLD/profile.md"
-rp_old_key="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$HUB_STATE" YOUR_TURN_CONFIG_DIR="$RP_OLD" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
+rp_old_key="$(echo "$rp_spec" | YOUR_TURN_STATE_DIR="$BRIEF_STATE" YOUR_TURN_CONFIG_DIR="$RP_OLD" python3 -B "$YT" board brief dispatch --spec - 2>&1; echo "rc=$?")"
 check "見出しだけ書き換えて古いキーが残っていても、依頼文を出さずに止まる" "$(grep -c -e '読まなくなった書き方が残っている（`- 委任の強さ:`）' -e '^rc=1$' <<<"$rp_old_key")-$(grep -c '^目的:' <<<"$rp_old_key")" "2-0" yes
 # DONE に移しても domain を残し、pending --plan の waiting が反映済みの後始末を見られる
 RD="$WORK/board-rd"; mkdir -p "$RD"
@@ -1592,19 +1431,15 @@ check "#313: DONE に移す writes は列を DONE にする" "$rd_out" '"column"
 ms_lock_err="$(python3 -B "$YT" board mark-sent --board "$MS_DIR" --now "$ms_now" 2>&1 >/dev/null)"
 check "#294: mark-sent はロックの時刻を標準エラーに出す（窓口が依頼文に写す）" "$ms_lock_err" "ロックの時刻: $ms_now" yes
 
-SKILLS_DIR="$(cd "$(dirname "$0")/../skills/board" && pwd)"
-hub_manual="$(grep -n 'get_session で確かめた窓口\|窓口: <このセッションのリモート ID\|get_session で読む）>' "$SKILLS_DIR/SKILL.md" "$SKILLS_DIR/playbooks/answer.md" "$SKILLS_DIR/playbooks/dispatch.md" "$SKILLS_DIR/playbooks/switch.md")"
-check "#295: 連絡文の窓口 ID を手で書く手順が board の文書に残っていない" "${hub_manual:-none}" "none" yes
-
-# --- v12.0.0 回帰: DONE 移行時の session・userAction クリア、再オープン項目の 2 回目 archive -> board apply 非デッドロック ---
+# --- v12.0.0 回帰: 列移動時の userAction クリア、再オープン項目の 2 回目 archive -> board apply 非デッドロック ---
 SCLR="$WORK/sclr-board"; mkdir -p "$SCLR/items"
-echo '{"title":"T","column":"you","session":"session_old_1","userAction":"端末で実行","ask":"やる？","choices":["やる"],"handledAt":"","updatedAt":"2026-12-20T00:00:00Z"}' >"$SCLR/items/x-1.json"
+echo '{"title":"T","column":"you","userAction":"端末で実行","ask":"やる？","choices":["やる"],"handledAt":"","updatedAt":"2026-12-20T00:00:00Z"}' >"$SCLR/items/x-1.json"
 sclr_wait="$(python3 -B "$YT" board writes --board "$SCLR" --changes - 2>/dev/null <<<'{"x-1":{"column":"waiting","waitFor":"2026-12-30 の確認"}}')"
-check "v12.0.0: you -> waiting 移行では session を維持し userAction をクリアする" \
-  "$(jq -r '.[0].data | "\(.session // "KEEP")|\(.userAction)"' <<<"$sclr_wait")" "KEEP|" yes
+check "v12.0.0: you -> waiting 移行では userAction をクリアする" \
+  "$(jq -r '.[0].data.userAction' <<<"$sclr_wait")" "" yes
 sclr_done="$(python3 -B "$YT" board writes --board "$SCLR" --changes - 2>/dev/null <<<'{"x-1":{"column":"done","ask":"完了"}}')"
-check "v12.0.0: column=done 移行時は明示指定のない session と userAction を空にする" \
-  "$(jq -r '.[0].data | "\(.session)|\(.userAction)"' <<<"$sclr_done")" "|" yes
+check "v12.0.0: column=done 移行時は userAction を空にする" \
+  "$(jq -r '.[0].data.userAction' <<<"$sclr_done")" "" yes
 
 REARC_STORE="$WORK/rearc-store"
 mkdir -p "$REARC_STORE/items" "$REARC_STORE/archive"

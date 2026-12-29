@@ -2,8 +2,8 @@
 
 [SKILL.md](../SKILL.md) の「窓口の決まり」「設計思想」と [../references/items.md](../references/items.md)（項目の書き方）に従う。`config.json` に `boardStore` があるときは、`read_db` / `write_db` を `yt.py board export` / `yt.py board apply` に読み替える。
 
-- **「今どうなってる？」のように状況確認だけを頼まれた回**: 下の「収集」と WAITING の読み直し（読み取りのみ）を行い、「報告」の形で今の状況を会話に出すだけで終える。ずれの修正、元のメモのチェック更新、ボードへの書き込み、DONE の退避、子セッションのアーカイブは一切行わない。
-- **「さあやるぞ」「更新して」「ボードを更新して」「整理して」と言われた回**: 収集から「ボードの更新」「報告」まで一通り行う（「整理して」とだけ言われた回は、外部ツールの再収集を省き、ボード書き出し＋`board pending --plan` とセッション一覧だけを行って、下の「DONE の退避と子セッションのアーカイブ」を行う）。
+- **「今どうなってる？」のように状況確認だけを頼まれた回**: 下の「収集」と WAITING の読み直し（読み取りのみ）を行い、「報告」の形で今の状況を会話に出すだけで終える。ずれの修正、元のメモのチェック更新、ボードへの書き込み、DONE の退避は一切行わない。
+- **「さあやるぞ」「更新して」「ボードを更新して」「整理して」と言われた回**: 収集から「ボードの更新」「報告」まで一通り行う（「整理して」とだけ言われた回は、外部ツールの再収集を省き、ボード書き出し＋`board pending --plan` だけを行って、下の「DONE の退避」を行う）。
 
 ## 収集（すべて読み取り専用・並列実行）
 
@@ -14,7 +14,7 @@
 3. **コードレビュー（PR / MR）**（`profile.md` で有効なとき）: ①自分がレビューを頼まれている open PR（自分の最新レビュー後に push や返信があったかを含む）と、②自分の open PR（draft 状態、CI の成否、未解決のレビュー指摘や承認有無、head コミット SHA と base ブランチ）を集める。あわせて `board waiting` に出た PR・課題の現在の状態（マージ・クローズ、新しい人のレビューやコメント、CI 全通過、依頼先の欠落）も読み直す。
 4. **連絡ツール**（`profile.md` で有効なとき）: `profile.md` の「読む範囲」（未指定なら自分宛てメンション・DM・自発言スレッド・担当案件にリンクされたスレッド、新規収集は直近 3 日・3 日以上空いたときは前回の `_receipt.updatedAt` 以降）で検索し、自分の返事や対応がまだ済んでいない問いかけ・依頼だけを拾う（自分が最後に返して相手の返事待ちになったものは WAITING、完了したものは除外する。対象範囲外のチャンネルリンクは開かない）。
 5. **予定**（`profile.md` で有効なとき）: 今日の予定（先の日数の指定があればそれも含める）を時刻順に読む。
-6. **セッション**（`list_sessions` が使えるとき）: サブエージェントで `list_sessions(mine: true, limit: 100)` を `has_more == false` まで全件走査させ、①アーカイブされていない全セッション（確認待ち・作業中は最後の報告要約付き）、②書き出しボード項目が参照する `session_*` 全件の稼働・アーカイブ状態、③`{totalScanned, exhausted}` だけを 1 行ずつ返させる。報告が判断を求めていてボードに項目が無ければ TODO に載せる。
+6. **作業セッション**（お使いのエージェントやオーケストレータに稼働中セッション・バックグラウンドタスクの一覧手段があるとき）: 稼働中・完了済み・異常終了した作業セッションの状態を 1 行ずつ確認し、結果を返して止まっているものでボード未反映のものがあれば拾う。一覧手段が無い環境では飛ばす（作業セッション待ちの WAITING 項目は下の「WAITING と ON HOLD の照合」で元の置き場と `updatedAt` から確かめる）。
 7. **メモ**: `profile.md` の「メモの置き場」にフォルダ指定（複数可）があれば、各フォルダ配下（`archive/` は除く）の `.md` 文書の「次にすること」（または `Next actions`）のうち未チェックの項目を読む。
 8. 会話中に特定の案件への言及があれば、その対象を優先して深掘りする。
 
@@ -33,33 +33,30 @@
 
 ## ボードの更新と待ち先の照合
 
-書く直前に最新の項目を書き出し直し、`yt.py board pending --board <書き出したフォルダ> --plan` で未処理の返事と待ち先の照合（`waiting`）を確かめる。個別対象 `url` または稼働中 `session` が同じ項目は同一対象として扱い、すでに TODO で未回答の既存項目に別の判断が増えたときは前の問いを上書きで消さず Q1/Q2 として統合する。
+書く直前に最新の項目を書き出し直し、`yt.py board pending --board <書き出したフォルダ> --plan` で未処理の返事と待ち先の照合（`waiting`）を確かめる。個別対象 `url` が同じ項目は同一対象として扱い、すでに TODO で未回答の既存項目に別の判断が増えたときは前の問いを上書きで消さず Q1/Q2 として統合する。
 
 | いまの項目 | 行うこと |
 |---|---|
 | ない | 作る |
 | ユーザーが DONE にした項目（`doneBy: "user"`）で、最新の返事が「やらない」のもの、または PR 以外で `state` が対象のいまの版と同じもの | 変えない。メモの項目（`note-`）で元のメモにまだチェックが無ければ、返事を理由に添えてチェックを付ける |
-| まだ進めていない返事がある（`repliedAt > handledAt`、または配送済み `forwardedAt` あり） | 変えない。返事が残っていることを報告に出す |
+| まだ進めていない返事がある（`repliedAt > handledAt`） | 変えない。返事が残っていることを報告に出す |
 | 上のどれでもない | 列か `ask` が変わるときは今の状態に合わせて聞き方を書き直す。どちらも変わらなければ変わった欄だけ反映する |
 
 - **WAITING と ON HOLD の照合**: `source` にかかわらず WAITING の全項目と `pending --plan` の `waiting` を確かめる。
   - 対象の PR・課題に新しい人のレビューやコメント、CI 失敗、またはレビュー依頼先の欠落があれば、`hold: false` にして TODO に移し何が起きたかを `ask` に書く（bot が自動で始めるレビュー待ちは依頼先欠落としない）。
   - 対象の PR・課題がマージまたはクローズされていれば、紐づく Issue に残作業が無いことを確かめて DONE（別 PR で続けるかを聞くなら TODO）に移す。連絡ツールの既存項目は検索期間を過ぎただけでは消さず、元のスレッドで返信・完了を確かめたときだけ DONE に移す。
-  - `waitFor` の日付を過ぎた項目は結果を確認して DONE か次の待ち先・TODO に更新する。参照先ボード項目が DONE・不在になった待ちは依存解消を確認して進める。`session_...` 待ちは稼働中なら WAITING を保ち、完了・停止なら結果を確認して TODO か DONE に移す。
-  - 14 日以上経過した長期保留の ON HOLD 項目は `hold: false` で TODO に戻して再開か見送りかを聞く（ON HOLD 継続中のセッションは勝手にアーカイブしない）。
-  - `subscribe_pr_activity` が使える窓口では人の動きを待つ WAITING の PR を購読し（閉じた PR は `unsubscribe_pr_activity` で外す）、動かす日時が決まっている待ちには `create_trigger`（または `send_later`）を置いてよい。
+  - `waitFor` の日付を過ぎた項目は結果を確認して DONE か次の待ち先・TODO に更新する。参照先ボード項目が DONE・不在になった待ちは依存解消を確認して進める。作業セッション待ちの項目（`waiting` の「セッション状態の確認が必要な待ちの項目」に `updatedAt` つきで出る）は、下層環境で稼働中と確認できる間は WAITING を保ち、完了・異常終了しているとき（または一覧手段が無く元の置き場の PR・ブランチ・Issue と `updatedAt` からの経過で動きが止まっているとき）は結果を確認して TODO（再開・やり直しを聞く場合を含む）か DONE に移す。
+  - 14 日以上経過した長期保留の ON HOLD 項目は `hold: false` で TODO に戻して再開か見送りかを聞く。
 - **HTML 同期と書き込み**:
   1. `yt.py board html-status --board <書き出したフォルダ>` の出力が空でなければ、`boardStore` でない Artifact 環境では既存の `boardUrl` を `out_dir` 付きで view したうえで同梱 `skills/board/assets/board.html` で capabilities `{"db": {}, "user": {}, "room": {}}` のまま in-place `update` し、次の `board receipt` に `--html-synced` を付ける。
   2. 集めた開いている対象（Issue キー、`owner/repo#番号`、PR や連絡ツールの URL）を 1 行 1 件でファイルに書き出し、`yt.py check missing --board <書き出したフォルダ> --changes <変更 JSON> --receipt <今回のレシート JSON> --expected-sources <設定された発生源のカンマ区切り> --targets <集めた対象のファイル>`（メモがあれば `--notes <フォルダ>`）で載せ漏れと未確認の発生源を確かめ、漏れがあれば同じ変更 JSON に足す。
   3. `yt.py board writes --board <書き出したフォルダ> --changes <変更 JSON> --out <scratchpad>/writes-<時刻>`、`yt.py board receipt --board <書き出したフォルダ> --sources <レシート JSON> [--html-synced] --out <同じフォルダ>`、および退避がある回は下の `yt.py board archive` の出力を 1 つの配列につないで `write_db`（`db_op: "batch"`）に 1 回で渡す。
 
-## DONE の退避と子セッションのアーカイブ
+## DONE の退避
 
-- **前日以前の DONE 項目の退避**:
-  1. `yt.py board archive --board <書き出したフォルダ> [--changes <変更 JSON>] [--active-ids <開いている対象のファイル>] [--keep-user-done] [--verified-closed <ファイル>] --candidates` を実行する（「整理して」単体回や取得失敗ソースがある回は `--keep-user-done` を付ける）。出力が空なら退避は行わない。
-  2. 候補 ID が出た回だけ、その ID についてのみ `collection: "archive"` から既存の退避文書があるかを確かめ（Artifact では `db_op: "get"`、`boardStore` では `board export --collection archive`）、あったものだけ `<scratchpad>/existing-archive/<ID>.json` に置く。
-  3. `--candidates` を外した同じ引数に `[--existing-archive <scratchpad>/existing-archive] --out <writes と同じフォルダ>` を付けて `yt.py board archive` を実行し、`set`（`archive`）と `delete`（`items`）のバッチを得る。
-- **完了した子セッションのアーカイブ**: `archive_session` が使える環境では、対象項目が ON HOLD ではなく DONE（または対象 PR・Issue が完了し残作業なし）で、作業中でも確認待ちでもないと確かめたリンク済み作業セッションだけを `archive_session` でアーカイブし、名前を報告に書く（`delete_session` は行わない）。
+1. `yt.py board archive --board <書き出したフォルダ> [--changes <変更 JSON>] [--active-ids <開いている対象のファイル>] [--keep-user-done] [--verified-closed <ファイル>] --candidates` を実行する（「整理して」単体回や取得失敗ソースがある回は `--keep-user-done` を付ける）。出力が空なら退避は行わない。
+2. 候補 ID が出た回だけ、その ID についてのみ `collection: "archive"` から既存の退避文書があるかを確かめ（Artifact では `db_op: "get"`、`boardStore` では `board export --collection archive`）、あったものだけ `<scratchpad>/existing-archive/<ID>.json` に置く。
+3. `--candidates` を外した同じ引数に `[--existing-archive <scratchpad>/existing-archive] --out <writes と同じフォルダ>` を付けて `yt.py board archive` を実行し、`set`（`archive`）と `delete`（`items`）のバッチを得る。
 
 ## 報告
 
@@ -72,7 +69,7 @@
 <今日の予定（時刻順）、進行中の Issue>
 
 ## 変わったこと
-<この回でボードに足した項目、列を移した項目、DONE にした項目（例: `[#12](https://claude.ai/code/artifact/<ボードの ID>#12) PR #34 のマージ` → DONE）。自分の PR の CI の失敗・approve・コメント、担当 Issue のステータス変化>
+<この回でボードに足した項目、列を移した項目、DONE にした項目（例: `[#12](http://127.0.0.1:8787/#12) PR #34 のマージ` → DONE）。自分の PR の CI の失敗・approve・コメント、担当 Issue のステータス変化>
 <あなたの確認を待っているもの: N 件、最も古いものは D 日前>
 
 ## AI に任せられる作業
