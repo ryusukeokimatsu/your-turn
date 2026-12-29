@@ -240,4 +240,37 @@ check "v5.0.3: 未対応 db_op (str_replace)・handledAt 巻き戻し・未処�
   "$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v503-state" run "$Req_STR_REP")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v503-state" run "$Req_ROLLBACK_HND")")|$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v503-state" run "$Req_SWAP_STATE")")" \
   "deny|deny|deny"
 
+# --- v12.0.0: PreToolUse 通過後に write_db が失敗した場合でも .handled.json が先行更新されず未処理返事保護が維持される ---
+mkdir -p "$WORK/v12-board/items" "$WORK/v12-state"
+cat >"$WORK/v12-board/items/item-70.json" <<'EOF'
+{"column":"you","ask":"やる？","choices":["やる","やめる"],"reply":"やる","repliedAt":"2026-12-20T01:00:00Z","handledAt":""}
+EOF
+BOARD_GUARD_STATE_DIR="$WORK/v12-state" python3 -B "$YT" board waiting --board "$WORK/v12-board" >/dev/null
+Req_HND_PASS="$(call s70 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"item-70",data:{column:"done",ask:"完了",handledAt:"2026-12-20T01:00:00Z"}}')")"
+# write_db が実際には反映されず再度 read_db（board waiting）が旧状態を読んだ想定で再同期し、handledAt 無しの ask 上書きが deny され続けることを確認
+pass1="$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v12-state" run "$Req_HND_PASS")")"
+BOARD_GUARD_STATE_DIR="$WORK/v12-state" python3 -B "$YT" board waiting --board "$WORK/v12-board" >/dev/null
+Req_OVERWRITE_NO_HND="$(call s70 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"item-70",data:{ask:"無断上書き",handledAt:""}}')")"
+deny2="$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v12-state" run "$Req_OVERWRITE_NO_HND")")"
+check "v12.0.0: PreToolUse で .handled.json を先行更新せず、実 DB 未反映なら未処理返事の上書きを deny し続ける" "${pass1}|${deny2}" "none|deny"
+
+# 再オープン直後の古い退避 delete 拒否、退避後の同 ID 再作成
+cat >"$WORK/v12-board/items/done-reopen.json" <<'EOF'
+{"column":"done","ask":"旧完了","repliedAt":"2026-12-10T01:00:00Z","handledAt":"2026-12-10T01:00:00Z"}
+EOF
+BOARD_GUARD_STATE_DIR="$WORK/v12-state" python3 -B "$YT" board waiting --board "$WORK/v12-board" >/dev/null
+Req_REOPEN="$(call s71 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"done-reopen",data:{column:"you",ask:"再開した？",choices:["はい"],rank:1,rankReason:"r",handledAt:"2026-12-10T01:00:00Z"}}')")"
+Req_STALE_DEL="$(call s71 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"delete",collection:"items",doc_id:"done-reopen"}')")"
+reopen_dec="$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v12-state" run "$Req_REOPEN")")"
+del_after_reopen="$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v12-state" run "$Req_STALE_DEL")")"
+# 退避後に同 ID で返事なしの新規項目として再作成された書き出しを読んだあとは handledAt: "" で ask 更新できる
+cat >"$WORK/v12-board/items/done-reopen.json" <<'EOF'
+{"column":"you","ask":"再作成","choices":["A"],"handledAt":""}
+EOF
+BOARD_GUARD_STATE_DIR="$WORK/v12-state" python3 -B "$YT" board waiting --board "$WORK/v12-board" >/dev/null
+Req_RECREATED_UPD="$(call s71 "$(jq -nc --arg u "$BOARD" '{action:"write_db",url:$u,db_op:"update",collection:"items",doc_id:"done-reopen",data:{ask:"再作成後の更新",handledAt:""}}')")"
+recreated_dec="$(decision "$(BOARD_GUARD_STATE_DIR="$WORK/v12-state" run "$Req_RECREATED_UPD")")"
+check "v12.0.0: 再オープン直後の古い delete 拒否・退避後の同 ID 再作成が成立する" \
+  "${reopen_dec}|${del_after_reopen}|${recreated_dec}" "none|deny|none"
+
 exit "$FAILED"

@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import time
+import urllib.parse
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from yt.config import board_claims_cache_path, board_handled_cache_path, board_items_cache_path, resolve_board_id
@@ -26,27 +27,19 @@ PR_URL_NUM_RE = re.compile(r"/pull/([1-9][0-9]*)(?:$|[/?#])")
 
 SKEW_SECONDS = 120
 FORBIDDEN_USER_FIELDS = ("reply", "replyNote", "repliedAt", "replies", "replyId", "undoneReplies", "userAfter", "userMovedAt", "sentAt", "sentRepliedAt")
+_ID_BODY = r"[^\s/()（）「」『』、。,:：;；\"']+"
 BOARD_TODO_ID_RE = re.compile(
-    r"(?<![A-Za-z0-9_-])(?:pr|issue|slack|chatwork|discord|teams|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
+    rf"(?<![A-Za-z0-9_./-])(?:(?:pr|issue|note|chat|msg|task|doc|item)-{_ID_BODY}|[a-z][a-z0-9]*-[^\s/()（）「」『』、。,:：;；\"']*[0-9A-Z\u3000-\u9fff][^\s/()（）「」『』、。,:：;；\"']*)(?!/)"
 )
 WAIT_TARGET_RE = re.compile(
-    r"https?://|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+|(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#[0-9]+(?:[^A-Za-z0-9]|$)|session_[A-Za-z0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}"
-    r"|(?<![A-Za-z0-9_-])(?:pr|issue|slack|chatwork|discord|teams|note|chat)-[^\s/()（）「」『』、。,:：;；\"']+"
+    r"https?://|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+|(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#[0-9]+(?:[^A-Za-z0-9]|$)|session_[A-Za-z0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}|"
+    + BOARD_TODO_ID_RE.pattern
 )
 USER_WAIT_RE = re.compile(
     r"(?:あなた|ユーザー|本人)(?:が|の(?:判断|回答|返事|承認|確認|操作|入力|レビュー)|からの(?:判断|回答|返事|承認|確認|連絡)|を待|[にへ](?:聞|確認)|自身を待)"
     r"|[Tt]he user(?:'s)?\s+(?:reply|decision|approval|confirm|input|review|action)"
     r"|[Yy]ou(?:r)?\s+(?:reply|decision|approval|input|review|action)"
 )
-# 文面を送る承認を求める ask。未処理の返事が残るあいだ、承認された文面（detail）の書き換えも止めるために使う
-POST_ASK_RE = re.compile(
-    r"(投稿して|送信して|返信して|送って|(レビュー|コメント|文面|案内文)を?(出す|投稿|送信|返信)"
-    r"|Slack.*(投稿|送信|返信)|Chatwork.*(投稿|送信|返信)"
-    r"|[Pp]ost (this|the|a|comment|review|message)"
-    r"|[Ss]end (this|the|a|message|reply)"
-    r"|[Ss]ubmit.*(comment|review|message))"
-)
-BOT_REPLY_ASK_RE = re.compile(r"bot[の\s]*(?:コメント|指摘).*対応")
 
 
 def _save_json_quietly(path: str, data: Any) -> None:
@@ -163,39 +156,30 @@ def _save_handled_watermarks(wm: Dict[str, str], board_id: str = "") -> None:
     _save_json_quietly(p, wm)
 
 
-_SPECIFIC_GH_REL_URL_RE = re.compile(r"^https://github\.com/([^/\s?#]+)/([^/\s?#]+)/releases/tag/([^\s?#]+)", re.I)
-_SPECIFIC_GH_URL_RE = re.compile(
-    r"^https://github\.com/([^/\s?#]+)/([^/\s?#]+)/(pull|issues|discussions|commit|actions/runs)/([^/\s?#]+)",
-    re.I,
-)
-_SPECIFIC_SLACK_MSG_RE = re.compile(r"^(https://[A-Za-z0-9.-]+\.slack\.com/archives/[A-Za-z0-9]+/p\d+)", re.I)
-_SPECIFIC_TRACKER_RE = re.compile(r"^(https://[^\s?#]+/(?:pull|pulls|issue|issues|document|project|merge_requests|browse)/[^/\s?#]+)", re.I)
-
-
 def specific_target_url(raw_url: Any) -> str:
-    """個別対象（PR・Issue・課題管理票・Slack メッセージ等）を指す URL を正規化して返す。リポや Team 等のコンテナ URL は空文字。"""
+    """個別対象を指す URL を正規化して返す。リポジトリや組織トップ等の浅いコンテナ URL は空文字。"""
     if not isinstance(raw_url, str) or not raw_url.strip():
         return ""
-    no_frag = re.split(r"#(?!!)", raw_url.strip(), maxsplit=1)[0]
-    u_base, sep, q_part = no_frag.partition("?")
-    u = u_base.rstrip("/") + (sep + q_part if sep else "")
-    m_rel = _SPECIFIC_GH_REL_URL_RE.match(u)
-    if m_rel:
-        return f"https://github.com/{m_rel.group(1).lower()}/{m_rel.group(2).lower()}/releases/tag/{m_rel.group(3)}"
-    m_gh = _SPECIFIC_GH_URL_RE.match(u)
-    if m_gh:
-        return f"https://github.com/{m_gh.group(1).lower()}/{m_gh.group(2).lower()}/{m_gh.group(3).lower()}/{m_gh.group(4)}"
-    m_sl = _SPECIFIC_SLACK_MSG_RE.match(u)
-    if m_sl:
-        q = ""
-        m_th = re.search(r"[?&](thread_ts=[0-9.]+)", u)
-        if m_th:
-            q = "?" + m_th.group(1)
-        return m_sl.group(1).lower() + q
-    m_tr = _SPECIFIC_TRACKER_RE.match(u)
-    if m_tr:
-        return m_tr.group(1).lower()
-    return ""
+    hb_base, hash_sep, frag = raw_url.strip().partition("#")
+    keep_frag = bool(hash_sep and frag.startswith("!"))
+    try:
+        parts = urllib.parse.urlsplit(hb_base)
+    except ValueError:
+        return ""
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        return ""
+    segs = [s for s in parts.path.split("/") if s]
+    has_id_seg = len(segs) == 2 and bool(re.search(r"\d", segs[-1]))
+    if len(segs) < 3 and not has_id_seg and not keep_frag:
+        return ""
+    norm_segs = [s.lower() for s in segs[:2]] + segs[2:] if len(segs) >= 3 else segs
+    norm_path = ("/" + "/".join(norm_segs)) if norm_segs else ("/" if keep_frag and parts.path.startswith("/") else "")
+    base = f"{parts.scheme.lower()}://{parts.netloc.lower()}{norm_path}"
+    if parts.query:
+        base += f"?{parts.query}"
+    if keep_frag:
+        base += f"#{frag}"
+    return base
 
 
 def _valid_pos_no(v: Any) -> bool:
@@ -270,20 +254,24 @@ def _save_board_snapshot_unlocked(
         if _valid_pos_no(v.get("no")):
             export_last = max(export_last, int(v["no"]))
         nh = str(v.get("handledAt") or "").strip()
+        has_replies = bool(str(v.get("repliedAt") or "").strip()) or bool(v.get("replies"))
         wh = wm.get(sk, "")
-        if nh and (not wh or iso_gt(nh, wh)):
+        if not _from_guard and not nh and not has_replies and wh:
+            wm.pop(sk, None)
+            wm_changed = True
+            wh = ""
+        if not _from_guard and nh and (not wh or iso_gt(nh, wh)):
             wm[sk] = nh
             wm_changed = True
-        elif wh and (not nh or iso_gt(wh, nh)):
+        elif not _from_guard and wh and (not nh or iso_gt(wh, nh)):
             v = dict(v, handledAt=wh)
         clean[sk] = v
-    if wm_changed:
+    if not _from_guard and wm_changed:
         _save_handled_watermarks(wm, bid)
     if not _from_guard:
         cur_claims = _load_claims(bid)
         claimed_at = float(cur_claims.get("claimedAt") or 0.0)
         is_post_claim_export = export_mtime > 0.0 and claimed_at > 0.0 and export_mtime > (claimed_at + 0.05)
-        # 並行する別サブエージェントの write_db で項番が先に進んでいる場合は、予約前に書いた古い書き出しでスナップショットや予約台帳を巻き戻さない（write_db 失敗後に新しく read_db した書き出しは再同期する）
         if int(cur_claims.get("lastNo") or 0) > export_last and not is_post_claim_export and os.path.isfile(snap_path):
             return
         nos_map: Dict[str, str] = {}
@@ -339,19 +327,17 @@ def load_board_snapshot_for_guard(board_id: str = "") -> Optional[Dict[str, Dict
 
 
 def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = "") -> Tuple[Optional[Dict[str, Dict[str, Any]]], Dict[str, str]]:
+    """PreToolUse 通過時点で並行競合予約（claims）を更新する。永続 handledAt 水位は実際の read_db 書き出し読込時のみ進める。"""
     bid = (board_id or resolve_board_id()).strip()
     if not bid:
         return None, {}
     cur = load_board_snapshot_for_guard(bid)
-    wm = _load_handled_watermarks(bid)
     claims = _load_claims(bid)
     has_seq = any(str(e.get("doc_id") or "") == "_seq" for e in docs)
     track_claims = bool(cur is not None or has_seq or claims["lastNo"] > 0 or claims["nos"] or claims["urls"] or claims["sessions"])
     claims_changed = False
-    wm_changed = False
+    snap_changed = False
     touched: Dict[str, Dict[str, Any]] = {}
-    touched_hnd: Dict[str, str] = {}
-    cur_changed = False
     for entry in docs:
         doc_id = str(entry.get("doc_id") or "").strip()
         if not doc_id:
@@ -368,10 +354,7 @@ def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = 
         if entry.get("op") == "delete":
             if cur is not None and doc_id in cur:
                 cur.pop(doc_id, None)
-                cur_changed = True
-            if doc_id in wm:
-                wm.pop(doc_id, None)
-                wm_changed = True
+                snap_changed = True
             if track_claims:
                 for mp in (claims["urls"], claims["sessions"]):
                     for mk in [k for k, v in mp.items() if v == doc_id]:
@@ -409,31 +392,19 @@ def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = 
                     if ts:
                         claims["sessions"][ts] = doc_id
                     claims_changed = True
-        if entry.get("op") == "set":
-            if doc_id in wm:
-                wm.pop(doc_id, None)
-                wm_changed = True
-            continue
-        # PreToolUse 時点で set を cur に入れると通信失敗時の再試行が「既存項目への set」で止まるため、update と handledAt 水位のみ記録する
-        hnd_s = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
-        if entry.get("op") == "update" and hnd_s:
-            prev_h = wm.get(doc_id, "")
-            if not prev_h or iso_gt(hnd_s, prev_h):
-                wm[doc_id] = hnd_s
-                wm_changed = True
-            touched_hnd[doc_id] = wm.get(doc_id, hnd_s)
-        if entry.get("op") == "update" and cur is not None and doc_id in cur:
-            cur[doc_id] = apply_update_patch(cur.get(doc_id), d)
-            touched[doc_id] = cur[doc_id]
-            cur_changed = True
-    if wm_changed:
-        _save_handled_watermarks(wm, bid)
+        if cur is not None and entry.get("op") == "update" and doc_id in cur:
+            prev_hnd = str(cur[doc_id].get("handledAt") or "")
+            merged_doc = apply_update_patch(cur.get(doc_id), d)
+            merged_doc["handledAt"] = prev_hnd
+            cur[doc_id] = merged_doc
+            touched[doc_id] = merged_doc
+            snap_changed = True
+    if cur is not None and snap_changed:
+        _save_board_snapshot_unlocked(cur, bid, _from_guard=True)
     if track_claims and claims_changed:
         claims["claimedAt"] = time.time()
         _save_claims(claims, bid)
-    if cur is not None and cur_changed:
-        save_board_snapshot_for_guard(cur, bid, _from_guard=True)
-    return (touched or None), touched_hnd
+    return (touched or None), {}
 
 
 def _is_valid_mark_sent(
@@ -669,26 +640,22 @@ def validate_write_docs(
             old_rep_s = str(old_item.get("repliedAt") or "").strip()
             old_hnd_s = str(old_item.get("handledAt") or "").strip()
             if old_rep_s and (not old_hnd_s or iso_gt(old_rep_s, old_hnd_s)):
-                old_ask_s = old_item.get("ask")
                 old_det_s = str(old_item.get("detail") or "")
-                old_is_ext_post = (
-                    "\n---" in old_det_s
-                    or (
-                        isinstance(old_ask_s, str)
-                        and bool(POST_ASK_RE.search(old_ask_s))
-                        and not bool(BOT_REPLY_ASK_RE.search(old_ask_s))
-                    )
+                old_has_draft = old_det_s.startswith("---") or "\n---" in old_det_s
+                g_keys: Tuple[str, ...] = (
+                    ("column", "ask", "choices", "detail", "url", "state")
+                    if old_has_draft
+                    else ("column", "ask", "choices", "url", "state")
                 )
-                g_keys = (
-                    ("column", "ask", "choices", "detail", "url", "state", "diffSha256")
-                    if old_is_ext_post
-                    else ("column", "ask", "choices", "url", "state", "diffSha256")
-                )
+                strict_g_keys: Tuple[str, ...] = ("detail", "url", "state") if old_has_draft else ("url", "state")
+                if old_item.get("choiceWork"):
+                    g_keys = g_keys + ("choiceWork", "work")
+                    strict_g_keys = strict_g_keys + ("choiceWork", "work")
                 changed_protected_q = any(k in d and d[k] != old_item.get(k) for k in g_keys)
-                strict_g_keys = ("detail", "url", "state", "diffSha256") if old_is_ext_post else ("url", "state", "diffSha256")
                 changed_strict_q = any(k in d and d[k] != old_item.get(k) for k in strict_g_keys)
+                moving_to_done = d.get("column") == "done" and (old_item.get("column") or "you") != "done"
                 new_hnd_s = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
-                if old_is_ext_post or changed_strict_q:
+                if old_has_draft or changed_strict_q or moving_to_done:
                     hnd_ok = bool(new_hnd_s) and iso_ge(new_hnd_s, old_rep_s)
                 else:
                     hnd_ok = bool(new_hnd_s) and (not old_hnd_s or iso_gt(new_hnd_s, old_hnd_s))
@@ -754,7 +721,7 @@ def validate_write_docs(
                 if not isinstance(wf, str) or not WAIT_TARGET_RE.search(wf):
                     wf_disp = "" if wf is None else str(wf)
                     problems.append(
-                        f"- {doc_id}: waitFor に読み直せる対象が無い（{wf_disp}）。待つ PR・Issue の URL か ID、作業のセッションの ID、会議などの日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く。レビューを待つなら、PR に依頼先が入っていることを確かめる（board の「項目の書き方」）"
+                        f"- {doc_id}: waitFor に読み直せる対象が無い（{wf_disp}）。待つ対象の URL か ID、作業のセッションの ID、会議などの日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く（board の「項目の書き方」）"
                     )
                 elif USER_WAIT_RE.search(wf) and not BOARD_TODO_ID_RE.search(wf):
                     problems.append(

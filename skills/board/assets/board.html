@@ -136,7 +136,7 @@ body.dragging .drop.over{border-color:var(--you)}
 </style>
 <main>
 <header>
-  <h1>YOUR TURN!!! <span id="ver" class="ver">v11.0.0</span></h1>
+  <h1>YOUR TURN!!! <span id="ver" class="ver">v12.0.0</span></h1>
   <div class="hdr-right"><span id="status" role="status">Loading...</span><button type="button" id="help-toggle" aria-expanded="false" aria-controls="help-drawer">Help</button></div>
 </header>
 <aside id="help-drawer" class="help-drawer" aria-label="Board help" hidden>
@@ -167,11 +167,10 @@ body.dragging .drop.over{border-color:var(--you)}
   //   choices: 選べる答え（文字列の配列）。recommendedChoice: おすすめの答え（choices の 1 つ）。
   //   stopReason: 止めた理由の区分（"irreversible" | "external" | "policy" | "scope" | "routine"）。
   //   choiceWork: 選ぶと作業のセッションで進める選択肢と、そのセッションに渡す手順の名前（{"<選択肢>": "<手順の名前>"}。名前は改行の無い 1 行で、渡す手順が無ければ空文字）。ページは使わない。
-  //   state: 項目を書いたときの対象の版。PR は「40 桁の head コミット SHA:base のブランチ名:draft か ready」（あわせて headRefOid・baseRefName・diffSha256 も可）、
-  //          Issue は updatedAt、Slack は問いかけの発言の ts。
+  //   state: 項目を書いたときの対象の版（コミット SHA・更新日時・発言 ID など）。
   //   waitFor: 待ちの項目で、待つ対象（URL、Issue の ID、セッションの ID、日付）と、それに何が起きたら動かすか。
   //   hold: TODO の項目を ON HOLD に出すときは true。ユーザーも画面で切り替える（ドラッグか、ボタン）。
-  //   rank: TODO の中のおすすめの順番（数。小さいほど上）。付け方は board スキルの playbooks/collect/rank.md。付けない項目は、順番のある項目のあとに updatedAt の新しい順で出す。
+  //   rank: TODO の中のおすすめの順番（数。小さいほど上）。付け方は board スキルの playbooks/collect.md。付けない項目は、順番のある項目のあとに updatedAt の新しい順で出す。
   //   rankReason: その順番にした理由を、どの事実で上にしたかで 1 行（改行なし）。することの下に薄く出す。
   //   source: 集める手順で作った項目では "board"。ほかの手順とセッションが作った項目では入れない。session: 作業のセッションが自分の仕事について聞く項目では、そのセッションの ID（返事はそのセッションが読む）。doneBy: ユーザーの返事で済みにした項目では "user"。
   //   userAction: ユーザー自身が行う操作を 1 文で。ページは使わない。
@@ -180,7 +179,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //   no: 項番（1 からの整数）。窓口の board writes だけが、新しい項目と、項番の無い項目にだけ振り、項目が消えるまで変えない（作業のセッションは書かない）。振った最後の番号は文書 _seq の lastNo に残し、消えた項目の番号は使い直さない。
   //       行の頭に「#<項番>」で出す。ページを URL の #<項番>（または #<項目の ID>）で開くと、その項目の区分と行を開いて、そこまで送る。
   //   forwardedAt: 返事を作業のセッションへ送った時刻（変更に forwarded: true を入れると、そのときの repliedAt を写す）。forwardedAt が repliedAt 以降のあいだは「Dispatched」と出す（配送した返事を進めたあとに askVersion が変わった項目は除く）。
-  //   askVersion: 聞き方（detail・choices）の版。ページは、返事を保存する直前に版が変わっていないかを確かめ、replies にも写す。
+  //   askVersion: 聞き方（ask・detail・choices）の版。ページは、返事を保存する直前に版が変わっていないかを確かめ、replies にも写す。
   //   holdAt: ON HOLD にした時刻。ページで出し入れしたときはページが書く。
   // ユーザーが画面で書く欄（Claude は書かない。書くと scripts/yt.py hook board-guard が止める）:
   //   reply: 選んだ答え。replyNote: 補足。repliedAt: 返事を保存した日時。replyId: 返事ごとの一意 ID。これらは最新の返事である。Claude が進めた返事（handledAt が repliedAt 以降）は、返事の欄に出さない。WAITING・DONE の行の見出しには、進めた返事のうち最新のもの（選んだ答えと、補足の先頭 80 字）を「You replied …」として出す。返事の保存では updatedAt を変えない（並び順を動かさないため）。
@@ -189,7 +188,7 @@ body.dragging .drop.over{border-color:var(--you)}
   //             すぐ上に置いた項目が TODO に出ていないときは使わず、Claude の順番に戻す。並べ替えでは、動かした項目に書く。動かした項目を
   //             すぐ上に置いていた項目には、動かす前のすぐ上の項目を書き直す（いっしょに動かないため）。並べ替えでは updatedAt を変えない。
   //             「Use Claude's order」で、全部の項目の 2 つを空（null）に戻す。Claude は書かない。
-  //   replies: 返事の履歴 [{replyId, askVersion, repliedAt, reply, replyNote, state, diffSha256, detail, choices, links, recommendedChoice, stopReason}]。保存のたびに末尾に足し、上書きしない。state・detail・choices 等は、返事をしたときの項目の値である
+  //   replies: 返事の履歴 [{replyId, askVersion, repliedAt, reply, replyNote, state, detail, choices, links, recommendedChoice, stopReason}]。保存のたびに末尾に足し、上書きしない。state・detail・choices 等は、返事をしたときの項目の値である
   //            （項目の detail と choices は列を移すと書き換わるので、そのとき出ていたおすすめと選べる答えは、ここにだけ残る。retro が読む）。
   //   返事を取り消すと、replies から取り消した返事を外し、undoneReplies [{replyId, repliedAt}] に記録する。進めていない返事が残れば、その最新を reply・replyNote・repliedAt・replyId に戻す。
   //   残らなければ、reply と replyNote と replyId を空にし、repliedAt を handledAt（無ければ空）にそろえる。
@@ -990,7 +989,7 @@ body.dragging .drop.over{border-color:var(--you)}
   var CLOSE_LABELS = {"やらない": "Won't do", "済んだ": "Already done"};
   function history(d){ return Array.isArray(d.replies) ? d.replies : []; }
   // 下書きは、書き始めたときの問い（askKey）を覚えておく。保存の前に、問いが変わっていないかを比べるため。
-  function askKey(d){ return [colOf(d), d.askVersion || "", d.ask || "", d.waitFor || "", d.state || "", d.diffSha256 || ""].join("\u0001"); }
+  function askKey(d){ return [colOf(d), d.askVersion || "", d.ask || "", d.waitFor || "", d.state || ""].join("\u0001"); }
   // 手で触った下書きは、Undo reply が残したものでも、ふつうの書きかけとして扱う（undoTo・undoFrom を外す）。
   function draftFor(id, d){ var x = drafts[id] = drafts[id] || {}; if(!x.base) x.base = askKey(d); delete x.undoTo; delete x.undoFrom; return x; }
   function makeReplyId(){
@@ -1006,7 +1005,7 @@ body.dragging .drop.over{border-color:var(--you)}
     // 開いたあとに列・問い・対象版・別タブでの返事保存が変わっていたら上書き保存しない。
     var stale = colOf(cur) !== colOf(d) || String(cur.askVersion || "") !== String(d.askVersion || "")
       || String(cur.ask || "") !== String(d.ask || "")
-      || String(cur.state || "") !== String(d.state || "") || String(cur.diffSha256 || "") !== String(d.diffSha256 || "")
+      || String(cur.state || "") !== String(d.state || "")
       || String(cur.repliedAt || "") !== String(d.repliedAt || "")
       || (colOf(d) === "waiting" && String(cur.waitFor || "") !== String(d.waitFor || ""));
     if(stale){
@@ -1021,7 +1020,7 @@ body.dragging .drop.over{border-color:var(--you)}
     if(!reply && CLOSE_WORDS.indexOf(bare) >= 0){ reply = bare; note = ""; }
     if(colOf(cur) === "waiting" && CLOSE_WORDS.indexOf(reply) < 0) reply = "";
     var entry = {replyId: rid, askVersion: cur.askVersion || "", repliedAt: at, reply: reply, replyNote: note,
-      state: cur.state || "", diffSha256: cur.diffSha256 || "", detail: cur.detail || "",
+      state: cur.state || "", detail: cur.detail || "",
       choices: Array.isArray(cur.choices) ? cur.choices : [],
       links: Array.isArray(cur.links) ? cur.links : [],
       recommendedChoice: cur.recommendedChoice || "",

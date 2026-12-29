@@ -2,6 +2,20 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。7.x 以前の版は GitHub Releases を参照してください。
 
+## [12.0.0] - 2026-12-29
+
+### 破壊的変更（外部サービス知識と会話検閲フックを本体から分離）
+- **Python コアから特定の外部サービス連携（`packs.github`・`yt.py github`）を外しました**（`scripts/yt/`・`skills/setup/SKILL.md`・`docs/configuration.md`）。`your-turn` 本体の必須ツールは `python3`（3.9 以上）だけになり、どのリポジトリ・課題管理・連絡ツール・予定表を読むかはすべて `~/.your-turn/config/profile.md` の `## 集める所` と接続済みの MCP・CLI で決めます。
+  - `yt.py github inspect-pr` と、`yt.py board writes`・`board pending`・`check missing` 内部からの `gh` 自動呼び出しは無くなります。`yt.py check missing` は、集めた対象の一覧ファイル（`--targets` または `--issues`）と手元のメモ（`--notes`）と収集レシート（`--receipt`）をローカルで突き合わせます。
+  - `config.json` に残っている `packs` キーは無視され、`yt.py setup check` が `[WARN]` で知らせます。
+- **会話の文末を正規表現で検査していた `stop-check` フックを廃止しました**（`hooks/hooks.json`・`docs/threat-model.md`）。同梱フックは `session-start`（運用プロフィールと止まる条件の場所の注入）と `board-guard`（ボードの返事欄・項番・対象重複・待ち先の保護）の 2 本になります。
+- **`skills/board/` の外部サービス別・細切れの手順ファイルを `playbooks/collect.md`・`playbooks/answer.md`・`SKILL.md` に統合しました**（`skills/board/`）。
+
+### 修正・改善
+- **`yt.py board archive` で再オープン後の項目を退避するとき、旧世代の返事欄（`repliedAt` 等）がトップレベルに転写されて `board apply` が止まる不具合を修正しました**（`scripts/yt/board_archive.py`）。返事の履歴（`replies`・`undoneReplies`）は今までどおり統合されます。
+- **`board-guard` が `PreToolUse` の時点で永続の `handledAt` 水位を更新していた問題を修正しました**（`scripts/yt/board_guard.py`）。書き込みが失敗したときでも未処理の返事の保護が失われません。
+- **`askVersion` の算出に `ask` を含め、列を DONE に移すときは `session` と `userAction` を自動で空にするようにしました**（`scripts/yt/decisions.py`・`scripts/yt/board.py`）。
+
 ## [11.0.0] - 2026-12-29
 
 ### 破壊的変更（`profile.md` を 2 節にする）

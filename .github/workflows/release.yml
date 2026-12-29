@@ -90,10 +90,7 @@ jobs:
 
       - name: Verify
         if: steps.state.outputs.state != 'other'
-        run: |
-          bash tests/plugin.test.sh
-          bash tools/check-skills.sh
-          python3 tools/check-third-party-notices.py
+        run: bash tests/test.sh
 
       - name: Extract release notes from CHANGELOG
         if: steps.state.outputs.state != 'other'
