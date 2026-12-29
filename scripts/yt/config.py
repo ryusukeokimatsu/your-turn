@@ -1,4 +1,4 @@
-"""設定ファイル・状態ディレクトリ・パック有効状態・ボード ID の解決（Python 3.9+ 互換）。"""
+"""設定ファイル・状態ディレクトリ・ボード ID の解決（Python 3.9+ 互換）。"""
 import json
 import os
 import re
@@ -57,23 +57,6 @@ def load_config(config_file: Optional[str] = None) -> Optional[Dict[str, Any]]:
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
-
-
-def pack_explicit(name: str, config_file: Optional[str] = None) -> Optional[bool]:
-    """config.json の packs.<name> が真偽値で明示されていればその値を、未指定・不正なら None を返す。"""
-    cfg = load_config(config_file)
-    if not cfg:
-        return None
-    packs = cfg.get("packs")
-    if isinstance(packs, dict) and isinstance(packs.get(name), bool):
-        return packs[name]
-    return None
-
-
-def pack_enabled(name: str, default: bool = True, config_file: Optional[str] = None) -> bool:
-    """config.json の packs.<name>（真偽値）を読む。未指定・解釈不能時は default を返す。"""
-    explicit = pack_explicit(name, config_file=config_file)
-    return default if explicit is None else explicit
 
 
 STOP_SECTION = "止まる所"

@@ -8,14 +8,14 @@
 
 1. 進めている途中の返事があれば、進め終えるか、ボードの項目の `detail` に途中までを書く。済ませた操作（作った Issue や PR、送ったメッセージ）は、リンクを添えて「済ませたこと: 」で書く（`handledAt` は、進め終えた返事の `repliedAt` までにする）。
 2. 作業のセッションから届いた報告のうち、判断を求めていて、まだボードに載せていないものを、TODO に載せる。新しい窓口は、古い窓口の最後の返答より前の報告を読まないため。
-3. 会話で決まり、まだ置き場に残していないことを、[../references/records.md](../references/records.md)（`profile.md` に別指定があればそちら）に従って残す。窓口の会話は、新しい窓口に渡らない。
+3. 会話で決まり、まだ置き場に残していないことを、[../SKILL.md](../SKILL.md) の「決めたことを残す先」（`profile.md` に別指定があればそちら）に従って残す。窓口の会話は、新しい窓口に渡らない。
 4. 自分が見張っているもの（`subscribe_pr_activity` で購読した PR と、`create_trigger`・`send_later` で置いた起動。起動は `list_triggers` で読む）の一覧を作り、PR の購読を `unsubscribe_pr_activity` で外し、起動を `delete_trigger` で消す。PR の動きは 1 つのセッションにしか届かないので、外さないと新しい窓口に届かない。外してから新しい窓口が購読するまでの動きは、新しい窓口が購読のあとに行う集める回の、WAITING の読み直しで拾う。
 5. 引き継ぐ一覧（`get_session` で確かめたこのセッションのリモート ID［`session_...` などの `list_events`・`send_message` が受け付ける ID。ローカルの UUID ではない］、見張りの一覧、まだ進めていない返事のある項目）を返答に書く。ユーザーに、新しいセッションで「窓口を引き継いで <このセッションの ID>」と言うよう伝える。
 
 ## 新しい窓口がすること
 
 1. ユーザーが渡した古い窓口のリモートセッション ID（`session_...` 等。ローカル UUID しか分からないときは `list_sessions` から対応するリモート ID を特定する）で、`list_events` から古い窓口の最後の返答を読み、引き継ぐ一覧を得る。ID が無ければ、ユーザーに聞く。
-2. `get_session` で読んだ自分のリモート ID を `python3 -B <プラグインのルート>/scripts/yt.py board hub set <ID>` で記録する（[../SKILL.md](../SKILL.md) の「窓口の決まり」）。一覧にある PR を `subscribe_pr_activity` で購読し、起動を、宛先をこのセッションにして置き直す（[../references/watch.md](../references/watch.md)）。
+2. `get_session` で読んだ自分のリモート ID を `python3 -B <プラグインのルート>/scripts/yt.py board hub set <ID>` で記録する（[../SKILL.md](../SKILL.md) の「窓口の決まり」）。一覧にある PR を `subscribe_pr_activity` で購読し、起動を、宛先をこのセッションにして置き直す（[collect.md](collect.md) の「WAITING と ON HOLD の照合」）。
 3. 作業のセッションに、これからの報告の宛先がこのセッションであることを `send_message` で伝える。文は `python3 -B <プラグインのルート>/scripts/yt.py board brief retarget --hub <get_session で読んだ ID>` で出し（記録した ID と違えば止まる）、そのまま送る（窓口の ID を手で写さない。報告を送り直すときに最新状態を読み直すことも、この文に入っている）。
 4. 集めて載せる手順（[collect.md](collect.md)）を 1 回行う。ボード、リポジトリ、課題の置き場、メモから、仕事の状態を読み直す。購読と宛先を先に移してから読むので、引き継ぎのあいだの PR の動きと報告も、この読み直しで拾える。
 5. 古い窓口の一覧にある、まだ進めていない返事は、ユーザーがもう一度「答えた」と言うのを待たずに、[../SKILL.md](../SKILL.md) の「返事を任せる」で進める。項目の `detail` に「済ませたこと: 」があれば、そこに書かれた操作はしない。

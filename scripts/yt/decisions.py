@@ -21,13 +21,16 @@ def is_excluded_reply(r: Optional[Dict[str, Any]]) -> bool:
     return str((r or {}).get("reply") or "").strip().lower() in EXCLUDED_REPLIES
 
 
-def compute_ask_version(detail: Any, choices: Optional[List[Any]] = None) -> str:
-    """質問内容（detail / choices）から決定的な短い版ハッシュ（12桁）を算出する。"""
+def compute_ask_version(detail: Any, choices: Optional[List[Any]] = None, ask: Any = "") -> str:
+    """質問内容（ask / detail / choices）から決定的な短い版ハッシュ（12桁）を算出する。"""
+    a_norm = str(ask or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     d_norm = str(detail or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     c_norm = [str(c) for c in (choices or []) if isinstance(c, str) and c]
-    if not d_norm and not c_norm:
+    if not a_norm and not d_norm and not c_norm:
         return ""
     payload: Dict[str, Any] = {"detail": d_norm, "choices": c_norm}
+    if a_norm:
+        payload["ask"] = a_norm
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
@@ -108,10 +111,11 @@ def doc_replies(doc_id: Any, data: Any) -> List[Dict[str, Any]]:
         )
         ask_ver = _clean_str(h.get("askVersion")).strip() if keep_snapshot else ""
         if not ask_ver and (in_history or unmoved_single) and (detail or choices):
-            ask_ver = compute_ask_version(detail, choices)
-        same_current_ask = unmoved_single or bool(
-            ask_ver and ask_ver == compute_ask_version(str(data.get("detail") or ""), data.get("choices") or [])
+            ask_ver = compute_ask_version(detail, choices, _clean_str(data.get("ask")) if not in_history else "")
+        cur_item_av = _clean_str(data.get("askVersion")).strip() or compute_ask_version(
+            str(data.get("detail") or ""), data.get("choices") or [], str(data.get("ask") or "")
         )
+        same_current_ask = unmoved_single or bool(ask_ver and ask_ver == cur_item_av)
         stop_reason = _clean_str(h.get("stopReason")).strip() if keep_snapshot else ""
         if not stop_reason and same_current_ask:
             stop_reason = _clean_str(data.get("stopReason")).strip()
@@ -293,10 +297,11 @@ def _capture_board_snapshots(board_dirs: List[str], snaps: Dict[str, Dict[str, A
                 continue
             detail = str(data.get("detail") or "")
             choices = [c for c in (data.get("choices") or []) if isinstance(c, str) and c]
-            if not detail and not choices:
+            ask_s = str(data.get("ask") or "")
+            if not detail and not choices and not ask_s:
                 continue
             rec_guess = resolve_recommendation(choices, data.get("recommendedChoice"))
-            ask_ver = str(data.get("askVersion") or "").strip() or compute_ask_version(detail, choices)
+            ask_ver = str(data.get("askVersion") or "").strip() or compute_ask_version(detail, choices, ask_s)
             stop_reason = str(data.get("stopReason") or "").strip()
             raw_links = data.get("links") if isinstance(data.get("links"), list) else []
             snap_links = [

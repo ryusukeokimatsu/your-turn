@@ -68,7 +68,7 @@
 ### 一覧の前提
 
 - ボード外の記録は、ボードの返事の件数と一覧に混ぜず、別の一覧（`nonBoard`）に出します。
-- フックが止めた件数を数えるのは、`--signal stop-log:<hook>` で登録し、停止ログ（`~/.your-turn/state/stop-log.jsonl`）に記録を書くフックです。同梱の `board-guard` と `stop-check` は自動で書きます。停止ログを読めないときは `unknown` と出し、0 件とは扱いません。
+- フックが止めた件数を数えるのは、`--signal stop-log:<hook>` で登録し、停止ログ（`~/.your-turn/state/stop-log.jsonl`）に記録を書くフックです。同梱の `board-guard` は自動で書きます。停止ログを読めないときは `unknown` と出し、0 件とは扱いません。
 
 ## データの形
 

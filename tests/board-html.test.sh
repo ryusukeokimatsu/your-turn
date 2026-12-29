@@ -1013,6 +1013,11 @@ run_js_suite() {
       ran_done=1
       continue
     fi
+    if [ "$st" != "OK" ]; then
+      printf 'FAIL %s: %s (status=%s)\n  want: %s\n  got:  %s\n' "$label" "$name" "$st" "$want" "$got"
+      FAILED=1
+      continue
+    fi
     check "${label}: ${name}" "$got" "$want"
   done <<<"$out"
   check "${label}: JS テストスイートが最後まで完走した" "$ran_done" "1"

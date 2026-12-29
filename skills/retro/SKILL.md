@@ -16,7 +16,7 @@ license: MIT
    - 前回文書があればその日から、無ければ開始日を聞く。「メモの置き場」がフォルダ指定なら未処理の仕組み直し案も読む。
 
 2. **材料を集める。** 生の会話を含む出力先は **リポジトリ外の一時フォルダ** に置く。
-   - ボードがあれば `read_db`（`out_dir` に一時フォルダを指定）で `items` と `archive` を書き出す。
+   - ボードがあれば、`config.json` に `boardStore` がある環境では `yt.py board export`（`items` と `--collection archive` を別フォルダへ）、それ以外では `read_db`（`out_dir` に一時フォルダを指定）で `items` と `archive` を書き出す。
    - `yt.py retro insights --since <始める日>`（ボード書き出しがあれば `--board <一時フォルダ>` を付与し、前回カーソル以降のみを見るときは `--since` の代わりに `--since-cursor` を使う）を実行し、判断履歴（`~/.your-turn/state/decisions-YYYY-MM.jsonl`）から、修正して採用・別案・補足メモ付きの返事の一覧、ボード外の記録の一覧、台帳（`watches`）を取得する。
    - `yt.py retro messages --since <始める日> --out <一時フォルダ>/messages.jsonl` を実行し、期間内に人が打った発言の一覧を取得する。
    - `messages.jsonl` から人の注意発言・複数往復で合意した設計判断・自律実行の失敗・メモの学び候補（`Accepted` / `Rejected` / `Backlog`）を拾う。
@@ -35,7 +35,7 @@ license: MIT
      1. **対象リポジトリや開発組織の構造・型・CI・Rulesets・Environments・lint・`CODEOWNERS` への PR**
      2. **テスト、または Claude Code の `permissions` / `autoMode` / 個人フック**
      3. **機械化できない判断だけ文書**
-   - 追加したガードレールや文書ルールは `yt.py retro watch add --id <ID> --label <説明>`（同梱の `board-guard`・`stop-check` と、止めた記録を `~/.your-turn/state/stop-log.jsonl` に追記するフックは `--signal stop-log:<hook>`、追記しないフックとそれ以外は既定の `manual`、`--target <置き場>` 付き）で台帳に登録する。過去実例で失敗を検証してから入れ、一時例外には理由・期限（`YYYY-MM-DD`）・人の承認を必須として `waitFor` に期限を置く。
+   - 追加したガードレールや文書ルールは `yt.py retro watch add --id <ID> --label <説明>`（同梱の `board-guard` と、止めた記録を `~/.your-turn/state/stop-log.jsonl` に追記するフックは `--signal stop-log:<hook>`、追記しないフックとそれ以外は既定の `manual`、`--target <置き場>` 付き）で台帳に登録する。過去実例で失敗を検証してから入れ、一時例外には理由・期限（`YYYY-MM-DD`）・人の承認を必須として `waitFor` に期限を置く。
    - 発火ゼロのフック・陳腐化したガードレール・不要文書は、足す案より先に外す・まとめる案を出す。
    - 承認境界を広げる案には、その操作の `failed_autonomy` が 0 件であることと、失敗を検出する方法（CI・テスト・lint など）を添える。人が直した返事の件数は参考として添え、率にはしない。承認された案は、`profile.md` の `## 止まる所` に、`- 聞かずに進める: <操作と範囲>` の 1 行として書く。
 

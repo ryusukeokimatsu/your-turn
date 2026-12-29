@@ -41,7 +41,7 @@ PY
 
 check "yt.py --version が plugin.json の版番号を返す" \
   "$(python3 -B "$YT" --version)" \
-  "your-turn 11.0.0"
+  "your-turn 12.0.0"
 
 cat >"$WORK/board/pr-o-r-1.json" <<'EOF'
 {
@@ -744,5 +744,24 @@ check "v7.0.0: 初回同期前に Undo された返事も tombstone 保存され
 
 v7_missing_board_rc="$(python3 -B "$YT" retro insights --board "$WORK/no-such-board-dir" --state-dir "$V7_UNDO_STATE" >/dev/null 2>&1; echo "$?")"
 check "v7.0.0: 存在しない --board は rc=2 で拒否する" "$v7_missing_board_rc" "2"
+
+# --- v12.0.0 回帰: STOP_LOG_FILE 未設定時の --state-dir/stop-log.jsonl 参照、ask のみの変更での askVersion 変化 ---
+V12_STATE="$WORK/v12-state"
+mkdir -p "$V12_STATE"
+python3 -B "$YT" retro watch add --state-dir "$V12_STATE" --id w-statedir-bg --label "state-dir 既定ログ" --signal "stop-log:board-guard" --since 2026-12-20 >/dev/null
+echo '{"ts":"2026-12-20T05:00:00Z","hook":"your-turn:board-guard","decision":"deny","reason":"blocked"}' >"$V12_STATE/stop-log.jsonl"
+v12_watch="$(env -u STOP_LOG_FILE python3 -B "$YT" retro insights --state-dir "$V12_STATE" --now 2026-12-21T00:00:00Z --json -)"
+check "v12.0.0: STOP_LOG_FILE 未指定時は --state-dir の stop-log.jsonl から発火件数を集計する" \
+  "$(jq -r '.watches[0] | "\(.fireCount)|\(.zeroFire)"' <<<"$v12_watch")" "1|false"
+
+av_diff="$(PYTHONPATH="$ROOT/scripts" python3 -B - <<'PY'
+from yt.decisions import compute_ask_version
+a1 = compute_ask_version("同じ detail", ["はい", "いいえ"], "質問 A ですか？")
+a2 = compute_ask_version("同じ detail", ["はい", "いいえ"], "質問 B ですか？")
+a0 = compute_ask_version("同じ detail", ["はい", "いいえ"])
+print("diff" if (a1 != a2 and a1 != a0) else "same")
+PY
+)"
+check "v12.0.0: ask だけが変わったときも askVersion が更新される" "$av_diff" "diff"
 
 exit "$FAILED"

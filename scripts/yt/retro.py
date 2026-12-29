@@ -25,7 +25,7 @@ from yt.stop_log import summarize_stop_log
 from yt.util import iso_ge, iso_gt, iso_max, parse_iso_utc, parse_tz_arg, save_json_atomic
 
 STOP_LOG_SIGNAL_RE = re.compile(r"^stop-log:([A-Za-z0-9._:-]+)$")
-BUILTIN_STOP_LOG_HOOKS = ("board-guard", "stop-check")
+BUILTIN_STOP_LOG_HOOKS = ("board-guard",)
 
 
 def _normalize_stop_log_hook(hk_name: str) -> str:
@@ -305,7 +305,12 @@ def main_insights(argv: Optional[List[str]] = None) -> int:
     if synced_count is not None:
         res["synced"] = synced_count
     raw_watches = state.get("watches") if isinstance(state.get("watches"), list) else []
-    res["watches"] = evaluate_watches(raw_watches, now_dt=now_dt if args.now is not None else None)
+    eff_stop_log = "" if os.environ.get("STOP_LOG_FILE") else os.path.join(sdir, "stop-log.jsonl")
+    res["watches"] = evaluate_watches(
+        raw_watches,
+        now_dt=now_dt if args.now is not None else None,
+        stop_log_path=eff_stop_log,
+    )
 
     if args.json_out and args.json_out != "-":
         try:

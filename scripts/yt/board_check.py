@@ -1,38 +1,20 @@
 #!/usr/bin/env python3
-"""YOUR TURN!!! の項目を、元の置き場と突き合わせる。board の集める手順から呼ぶ。
+"""YOUR TURN!!! の項目を、収集した対象一覧・手元のメモ・収集レシートとローカルで突き合わせる。
 
 使い方:
-  yt check missing --board <フォルダ> [--issues <ファイル>] [--notes <フォルダ> ...]
-      ボードのどの項目にも載っていない対象を挙げる。対象は、メモの「次にすること」の付いていない項目、
-      担当 Issue（Linear または GitHub Issues）、自分の開いている PR、レビューを頼まれた開いている PR である。
-      集めた担当 Issue は --issues のファイルに 1 行 1 件で、行の頭に Issue の ID
-      （例: "ABC-123 題名" または "owner/repo#42 題名"）を書いて渡す。渡さなければ Issue は見ない。
+  yt check missing --board <フォルダ> [--targets <ファイル>] [--notes <フォルダ> ...] [--changes <変更 JSON>] [--receipt <レシート JSON>] [--expected-sources <カンマ区切り>]
+      集めた対象（--targets または --issues の 1 行 1 件ファイル、先頭トークンが URL または ID）、
+      メモの「次にすること」（Next actions）の未完了チェック項目、および収集レシートの未確認発生源のうち、
+      ボード（--changes 重ね合わせ後）のどの項目にも載っていないものを挙げる。
 
-待ちの項目の判定（yt board pending --plan の waiting が使う）:
-  woken_sections
-      待ちの項目のうち、待つ対象（url と waitFor、どちらも無ければ links と detail）に書いた PR に、
-      項目の updatedAt より後に、人（bot でも自分でもない人）のレビュー・行コメント・PR コメントが付いたものを挙げる。
+待ちの項目のローカル照合（yt board pending --plan の waiting が使う）:
   done_sections
-      待ちの項目のうち、次のものを挙げる。済んだ待ち・だれも動かない待ちを、AI が覚えていなくても動かせるようにするため。
-      - 待つ対象（url と waitFor）に書いた PR（URL、または PR 文脈での owner/repo#N）がマージされたか、マージされずに閉じたもの。links と detail の PR は見ない
-      - waitFor に書いた日付（YYYY-MM-DD）がすべて今日より前のもの
-      - waitFor が人のレビューを待つのに、項目に書いた開いている PR にレビューの依頼先（人もチームも）が無いもの。
-        bot（CodeRabbit、Copilot など）が自動で始めるレビューを待つ項目は見ない
-      - waitFor が CI を待っており、対象 PR の全チェックが通過したもの
-      - waitFor に書いた別のボード項目 ID が DONE またはアーカイブ済み（ボード不在）のもの
-      - waitFor または session 欄でセッション完了を待っており、MCP での状態確認が必要なもの
-
-<フォルダ> は、Artifact の read_db（collection items）に out_dir を付けて書き出したフォルダである。
-中の .json を 1 件 1 項目として読み、ファイル名を項目の ID とする。
-
-載っているかは、次のとおりに見る。項目の中身は、どの欄に書いたかを問わず、文字列として探す。
-- PR: 項目の ID が pr-<owner>-<リポジトリ名>-<番号>（または pr-<リポジトリ名>-<番号>）か、PR の URL が項目の中にある
-- Issue: 項目の ID が issue-<Issue の ID>（GitHub Issues は issue-<owner>-<repo>-<番号>）か、Issue の ID が項目の中にある
-- メモ: 同じ文書の項目（ID が note-<文書の名前> で始まるか、項目の中に <文書の名前>.md がある）があるか、
-  メモの行に書いた項目の ID か Issue の ID が、ボードにある。文書の中のどの行の項目かまでは見ない
-  （メモの項目は、文書ごとに 1 件にまとめることがあるため）
-
-GitHub は gh で読む。読めなかったものは「取得できなかったもの」に出し、止まらない。
+      ボード JSON だけで決定的に分かる待ち・保留の変化を挙げる:
+      - waitFor に書いた日付（YYYY-MM-DD）がすべて今日より前の WAITING 項目
+      - waitFor に書いた別のボード項目 ID が DONE またはアーカイブ済み（ボード不在）の WAITING 項目
+      - waitFor または session 欄でセッション完了を待っており状態確認が必要な WAITING 項目
+      - 保留開始から 14 日以上経過した長期保留の ON HOLD 項目
+      - セッションが紐づいており状態確認が必要な ON HOLD 項目
 """
 import argparse
 import datetime
@@ -42,46 +24,20 @@ import os
 import re
 import sys
 
-from yt.board_guard import apply_update_patch
+from yt.board_guard import BOARD_TODO_ID_RE, apply_update_patch, specific_target_url
 from yt.util import iter_board_docs, parse_iso
 
-PR_URL = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/pull/(\d+)")
-GH_ISSUE_URL = re.compile(r"https://github\.com/([^/\s\"]+)/([^/\s\"]+)/issues/(\d+)")
-UNAMBIG_PR_DOC_ID = re.compile(r"^pr-([A-Za-z0-9_.]+)-([A-Za-z0-9_.]+)-(\d+)$")
-UNAMBIG_ISSUE_DOC_ID = re.compile(r"^issue-([A-Za-z0-9_.]+)-([A-Za-z0-9_.]+)-(\d+)$")
 DATE = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
-REVIEW_WAIT = re.compile(r"レビュー|review|approve|承認", re.I)
-HUMAN_REVIEW = re.compile(r"人の\s*(?:レビュー|承認)|human\s*(?:review|approval)", re.I)
-# bot が自動で始めるレビュー。依頼先は要らない
-BOT_REVIEW = re.compile(
-    r"(?:coderabbit(?:\[bot\])?|copilot(?:\[bot\])?|(?:^|[^A-Za-z])bot)\s*(?:の\s*)?(?:自動\s*)?(?:レビュー|review|承認|approve)",
-    re.I,
-)
-LINEAR_ID = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
-GH_ISSUE_ID = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#\d+(?![A-Za-z0-9])")
-PR_SLUG_REF = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9_.-]+)#(\d+)(?![A-Za-z0-9])")
-PR_CONTEXT_RE = re.compile(r"(?:^|[^A-Za-z])(?:PR|pull|merge|review|approve|CI)(?:$|[^A-Za-z])|マージ|レビュー|承認", re.I)
-CI_WAIT = re.compile(r"(?:^|[^A-Za-z])CI(?:$|[^A-Za-z])|必須チェック|ステータスチェック|gh\s+pr\s+checks", re.I)
-BOARD_ITEM_ID = re.compile(r"(?<![^\s,、。()（）「」『』\[\]\"'`])((?:pr|issue|chat|note|slack|chatwork|discord|teams)-[^\s,、。()（）「」『』\[\]\"'`]+)")
+TRACKER_ID = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)")
+REPO_NUM_ID = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9_.-]+)#(\d+)(?![A-Za-z0-9])")
+BOARD_ITEM_ID = re.compile(r"(?<![^\s,、。()（）「」『』\[\]\"'`])(" + BOARD_TODO_ID_RE.pattern + r")(?![^\s,、。()（）「」『』\[\]\"'`])")
 SESSION_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(session_[A-Za-z0-9_-]+)(?![A-Za-z0-9_-])")
 SESSION_WAIT_RE = re.compile(r"セッション|session", re.I)
-# ON HOLD のまま、この日数を過ぎた項目を見直しの対象に挙げる
 HOLD_STALE_DAYS = 14
 
 
-def canonical_source_key(name):
-    s = re.sub(r"\s+", " ", str(name or "").strip().lower())
-    if s in ("github", "gh") or s.startswith("github "):
-        return "github"
-    if s in ("google calendar", "gcal", "calendar", "カレンダー"):
-        return "calendar"
-    if s.startswith("linear"):
-        return "linear"
-    if s.startswith("slack"):
-        return "slack"
-    if s.startswith("chatwork"):
-        return "chatwork"
-    return s
+def canonical_source_key(name: str) -> str:
+    return re.sub(r"\s+", " ", str(name or "").strip().lower())
 
 
 def load_board(folder):
@@ -105,31 +61,40 @@ def on_board(board, item_ids, needle_re):
     return any(i in item_ids or needle_re.search(text) for i, (_, text) in board.items())
 
 
-def pr_on_board(board, url):
-    owner, repo, num = PR_URL.match(url).groups()
-    return on_board(
-        board,
-        {f"pr-{owner}-{repo}-{num}", f"pr-{repo}-{num}"},
-        re.compile(re.escape(url) + r"(?!\d)"),
-    )
-
-
-def issue_on_board(board, issue_id):
-    if "#" in issue_id:
-        owner_repo, num = issue_id.split("#", 1)
-        owner, repo = owner_repo.split("/", 1)
-        url = f"https://github.com/{owner}/{repo}/issues/{num}"
-        ids = {f"issue-{owner}-{repo}-{num}", f"issue-{repo}-{num}"}
+def target_on_board(board, token: str) -> bool:
+    """URL・owner/repo#N・課題キー・項目 ID のいずれかの先頭トークンがボード上に載っているかを判定する。"""
+    s = (token or "").strip()
+    if not s:
+        return True
+    if s in board:
+        return True
+    if re.match(r"^https?://", s, re.I):
+        tu = specific_target_url(s)
+        cand_ids = set()
+        m_url = re.match(r"^https?://[^/\s?#]+/([^/\s?#]+)/([^/\s?#]+)/(?:pull|pulls|issues?|merge_requests)/(\d+)(?:$|[/?#])", s, re.I)
+        if m_url:
+            o, r, num = m_url.groups()
+            cand_ids.update({f"pr-{o}-{r}-{num}", f"pr-{r}-{num}", f"issue-{o}-{r}-{num}", f"issue-{r}-{num}"})
+        needle = re.compile(re.escape(s.rstrip("/")) + r"(?![A-Za-z0-9_/-])")
+        if on_board(board, cand_ids, needle):
+            return True
+        if tu and any(specific_target_url(it.get("url")) == tu for it, _ in board.values()):
+            return True
+        return False
+    m_repo = REPO_NUM_ID.fullmatch(s)
+    if m_repo:
+        owner, repo, num = m_repo.groups()
+        ids = {f"issue-{owner}-{repo}-{num}", f"pr-{owner}-{repo}-{num}"}
         needle = re.compile(
-            r"(?:(?<![A-Za-z0-9_./-])" + re.escape(issue_id) + r"(?![A-Za-z0-9])|"
-            + re.escape(url) + r"(?!\d))"
+            r"(?:(?<![A-Za-z0-9_./-])" + re.escape(s) + r"(?![A-Za-z0-9])|"
+            r"/" + re.escape(owner) + r"/" + re.escape(repo) + r"/(?:issues?|pulls?|merge_requests)/" + re.escape(num) + r"(?!\d))"
         )
         return on_board(board, ids, needle)
-    return on_board(board, {f"issue-{issue_id}"}, re.compile(r"(?<![A-Za-z0-9])" + re.escape(issue_id) + r"(?!\d)"))
+    return on_board(board, {s, f"issue-{s}"}, re.compile(r"(?<![A-Za-z0-9])" + re.escape(s) + r"(?!\d)"))
 
 
-def extract_issue_ids(text):
-    return LINEAR_ID.findall(text) + GH_ISSUE_ID.findall(text)
+def extract_issue_ids(text: str):
+    return TRACKER_ID.findall(text) + [f"{m.group(1)}/{m.group(2)}#{m.group(3)}" for m in REPO_NUM_ID.finditer(text)]
 
 
 def unchecked_notes(folders):
@@ -147,22 +112,22 @@ def unchecked_notes(folders):
             except OSError:
                 continue
             inside = False
-            for n, line in enumerate(lines, 1):
+            for idx, line in enumerate(lines, 1):
                 if re.match(r"#+\s", line):
                     inside = re.match(r"#+\s*(?:次にすること|Next actions?)\s*$", line, re.I) is not None
                     continue
                 m = re.match(r"\s*[-*]\s+\[ \]\s+(.*)", line)
                 if inside and m:
-                    yield path, n, m.group(1).strip()
+                    yield path, idx + 1, m.group(1).strip()
 
 
 def note_on_board(board, path, text):
     stem = os.path.splitext(os.path.basename(path))[0]
     if any(i.startswith(f"note-{stem}") or f"{stem}.md" in t for i, (_, t) in board.items()):
         return True
-    if any(re.search(r"(?<![\w-])" + re.escape(i) + r"(?![\w-])", text) for i in board):
+    if any(re.search(r"(?<![A-Za-z0-9_-])" + re.escape(i) + r"(?![A-Za-z0-9_-])", text) for i in board):
         return True
-    return any(issue_on_board(board, x) for x in extract_issue_ids(text))
+    return any(target_on_board(board, x) for x in extract_issue_ids(text))
 
 
 def _overlay_changes(board, changes_path):
@@ -233,42 +198,30 @@ def _load_receipt_override(receipt_path):
     sys.exit("レシート JSON の形式が不正です（sources 配列または board receipt 出力を指定してください）")
 
 
-def missing(args, github_provider=None):
+def missing(args):
     board = _overlay_changes(load_board(args.board), getattr(args, "changes", ""))
     found, failed = [], []
 
-    if github_provider is not None:
-        for label, flag in (("自分の開いている PR", "--author=@me"), ("レビューを頼まれた PR", "--review-requested=@me")):
-            prs = github_provider.open_prs(flag)
-            if prs is None:
-                failed.append(label)
-                continue
-            for pr in prs:
-                if PR_URL.match(pr["url"]) and not pr_on_board(board, pr["url"]):
-                    found.append(f"- {label}: {pr['url']} {pr['title']}")
-
-    issue_file = args.issues
-    if issue_file:
+    target_files = getattr(args, "targets", None) or []
+    if not target_files:
+        failed.append("対象一覧（--targets が無いので見ていない）")
+    for tfile in target_files:
         try:
-            with open(issue_file, encoding="utf-8") as f:
+            with open(tfile, encoding="utf-8") as f:
                 for raw in f:
                     line = raw.strip()
-                    if not line:
+                    if not line or line.startswith("#"):
                         continue
                     head = line.split()[0]
-                    m = LINEAR_ID.fullmatch(head) or GH_ISSUE_ID.fullmatch(head)
-                    if m and not issue_on_board(board, m.group(0)):
-                        found.append(f"- 担当 Issue: {line}")
+                    if not target_on_board(board, head):
+                        found.append(f"- 収集対象: {line}")
         except OSError:
-            failed.append(f"Issue（{issue_file} を読めない）")
-    else:
-        failed.append("Issue（--issues が無いので見ていない）")
+            failed.append(f"収集対象（{tfile} を読めない）")
 
     for path, n, text in unchecked_notes(args.notes or []):
         if not note_on_board(board, path, text):
             found.append(f"- メモ: {path}:{n} {text}")
 
-    # W2: 収集レシート（_receipt.json または --receipt）の未確認発生源・期待発生源の欠落を missing として浮上させる
     receipt_override = getattr(args, "receipt", "")
     receipt_doc = _load_receipt_override(receipt_override) if receipt_override else load_receipt(args.board)
     seen_sources = {}
@@ -279,8 +232,11 @@ def missing(args, github_provider=None):
             sname = str(s.get("name") or "").strip()
             if not sname:
                 continue
-            seen_sources[sname.lower()] = s
-            seen_sources[canonical_source_key(sname)] = s
+            canon = canonical_source_key(sname)
+            seen_sources[canon] = s
+            first_word = canon.split(" ", 1)[0]
+            if first_word:
+                seen_sources.setdefault(first_word, s)
             if s.get("status") == "unverified":
                 reason = str(s.get("reason") or "連携切れ・取得失敗").strip()
                 msg = f"未確認の発生源: {sname}（{reason}）"
@@ -289,7 +245,8 @@ def missing(args, github_provider=None):
 
     expected = [x.strip() for x in (args.expected_sources or "").split(",") if x.strip()]
     for exp in expected:
-        if exp.lower() not in seen_sources and canonical_source_key(exp) not in seen_sources:
+        ec = canonical_source_key(exp)
+        if ec not in seen_sources:
             msg = f"未確認の発生源: {exp}（収集レシートに記録なし）"
             found.append(f"- {msg}")
             failed.append(msg)
@@ -298,40 +255,6 @@ def missing(args, github_provider=None):
     print("\n".join(found) if found else "なし")
     print("\n## 取得できなかったもの")
     print("\n".join(f"- {x}" for x in failed) if failed else "なし")
-
-
-def waiting_prs(item, waited_only=False):
-    """待ちの項目に書いた PR（owner、repo、番号）。waited_only なら、待つ対象（url と waitFor）の PR だけにする。
-    links と detail には、参考に入れたマージ済みの PR もあるため。"""
-    keys = ("url", "waitFor") if waited_only else ("url", "detail", "waitFor")
-    texts = [str(item.get(k, "")) for k in keys]
-    if not waited_only:
-        texts += [l if isinstance(l, str) else str((l or {}).get("url", "")) for l in item.get("links") or []]
-    found = {m.groups() for t in texts for m in PR_URL.finditer(t)}
-    if waited_only:
-        wait_text = str(item.get("waitFor", ""))
-        if PR_CONTEXT_RE.search(wait_text):
-            for m in PR_SLUG_REF.finditer(wait_text):
-                found.add(m.groups())
-    return sorted(found)
-
-
-def _primary_hold_prs(item_id, item):
-    found = {m.groups() for m in PR_URL.finditer(str(item.get("url") or ""))}
-    if not found:
-        m = UNAMBIG_PR_DOC_ID.match(item_id)
-        if m:
-            found.add(m.groups())
-    return sorted(found)
-
-
-def _primary_hold_issues(item_id, item):
-    found = {m.groups() for m in GH_ISSUE_URL.finditer(str(item.get("url") or ""))}
-    if not found:
-        m = UNAMBIG_ISSUE_DOC_ID.match(item_id)
-        if m:
-            found.add(m.groups())
-    return sorted(found)
 
 
 def _latest_hold_touch(item):
@@ -344,93 +267,19 @@ def _latest_hold_touch(item):
 
 
 def _hold_start_for_stale(item):
-    """ON HOLD 長期保留の起点時刻。holdAt があれば優先し、未記録の旧項目のみ最終更新にフォールバックする。"""
     dt_hold = parse_iso(item.get("holdAt", ""))
     return dt_hold if dt_hold is not None else _latest_hold_touch(item)
 
 
-def _hold_since_for_woken(item):
-    """ON HOLD 起床判定の基準時刻。holdAt があれば非回答メタ更新（updatedAt）で前倒しして人の動きを取りこぼさないよう max(holdAt, repliedAt, handledAt) を使う。"""
-    dt_hold = parse_iso(item.get("holdAt", ""))
-    if dt_hold is None:
-        return _latest_hold_touch(item)
-    best = dt_hold
-    for k in ("repliedAt", "handledAt"):
-        dt = parse_iso(item.get(k, ""))
-        if dt is not None and dt > best:
-            best = dt
-    return best
-
-
-def woken_sections(board, github_provider=None):
-    """[(見出し, 行の一覧)]。人の動きがあった待ち・ON HOLD の項目と、取得できなかったもの。"""
-    if github_provider is None:
-        return [("人の動きがあった待ちの項目", []), ("人の動きがあった ON HOLD の項目", []), ("取得できなかったもの", [])]
-    me = None
-    found, hold_found, failed, cache, issue_cache = [], [], [], {}, {}
-    for item_id, (item, _) in sorted(board.items()):
-        col = item.get("column") or "you"
-        is_waiting = col == "waiting"
-        is_hold = col == "you" and bool(item.get("hold"))
-        if not is_waiting and not is_hold:
-            continue
-        since = parse_iso(item.get("updatedAt", "")) if is_waiting else _hold_since_for_woken(item)
-        if since is None:
-            failed.append(f"{item_id}（updatedAt を読めない）")
-            continue
-        target_out = found if is_waiting else hold_found
-        hold_issues = _primary_hold_issues(item_id, item) if is_hold else []
-        prs = (waiting_prs(item, waited_only=True) or waiting_prs(item, waited_only=False)) if is_waiting else (
-            _primary_hold_prs(item_id, item) or ([] if hold_issues else waiting_prs(item, waited_only=False))
-        )
-        for owner, repo, num in prs:
-            key = (owner, repo, num)
-            if me is None:
-                me = github_provider.current_login()
-            if key not in cache:
-                cache[key] = github_provider.human_activity(owner, repo, num, me) if me else None
-            events = cache[key]
-            url = f"https://github.com/{owner}/{repo}/pull/{num}"
-            if events is None:
-                failed.append(f"{item_id} の {url}")
-                continue
-            for e in sorted(events, key=lambda e: e["at"]):
-                at = parse_iso(e["at"])
-                if at and at > since:
-                    state = f" {e['state']}" if e["kind"] == "review" else ""
-                    target_out.append(f"- {item_id}: {url} {e['kind']} {e['login']}{state} {e['at']} {e['url']}")
-        if is_hold and hasattr(github_provider, "issue_human_activity"):
-            for owner, repo, num in _primary_hold_issues(item_id, item):
-                ikey = (owner, repo, num)
-                if me is None:
-                    me = github_provider.current_login()
-                if ikey not in issue_cache:
-                    issue_cache[ikey] = github_provider.issue_human_activity(owner, repo, num, me) if me else None
-                ievents = issue_cache[ikey]
-                iurl = f"https://github.com/{owner}/{repo}/issues/{num}"
-                if ievents is None:
-                    failed.append(f"{item_id} の {iurl}")
-                    continue
-                for e in sorted(ievents, key=lambda e: e["at"]):
-                    at = parse_iso(e["at"])
-                    if at and at > since:
-                        target_out.append(f"- {item_id}: {iurl} {e['kind']} {e['login']} {e['at']} {e['url']}")
-
-    if me == "":
-        failed.insert(0, "GitHub のログイン名（gh api user）")
-    return [("人の動きがあった待ちの項目", found), ("人の動きがあった ON HOLD の項目", hold_found), ("取得できなかったもの", failed)]
-
-
-def done_sections(board, today="", github_provider=None):
-    """[(見出し, 行の一覧)]。済んだ待ち・だれも動かない待ち・見直す ON HOLD と、取得できなかったもの。"""
+def done_sections(board, today=""):
+    """[(見出し, 行の一覧)]。ボード JSON だけで決定的に分かる待ち・保留の見直し対象を返す。"""
     today = (today or "").strip() or datetime.date.today().isoformat()
     try:
         today_date = datetime.date.fromisoformat(today)
     except ValueError:
         sys.exit(f"--today は有効な YYYY-MM-DD で指定してください（{today!r}）")
-    found, dated, unassigned, ci_passed, item_done, session_check, failed = [], [], [], [], [], [], []
-    hold_closed, hold_stale, hold_sessions = [], [], []
-    cache, ci_cache, issue_cache = {}, {}, {}
+    dated, item_done, session_check = [], [], []
+    hold_stale, hold_sessions = [], []
     for item_id, (item, _) in sorted(board.items()):
         col = item.get("column") or "you"
         if col == "done":
@@ -447,32 +296,6 @@ def done_sections(board, today="", github_provider=None):
                 h_sids.add(raw_hs)
             if h_sids:
                 hold_sessions.append(f"- {item_id}: {', '.join(sorted(h_sids))}")
-            if github_provider is not None:
-                for owner, repo, num in _primary_hold_prs(item_id, item):
-                    key = (owner, repo, num)
-                    if key not in cache:
-                        cache[key] = github_provider.pull_status(owner, repo, num)
-                    pr = cache[key]
-                    url = f"https://github.com/{owner}/{repo}/pull/{num}"
-                    if pr is None:
-                        failed.append(f"{item_id} の {url}")
-                    elif pr.get("merged_at"):
-                        hold_closed.append(f"- {item_id}: {url} merged {pr['merged_at']}")
-                    elif pr.get("state") == "closed":
-                        hold_closed.append(f"- {item_id}: {url} closed")
-                if hasattr(github_provider, "issue_status"):
-                    for owner, repo, num in _primary_hold_issues(item_id, item):
-                        ikey = (owner, repo, num)
-                        if ikey not in issue_cache:
-                            issue_cache[ikey] = github_provider.issue_status(owner, repo, num)
-                        iss = issue_cache[ikey]
-                        iurl = f"https://github.com/{owner}/{repo}/issues/{num}"
-                        if iss is None:
-                            failed.append(f"{item_id} の {iurl}")
-                        elif iss.get("state") == "closed":
-                            closed_at = str(iss.get("closed_at") or "").strip()
-                            suffix = f" closed {closed_at}" if closed_at else " closed"
-                            hold_closed.append(f"- {item_id}: {iurl}{suffix}")
             continue
         if col != "waiting":
             continue
@@ -480,7 +303,6 @@ def done_sections(board, today="", github_provider=None):
         dates = DATE.findall(wait_for)
         if dates and max(dates) < today:
             dated.append(f"- {item_id}: {max(dates)} を過ぎた（{wait_for}）")
-        # ボード項目 ID 待ち（DONE またはアーカイブ済みでボード不在）
         for ref_id in sorted({m.group(1) for m in BOARD_ITEM_ID.finditer(wait_for)}):
             if ref_id == item_id:
                 continue
@@ -489,65 +311,35 @@ def done_sections(board, today="", github_provider=None):
                 item_done.append(f"- {item_id}: 参照先 {ref_id} がアーカイブ済みまたは不在（{wait_for}）")
             elif (ref_entry[0].get("column") or "you") == "done":
                 item_done.append(f"- {item_id}: 参照先 {ref_id} が DONE（{wait_for}）")
-        # セッション ID 待ち（MCP で状態確認が必要な待ち）
         sess_ids = sorted({m.group(1) for m in SESSION_ID_RE.finditer(wait_for)})
         if sess_ids:
             session_check.append(f"- {item_id}: {', '.join(sess_ids)}（{wait_for}）")
         elif item.get("session") and SESSION_WAIT_RE.search(wait_for):
             session_check.append(f"- {item_id}: {item['session']}（{wait_for}）")
 
-        if github_provider is None:
-            continue
-        for owner, repo, num in waiting_prs(item, waited_only=True):
-            key = (owner, repo, num)
-            if key not in cache:
-                cache[key] = github_provider.pull_status(owner, repo, num)
-            pr = cache[key]
-            url = f"https://github.com/{owner}/{repo}/pull/{num}"
-            if pr is None:
-                failed.append(f"{item_id} の {url}")
-            elif pr.get("merged_at"):
-                found.append(f"- {item_id}: {url} merged {pr['merged_at']}")
-            elif pr.get("state") == "closed":
-                found.append(f"- {item_id}: {url} closed")
-            else:
-                if REVIEW_WAIT.search(wait_for) and (HUMAN_REVIEW.search(wait_for) or not BOT_REVIEW.search(wait_for)) and not pr.get("reviewers"):
-                    unassigned.append(f"- {item_id}: {url} にレビューの依頼先が無い（{wait_for}）")
-                if CI_WAIT.search(wait_for) and hasattr(github_provider, "pull_checks_passed"):
-                    if key not in ci_cache:
-                        ci_cache[key] = github_provider.pull_checks_passed(owner, repo, num)
-                    if ci_cache[key] is True:
-                        ci_passed.append(f"- {item_id}: {url} の CI が通過（{wait_for}）")
-
-    sections = [
-        ("PR が閉じた待ちの項目", found),
+    return [
         ("日付を過ぎた待ちの項目", dated),
-        ("レビューの依頼先が無い待ちの項目", unassigned),
-        ("CI が通った待ちの項目", ci_passed),
         ("参照先の項目が終わった待ちの項目", item_done),
         ("セッション状態の確認が必要な待ちの項目", session_check),
-        ("対象が閉じた ON HOLD の項目", hold_closed),
         ("長期保留（見直し対象）の ON HOLD の項目", hold_stale),
         ("セッション状態の確認が必要な ON HOLD の項目", hold_sessions),
     ]
-    sections.append(("取得できなかったもの", failed))
-    return sections
 
 
-def main(argv=None, github_provider=None) -> int:
+def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="yt check")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("missing")
     m.add_argument("--board", required=True)
     m.add_argument("--changes", default="")
     m.add_argument("--receipt", default="")
-    m.add_argument("--issues")
+    m.add_argument("--targets", "--issues", dest="targets", action="append", default=[], help="収集した対象一覧ファイル（1 行 1 件、先頭が URL または ID。複数指定可）")
     m.add_argument("--notes", action="append")
     m.add_argument("--expected-sources", default="")
     args = p.parse_args(argv)
     if not os.path.isdir(args.board):
         sys.exit(f"ボードのフォルダが無い: {args.board}")
-    missing(args, github_provider=github_provider)
+    missing(args)
     return 0
 
 

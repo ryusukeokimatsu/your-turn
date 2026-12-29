@@ -1,5 +1,5 @@
 {
-  "description": "YOUR TURN!!! session profile pointer, board write guard, and stop check (hub questions asked only in chat)",
+  "description": "YOUR TURN!!! session profile pointer and board write guard",
   "hooks": {
     "SessionStart": [
       {
@@ -22,17 +22,6 @@
             "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook board-guard",
             "timeout": 10,
             "onFailure": "block"
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -B \"${CLAUDE_PLUGIN_ROOT}/scripts/yt.py\" hook stop-check",
-            "timeout": 10
           }
         ]
       }

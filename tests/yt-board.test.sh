@@ -397,39 +397,6 @@ echo '{"issue-APP-42": {"title": "APP-42", "column": "you", "ask": "進める？
 miss_after="$(python3 -B "$YT" check missing --board "$PR_E2E" --changes "$WORK/missing-changes.json" --issues "$WORK/missing-issues.txt" 2>&1)"
 check "P1: check missing --changes は変更 JSON をメモリ上で重ねて掲載済みとみなす" "$miss_after" "APP-42" no
 
-INSPECT_GH_BIN="$WORK/inspect-gh-bin"
-mkdir -p "$INSPECT_GH_BIN"
-cat >"$INSPECT_GH_BIN/gh" <<'EOF'
-#!/bin/bash
-if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$3" = "77" ]; then
-  cat <<'JSON'
-{"number":77,"url":"https://github.com/acme/app/pull/77","title":"Fix parser","state":"OPEN","isDraft":false,"headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseRefName":"main","mergeStateStatus":"CLEAN","reviewDecision":"APPROVED","mergedAt":null,"body":"- [x] unit test\n- [ ] deploy check","statusCheckRollup":[{"name":"ci-unit","conclusion":"SUCCESS"},{"name":"ci-lint","conclusion":"FAILURE"},{"name":"ci-e2e","status":"IN_PROGRESS"}]}
-JSON
-  exit 0
-fi
-if [ "$1" = "pr" ] && [ "$2" = "diff" ] && [ "$3" = "77" ]; then
-  cat <<'DIFF'
-diff --git a/a.txt b/a.txt
-index e69de29..d00491f 100644
---- a/a.txt
-+++ b/a.txt
-@@ -0,0 +1 @@
-+1
-DIFF
-  exit 0
-fi
-exit 1
-EOF
-chmod +x "$INSPECT_GH_BIN/gh"
-
-insp_out="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "https://github.com/acme/app/pull/77")"
-check "P1: github inspect-pr が版・CI 集計・diffSha256 を 1 発で返す" \
-  "$(jq -r '.[0] | "\(.headRefOid)|\(.checks.passed)|\(.checks.failed)|\(.checks.pending)|\(has("patchId"))|\((.diffSha256 | length) == 64)"' <<<"$insp_out")" \
-  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|1|1|1|false|true" yes
-
-insp_bad="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "not-a-pr" 2>&1; echo "exit=$?")"
-check "P1: github inspect-pr は不正参照で終了コード 1 を返す" "$insp_bad" "exit=1" yes
-
 # 必須1: ask 変更で links を引き継ぎ忘れたとき、check missing --changes が CLEAR を再現して脱落 Issue を検出する
 CLEAR_BOARD="$WORK/clear-missing-board"
 mkdir -p "$CLEAR_BOARD"
@@ -440,43 +407,6 @@ printf '%s\n' "APP-99 関連イシュー" >"$WORK/clear-issues.txt"
 echo '{"issue-APP-1": {"ask": "新しい質問", "detail": "新しい本文"}}' >"$WORK/clear-drop-links.json"
 clear_miss="$(python3 -B "$YT" check missing --board "$CLEAR_BOARD" --changes "$WORK/clear-drop-links.json" --issues "$WORK/clear-issues.txt" 2>&1)"
 check "P1: check missing --changes は ask 変更による links CLEAR 脱落を載せ漏れとして検出する" "$clear_miss" "APP-99" yes
-
-# 必須2: 空 diff 時の diffSha256="" と無名失敗チェックの (unnamed) フォールバック
-cat >"$INSPECT_GH_BIN/gh" <<'EOF'
-#!/bin/bash
-if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$3" = "78" ]; then
-  cat <<'JSON'
-{"number":78,"url":"https://github.com/acme/app/pull/78","title":"Mode only","state":"OPEN","isDraft":false,"headRefOid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","baseRefName":"main","mergeStateStatus":"CLEAN","reviewDecision":"","mergedAt":null,"body":"","statusCheckRollup":[{"conclusion":"FAILURE"}]}
-JSON
-  exit 0
-fi
-if [ "$1" = "pr" ] && [ "$2" = "diff" ] && [ "$3" = "78" ]; then
-  exit 0
-fi
-exit 1
-EOF
-chmod +x "$INSPECT_GH_BIN/gh"
-insp_empty="$(PATH="$INSPECT_GH_BIN:$PATH" python3 -B "$YT" github inspect-pr "acme/app#78")"
-check "P1: 空 diff 時は diffSha256 が空でエラーにせず、無名失敗チェックに (unnamed) が入る" \
-  "$(jq -r '.[0] | "\(.diffSha256)|\(has("diffError"))|\(.checks.failedNames[0])"' <<<"$insp_empty")" \
-  "|false|(unnamed)" yes
-
-rollup_res="$(PYTHONPATH="$(dirname "$YT")" python3 -B - <<'PY'
-from yt.packs.github import _summarize_rollup
-rollup = [
-    {"name": "test", "workflowName": "CI", "conclusion": "FAILURE", "startedAt": "2026-12-12T01:00:00Z", "completedAt": "2026-12-12T01:03:00Z"},
-    {"name": "test", "workflowName": "CI", "conclusion": "SUCCESS", "startedAt": "2026-12-12T01:04:00Z", "completedAt": "2026-12-12T01:05:00Z"},
-    {"name": "lint", "workflowName": "CI", "conclusion": "TIMED_OUT", "startedAt": "2026-12-12T01:00:00Z", "completedAt": "2026-12-12T01:02:00Z"},
-    {"name": "e2e", "workflowName": "CI", "conclusion": "FAILURE", "startedAt": "2026-12-12T01:00:00Z", "completedAt": "2026-12-12T01:10:00Z"},
-    {"name": "e2e", "workflowName": "CI", "status": "IN_PROGRESS", "startedAt": "2026-12-12T01:05:00Z"},
-    {"name": "build", "workflowName": "CI", "conclusion": "FAILURE", "startedAt": "2026-12-12T01:00:00Z", "completedAt": "2026-12-12T01:02:00Z"},
-    {"name": "build", "workflowName": "CI", "status": "QUEUED"},
-]
-res = _summarize_rollup(rollup)
-print(f"{res['total']}|{res['passed']}|{res['failed']}|{res['pending']}|{','.join(res['failedNames'])}|{','.join(res['pendingNames'])}")
-PY
-)"
-check "Issue#144: inspect-pr の _summarize_rollup が re-run 重複（SUCCESS/IN_PROGRESS/QUEUED）を最新 1 件へ畳み込む" "$rollup_res" "4|1|1|2|lint|build,e2e" yes
 
 # 推奨1: soft_problems（waitFor 対象欠落）は stderr に事前警告しつつ stdout に ops JSON を返す
 echo '{"pr-100": {"title": "待ち", "column": "waiting", "waitFor": "確認中"}}' >"$WORK/soft-warn.json"
@@ -729,7 +659,7 @@ for i in range(1, 61):
         "detail": det,
         "choices": ch,
         "recommendedChoice": "進める",
-        "askVersion": compute_ask_version(det, ch),
+        "askVersion": compute_ask_version(det, ch, f"項目 {i} を進めるか"),
         "rank": i,
         "rankReason": f"優先度 {i}",
         "no": i,
@@ -1662,37 +1592,31 @@ check "#313: DONE に移す writes は列を DONE にする" "$rd_out" '"column"
 ms_lock_err="$(python3 -B "$YT" board mark-sent --board "$MS_DIR" --now "$ms_now" 2>&1 >/dev/null)"
 check "#294: mark-sent はロックの時刻を標準エラーに出す（窓口が依頼文に写す）" "$ms_lock_err" "ロックの時刻: $ms_now" yes
 
-# --- #296: PR の項目の state の head が SHA でなければ、board writes が PR の今の版で埋める ---
-S296_BIN="$WORK/s296-bin"
-mkdir -p "$S296_BIN"
-cat >"$S296_BIN/gh" <<'EOF'
-#!/bin/bash
-if [ "$1" = "api" ] && [ "$2" = "repos/acme/app/pulls/50" ]; then
-  echo "0123456789abcdef0123456789abcdef01234567:main:draft"
-  exit 0
-fi
-exit 1
-EOF
-chmod +x "$S296_BIN/gh"
-S296="$WORK/s296-board"
-mkdir -p "$S296"
-echo '{"title":"PR 50","column":"you","ask":"マージするか","choices":["マージする"],"url":"https://github.com/acme/app/pull/50","state":"0000000000000000000000000000000000000000:main:ready","handledAt":"","no":1}' >"$S296/pr-acme-app-50.json"
-echo '{"title":"PR 51","column":"you","ask":"マージするか","choices":["マージする"],"url":"https://github.com/acme/app/pull/51","state":"","handledAt":"","no":2}' >"$S296/pr-acme-app-51.json"
-echo '{"title":"Issue 9","column":"you","ask":"始めるか","choices":["始める"],"url":"https://github.com/acme/app/issues/9","state":"","handledAt":"","no":3}' >"$S296/issue-acme-app-9.json"
-s296_fill="$(PATH="$S296_BIN:$PATH" python3 -B "$YT" board writes --board "$S296" --changes - 2>/dev/null <<<'{"pr-acme-app-50": {"state": "feature-x:main:draft"}}')"
-check "#296: ブランチ名の state は PR の今の版（head の SHA）に置き換える" \
-  "$(jq -r '.[] | select(.doc_id=="pr-acme-app-50") | .data.state' <<<"$s296_fill")" "0123456789abcdef0123456789abcdef01234567:main:draft" yes
-s296_fail="$(PATH="$S296_BIN:$PATH" python3 -B "$YT" board writes --board "$S296" --changes - 2>&1 <<<'{"pr-acme-app-51": {"state": "feature-y:main:ready"}}'; echo "rc=$?")"
-check "#296: 版を取れないときは、gh pr view で読み直して書く直し方を添えて止める" "$s296_fail" "--json headRefOid,baseRefName,isDraft で読み、state を" yes
-check "#296: 版を取れないときは書き込みを出さない" "$s296_fail" "rc=1" yes
-s296_sha="$(PATH="$S296_BIN:$PATH" python3 -B "$YT" board writes --board "$S296" --changes - 2>/dev/null <<<'{"pr-acme-app-51": {"state": "fedcba9876543210fedcba9876543210fedcba98:main:ready"}}')"
-check "#296: SHA の state は gh を呼ばずに今までどおり通す" \
-  "$(jq -r '.[] | select(.doc_id=="pr-acme-app-51") | .data.state' <<<"$s296_sha")" "fedcba9876543210fedcba9876543210fedcba98:main:ready" yes
-s296_issue="$(PATH="$S296_BIN:$PATH" python3 -B "$YT" board writes --board "$S296" --changes - 2>/dev/null <<<'{"issue-acme-app-9": {"state": "open"}}')"
-check "#296: PR ではない項目の state は今までどおり通す" \
-  "$(jq -r '.[] | select(.doc_id=="issue-acme-app-9") | .data.state' <<<"$s296_issue")" "open" yes
 SKILLS_DIR="$(cd "$(dirname "$0")/../skills/board" && pwd)"
 hub_manual="$(grep -n 'get_session で確かめた窓口\|窓口: <このセッションのリモート ID\|get_session で読む）>' "$SKILLS_DIR/SKILL.md" "$SKILLS_DIR/playbooks/answer.md" "$SKILLS_DIR/playbooks/dispatch.md" "$SKILLS_DIR/playbooks/switch.md")"
 check "#295: 連絡文の窓口 ID を手で書く手順が board の文書に残っていない" "${hub_manual:-none}" "none" yes
+
+# --- v12.0.0 回帰: DONE 移行時の session・userAction クリア、再オープン項目の 2 回目 archive -> board apply 非デッドロック ---
+SCLR="$WORK/sclr-board"; mkdir -p "$SCLR/items"
+echo '{"title":"T","column":"you","session":"session_old_1","userAction":"端末で実行","ask":"やる？","choices":["やる"],"handledAt":"","updatedAt":"2026-12-20T00:00:00Z"}' >"$SCLR/items/x-1.json"
+sclr_wait="$(python3 -B "$YT" board writes --board "$SCLR" --changes - 2>/dev/null <<<'{"x-1":{"column":"waiting","waitFor":"2026-12-30 の確認"}}')"
+check "v12.0.0: you -> waiting 移行では session を維持し userAction をクリアする" \
+  "$(jq -r '.[0].data | "\(.session // "KEEP")|\(.userAction)"' <<<"$sclr_wait")" "KEEP|" yes
+sclr_done="$(python3 -B "$YT" board writes --board "$SCLR" --changes - 2>/dev/null <<<'{"x-1":{"column":"done","ask":"完了"}}')"
+check "v12.0.0: column=done 移行時は明示指定のない session と userAction を空にする" \
+  "$(jq -r '.[0].data | "\(.session)|\(.userAction)"' <<<"$sclr_done")" "|" yes
+
+REARC_STORE="$WORK/rearc-store"
+mkdir -p "$REARC_STORE/items" "$REARC_STORE/archive"
+python3 -B "$YT" board apply --store "$REARC_STORE" --writes - >/dev/null <<'EOF'
+[{"op":"set","collection":"archive","doc_id":"reopen-1","data":{"title":"再オープン項目","no":1,"archivedAt":"2026-12-01T00:00:00Z","repliedAt":"2026-12-01T00:00:00Z","reply":"初回承認","replies":[{"replyId":"r1","repliedAt":"2026-12-01T00:00:00Z","reply":"初回承認"}]}},
+ {"op":"set","collection":"items","doc_id":"reopen-1","data":{"title":"再オープン項目","no":1,"column":"done","ask":"2回目完了（返事なし）","updatedAt":"2026-12-05T00:00:00Z","handledAt":""}}]
+EOF
+touch "$REARC_STORE/items/reopen-1.json"
+rearc_ops="$(python3 -B "$YT" board archive --board "$REARC_STORE" --existing-archive "$REARC_STORE/archive" --today "2026-12-20" --tz Z)"
+rearc_apply_rc="$(python3 -B "$YT" board apply --store "$REARC_STORE" --writes - >/dev/null 2>&1 <<<"$rearc_ops"; echo "$?")"
+rearc_hist_len="$(jq -r '.replies | length' "$REARC_STORE/archive/reopen-1.json")"
+check "v12.0.0: 再オープン後に返事なしで DONE になった項目を archive -> apply しても旧 repliedAt 転写で拒否されず履歴を統合する" \
+  "${rearc_apply_rc}|${rearc_hist_len}" "0|1" yes
 
 exit "$FAILED"

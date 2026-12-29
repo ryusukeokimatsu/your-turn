@@ -8,7 +8,7 @@
 
 A Claude Code plugin that gathers the decisions waiting on you onto one personal board.
 
-- **One board**: Pending items from GitHub, Linear, Slack, your calendar, and parallel worker sessions line up with evidence, options, and a recommendation.
+- **One board**: Pending items from your issue tracker, code reviews, messages, calendar, and parallel worker sessions line up with evidence, options, and a recommendation.
 - **One hub**: A single hub session collects items, reads your replies, and starts worker sessions.
 - **A record you can reread**: Replies, agreements, and failed autonomous runs stay in your local decision history ([examples](docs/output-usage.md) / [production decision-log study on Zenn (JA)](https://zenn.dev/ryskokmt/articles/db91969413acf9)).
 

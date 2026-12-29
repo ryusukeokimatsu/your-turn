@@ -1,8 +1,8 @@
 #!/bin/bash
 # scripts/yt.py と scripts/yt/ パッケージの構造制約を検査する。
 # 1. Python 3.9 AST で全ファイルが構文通過すること
-# 2. 標準ライブラリ以外の import が 0 件であること
-# 3. cli.py と packs/ 以外のコアモジュールが yt.packs を import しないこと
+# 2. 標準ライブラリ（subprocess を除く）以外の import が 0 件であること
+# 3. 外部サービス固有名が Python コアに混入していないこと
 # 4. -B なしでも scripts/yt/ 配下に __pycache__ を生成しないこと
 set -u
 unset CDPATH
@@ -56,7 +56,6 @@ STDLIB_39 = {
     "sqlite3",
     "stat",
     "string",
-    "subprocess",
     "sys",
     "tempfile",
     "textwrap",
@@ -78,17 +77,24 @@ for r, _, files in os.walk(yt_dir):
         if fn.endswith(".py"):
             py_files.append(os.path.join(r, fn))
 
+FORBIDDEN_SERVICE_RE = __import__("re").compile(
+    r"\b(github|gitlab|linear|jira|notion|slack|chatwork|discord|teams|coderabbit|copilot|gcal|outlook|diffSha256)\b",
+    __import__("re").IGNORECASE,
+)
+
 errs = []
 for fp in sorted(py_files):
     rel = os.path.relpath(fp, root).replace(os.sep, "/")
     src = open(fp, encoding="utf-8").read()
+    m_srv = FORBIDDEN_SERVICE_RE.search(src)
+    if m_srv:
+        errs.append(f"service-name:{rel}:{m_srv.group(0)}")
     try:
         tree = ast.parse(src, filename=rel, feature_version=(3, 9))
     except SyntaxError as e:
         errs.append(f"syntax39:{rel}:{e}")
         continue
 
-    is_pack_or_root = rel == "scripts/yt/cli.py" or rel.startswith("scripts/yt/packs/")
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -96,38 +102,25 @@ for fp in sorted(py_files):
                 top = mod.split(".")[0]
                 if top != "yt" and top not in STDLIB_39:
                     errs.append(f"nonstdlib:{rel}:{mod}")
-                if not is_pack_or_root and (mod == "yt.packs" or mod.startswith("yt.packs.")):
-                    errs.append(f"core-imports-pack:{rel}:{mod}")
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
             top = mod.split(".")[0] if mod else ""
             if node.level == 0 and top != "yt" and top not in STDLIB_39:
                 errs.append(f"nonstdlib:{rel}:{mod}")
-            if not is_pack_or_root and (
-                mod == "yt.packs"
-                or mod.startswith("yt.packs.")
-                or (mod == "yt" and any(a.name == "packs" for a in node.names))
-                or (node.level > 0 and (
-                    mod == "packs"
-                    or mod.startswith("packs.")
-                    or (mod == "" and any(a.name == "packs" for a in node.names))
-                ))
-            ):
-                errs.append(f"core-imports-pack:{rel}:{'.' * node.level}{mod}")
 
 print("errs=" + (",".join(errs) if errs else "none"))
 PY
 )"
 if [ "$arch_out" = "errs=none" ]; then
   if [ -x /usr/bin/python3 ] && /usr/bin/python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 9) else 1)' 2>/dev/null; then
-    if ! /usr/bin/python3 -B -m py_compile "$ROOT/scripts/yt.py" "$ROOT"/scripts/yt/*.py "$ROOT"/scripts/yt/packs/*.py; then
+    if ! /usr/bin/python3 -B -m py_compile "$ROOT/scripts/yt.py" "$ROOT"/scripts/yt/*.py; then
       echo "FAIL /usr/bin/python3 (Python 3.9) 実コンパイル検査に失敗した"
       FAILED=1
     else
-      echo "ok   Python 3.9 AST・実 3.9 コンパイル・stdlib 限定・core→packs 非依存境界を満たす"
+      echo "ok   Python 3.9 AST・実 3.9 コンパイル・stdlib(subprocess除外)限定・外部サービス名ゼロを満たす"
     fi
   else
-    echo "ok   Python 3.9 AST・stdlib 限定・core→packs 非依存境界を満たす"
+    echo "ok   Python 3.9 AST・stdlib(subprocess除外)限定・外部サービス名ゼロを満たす"
   fi
 else
   echo "FAIL Python 構造境界検査: $arch_out"
@@ -135,7 +128,7 @@ else
 fi
 
 find "$ROOT/scripts/yt" -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true
-if python3 "$ROOT/scripts/yt.py" --help >/dev/null 2>&1; then
+if python3 "$ROOT/scripts/yt.py" --help >/dev/null 2>&1 && python3 "$ROOT/scripts/yt.py" board --help >/dev/null 2>&1; then
   echo "ok   scripts/yt.py --help が終了コード 0 で動作する"
 else
   echo "FAIL scripts/yt.py --help が失敗した"
@@ -144,13 +137,12 @@ fi
 
 help_errs=""
 for pair in \
-  "board:pending" "check:missing" "github:inspect-pr" \
+  "board:pending" "check:missing" \
   "retro insights:--state-dir" \
   "retro messages:--out" "retro record:--kind" "retro watch:add" \
   "setup check:--prereq-only" \
   "hook session-start:usage: yt hook session-start" \
-  "hook board-guard:usage: yt hook board-guard" \
-  "hook stop-check:usage: yt hook stop-check"; do
+  "hook board-guard:usage: yt hook board-guard"; do
   cmd="${pair%%:*}"
   needle="${pair#*:}"
   # shellcheck disable=SC2086
@@ -258,13 +250,13 @@ ln -s "$ROOT/.claude-plugin" "$mut_work/.claude-plugin" || exit 1
 ln -s "$ROOT/scripts/yt" "$mut_work/scripts/yt" || exit 1
 cp "$ROOT/scripts/yt.py" "$mut_work/scripts/yt.py" || exit 1
 chmod +x "$mut_work/scripts/yt.py" || exit 1
-for tname in yt-board-guard.test.sh yt-stop-check.test.sh; do
+for tname in yt-board-guard.test.sh; do
   cp "$ROOT/tests/$tname" "$mut_work/tests/$tname" || exit 1
 done
 
 mut_errs=""
-# 1. 複製環境での正常対照（未改変 yt.py で 2 本とも通過することを先に証明し、環境不備による偽合格を排除する）
-for tname in yt-board-guard.test.sh yt-stop-check.test.sh; do
+# 1. 複製環境での正常対照（未改変 yt.py で通過することを先に証明し、環境不備による偽合格を排除する）
+for tname in yt-board-guard.test.sh; do
   if ! "${TEST_BASH:-/bin/bash}" "$mut_work/tests/$tname" >/dev/null 2>&1; then
     mut_errs="${mut_errs} ${tname}(control:unexpected-fail)"
   fi
@@ -274,10 +266,7 @@ done
 if [ -z "$mut_errs" ]; then
   for pair_spec in \
     "board-guard:yt-board-guard.test.sh:exit1" \
-    "board-guard:yt-board-guard.test.sh:badjson" \
-    "stop-check:yt-stop-check.test.sh:noop" \
-    "stop-check:yt-stop-check.test.sh:exit1" \
-    "stop-check:yt-stop-check.test.sh:badjson"; do
+    "board-guard:yt-board-guard.test.sh:badjson"; do
     target_hc="${pair_spec%%:*}"
     rest_spec="${pair_spec#*:}"
     tname="${rest_spec%%:*}"
@@ -304,7 +293,7 @@ EOF
 fi
 rm -rf "$mut_work"
 if [ -z "$mut_errs" ]; then
-  echo "ok   AC4-3: 複製対照確認のうえ全フック個別（board-guard/stop-check）故障注入時に確実に失敗する"
+  echo "ok   AC4-3: 複製対照確認のうえ board-guard 故障注入時に確実に失敗する"
 else
   echo "FAIL AC4-3: 故障注入検査に失敗したフックテストがある:$mut_errs"
   FAILED=1

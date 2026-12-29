@@ -1,9 +1,9 @@
-"""YOUR TURN!!! 統合 CLI の composition root（唯一 yt.packs を import するモジュール）。"""
+"""YOUR TURN!!! 統合 CLI のエントリ振り分け。"""
 import argparse
 import sys
 from typing import List, Optional
 
-from yt.config import pack_enabled, plugin_version
+from yt.config import plugin_version
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -15,8 +15,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("-V", "--version", action="version", version=f"your-turn {plugin_version() or 'unknown'}")
     sub = p.add_subparsers(dest="group", required=True)
     sub.add_parser("board", help="ボード読み書き補助 (pending/waiting/writes/mark-sent/hub/brief/receipt/html-status/archive/export/apply/serve)", add_help=False)
-    sub.add_parser("check", help="ボードと発生源の突き合わせ (missing)", add_help=False)
-    sub.add_parser("github", help="GitHub PR 状態の一括照会 (inspect-pr)", add_help=False)
+    sub.add_parser("check", help="ボードと収集対象の突き合わせ (missing)", add_help=False)
 
     retro = sub.add_parser("retro", help="振り返りの材料 (insights/messages/record/watch)")
     retro_sub = retro.add_subparsers(dest="retro_cmd", required=True)
@@ -33,7 +32,6 @@ def _build_parser() -> argparse.ArgumentParser:
     hook_sub = hook.add_subparsers(dest="hook_cmd", required=True)
     hook_sub.add_parser("session-start", add_help=False)
     hook_sub.add_parser("board-guard", add_help=False)
-    hook_sub.add_parser("stop-check", add_help=False)
     return p
 
 
@@ -50,29 +48,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     if group == "board":
         from yt import board
 
-        provider = None
-        if rest[:1] == ["pending"] and pack_enabled("github", default=True):
-            from yt.packs import github as github_pack
-
-            provider = github_pack.GitHubBoardProvider()
-        board.main(rest, github_provider=provider)
+        board.main(rest)
         return 0
     if group == "check":
         from yt import board_check
 
-        provider = None
-        if pack_enabled("github", default=True):
-            from yt.packs import github as github_pack
-
-            provider = github_pack.GitHubBoardProvider()
-        return board_check.main(rest, github_provider=provider)
-    if group == "github":
-        if not pack_enabled("github", default=True):
-            print("GitHub パックが無効です（config.json の packs.github を確認してください）", file=sys.stderr)
-            return 1
-        from yt.packs import github as github_pack
-
-        return github_pack.main_github(rest)
+        return board_check.main(rest)
     if group == "retro":
         if rest and rest[0] in ("insights", "messages", "record", "watch"):
             rc, rem = rest[0], rest[1:]
@@ -106,11 +87,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             return setup_check.main(rem)
     if group == "hook":
-        if rest and rest[0] in (
-            "session-start",
-            "board-guard",
-            "stop-check",
-        ):
+        if rest and rest[0] in ("session-start", "board-guard"):
             hc, rem = rest[0], rest[1:]
             if any(tok in ("-h", "--help") for tok in rem):
                 print(f"usage: yt hook {hc} (reads Claude Code hook JSON from stdin)")
@@ -118,7 +95,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             args, rem = p.parse_known_args(raw)
             hc = args.hook_cmd
-        if hc in ("board-guard", "stop-check"):
+        if hc == "board-guard":
             return _run_logged_hook(hc)
         return _run_hook(hc)
 
@@ -155,8 +132,4 @@ def _run_hook(hc: str) -> int:
         from yt import board_guard
 
         return board_guard.main()
-    if hc == "stop-check":
-        from yt import stop_check
-
-        return stop_check.main()
     return 2

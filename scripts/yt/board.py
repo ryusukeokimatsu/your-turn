@@ -1,56 +1,5 @@
 #!/usr/bin/env python3
-"""YOUR TURN!!! の項目を、書き出したフォルダから読み、窓口が毎回する定形の処理を行う。board の手順から呼ぶ。
-
-使い方:
-  yt board pending --board <フォルダ> --plan
-      まだ進めていない返事のある項目を、古い順に、進め方（route）と次の一手に要る欄を付けた JSON で出す。
-      進めていない返事は、repliedAt があり、handledAt がそれより前か、無い項目の返事である。
-      履歴（replies）のうち repliedAt が handledAt より後のものを出し、履歴の無い項目は reply・replyNote を出す。
-      待ちの項目のうち動かす判断が要るもの（waiting）と、ON HOLD の項目のセッション（onHoldSessions）も出す。
-  yt board waiting --board <フォルダ>
-      WAITING の項目を、1 行 1 件（項目の ID、ask、waitFor）で出す。updatedAt の新しい順。
-  yt board writes --board <フォルダ> --changes <ファイル> [--now <ISO 8601>]
-      項目ごとの変更から、Artifact の write_db（db_op: batch）に渡す writes の JSON を、標準出力に出す。
-      書き出しにある項目は update で書く。返事の欄（reply、replyNote、repliedAt、replies）と手で並べた位置（userAfter、userMovedAt）と、変更に書かない
-      source・state・work・url・title は、書き込みに入れないので、いまの値のまま残る（書き出したあとに届いた
-      返事を消さないため）。column か ask が書き出しの値から変わるときは、CLEAR の欄を、変更に書かなければ空にする（前の聞き方の欄を残さないため）。ただし、
-      column も waitFor も書かなければ、waitFor は書き込まない（今の値が残る）。column も ask も変わらなければ、
-      変更に書いた欄だけを書き込む。書き出しに無い ID は、set で新しく作る。
-      updatedAt は --now（無ければ今の時刻）。ただし、既存の項目に rank と rankReason（TODO の並べる順と、その理由）
-      だけを書く変更では、updatedAt を書き込まない（並べ直しで、待っている長さの目安を消さないため）。
-      書き出し時点から実効差分の無い欄・項目は出力から除外する（手並べ位置 userMovedAt と updatedAt を保全しトークンを圧縮するため）。
-      rank は数か null、rankReason は改行の無い 1 行。ユーザーが手で並べた位置は、返事の欄と同じく書き込みに入れない。
-      変更のファイルは {"<項目の ID>": {"column": ..., "ask": ..., ...}, ...} の JSON である。
-      変更の "handled" は、書き込む欄ではなく指示である。true なら、書き出したときの項目の repliedAt を
-      handledAt に入れる。文字列なら、その値を handledAt に入れる。無ければ、書き出したときの
-      handledAt（新しい項目は空の文字列）を入れる（board-guard が handledAt の無い書き込みを止めるため）。進めた返事を読んだのと同じ書き出しを
-      --board に渡す（あとから書き出し直すと、そのあいだに届いた返事を、進めたものと取り違える）。
-      項番（no）は、新しい項目と、項番の無い既存の項目（updatedAt の古い順）にだけ、_seq の lastNo と今ある最大の項番の
-      大きいほうの次から振り、_seq の lastNo も書く（振らない回でも、lastNo が今ある最大の項番より小さければ書く）。
-      lastNo を今の値より小さくは書かない。項番の付いた項目があるのに _seq が無い書き出しは一部だけの書き出しと見なし、
-      _seq を書かず、項番を振る項目があれば止める（全件を書き出し直してからやり直す）。
-      同じ項番が 2 つ以上の項目にあれば、ID の順で最初の項目に残し、ほかは振り直す。変更に書いた no は書き込みに入れない。振った項番は標準エラーに
-      「項番: <ID>=#<番号>, ...」で出す。
-  yt board mark-sent --board <フォルダ> [--now <ISO 8601>] [--out <フォルダ>]
-      返事 1 回分の処理の最初に（「Send to Claude」の合図でも会話の「答えた」でも）、未処理かつ未ロックの REPLIED 項目を PROCESSING にロックする writes を出す。
-  yt board receipt --board <フォルダ> --sources <ファイル> [--now <ISO 8601>] [--html-synced] [--out <フォルダ>]
-      収集の証跡（レシート: どの発生源をいつ確認し、何件見つけ、何件載せたか、未確認の理由は何か）を、
-      ボードの _receipt 文書として書き出す JSON を出力する。
-  yt board hub set <ID>
-  yt board brief dispatch --spec <ファイル> | brief forward --item <ID> --file <ファイル> | brief retarget  [--hub <ID>]
-      窓口の ID を記録し、作業のセッションへの連絡文をその ID で組み立てる（詳細は board_brief.py）。
-  yt board html-status --board <フォルダ>
-      公開済み Artifact の記録済み htmlSha256 と同梱 board.html を比較し、更新が必要なときだけ update-required を出す。
-  yt board archive --board <フォルダ> [--changes <ファイル>] [--today YYYY-MM-DD] [--tz +09:00|Z] [--candidates | --out <フォルダ>]
-      前日以前に DONE になった退避対象項目の ID 抽出（--candidates）または set(archive) + delete(items) バッチ出力を行う。
-  yt board export [--store <置き場>] --out <フォルダ> | apply [--store <置き場>] --writes <ファイル>
-      手元に置いた正本を書き出し、上のコマンドが出した writes を検査して正本に書く（詳細は board_store.py）。
-  yt board serve [--store <置き場>] [--port <番号>] [--allow-host <ホスト名>]...
-      手元に置いた正本を、ボードのページで開けるように、このマシンの中だけに配る（詳細は board_serve.py）。
-
-<フォルダ> は、Artifact の read_db（collection items）に out_dir を付けて書き出したフォルダである。
-中の .json を 1 件 1 項目として読み、ファイル名を項目の ID とする。
-"""
+"""YOUR TURN!!! の項目を、書き出したフォルダから読み、窓口が毎回する定形の処理を行う。board の手順から呼ぶ。"""
 import argparse
 import datetime
 import hashlib
@@ -58,18 +7,14 @@ import json
 import math
 import os
 import re
-import subprocess
 import sys
 import time
-from typing import Optional
 
 _SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from yt.board_guard import (
-    BOT_REPLY_ASK_RE,
-    POST_ASK_RE,
     VALID_STOP_REASONS,
     save_board_snapshot_for_guard,
     specific_target_url,
@@ -79,19 +24,19 @@ from yt.config import board_store_dir, config_paths, plugin_version, resolve_boa
 from yt.decisions import compute_ask_version, sync_board_decisions
 from yt.util import iso_ge, iso_gt, iter_board_docs, json_files, parse_iso_epoch
 
-CLEAR = {"choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "holdAt": "", "doneBy": "",
-         "rank": None, "rankReason": "",
-         "stopReason": "", "choiceWork": None, "recommendedChoice": "", "askVersion": ""}
-# choiceWork: 選ぶと作業のセッションで進める選択肢と、そのセッションに渡す手順の名前（{"<選択肢>": "<手順の名前>"}。名前は改行の無い 1 行で、渡す手順が無ければ空文字）。
-# push のあとにレビュー・CI の往復がある作業を、窓口やサブエージェントで途切れさせないため（pending --plan の dispatch_session）。
-# userAfter と userMovedAt は、ユーザーがページで TODO を手で並べ替えた位置。Claude の順番（rank）より先に使うので、Claude は書かない。
-FORBIDDEN = {"handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId", "undoneReplies", "sentAt", "sentRepliedAt", "askVersion", "userAfter", "userMovedAt", "no"}
-# no: 項目の項番。board writes が新しい項目（と項番の無い既存の項目）にだけ振り、変更からは書かない（並べ替えや書き換えで変わらないため）。
-# 振った最後の番号は SEQ_ID の文書の lastNo に残す（DONE の退避で items から消えた項目の番号を振り直さないため）。
+CLEAR = {
+    "choices": [], "links": [], "waitFor": "", "detail": "", "hold": False, "holdAt": "", "doneBy": "",
+    "rank": None, "rankReason": "", "userAction": "",
+    "stopReason": "", "choiceWork": None, "recommendedChoice": "", "askVersion": "",
+}
+FORBIDDEN = {
+    "handled", "forwarded", "forwardedAt", "reply", "replyNote", "repliedAt", "replies", "replyId",
+    "undoneReplies", "sentAt", "sentRepliedAt", "askVersion", "userAfter", "userMovedAt", "no",
+}
 SEQ_ID = "_seq"
 READ_DB_EXPORT_CAP = 1000
-# 並べる順だけの欄。これだけを書く変更では updatedAt を変えない（updatedAt は中身を書いた日時で、待っている長さの目安に使う）。
 ORDER_ONLY = {"rank", "rankReason"}
+_RAW_URL_IN_TEXT_RE = re.compile(r"https?://[^\s)>\"'」』、。]+")
 
 
 def check_rank(item_id, change):
@@ -111,17 +56,7 @@ def _valid_no(v) -> bool:
 
 
 def _assign_numbers(board, out):
-    """項番の無い項目に、振った最後の番号の次から順に項番を振り、out の書き込みに足す。振った {ID: 番号} を返す。
-
-    既存の項目は updatedAt の古い順、新しく作る項目は変更に書いた順に振る。2 つのセッションが同じ番号を振って重なった
-    項目は、ID の順で最初の 1 つに番号を残し、ほかは振り直す（重なった番号のリンクがどれを開くか定まらないため）。
-    _seq の lastNo は、今ある最大の項番より小さければ、振らない回でも書き直す（消えた項目の番号を使い直さないため）。
-
-    項番の付いた項目があるのに _seq が無い書き出しは、一部だけの書き出し（read_db の get や絞った書き出し）と見なす。
-    項番は _seq と同じ書き込みでしか振られないため、全件の書き出しなら _seq もある。一部だけの書き出しでは、
-    今ある最大の項番が分からないので、_seq を書かず、項番を振る必要があれば止める（小さい lastNo で書き戻し、
-    使った番号を振り直さないため）。
-    """
+    """項番の無い項目に、振った最後の番号の次から順に項番を振り、out の書き込みに足す。振った {ID: 番号} を返す。"""
     if SEQ_ID not in board and any(
         isinstance(item, dict) and _valid_no(item.get("no"))
         for iid, item in board.items() if not str(iid).startswith("_")
@@ -138,7 +73,6 @@ def _assign_numbers(board, out):
                 f"read_db（limit {READ_DB_EXPORT_CAP}）で全件を書き出し直してから board writes をやり直す"
                 f"（全件でも {SEQ_ID} が無いときは、write_db で {SEQ_ID} に lastNo［今ある最大の項番以上］を set してからやり直す）"
             )
-        # 重なった項番の振り直しも、全体の最大が分からないので行わない（一部だけでは重なりを判定できない）。
         return {}
     seq = board.get(SEQ_ID) if isinstance(board.get(SEQ_ID), dict) else {}
     seq_last = seq.get("lastNo") if _valid_no(seq.get("lastNo")) else 0
@@ -179,7 +113,6 @@ def _iso_sort_key(val):
 
 
 def _unreadable_export(path, err):
-    # 読めない項目を飛ばすと、その ID の書き込みが set になり、保存済みの返事を消す。止めて読み直させる。
     sys.exit(f"{path}: 読めない（{err}）。read_db で書き出し直す")
 
 
@@ -251,7 +184,6 @@ def _is_playbook_name(v):
 
 
 def _dispatch_playbook(item, reply, reply_state=None):
-    """返事が choiceWork の選択肢で、返事のときと対象の版が同じなら、作業のセッションに渡す手順の名前（無ければ空文字）。当たらなければ None。"""
     cw = item.get("choiceWork")
     pb = cw.get(reply) if isinstance(cw, dict) and reply else None
     if not _is_playbook_name(pb):
@@ -268,7 +200,6 @@ def _classify_route(item, pending_replies):
     latest = pending_replies[-1] if pending_replies else {}
     rep = str(latest.get("reply") or "").strip()
     note = str(latest.get("replyNote") or "").strip()
-    # 終わりの答え（補足なし）は、作業のセッションや choiceWork より先に、窓口が元の置き場を確かめる。
     if rep in CLOSE_WORDS and not note:
         return "close_only"
     if str(item.get("session") or "").strip():
@@ -303,19 +234,15 @@ def _is_forwarded(item, pending_replies):
     return bool(latest_at) and iso_ge(fwd, latest_at)
 
 
-def _waiting_findings(folder, github_provider=None):
-    """WAITING・ON HOLD の待ち先を照合し、動かす判断が要る項目だけを [{section, items}] で返す。
-    返事の保存では updatedAt が進まず、外の変化もボードに出ないため、差分読みだけでは拾えない。"""
+def _waiting_findings(folder):
+    """WAITING・ON HOLD の待ち先をローカル照合し、動かす判断が要る項目だけを [{section, items}] で返す。"""
     from yt import board_check
 
     bc_board = board_check.load_board(folder)
-    sections = board_check.done_sections(bc_board, "", github_provider) + board_check.woken_sections(bc_board, github_provider)
-    out, failed = [], []
+    sections = board_check.done_sections(bc_board, "")
+    out = []
     for title, lines in sections:
-        if title == "取得できなかったもの":
-            failed.extend(lines)
-        elif lines:
-            # 同じ項目のイベントが何件あっても 1 行にまとめる（判断する単位は項目）
+        if lines:
             per_item = {}
             for line in lines:
                 key = line.split(":", 1)[0]
@@ -324,12 +251,10 @@ def _waiting_findings(folder, github_provider=None):
                 else:
                     per_item[key] = [line, 1]
             out.append({"section": title, "items": [ln + (f"（ほか {n - 1} 件）" if n > 1 else "") for ln, n in per_item.values()]})
-    if failed:
-        out.append({"section": "取得できなかったもの", "items": failed})
     return out
 
 
-def pending(args, github_provider=None):
+def pending(args):
     _best_effort_sync_decisions(args.board)
     items_map, paths_map = _load_board_with_paths(args.board)
     plan_items = []
@@ -355,7 +280,6 @@ def pending(args, github_provider=None):
             continue
         route = _classify_route(item, uh)
         if _is_forwarded(item, uh):
-            # 作業のセッションへ送り済みの返事は、報告が届くまで窓口では進めない
             continue
         latest = uh[-1]
         latest_st = str(latest.get("state") or "").strip()
@@ -369,7 +293,6 @@ def pending(args, github_provider=None):
         if is_stale_reply and route not in ("close_only", "hold"):
             route = "handle_in_hub"
         if route != "handle_in_hub" and len(uh) == 1:
-            # 判断の要らない項目は、次の一手に要る欄だけを返す（窓口の文脈を小さく保つ）
             slim = {"id": item_id, "firstRepliedAt": str(uh[0].get("repliedAt") or ""), "route": route,
                     "file": paths_map.get(item_id, "")}
             if _valid_no(item.get("no")):
@@ -388,11 +311,7 @@ def pending(args, github_provider=None):
             continue
         detail_full = str(item.get("detail") or "")
         ask_s = str(item.get("ask") or "")
-        has_ext_post = (
-            "\n---" in detail_full
-            or (bool(POST_ASK_RE.search(ask_s)) and not bool(BOT_REPLY_ASK_RE.search(ask_s)))
-        )
-        full_detail = has_ext_post
+        full_detail = detail_full.startswith("---") or "\n---" in detail_full
         detail_limit = 600
         detail_out = detail_full if (full_detail or len(detail_full) <= detail_limit) else (detail_full[:detail_limit] + "…")
         plan_entry = {
@@ -439,7 +358,7 @@ def pending(args, github_provider=None):
     manifest = {
         "onHoldSessions": on_hold_sessions,
         "items": plan_items,
-        "waiting": _waiting_findings(args.board, github_provider),
+        "waiting": _waiting_findings(args.board),
     }
     json.dump(manifest, sys.stdout, ensure_ascii=False, indent=2)
     print()
@@ -482,44 +401,24 @@ def _check_board_freshness(folder: str, changes: dict, max_age_minutes: float) -
         )
 
 
-def _id_kind_prefix(item_id: str) -> str:
-    m = re.match(r"^(pr|issue|slack|chatwork|discord|teams|note|chat)-", str(item_id or ""))
-    return m.group(1) if m else ""
-
-
-_WAIT_GH_PR_URL_RE = re.compile(r"https://github\.com/([^/\s?#)]+)/([^/\s?#)]+)/pull/([1-9][0-9]*)", re.I)
-_WAIT_GH_PR_SHORT_RE = re.compile(r"(?<![A-Za-z0-9_./-])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)\b")
-
-
-def _extract_pr_keys_from_text(text: str) -> set:
-    keys = set()
-    if not isinstance(text, str) or not text:
-        return keys
-    for m in _WAIT_GH_PR_URL_RE.finditer(text):
-        keys.add(f"{m.group(1).lower()}/{m.group(2).lower()}#{m.group(3)}")
-    for m in _WAIT_GH_PR_SHORT_RE.finditer(text):
-        keys.add(f"{m.group(1).lower()}/{m.group(2).lower()}#{m.group(3)}")
-    return keys
-
-
-def _extract_waiting_pr_keys(item: dict) -> set:
-    keys = set()
-    keys.update(_extract_pr_keys_from_text(str(item.get("url") or "")))
-    keys.update(_extract_pr_keys_from_text(str(item.get("waitFor") or "")))
+def _extract_wait_target_urls(item: dict) -> set:
+    urls = set()
+    for raw in _RAW_URL_IN_TEXT_RE.findall(str(item.get("waitFor") or "")):
+        tu = specific_target_url(raw)
+        if tu:
+            urls.add(tu)
     links = item.get("links")
     if isinstance(links, list):
         for lk in links:
             u = lk.get("url") if isinstance(lk, dict) else lk
-            keys.update(_extract_pr_keys_from_text(str(u or "")))
-    return keys
+            tu = specific_target_url(u)
+            if tu:
+                urls.add(tu)
+    return urls
 
 
 def _coalesce_duplicate_new_items(board: dict, changes: dict, quiet: bool = False) -> dict:
-    """新規 ID（board に未存在）が既存項目と同じ個別対象 url または稼働中 session を指すとき、重複作成せず既存項目の更新へ合流させる（#265）。
-
-    ただし合流先がすでに TODO（column=you / ON HOLD 含む）で別の問いを出しているときは、既存の問いや保留を
-    暗黙に上書きで消さないようエラーで止めて Q1/Q2 統合を促す。
-    """
+    """新規 ID（board に未存在）が既存項目と同じ個別対象 url または稼働中 session を指すとき、重複作成せず既存項目の更新へ合流させる。"""
     seen_new_urls = {}
     seen_new_sess = {}
     out = {}
@@ -563,21 +462,18 @@ def _coalesce_duplicate_new_items(board: dict, changes: dict, quiet: bool = Fals
             old_ask = str(old_ev.get("ask") or "").strip()
             new_ask = str(ch.get("ask") or "").strip()
             old_tu = specific_target_url(old_ev.get("url"))
-            diff_url = bool(tu and old_tu and tu != old_tu)
-            old_kind = _id_kind_prefix(match_id)
             if old_col == "you" and old_ask and new_ask and old_ask != new_ask:
                 sys.exit(
                     f"{raw_id}: 同じ対象（{ch.get('url') or ts}）を持つ既存 TODO 項目 {match_id}（現在の ask: {old_ask}）がすでに回答待ちです。"
                     f"既存の問いを上書きで消さないよう、{match_id} の ask・detail に Q1/Q2 として統合して {match_id} を指定してください"
                 )
-            elif old_col == "waiting" and not matched_by_url:
-                new_pr_keys = _extract_pr_keys_from_text(str(ch.get("url") or ""))
-                old_pr_keys = _extract_waiting_pr_keys(old_ev)
-                waiting_other_pr = bool(new_pr_keys and old_pr_keys and not (new_pr_keys & old_pr_keys))
-                if waiting_other_pr or (diff_url and old_kind == "pr"):
+            elif old_col == "waiting" and not matched_by_url and tu:
+                old_wait_urls = _extract_wait_target_urls(old_ev)
+                has_existing_wait = bool(str(old_ev.get("waitFor") or "").strip() or old_tu)
+                if has_existing_wait and tu != old_tu and tu not in old_wait_urls:
                     sys.exit(
                         f"{raw_id}: 同じ稼働 session（{ts}）を持つ既存 WAITING 項目 {match_id}（対象/waitFor: {old_ev.get('waitFor') or old_ev.get('url')}）があります。"
-                        f"既存の PR 待ちを上書きしないよう、{match_id} の links・detail にまとめるか、前の PR が完了していれば {match_id} を更新してください"
+                        f"既存の待ちを上書きしないよう、{match_id} の links・detail にまとめるか、前の対象が完了していれば {match_id} を更新してください"
                     )
             ch_merged = dict(ch)
             if "column" not in ch_merged:
@@ -592,52 +488,6 @@ def _coalesce_duplicate_new_items(board: dict, changes: dict, quiet: bool = Fals
         else:
             out[raw_id] = ch
     return out
-
-
-_GH_PULL_URL_RE = re.compile(r"^https://github\.com/([^/\s?#]+)/([^/\s?#]+)/pull/([1-9][0-9]*)(?:$|[/?#])")
-PR_STATE_RE = re.compile(r"^[0-9a-f]{40}:[^:\s]+:(?:draft|ready)$")
-PR_STATE_HEAD_RE = re.compile(r"^[0-9a-f]{40}(?::|$)")
-
-
-def fetch_pr_state(owner: str, repo: str, num: str, timeout: float = 5.0) -> Optional[str]:
-    """gh CLI で PR の版（`<40 桁の head SHA>:<base ブランチ名>:<draft|ready>`）を組み立てる。失敗・タイムアウト時は None。"""
-    try:
-        proc = subprocess.run(
-            ["gh", "api", f"repos/{owner}/{repo}/pulls/{num}", "--jq",
-             '[.head.sha, .base.ref, (if .draft then "draft" else "ready" end)] | join(":")'],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0:
-        return None
-    out = proc.stdout.strip()
-    return out if PR_STATE_RE.match(out) else None
-
-
-def _fill_pr_state(item_id, cleaned, eff_url):
-    """PR の項目に書く state の head が 40 桁の SHA でなければ、PR の URL から今の版で埋める。
-
-    state は、承認のあとに「聞いたときの PR と今の PR が同じコミットか」を突き合わせるのに使う。ブランチ名などが入ると
-    突き合わせができないため、書き手に探させず yt が埋める。取れないときだけ、直し方を添えて止める。
-    """
-    st = cleaned.get("state")
-    if not isinstance(st, str) or not st.strip() or PR_STATE_HEAD_RE.match(st.strip()):
-        return
-    m = _GH_PULL_URL_RE.match(eff_url or "")
-    if not m:
-        return
-    filled = fetch_pr_state(*m.groups())
-    if not filled:
-        sys.exit(
-            f"{item_id}: state（{st}）の head が 40 桁の SHA でなく、{eff_url} から今の版を取れなかった。"
-            f"gh pr view {eff_url} --json headRefOid,baseRefName,isDraft で読み、state を <headRefOid>:<baseRefName>:<draft|ready> で書き直す"
-        )
-    print(f"state: {item_id} の state を {st} から {filled} に置き換えた（PR の今の版）", file=sys.stderr)
-    cleaned["state"] = filled
 
 
 def writes(args):
@@ -655,7 +505,6 @@ def writes(args):
         sys.exit('変更のファイルは {"<項目の ID>": {欄: 値}} の形で書く')
     for item_id in changes:
         if str(item_id).startswith("_"):
-            # _seq（項番の最後の番号）と _receipt は board writes と board receipt だけが書く（巻き戻すと消えた番号を使い直すため）
             sys.exit(f"{item_id}: _ で始まる文書は変更に書かない（_seq は board writes が、_receipt は board receipt が書く）")
     changes = _coalesce_duplicate_new_items(board, changes)
     _check_board_freshness(args.board, changes, getattr(args, "max_age_minutes", 30.0))
@@ -679,53 +528,7 @@ def writes(args):
                 f"{item_id}: 書き出しが上限（{READ_DB_EXPORT_CAP} 件）に達しているため、既存の項目か新規かを判定できません（op=set にすると保存済みの返事や項番が消えます）。"
                 f"read_db(db_op: 'get', doc_id: '{item_id}') で個別に書き出しフォルダへ補うか、古い DONE を退避してから実行してください"
             )
-        if old is not None:
-            old_replied = str(old.get("repliedAt") or "")
-            old_handled = str(old.get("handledAt") or "")
-            has_unhandled = bool(old_replied) and (not old_handled or iso_gt(old_replied, old_handled))
-            old_ask_s = str(old.get("ask") or "")
-            old_det_s = str(old.get("detail") or "")
-            old_has_ext_post = (
-                "\n---" in old_det_s
-                or (bool(POST_ASK_RE.search(old_ask_s)) and not bool(BOT_REPLY_ASK_RE.search(old_ask_s)))
-            )
-            guarded_keys = (
-                ("column", "ask", "choices", "detail", "url", "state", "diffSha256")
-                if old_has_ext_post
-                else ("column", "ask", "choices", "url", "state", "diffSha256")
-            )
-            if old.get("choiceWork"):
-                # 作業のセッションへ回す返事は、返事のあとに対象・手順書を変えると別の作業への委任になる
-                guarded_keys = guarded_keys + ("choiceWork", "work")
-            changed_q_or_col = any(
-                k in change and change[k] != old.get(k)
-                for k in guarded_keys
-            )
-            strict_keys = ("detail", "url", "state", "diffSha256") if old_has_ext_post else ("url", "state", "diffSha256")
-            if old.get("choiceWork"):
-                strict_keys = strict_keys + ("choiceWork", "work")
-            changed_strict = any(k in change and change[k] != old.get(k) for k in strict_keys)
-            handled_val = change.get("handled")
-            if handled_val is True:
-                eff_handled = old_replied
-            elif isinstance(handled_val, str) and handled_val.strip():
-                eff_handled = handled_val.strip()
-            else:
-                eff_handled = ""
-            has_any_handled = bool(eff_handled) and (not old_handled or iso_gt(eff_handled, old_handled))
-            has_full_handled = bool(eff_handled) and not iso_gt(old_replied, eff_handled)
-            if has_unhandled and changed_strict and not has_full_handled:
-                sys.exit(
-                    f"{item_id}: 未処理の返事（repliedAt: {old_replied}）が残っている項目の {'/'.join(strict_keys)} は最新の返事まで handled にしないと変えられません。"
-                    f'この返事を踏まえた更新・聞き直しなら "handled": "{old_replied}"（または "handled": true）を指定してください'
-                )
-            if has_unhandled and changed_q_or_col and not has_any_handled:
-                sys.exit(
-                    f"{item_id}: 未処理の返事（repliedAt: {old_replied}）が残っている項目の {'/'.join(guarded_keys)} は handled 無しで変えられません。"
-                    f'この返事を踏まえた更新・聞き直しなら "handled": "{old_replied}"（または "handled": true）を指定してください'
-                )
         moved = old is not None and any(k in change and change[k] != old.get(k) for k in ("column", "ask"))
-        # 列か ask が変わるときに既存 detail・choices を意図せず空で潰す事故を防ぐ
         if (
             moved
             and "detail" not in change
@@ -744,20 +547,11 @@ def writes(args):
                     f"{item_id}: TODO の項目で column または ask を変える変更に choices がありません（choices が空になります）。"
                     '選択肢を choices に書くか、意図的に空にするときは "choices": [] を明示してください'
                 )
-        eff_url_chk = str(change["url"] if "url" in change else ((old or {}).get("url") or "")).strip()
-        m_id_pr = re.match(r"^pr-[A-Za-z0-9_.-]+-([1-9][0-9]*)$", item_id)
-        m_url_pr = re.search(r"/pull/([1-9][0-9]*)(?:$|[/?#])", eff_url_chk) if eff_url_chk else None
-        if m_id_pr and m_url_pr and m_id_pr.group(1) != m_url_pr.group(1):
-            sys.exit(f"{item_id}: PR 項目 ID（#{m_id_pr.group(1)}）と url（#{m_url_pr.group(1)}）の PR 番号が一致しません。別 PR は新しい項目として起票してください")
-        # 列か ask が変わるときだけ、前の聞き方の欄を空にする。どちらも変わらなければ、指定した欄だけを書く
-        # （ユーザーが付けた hold などを、関係の無い書き込みで消さないため）
         cleaned = {k: v for k, v in change.items() if k not in FORBIDDEN}
         if not cleaned and "handled" not in change and "forwarded" not in change:
             continue
         check_rank(item_id, cleaned)
-        _fill_pr_state(item_id, cleaned, eff_url_chk)
-        # 作業のセッションへ中継しただけの書き込み（forwarded）は、ユーザーが済んだと返した操作を残りとして出さない
-        eff_user_action = cleaned["userAction"] if "userAction" in cleaned else (old or {}).get("userAction")
+        eff_user_action = cleaned["userAction"] if "userAction" in cleaned else ("" if moved else (old or {}).get("userAction"))
         if isinstance(eff_user_action, str) and eff_user_action.strip() and "forwarded" not in change:
             user_actions[item_id] = eff_user_action.strip()
         if "stopReason" in cleaned:
@@ -778,19 +572,19 @@ def writes(args):
             eff_rec = ""
         else:
             eff_rec = (old or {}).get("recommendedChoice", "")
-        # 並べる順（ORDER_ONLY）または配送済み印（forwarded）だけの純粋更新では派生欄バックフィルや updatedAt 更新を行わない（手並べ userMovedAt と待機日数を保つため）。
         is_order_only_input = old is not None and set(cleaned) <= ORDER_ONLY and "handled" not in change
         valid_ch = [str(c) for c in (eff_choices or []) if isinstance(c, str) and c]
         if eff_rec and ("recommendedChoice" in cleaned or "choices" in cleaned):
             if not valid_ch or eff_rec not in valid_ch:
                 sys.exit(f"{item_id}: recommendedChoice（{eff_rec!r}）が choices に含まれていません")
         if "recommendedChoice" not in cleaned and detail_changed and not moved and (old or {}).get("recommendedChoice"):
-            # detail を書き換えたのにおすすめを書き直していなければ、前のおすすめを残さない
             cleaned["recommendedChoice"] = ""
         keep_updated_at = is_order_only_input
         data = dict(CLEAR) if moved else {}
         data.update(cleaned)
         old = old or {}
+        if eff_target_col == "done" and "session" not in cleaned and old.get("session"):
+            data["session"] = ""
         if change.get("hold") is True and not old.get("hold") and "holdAt" not in cleaned:
             data["holdAt"] = now
         elif change.get("hold") is False and "holdAt" not in cleaned:
@@ -811,8 +605,6 @@ def writes(args):
                                     inner_p[ik] = {"__delete__": True}
                             patched_nested[old_subk] = inner_p
                     data[nested_k] = patched_nested
-        # 列を変えない書き込みでは、waitFor を空にしない。列は書き込まない（書き出しのあとにユーザーが変えた列を戻さないため）。
-        # 新規作成（set）で column が省略されたときは、空でない waitFor があれば waiting、無ければ you を補い空の waitFor は落とす。
         if "column" not in change:
             if item_id not in board:
                 raw_wait = change.get("waitFor")
@@ -820,10 +612,13 @@ def writes(args):
                 data["column"] = "waiting" if has_wait else "you"
                 if not has_wait and (raw_wait is None or isinstance(raw_wait, str)):
                     data.pop("waitFor", None)
-            elif "waitFor" not in change or change.get("waitFor") is None or (
-                isinstance(change.get("waitFor"), str) and not change["waitFor"].strip()
-            ):
+            elif "waitFor" not in change or change.get("waitFor") is None:
                 data.pop("waitFor", None)
+            elif isinstance(change.get("waitFor"), str) and not change["waitFor"].strip():
+                if old.get("waitFor") and (old.get("column") or "you") != "waiting":
+                    data["column"] = old.get("column") or "you"
+                else:
+                    data.pop("waitFor", None)
         handled = change.get("handled")
         if handled is not None and not isinstance(handled, bool):
             if not isinstance(handled, str) or not handled.strip() or parse_iso_epoch(handled) is None:
@@ -835,9 +630,6 @@ def writes(args):
         elif isinstance(handled, str):
             data["handledAt"] = handled
         elif not keep_updated_at and "forwarded" not in change:
-            # 進めた返事が無いときは、いまの handledAt（新しい項目は空）を入れる。board-guard は、ask・column・choices を
-            # 書くのに handledAt の無い書き込みを止めるため。rank / rankReason または forwarded のみの更新では
-            # handledAt を書かず、他セッションが先に進めた handledAt を古い値で巻き戻さない。
             data["handledAt"] = old.get("handledAt") or ""
         if "forwarded" in change:
             forwarded = change.get("forwarded")
@@ -855,13 +647,6 @@ def writes(args):
             eff_hnd_s = str(data.get("handledAt") if "handledAt" in data else (old.get("handledAt") or "")).strip()
             if old_fwd_s and ((eff_hnd_s and iso_ge(eff_hnd_s, old_fwd_s)) or change.get("column") == "done"):
                 data["forwardedAt"] = ""
-        if change.get("column") == "done" and old.get("column") != "done":
-            old_rep_done = str(old.get("repliedAt") or "").strip()
-            eff_hnd_done = str(data.get("handledAt") if "handledAt" in data else (old.get("handledAt") or "")).strip()
-            if old_rep_done and (not eff_hnd_done or iso_gt(old_rep_done, eff_hnd_done)):
-                sys.exit(
-                    f"{item_id}: 未処理の返事（repliedAt: {old_rep_done}）が残ったまま DONE に移せません。返事を進めて handled を指定してください"
-                )
         if not keep_updated_at:
             data["updatedAt"] = now
             eff_col = data.get("column") or old.get("column") or "you"
@@ -869,11 +654,12 @@ def writes(args):
                 item_id not in board
                 or moved
                 or not str(old.get("askVersion") or "").strip()
-                or any(k in cleaned for k in ("detail", "choices"))
+                or any(k in cleaned for k in ("ask", "detail", "choices"))
             ):
+                eff_ask = data["ask"] if "ask" in data else old.get("ask", "")
                 eff_detail = data["detail"] if "detail" in data else old.get("detail", "")
                 eff_choices = data["choices"] if "choices" in data else old.get("choices", [])
-                data["askVersion"] = compute_ask_version(eff_detail, eff_choices)
+                data["askVersion"] = compute_ask_version(eff_detail, eff_choices, eff_ask)
         op = "update" if item_id in board else "set"
         if op == "update":
             keep_col_with_wait = "waitFor" in data and data.get("column") != "waiting" and ("waitFor" not in old or old.get("waitFor") != data["waitFor"])
@@ -889,7 +675,6 @@ def writes(args):
             if not eff_changed and not handled_changed:
                 continue
             if set(change) <= {"handled", "forwarded"} and (old.get("column") or "you") == "waiting":
-                # WAITING の項目の返事を進めただけでは updatedAt を進めない（woken_sections が、その間に届いたレビューを取りこぼすため）。
                 data.pop("updatedAt", None)
             if not handled_changed and "handled" not in change and not any(k in data for k in ("ask", "column", "choices")):
                 data.pop("handledAt", None)
@@ -916,10 +701,8 @@ def writes(args):
                 file=sys.stderr,
             )
     if assigned:
-        # 報告で項目を項番のリンクで指すため、この書き込みで振った項番を出す（--out では書き込みの中身を出さないため）。
         print("項番: " + ", ".join(f"{iid}=#{n}" for iid, n in assigned.items()), file=sys.stderr)
     if user_actions:
-        # 報告の「ユーザーに残ったこと」をこの行から書くため、この書き込みで残っている人の操作を出す
         print("ユーザーの操作: " + ", ".join(f"{iid}={a}" for iid, a in user_actions.items()), file=sys.stderr)
     if _emit_slim_writes(out, getattr(args, "out", "")):
         return
@@ -928,10 +711,6 @@ def writes(args):
 
 
 def _emit_slim_writes(out, out_dir):
-    """out_dir があれば中身を <out_dir>/<項目の ID>.json に置き、write_db の batch に渡す file_path だけの writes を出す。
-
-    同じ変更を窓口の文脈に何度も流さないため（出力と write_db の writes に data を載せない）。
-    """
     if not out_dir:
         return False
     os.makedirs(out_dir, exist_ok=True)
@@ -949,12 +728,7 @@ def _emit_slim_writes(out, out_dir):
 
 
 def mark_sent(args):
-    """返事 1 回分の処理の最初に、未処理かつ未ロックの REPLIED 項目を PROCESSING にする writes を出す。
-
-    PROCESSING（sentAt・sentRepliedAt）の書き手は窓口だけである（ページの「Send to Claude」は合図だけで書かない）。
-    合図でも会話の「答えた」でも、この writes を write_db で書いてから pending に進む。
-    sentRepliedAt は書き出し時点の repliedAt。書き出しのあとに書き直した返事は sentRepliedAt より新しいので PROCESSING にならず、次の回で読む。
-    """
+    """返事 1 回分の処理の最初に、未処理かつ未ロックの REPLIED 項目を PROCESSING にする writes を出す。"""
     board = load_board(args.board)
     now = args.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     now_ep = parse_iso_epoch(now)
@@ -1005,7 +779,6 @@ def _board_html_sha256() -> str:
 
 
 def html_status(args):
-    """書き出したボードの _receipt.htmlSha256 と同梱 board.html のハッシュを比較し、未同期時のみ 1 行出す。"""
     board = load_board(args.board)
     cur_sha = _board_html_sha256()
     if not cur_sha:
@@ -1075,7 +848,7 @@ def receipt(args):
     print()
 
 
-def main(argv=None, github_provider=None):
+def main(argv=None):
     p = argparse.ArgumentParser(prog="yt board")
     sub = p.add_subparsers(dest="cmd", required=True)
     pp = sub.add_parser("pending")
@@ -1148,7 +921,7 @@ def main(argv=None, github_provider=None):
         (board_store.export if a.cmd == "export" else board_store.apply)(a)
         return
     if a.cmd == "pending":
-        pending(a, github_provider=github_provider)
+        pending(a)
         return
     if a.cmd in ("hub", "brief"):
         from yt import board_brief

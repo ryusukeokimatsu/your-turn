@@ -20,9 +20,10 @@ from yt.util import iso_gt, parse_iso_epoch, parse_tz_arg, read_json_doc
 ARCHIVE_FIELDS = (
     "title", "column", "no", "ask", "detail", "choices", "links",
     "reply", "replyNote", "repliedAt", "replyId", "replies", "undoneReplies",
-    "state", "diffSha256", "stopReason", "recommendedChoice",
+    "state", "stopReason", "recommendedChoice",
     "askVersion", "work", "url", "doneBy", "updatedAt",
 )
+PERSISTENT_ARCHIVE_FIELDS = ("title", "no", "work", "url")
 
 
 def _norm_raw_url(raw_url) -> str:
@@ -37,7 +38,7 @@ def _norm_raw_url(raw_url) -> str:
 _BARE_TRACKER_ID_RE = re.compile(r"^([A-Z][A-Z0-9]*-[1-9][0-9]*)$")
 _BARE_REPO_NUM_RE = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)$")
 _URL_TRACKER_KEY_RE = re.compile(r"/(?:issue|issues|browse)/([A-Z][A-Z0-9]*-[1-9][0-9]*)(?:$|[/?#])", re.I)
-_URL_GH_KEY_RE = re.compile(r"https://github\.com/([^/\s?#]+)/([^/\s?#]+)/(?:issues|pull)/([1-9][0-9]*)(?:$|[/?#])", re.I)
+_URL_REPO_NUM_RE = re.compile(r"https?://[^/\s?#]+/([^/\s?#]+)/([^/\s?#]+)/(?:issues?|pulls?|merge_requests)/([1-9][0-9]*)(?:$|[/?#])", re.I)
 
 
 def _extract_issue_keys_from_url_or_ref(raw) -> set:
@@ -53,7 +54,7 @@ def _extract_issue_keys_from_url_or_ref(raw) -> set:
         keys.add(f"{m_b2.group(1).lower()}/{m_b2.group(2).lower()}#{m_b2.group(3)}")
     for m_u1 in _URL_TRACKER_KEY_RE.finditer(s):
         keys.add(m_u1.group(1).upper())
-    for m_u2 in _URL_GH_KEY_RE.finditer(s):
+    for m_u2 in _URL_REPO_NUM_RE.finditer(s):
         keys.add(f"{m_u2.group(1).lower()}/{m_u2.group(2).lower()}#{m_u2.group(3)}")
     return keys
 
@@ -318,7 +319,7 @@ def archive(args):
         for k in ARCHIVE_FIELDS:
             if k in item:
                 arc_data[k] = item[k]
-            elif k in old_arc:
+            elif k in PERSISTENT_ARCHIVE_FIELDS and k in old_arc:
                 arc_data[k] = old_arc[k]
         merged_replies = _merge_history_by_replied_at(
             _normalized_reply_entries(old_arc),
