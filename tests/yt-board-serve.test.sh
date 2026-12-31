@@ -34,7 +34,7 @@ mkdir -p "$STORE/items"
 printf '%s' '{"column":"you","ask":"A を進める？","choices":["はい","いいえ"],"detail":"本文 A","handledAt":"","updatedAt":"2026-01-01T00:00:00Z","no":1}' >"$STORE/items/note-a.json"
 printf '%s' '{"lastNo":1}' >"$STORE/items/_seq.json"
 
-python3 -B "$YT" board serve --store "$STORE" --port 0 --allow-host board.example.test >"$WORK/url.txt" 2>/dev/null &
+python3 -B "$YT" board serve --store "$STORE" --port 0 --allow-host board.example.test >"$WORK/url.txt" 2>"$WORK/srv.err" &
 SRV=$!
 for _ in $(seq 1 50); do [ -s "$WORK/url.txt" ] && break; sleep 0.1; done
 BASE="$(head -1 "$WORK/url.txt")"
@@ -96,6 +96,20 @@ check "--allow-host の名前は、ポートが付いていても受け付ける
 check "127.0.0.1 と localhost はポート転送でポート番号が変わっても受け付ける" "$(req GET / '' 'Host=localhost:54321' | head -c 3):$(req GET / '' 'Host=127.0.0.1:54321' | head -c 3)" "200:200"
 check "ページを、ほかのサイトのページに埋め込ませない" "$(python3 -B -c 'import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1] + "/").headers.get("Content-Security-Policy"))' "$BASE")" "frame-ancestors 'none'"
 check "断った保存では正本を変えない（ほかのサイト）" "$(cat "$STORE/items/note-a.json")" "$before"
+
+# --- クライアントやポート転送が途中で接続をリセットしても、トレースバックを出さず動き続ける ---
+python3 -B - "$BASE" <<'PY'
+import socket, struct, sys, time, urllib.parse
+u = urllib.parse.urlsplit(sys.argv[1])
+for payload in (b"", b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n"):
+    s = socket.create_connection((u.hostname, u.port), timeout=5)
+    if payload:
+        s.sendall(payload)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    s.close()
+time.sleep(0.05)
+PY
+check "接続リセット後も通常どおり応答し、標準エラーにトレースバックを出さない" "$(req GET / | head -c 3):$(grep -cE 'Traceback|Exception occurred' "$WORK/srv.err")" "200:0"
 
 # --- ページで保存した返事を、窓口が読める ---
 python3 -B "$YT" board export --store "$STORE" --out "$WORK/snap" >/dev/null 2>&1

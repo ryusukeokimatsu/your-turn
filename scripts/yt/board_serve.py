@@ -126,6 +126,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:  # 返事の中身を端末やログに流さない
         return
 
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except ConnectionError:  # ブラウザやポート転送が途中で接続を切ったときは静かに閉じる
+            self.close_connection = True
+
     def _send(self, status: int, body: bytes, ctype: str) -> None:
         self.send_response(status)
         self.send_header("Content-Type", ctype)
