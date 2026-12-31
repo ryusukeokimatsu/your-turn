@@ -41,7 +41,7 @@ PY
 
 check "yt.py --version が plugin.json の版番号を返す" \
   "$(python3 -B "$YT" --version)" \
-  "your-turn 13.0.1"
+  "your-turn 13.0.2"
 
 cat >"$WORK/board/pr-o-r-1.json" <<'EOF'
 {

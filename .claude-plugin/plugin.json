@@ -1,7 +1,7 @@
 {
   "name": "your-turn",
   "description": "Gathers the decisions waiting on you onto one personal YOUR TURN!!! board, runs your replies, hands off work with worker sessions, and keeps a decision history you can reread.",
-  "version": "13.0.1",
+  "version": "13.0.2",
   "author": {
     "name": "ryusukeokimatsu",
     "url": "https://github.com/ryusukeokimatsu"
