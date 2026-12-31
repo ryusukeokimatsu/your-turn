@@ -153,10 +153,10 @@ cat >"$WORK/board74/items/wait-ja-ref.json" <<'EOF'
 {"column":"waiting","waitFor":"note-2026-12-議事録 の完了待ち"}
 EOF
 cat >"$WORK/board74/items/wait-session.json" <<'EOF'
-{"column":"waiting","waitFor":"session_abc123 の完了待ち"}
+{"column":"waiting","waitFor":"https://code.example.com/o/r/issues/99 の作業セッション完了待ち","updatedAt":"2026-12-10T01:00:00Z"}
 EOF
 cat >"$WORK/board74/items/hold-stale.json" <<'EOF'
-{"column":"you","hold":true,"holdAt":"2026-12-01T00:00:00Z","session":"session_hold_1","updatedAt":"2026-12-01T00:00:00Z"}
+{"column":"you","hold":true,"holdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-01T00:00:00Z"}
 EOF
 cat >"$WORK/board74/items/hold-fresh.json" <<'EOF'
 {"column":"you","hold":true,"holdAt":"2026-12-10T00:00:00Z","updatedAt":"2026-12-10T00:00:00Z"}
@@ -168,9 +168,8 @@ check "済んだ待ち: まだ来ていない日付がある待ちは挙げな�
 check "済んだ待ち: 参照先ボード項目が DONE の待ちを挙げる" "$out_done" "wait-ref-done: 参照先 issue-done-ref が DONE" yes
 check "済んだ待ち: 参照先ボード項目がアーカイブ済み（不在）の待ちを挙げる" "$out_done" "wait-ref-archived: 参照先 chat-archived-1 がアーカイブ済みまたは不在" yes
 check "済んだ待ち: 非ASCII入り項目IDを途中切断して不在誤判定しない" "$out_done" "wait-ja-ref" no
-check "確認するセッション: WAITING のセッション ID 待ちを一覧に出す" "$out_done" "wait-session: session_abc123" yes
+check "確認するセッション: session_... 無しでも WAITING の作業セッション待ちを updatedAt つきで一覧に出す" "$out_done" "wait-session: https://code.example.com/o/r/issues/99 の作業セッション完了待ち［最終更新 2026-12-10T01:00:00Z］" yes
 check "長期保留: 14 日以上動きのない ON HOLD 項目を挙げる" "$out_done" "hold-stale: 2026-12-01 から 14 日経過" yes
 check "長期保留: 14 日未満の ON HOLD 項目は挙げない" "$out_done" "hold-fresh" no
-check "ON HOLD セッション: ON HOLD に紐づくセッション ID を確認対象として挙げる" "$out_done" "hold-stale: session_hold_1" yes
 
 exit "$FAILED"

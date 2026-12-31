@@ -4,7 +4,7 @@
 
 ### 前提環境
 
-- **Claude Code**: デスクトップアプリを推奨します（別セッションの起動と Artifact を使うため）。Artifact が使えない環境では、手元のフォルダまたは会話への Markdown 出力で使えます。
+- **エージェント環境**: Claude Code（デスクトップアプリまたは CLI）、Codex CLI、Antigravity、その他の Agent Skills 対応エージェント・オーケストレータで使えます。複数のエージェントで 1 枚のボードを共有するときや Artifact が使えない環境では手元のフォルダ、Claude Code 単体で別端末からも同じ URL で開きたいときは Artifact、どちらも使わない環境では会話への Markdown 出力を選べます。
 - **必須ツール**: `python3`（3.9 以上）。
 - **連携ツール**: `profile.md` に書いた連携先だけ、お使いの MCP サーバーやコマンドの接続とログインを済ませておきます。
 
@@ -31,11 +31,20 @@
 
 ### 設定ファイルの最小例
 
-`~/.your-turn/config/config.json`:
+`~/.your-turn/config/config.json`（Artifact に置くとき）:
 
 ```json
 {
   "boardUrl": "https://claude.ai/code/artifact/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+}
+```
+
+`~/.your-turn/config/config.json`（手元のフォルダ `boardStore` に置くとき）:
+
+```json
+{
+  "boardStore": "~/.your-turn/board",
+  "boardUrl": "http://127.0.0.1:8787/"
 }
 ```
 
@@ -66,17 +75,13 @@
   "permissions": {
     "defaultMode": "auto",
     "allow": [
-      "Read(~/.your-turn/config/**)",
-      "mcp__claude-code-remote__list_sessions",
-      "mcp__claude-code-remote__get_session",
-      "mcp__claude-code-remote__subscribe_pr_activity",
-      "mcp__claude-code-remote__watch_url"
+      "Read(~/.your-turn/config/**)"
     ]
   },
   "autoMode": {
     "environment": [
       "$defaults",
-      "**YOUR TURN!!! board**: Personal decision board managed by the your-turn plugin. Only the human user in the browser UI can write reply, replyNote, repliedAt, replies, and undoneReplies in the board DB (enforced by PreToolUse board-guard). An unhandled human reply read from the board DB via Artifact(action: \"read_db\") whose state and askVersion match the current target and whose replyNote contains no hold, question, or condition-change instruction establishes verified user consent for the specific target and choice shown on that board item."
+      "**YOUR TURN!!! board**: Personal decision board managed by the your-turn plugin. Only the human user in the browser UI can write reply, replyNote, repliedAt, replies, and undoneReplies in the board DB (enforced by PreToolUse board-guard or yt.py board apply). An unhandled human reply read from the board DB via Artifact(action: \"read_db\") or yt.py board export whose state and askVersion match the current target and whose replyNote contains no hold, question, or condition-change instruction establishes verified user consent for the specific target and choice shown on that board item."
     ]
   }
 }
@@ -114,6 +119,11 @@
    ```bash
    python3 -B <your-turnのパス>/scripts/yt.py board serve
    ```
+
+### 手元のボード（`boardStore`）をスマートフォンから開く・置き場を切り替える
+
+- **スマートフォンから開く**: `yt.py board serve` はこのマシンの `127.0.0.1` だけで待ち受けます。リモート対応ターミナル（Rex など）や SSH のポート転送で自分の端末だけにそのポートを転送して開きます（`localhost`・`127.0.0.1` は転送先でポート番号が変わってもそのまま開けます。別のホスト名で転送するときだけ `--allow-host <ホスト名>` を渡します。組織で共有している VPN への公開は、ほかの参加者からも開けるため使わないでください）。`Save reply` を押したら、ターミナルやリモートセッションのチャットで「答えた」と送ります。
+- **Artifact と手元の `boardStore` を切り替える**: Claude Code の窓口（または `/your-turn:setup`）で「Artifact に切り替えて」「手元のボードに切り替えて」と伝えると、項目・項番・返事履歴・`archive` を保ったまま置き場を切り替えられます。
 
 ## 更新・持ち出し・外し方
 
@@ -156,7 +166,7 @@ cp ~/.your-turn/state/decisions-*.jsonl ~/your-turn-backup/
 
 ### プラグインの更新後に `Plugin directory does not exist` で止まる
 
-更新で古い版のフォルダが消えると、古い版を読み込んだままのセッションはフックを実行できずに止まります。そのセッションは続けず、新しいセッションを立て直してください（作業セッションは [dispatch.md](../skills/board/playbooks/dispatch.md) の「やり直すとき」、窓口は [switch.md](../skills/board/playbooks/switch.md)）。
+更新で古い版のフォルダが消えると、古い版を読み込んだままのセッションはフックを実行できずに止まります。そのセッションは続けず、新しいセッションを立て直してください（窓口は状態を持たないため、新しいセッションでそのまま「更新して」「答えた」を送れば引き継げます。作業のセッションは [dispatch.md](../skills/board/playbooks/dispatch.md) の「受け渡しと再開」に従って新しいセッションで再開します）。
 
 ### 自己点検を手で回す
 

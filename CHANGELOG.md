@@ -2,6 +2,22 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。7.x 以前の版は GitHub Releases を参照してください。
 
+## [13.0.0] - 2026-12-31
+
+### 破壊的変更（窓口のステートレス化とボード項目での受け渡しへの一本化）
+- **特定のエージェント固有のセッション間中継を廃止し、窓口と作業セッションの受け渡しをボードの項目に統一しました**（`scripts/yt/`・`skills/board/`・`skills/board/assets/board.html`）:
+  - `yt.py board hub`（`hub.json` への窓口リモートセッション ID 登録）と `yt.py board brief forward`・`retarget`、および `skills/board/playbooks/switch.md` は無くなります。窓口はセッション固有の状態を持たないため、別のセッションや別のエージェント（Claude Code・Codex CLI・Antigravity など）に切り替えたときも引き継ぎ操作なしでそのまま続けられます。
+  - `yt.py board pending --plan` の `route` から `"forward_session"` と `onHoldSessions` が無くなり、`"handle_in_hub"` は `"handle"` になります。`forwarded`・`forwardedAt` とページの `Dispatched` 表示は無くなります（既存のボード項目に古い `session`・`forwardedAt` が残っていてもそのまま読めます）。
+  - 項目の重複防止と `WAITING` の `waitFor` 検査は、`session_...` ID ではなく対象 URL・課題 ID・日付・ボード項目 ID で照合します。`waitFor` が作業セッション完了待ちの `WAITING` 項目は、毎回 `updatedAt` つきで確認対象に出ます。
+
+### 追加・改善
+- **作業セッション向けの依頼文生成と書き込み範囲の保護をハーネス非依存にしました**（`scripts/yt/board_brief.py`・`scripts/yt/board_store.py`）:
+  - `yt.py board brief [dispatch] --spec <ファイル|-> [--item <項目の ID>]` は、窓口 ID の登録なしで依頼文を組み立て、`--item` 指定時はそのボード項目を更新して結果を渡す案内を埋めます。
+  - `yt.py board apply [--store <置き場>] --writes <ファイル> [--item <項目の ID>]` で `--item` を指定すると、`items` のその項目 1 件への `update` だけを受け付け、他項目の変更・新規作成と項番採番・削除・`archive` への書き込みを拒否します。
+- **Artifact と手元の `boardStore` の双方向の切り替え手順と、スマートフォンからのポート転送利用を整えました**（`skills/board/SKILL.md`・`skills/setup/SKILL.md`・`scripts/yt/board_serve.py`・`docs/configuration.md`）:
+  - Claude Code の窓口（または `/your-turn:setup`）で「Artifact に切り替えて」「手元のボードに切り替えて」と伝えると、項目・項番・返事履歴・`archive` を保ったまま正本の置き場を切り替えられます。
+  - `yt.py board serve` が `127.0.0.1` と `localhost` をポート番号によらず受け付けるようになり、リモート対応ターミナルや SSH のポート転送でローカル側のポート番号が変わっても `--allow-host` なしでそのまま開けます。
+
 ## [12.1.0] - 2026-12-30
 
 ### 追加・改善

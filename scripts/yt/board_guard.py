@@ -32,7 +32,7 @@ BOARD_TODO_ID_RE = re.compile(
     rf"(?<![A-Za-z0-9_./-])(?:(?:pr|issue|note|chat|msg|task|doc|item)-{_ID_BODY}|[a-z][a-z0-9]*-[^\s/()（）「」『』、。,:：;；\"']*[0-9A-Z\u3000-\u9fff][^\s/()（）「」『』、。,:：;；\"']*)(?!/)"
 )
 WAIT_TARGET_RE = re.compile(
-    r"https?://|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+|(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#[0-9]+(?:[^A-Za-z0-9]|$)|session_[A-Za-z0-9]|[0-9]{4}-[0-9]{2}-[0-9]{2}|"
+    r"https?://|(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[0-9]+|(?<![A-Za-z0-9_./-])[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#[0-9]+(?:[^A-Za-z0-9]|$)|[0-9]{4}-[0-9]{2}-[0-9]{2}|"
     + BOARD_TODO_ID_RE.pattern
 )
 USER_WAIT_RE = re.compile(
@@ -207,7 +207,7 @@ def board_guard_lock(board_id: str = "") -> Iterator[None]:
 
 def _load_claims(board_id: str = "") -> Dict[str, Any]:
     bid = (board_id or resolve_board_id()).strip()
-    empty: Dict[str, Any] = {"lastNo": 0, "claimedAt": 0.0, "nos": {}, "urls": {}, "sessions": {}}
+    empty: Dict[str, Any] = {"lastNo": 0, "claimedAt": 0.0, "nos": {}, "urls": {}}
     if not bid:
         return empty
     p = board_claims_cache_path(bid)
@@ -222,8 +222,7 @@ def _load_claims(board_id: str = "") -> Dict[str, Any]:
         cat = float(raw.get("claimedAt") or 0.0) if isinstance(raw.get("claimedAt"), (int, float)) else 0.0
         nos = {str(k): str(v) for k, v in (raw.get("nos") or {}).items() if str(k).isdigit() and isinstance(v, str) and v}
         urls = {str(k): str(v) for k, v in (raw.get("urls") or {}).items() if isinstance(k, str) and k and isinstance(v, str) and v}
-        sess = {str(k): str(v) for k, v in (raw.get("sessions") or {}).items() if isinstance(k, str) and k and isinstance(v, str) and v}
-        return {"lastNo": ln, "claimedAt": cat, "nos": nos, "urls": urls, "sessions": sess}
+        return {"lastNo": ln, "claimedAt": cat, "nos": nos, "urls": urls}
     except (OSError, ValueError):
         return empty
 
@@ -276,7 +275,6 @@ def _save_board_snapshot_unlocked(
             return
         nos_map: Dict[str, str] = {}
         urls_map: Dict[str, str] = {}
-        sess_map: Dict[str, str] = {}
         for sk in sorted(clean.keys()):
             it = clean[sk]
             if _valid_pos_no(it.get("no")):
@@ -285,11 +283,8 @@ def _save_board_snapshot_unlocked(
                 tu = specific_target_url(it.get("url"))
                 if tu:
                     urls_map.setdefault(tu, sk)
-                ts = str(it.get("session") or "").strip()
-                if ts:
-                    sess_map.setdefault(ts, sk)
         _save_claims(
-            {"lastNo": export_last, "claimedAt": export_mtime if export_mtime > 0.0 else time.time(), "nos": nos_map, "urls": urls_map, "sessions": sess_map},
+            {"lastNo": export_last, "claimedAt": export_mtime if export_mtime > 0.0 else time.time(), "nos": nos_map, "urls": urls_map},
             bid,
         )
     _save_json_quietly(snap_path, clean)
@@ -334,7 +329,7 @@ def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = 
     cur = load_board_snapshot_for_guard(bid)
     claims = _load_claims(bid)
     has_seq = any(str(e.get("doc_id") or "") == "_seq" for e in docs)
-    track_claims = bool(cur is not None or has_seq or claims["lastNo"] > 0 or claims["nos"] or claims["urls"] or claims["sessions"])
+    track_claims = bool(cur is not None or has_seq or claims["lastNo"] > 0 or claims["nos"] or claims["urls"])
     claims_changed = False
     snap_changed = False
     touched: Dict[str, Dict[str, Any]] = {}
@@ -356,10 +351,9 @@ def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = 
                 cur.pop(doc_id, None)
                 snap_changed = True
             if track_claims:
-                for mp in (claims["urls"], claims["sessions"]):
-                    for mk in [k for k, v in mp.items() if v == doc_id]:
-                        mp.pop(mk, None)
-                        claims_changed = True
+                for mk in [k for k, v in claims["urls"].items() if v == doc_id]:
+                    claims["urls"].pop(mk, None)
+                    claims_changed = True
             continue
         d = entry.get("data")
         if not isinstance(d, dict):
@@ -373,25 +367,16 @@ def update_board_snapshot_for_guard(docs: List[Dict[str, Any]], board_id: str = 
                 claims_changed = True
             eff_c = apply_update_patch((cur or {}).get(doc_id), d) if entry.get("op") == "update" else d
             if (eff_c.get("column") or "you") == "done" or d.get("column") == "done":
-                for mp in (claims["urls"], claims["sessions"]):
-                    for mk in [k for k, v in mp.items() if v == doc_id]:
-                        mp.pop(mk, None)
-                        claims_changed = True
-            else:
-                if entry.get("op") == "set" or "url" in d:
-                    for uk in [k for k, v in claims["urls"].items() if v == doc_id]:
-                        claims["urls"].pop(uk, None)
-                    tu = specific_target_url(eff_c.get("url"))
-                    if tu:
-                        claims["urls"][tu] = doc_id
+                for mk in [k for k, v in claims["urls"].items() if v == doc_id]:
+                    claims["urls"].pop(mk, None)
                     claims_changed = True
-                if entry.get("op") == "set" or "session" in d:
-                    for sk in [k for k, v in claims["sessions"].items() if v == doc_id]:
-                        claims["sessions"].pop(sk, None)
-                    ts = str(eff_c.get("session") or "").strip()
-                    if ts:
-                        claims["sessions"][ts] = doc_id
-                    claims_changed = True
+            elif entry.get("op") == "set" or "url" in d:
+                for uk in [k for k, v in claims["urls"].items() if v == doc_id]:
+                    claims["urls"].pop(uk, None)
+                tu = specific_target_url(eff_c.get("url"))
+                if tu:
+                    claims["urls"][tu] = doc_id
+                claims_changed = True
         if cur is not None and entry.get("op") == "update" and doc_id in cur:
             prev_hnd = str(cur[doc_id].get("handledAt") or "")
             merged_doc = apply_update_patch(cur.get(doc_id), d)
@@ -430,10 +415,7 @@ def _is_valid_mark_sent(
         return False
     old_rep = str(old.get("repliedAt") or "").strip()
     old_hnd = str(old.get("handledAt") or "").strip()
-    old_fwd = str(old.get("forwardedAt") or "").strip()
     if not old_rep or (old_hnd and iso_ge(old_hnd, old_rep)):
-        return False
-    if old_fwd and old.get("column") != "done" and iso_ge(old_fwd, old_rep):
         return False
     old_s_at = str(old.get("sentAt") or "").strip()
     old_s_rep = str(old.get("sentRepliedAt") or "").strip()
@@ -465,7 +447,6 @@ def validate_write_docs(
 
     limit = int(ref_now) + SKEW_SECONDS
     hard_problems: List[str] = []
-    batch_ts: Dict[str, Dict[str, str]] = {}
     working_existing: Optional[Dict[str, Dict[str, Any]]] = (
         dict(existing_items) if existing_items is not None else None
     )
@@ -487,23 +468,16 @@ def validate_write_docs(
         if e["op"] == "delete" or (isinstance(e.get("data"), dict) and e["data"].get("column") == "done")
     }
     url_owners: Dict[str, str] = {}
-    sess_owners: Dict[str, str] = {}
     if isinstance(working_existing, dict):
         for ek, ev in sorted(working_existing.items()):
             if not ek.startswith("_") and isinstance(ev, dict) and ek not in done_or_del_ids and (ev.get("column") or "you") != "done":
                 tu_e = specific_target_url(ev.get("url"))
                 if tu_e:
                     url_owners.setdefault(tu_e, ek)
-                ts_e = str(ev.get("session") or "").strip()
-                if ts_e:
-                    sess_owners.setdefault(ts_e, ek)
     if isinstance(claims, dict):
         for uk, uv in (claims.get("urls") or {}).items():
             if str(uv) not in done_or_del_ids:
                 url_owners.setdefault(str(uk), str(uv))
-        for sk, sv in (claims.get("sessions") or {}).items():
-            if str(sv) not in done_or_del_ids:
-                sess_owners.setdefault(str(sk), str(sv))
     prev_seq_last = 0
     if isinstance(working_existing, dict) and isinstance(working_existing.get("_seq"), dict) and _valid_pos_no(working_existing["_seq"].get("lastNo")):
         prev_seq_last = max(prev_seq_last, int(working_existing["_seq"]["lastNo"]))
@@ -576,65 +550,31 @@ def validate_write_docs(
             )
         old_for_dup = working_existing.get(doc_id) if (working_existing is not None and entry["op"] == "update") else None
         eff_col_dup = d.get("column") if d.get("column") is not None else (old_for_dup.get("column") if isinstance(old_for_dup, dict) and old_for_dup.get("column") is not None else "you")
-        if eff_col_dup != "done" and (entry["op"] == "set" or "url" in d or "session" in d):
-            if entry["op"] == "set" or "url" in d:
-                tu_new = specific_target_url(d.get("url"))
-                if tu_new:
-                    u_owner = url_owners.get(tu_new)
-                    if u_owner and u_owner != doc_id:
-                        hard_problems.append(
-                            f"- {doc_id}: 同じ対象 url（{d.get('url')}）を持つ項目 {u_owner} がすでにボードにあります。別 ID で重複させず、{u_owner} を update してください"
-                        )
-                    else:
-                        url_owners[tu_new] = doc_id
-            if entry["op"] == "set" or "session" in d:
-                ts_new = str(d.get("session") or "").strip() if not is_delete_tombstone(d.get("session")) else ""
-                if ts_new:
-                    s_owner = sess_owners.get(ts_new)
-                    if s_owner and s_owner != doc_id:
-                        hard_problems.append(
-                            f"- {doc_id}: 同じ session（{ts_new}）を持つ項目 {s_owner} がすでにボードにあります。別 ID で重複させず、{s_owner} を update してください"
-                        )
-                    else:
-                        sess_owners[ts_new] = doc_id
+        if eff_col_dup != "done" and (entry["op"] == "set" or "url" in d):
+            tu_new = specific_target_url(d.get("url"))
+            if tu_new:
+                u_owner = url_owners.get(tu_new)
+                if u_owner and u_owner != doc_id:
+                    hard_problems.append(
+                        f"- {doc_id}: 同じ対象 url（{d.get('url')}）を持つ項目 {u_owner} がすでにボードにあります。別 ID で重複させず、{u_owner} を update してください"
+                    )
+                else:
+                    url_owners[tu_new] = doc_id
         if "detail" in d and d["detail"] is not None and not isinstance(d["detail"], str):
             hard_problems.append(f"- {doc_id}: detail は文字列で書いてください")
-        for k in ("updatedAt", "handledAt", "forwardedAt", "holdAt"):
+        for k in ("updatedAt", "handledAt", "holdAt"):
             ep = parse_iso_epoch(d.get(k))
             if ep is not None and ep > limit:
                 hard_problems.append(
                     f"- {doc_id}: {k} が今より先の時刻（{d[k]}）。先の時刻を入れるとユーザーの返事が処理済みに化けるため通しません。date -u で読んだ今の時刻か、進めた返事の repliedAt を入れる"
                 )
-        state = batch_ts.setdefault(doc_id, {"forwardedAt": "", "handledAt": ""})
-        if "forwardedAt" in d:
-            state["forwardedAt"] = str(d.get("forwardedAt") or "").strip() if isinstance(d.get("forwardedAt"), str) else ""
-        if "handledAt" in d:
-            state["handledAt"] = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
         old_item = working_existing.get(doc_id) if (working_existing is not None and entry["op"] == "update") else None
-        fwd_s = state["forwardedAt"]
-        hnd_s = state["handledAt"]
-        if fwd_s and hnd_s and iso_ge(hnd_s, fwd_s):
-            hard_problems.append(
-                f"- {doc_id}: forwardedAt（{fwd_s}）と handledAt（{hnd_s}）を同時に同じ時刻以上で書いている。"
-                "作業セッションへ中継した返事は handled を付けず forwarded: true のみ指定する（同時に書くとボード上で未回答 TODO に戻って見える）"
-            )
-        if fwd_s and isinstance(old_item, dict):
-            old_hnd_for_fwd = str(old_item.get("handledAt") or "").strip()
-            if old_hnd_for_fwd and iso_ge(old_hnd_for_fwd, fwd_s):
-                hard_problems.append(
-                    f"- {doc_id}: すでに処理済みの返事（handledAt: {old_hnd_for_fwd} >= forwardedAt: {fwd_s}）に後から配送印（forwardedAt）を書くことはできません"
-                )
         if "handledAt" in d and isinstance(old_item, dict):
             old_hnd_prev = str(old_item.get("handledAt") or "").strip()
             new_hnd_cur = str(d.get("handledAt") or "").strip() if isinstance(d.get("handledAt"), str) else ""
             if old_hnd_prev and (not new_hnd_cur or iso_gt(old_hnd_prev, new_hnd_cur)):
                 hard_problems.append(
                     f"- {doc_id}: すでに進んだ handledAt（{old_hnd_prev}）をより古い値（{new_hnd_cur or '空'}）に巻き戻すことはできません。read_db で最新のボードを書き出し直してください"
-                )
-            old_fwd_prev = str(old_item.get("forwardedAt") or "").strip()
-            if old_fwd_prev and new_hnd_cur and iso_ge(new_hnd_cur, old_fwd_prev) and ("forwardedAt" not in d or str(d.get("forwardedAt") or "").strip()):
-                hard_problems.append(
-                    f"- {doc_id}: 配送済み返事（forwardedAt: {old_fwd_prev}）を handledAt（{new_hnd_cur}）で完了にする更新では forwardedAt: \"\" も一緒に指定して配送印を消してください"
                 )
         if isinstance(old_item, dict):
             old_rep_s = str(old_item.get("repliedAt") or "").strip()
@@ -721,7 +661,7 @@ def validate_write_docs(
                 if not isinstance(wf, str) or not WAIT_TARGET_RE.search(wf):
                     wf_disp = "" if wf is None else str(wf)
                     problems.append(
-                        f"- {doc_id}: waitFor に読み直せる対象が無い（{wf_disp}）。待つ対象の URL か ID、作業のセッションの ID、会議などの日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く（board の「項目の書き方」）"
+                        f"- {doc_id}: waitFor に読み直せる対象が無い（{wf_disp}）。待つ対象の URL か ID、会議などの日付（YYYY-MM-DD）と、それに何が起きたら動かすかを書く。待ちでない項目の waitFor を空にするときは、column も書く（board の「項目の書き方」）"
                     )
                 elif USER_WAIT_RE.search(wf) and not BOARD_TODO_ID_RE.search(wf):
                     problems.append(
@@ -754,7 +694,7 @@ def run() -> int:
     with board_guard_lock(board_id):
         existing_items = load_board_snapshot_for_guard(board_id)
         raw_claims = _load_claims(board_id)
-        eff_claims = raw_claims if (existing_items is not None or raw_claims["lastNo"] > 0 or raw_claims["nos"] or raw_claims["urls"] or raw_claims["sessions"]) else None
+        eff_claims = raw_claims if (existing_items is not None or raw_claims["lastNo"] > 0 or raw_claims["nos"] or raw_claims["urls"]) else None
         reply_lines, hard_problems, problems = validate_write_docs(docs, existing_items=existing_items, claims=eff_claims)
         if reply_lines:
             _deny(

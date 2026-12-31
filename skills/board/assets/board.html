@@ -136,14 +136,14 @@ body.dragging .drop.over{border-color:var(--you)}
 </style>
 <main>
 <header>
-  <h1>YOUR TURN!!! <span id="ver" class="ver">v12.1.0</span></h1>
+  <h1>YOUR TURN!!! <span id="ver" class="ver">v13.0.0</span></h1>
   <div class="hdr-right"><span id="status" role="status">Loading...</span><button type="button" id="help-toggle" aria-expanded="false" aria-controls="help-drawer">Help</button></div>
 </header>
 <aside id="help-drawer" class="help-drawer" aria-label="Board help" hidden>
   <div class="help-head"><strong>How to use YOUR TURN!!!</strong><button type="button" id="help-close">Close</button></div>
   <dl class="help-list">
     <dt>Chat prompts</dt>
-    <dd><code>さあやるぞ</code> / <code>更新して</code> — collect &amp; refresh &middot; <code>答えた</code> — run saved replies &middot; <code>今どうなってる？</code> — read-only status &middot; <code>整理して</code> — archive prior-day DONE &amp; completed, linked child sessions</dd>
+    <dd><code>さあやるぞ</code> / <code>更新して</code> — collect &amp; refresh &middot; <code>答えた</code> — run saved replies &middot; <code>今どうなってる？</code> — read-only status &middot; <code>整理して</code> — archive prior-day DONE</dd>
     <dt>On this board</dt>
     <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong> &rarr; <strong>Send to Claude</strong> (or send <code>答えた</code> in chat on mobile/views without the button). Sending only notifies Claude; if you cancel the send dialog, nothing changes. Claude moves the replies to <strong>PROCESSING</strong> when it starts on them, which locks editing until handled. <strong>Won't do</strong> / <strong>Already done</strong> are choices too: Claude checks the source before moving to DONE. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts unsent replies.</dd>
     <dt>Settings</dt>
@@ -168,17 +168,16 @@ body.dragging .drop.over{border-color:var(--you)}
   //   stopReason: 止めた理由の区分（"irreversible" | "external" | "policy" | "scope" | "routine"）。
   //   choiceWork: 選ぶと作業のセッションで進める選択肢と、そのセッションに渡す手順の名前（{"<選択肢>": "<手順の名前>"}。名前は改行の無い 1 行で、渡す手順が無ければ空文字）。ページは使わない。
   //   state: 項目を書いたときの対象の版（コミット SHA・更新日時・発言 ID など）。
-  //   waitFor: 待ちの項目で、待つ対象（URL、Issue の ID、セッションの ID、日付）と、それに何が起きたら動かすか。
+  //   waitFor: 待ちの項目で、待つ対象（URL、Issue の ID、日付）と、それに何が起きたら動かすか。
   //   hold: TODO の項目を ON HOLD に出すときは true。ユーザーも画面で切り替える（ドラッグか、ボタン）。
   //   rank: TODO の中のおすすめの順番（数。小さいほど上）。付け方は board スキルの playbooks/collect.md。付けない項目は、順番のある項目のあとに updatedAt の新しい順で出す。
   //   rankReason: その順番にした理由を、どの事実で上にしたかで 1 行（改行なし）。することの下に薄く出す。
-  //   source: 集める手順で作った項目では "board"。ほかの手順とセッションが作った項目では入れない。session: 作業のセッションが自分の仕事について聞く項目では、そのセッションの ID（返事はそのセッションが読む）。doneBy: ユーザーの返事で済みにした項目では "user"。
+  //   source: 集める手順で作った項目では "board"。ほかの手順とセッションが作った項目では入れない。doneBy: ユーザーの返事で済みにした項目では "user"。
   //   userAction: ユーザー自身が行う操作を 1 文で。ページは使わない。
   //   handledAt: 進めた返事の repliedAt の値。updatedAt: 書いた日時（ISO 8601）。
   // scripts/yt.py board writes が書く欄（Claude は直接書かない）:
   //   no: 項番（1 からの整数）。窓口の board writes だけが、新しい項目と、項番の無い項目にだけ振り、項目が消えるまで変えない（作業のセッションは書かない）。振った最後の番号は文書 _seq の lastNo に残し、消えた項目の番号は使い直さない。
   //       行の頭に「#<項番>」で出す。ページを URL の #<項番>（または #<項目の ID>）で開くと、その項目の区分と行を開いて、そこまで送る。
-  //   forwardedAt: 返事を作業のセッションへ送った時刻（変更に forwarded: true を入れると、そのときの repliedAt を写す）。forwardedAt が repliedAt 以降のあいだは「Dispatched」と出す（配送した返事を進めたあとに askVersion が変わった項目は除く）。
   //   askVersion: 聞き方（ask・detail・choices）の版。ページは、返事を保存する直前に版が変わっていないかを確かめ、replies にも写す。
   //   holdAt: ON HOLD にした時刻。ページで出し入れしたときはページが書く。
   // ユーザーが画面で書く欄（Claude は書かない。書くと scripts/yt.py hook board-guard が止める）:
@@ -193,13 +192,12 @@ body.dragging .drop.over{border-color:var(--you)}
   //   返事を取り消すと、replies から取り消した返事を外し、undoneReplies [{replyId, repliedAt}] に記録する。進めていない返事が残れば、その最新を reply・replyNote・repliedAt・replyId に戻す。
   //   残らなければ、reply と replyNote と replyId を空にし、repliedAt を handledAt（無ければ空）にそろえる。
   // 窓口が scripts/yt.py board mark-sent で書く欄（ページも Claude も直接は書かない）:
-  //   sentAt・sentRepliedAt: 窓口が返事 1 回分の処理を始めた日時と、そのとき読んだ repliedAt。handledAt か forwardedAt が追いつくまで PROCESSING に出して編集と取り消しを止める。
+  //   sentAt・sentRepliedAt: 窓口が返事 1 回分の処理を始めた日時と、そのとき読んだ repliedAt。handledAt が追いつくまで PROCESSING に出して編集と取り消しを止める。
   //                          途中で止まった回の印が残っていることがある。窓口の次の回（合図か会話の「答えた」）の board pending がその返事も読むので、そのまま進む。
   // 返事の状態と書き手（正本。状態ごとに書き手を 1 つにし、その事実を知っている側だけが書く）:
   //   | 状態       | 書き手 | どの事実で書くか                          | 書く欄                                   |
   //   | REPLIED    | ページ | ユーザーが返事を保存した                  | reply・replyNote・repliedAt・replyId・replies |
   //   | PROCESSING | 窓口   | 返事 1 回分の処理を始めた（最初に mark-sent） | sentAt・sentRepliedAt                    |
-  //   | Dispatched | 窓口   | 返事を作業のセッションへ送った            | forwardedAt（writes の forwarded: true）  |
   //   | 済み       | 窓口   | 返事を読んで進めた                        | handledAt（writes の handled）            |
   //   ページの「Send to Claude」は窓口への合図だけで、状態を変えない（確認ダイアログで Cancel しても何も起きない）。
   // TODO の並びは、rank の小さい順。同じ数と、rank の無い項目どうしは updatedAt の新しい順。rank の無い項目は、ある項目のあとに出す。
@@ -612,26 +610,10 @@ body.dragging .drop.over{border-color:var(--you)}
     }
     return String(a || "").localeCompare(String(b || ""));
   }
-  // 返事を保存したあと、Claude がまだ読んで進めていない項目。
+  // 返事を保存したあと、窓口がまだ読んで進めていない項目。
   function waitingForClaude(d){ return !!(d.repliedAt && (!d.handledAt || isoCmp(d.handledAt, d.repliedAt) < 0)); }
-  // 返事を窓口が作業セッションへ配送し、実行・報告を待っている項目。
-  // forwardedAt >= repliedAt の間は、誤って handledAt が付いていても done に移るまで未回答 TODO に戻さず Dispatched として出す。
-  // ただし配送した返事を進めた（handledAt >= forwardedAt）あとに聞き方（askVersion）が変わった項目は、新しい問いなので Dispatched にしない。
-  // 作業のセッションが forwardedAt: "" を付けずに問いを書き換えると、前の配送の forwardedAt が残り、新しい問いが WAITING に隠れるため。
-  function askChangedAfterDispatch(d){
-    if(!d.handledAt || isoCmp(d.handledAt, d.forwardedAt) < 0) return false;
-    var rs = Array.isArray(d.replies) ? d.replies : [];
-    for(var i = rs.length - 1; i >= 0; i--){
-      var r = rs[i];
-      if(r && r.repliedAt && isoCmp(r.repliedAt, d.forwardedAt) === 0) return String(r.askVersion || "") !== String(d.askVersion || "");
-    }
-    return false;
-  }
-  function isDispatched(d){ return colOf(d) !== "done" && !!(d.forwardedAt && d.repliedAt && isoCmp(d.forwardedAt, d.repliedAt) >= 0) && !askChangedAfterDispatch(d); }
-  // 未完了の配送（forwardedAt > handledAt）が進行中かどうか。上書き返信後も Undo で実行中の配送を消せないようにする。
-  function hasActiveDispatch(d){ return !!(d.forwardedAt && (!d.handledAt || isoCmp(d.forwardedAt, d.handledAt) > 0)); }
-  // 窓口が mark-sent で処理を始め、まだ handled / forwarded を書いていない項目。
-  function isProcessing(d){ return waitingForClaude(d) && !isDispatched(d) && !!(d.sentAt && d.sentRepliedAt && isoCmp(d.sentRepliedAt, d.repliedAt) >= 0); }
+  // 窓口が mark-sent で処理を始め、まだ handled を書いていない項目。
+  function isProcessing(d){ return waitingForClaude(d) && !!(d.sentAt && d.sentRepliedAt && isoCmp(d.sentRepliedAt, d.repliedAt) >= 0); }
   setInterval(function(){
     if(items && Object.keys(items).some(function(k){ return k.charAt(0) !== "_" && isProcessing(items[k]); })) refresh();
   }, 30000);
@@ -681,7 +663,7 @@ body.dragging .drop.over{border-color:var(--you)}
   }
   // 順番の理由の 1 行。手で動かした項目は、そうと分かるようにする。
   function whyLine(d){
-    if(waitingForClaude(d) || isDispatched(d)) return null;
+    if(waitingForClaude(d)) return null;
     var mine = manual(d), reason = typeof d.rankReason === "string" ? d.rankReason.replace(/\s+/g, " ").trim() : "";
     if(!mine && !reason) return null;
     var e = document.createElement("div");
@@ -706,9 +688,9 @@ body.dragging .drop.over{border-color:var(--you)}
     return best;
   }
   // WAITING・DONE の行の見出しに、何と答えて進んだかを 1 行で出す。進めた返事は返事の欄から消えるので、行を開かなくても分かるようにする。
-  // まだ進めていない返事・配送中の返事がある行は、返事の欄がその返事を出すので、ここでは出さない。
+  // まだ進めていない返事がある行は、返事の欄がその返事を出すので、ここでは出さない。
   function lastReplyLine(d){
-    if(waitingForClaude(d) || isDispatched(d)) return null;
+    if(waitingForClaude(d)) return null;
     var h = lastHandledReply(d);
     if(!h) return null;
     var note = String(h.replyNote || "").replace(/\s+/g, " ").trim();
@@ -720,13 +702,13 @@ body.dragging .drop.over{border-color:var(--you)}
   function row(id, d){
     var isYou = colOf(d) === "you";
     var li = document.createElement("li");
-    li.className = "item" + (isYou && d.hold && !waitingForClaude(d) && !isDispatched(d) ? " hold" : "");
+    li.className = "item" + (isYou && d.hold && !waitingForClaude(d) ? " hold" : "");
     var det = document.createElement("details");
     if(opened[id]) det.open = true;
     det.addEventListener("toggle", function(){ if(det.open) opened[id] = true; else delete opened[id]; });
     var sum = document.createElement("summary");
     // ドラッグできるのは見出しの行だけにする。行全体をドラッグできるようにすると、開いた説明の文を選んでコピーできなくなる。
-    if(isYou && !waitingForClaude(d) && !isDispatched(d)){
+    if(isYou && !waitingForClaude(d)){
       sum.draggable = true;
       sum.addEventListener("dragstart", function(e){ dragId = id; dropAt = null; li.classList.add("dragging"); document.body.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); });
       sum.addEventListener("dragend", function(){ dragId = null; dropAt = null; li.classList.remove("dragging"); document.body.classList.remove("dragging"); Array.prototype.forEach.call(document.querySelectorAll(".drop.over"), function(x){ x.classList.remove("over"); }); clearDropMark(); });
@@ -760,7 +742,7 @@ body.dragging .drop.over{border-color:var(--you)}
       var sel = window.getSelection ? window.getSelection() : null;
       if(sel && String(sel) && ask.contains(sel.anchorNode)) e.preventDefault();
     });
-    if(waitingForClaude(d) && !isDispatched(d)) ask.appendChild(text("span", isProcessing(d) ? "PROCESSING" : "REPLIED", "badge"));
+    if(waitingForClaude(d)) ask.appendChild(text("span", isProcessing(d) ? "PROCESSING" : "REPLIED", "badge"));
     // TODO は、することを大きく出す。ほかの列は、対象の名前を先に出す。
     if(isYou){ head.appendChild(what); head.appendChild(ask); var why = whyLine(d); if(why) head.appendChild(why); }
     else { head.appendChild(what); if(d.ask) head.appendChild(ask); var lr = lastReplyLine(d); if(lr) head.appendChild(lr); }
@@ -784,7 +766,7 @@ body.dragging .drop.over{border-color:var(--you)}
       body.appendChild(lw);
     }
     if(!d.detail && !links.length) body.appendChild(text("p", "No details yet.", "detail"));
-    if(d.column === "done" && !(waitingForClaude(d) && !isDispatched(d) && !hasActiveDispatch(d))){
+    if(d.column === "done" && !waitingForClaude(d)){
       var dr = document.createElement("div");
       dr.className = "reply";
       var drow = document.createElement("div");
@@ -831,11 +813,10 @@ body.dragging .drop.over{border-color:var(--you)}
     // Undo reply が残した補足は、取り消す前（undoFrom。取り消しの反映を待つ間）か取り消した後（undoTo）の repliedAt の間だけ使う。
     // 別の画面で返事を保存し直したなど、どちらでもなくなったら捨てる。取り消しの書き込みに失敗したときは、Undo の処理の中で捨てる。
     if(draft.undoTo !== undefined && draft.undoTo !== (d.repliedAt || "") && draft.undoFrom !== (d.repliedAt || "")){ delete drafts[id]; draft = {}; }
-    // 前の返事を欄に入れておくのは、Claude がまだ進めていないか配送中のあいだだけ。進めたあとの項目は、空の欄から答える。
+    // 前の返事を欄に入れておくのは、窓口がまだ進めていないあいだだけ。進めたあとの項目は、空の欄から答える。
     var unhandled = waitingForClaude(d);
-    var dispatched = isDispatched(d);
     var processing = isProcessing(d);
-    var showReply = unhandled || dispatched;
+    var showReply = unhandled;
     // WAITING の項目の返事は、窓口への言づて（補足）だけにする。前の選択を戻すと、同じ操作をもう一度承認できてしまうため。
     var noteOnly = colOf(d) === "waiting";
     var notePh = noteOnly ? WAITING_NOTE_PLACEHOLDER : DEFAULT_NOTE_PLACEHOLDER;
@@ -933,14 +914,13 @@ body.dragging .drop.over{border-color:var(--you)}
       saveReply(send, id, d, picked, ta.value.trim());
     });
     r.appendChild(send);
-    // Claude がまだ進めていない未送信の返事は、取り消して、返事をする前の状態に戻せる（送信後の処理中や未完了の作業セッション配送がある間は取り消せない）。
-    if(unhandled && !hasActiveDispatch(d) && !processing){
+    // 窓口がまだ進めていない未送信の返事は、取り消して、返事をする前の状態に戻せる（処理が始まったあとは取り消せない）。
+    if(unhandled && !processing){
       var undo = text("button", "Undo reply");
       undo.type = "button";
       undo.addEventListener("click", function(){
         var cur = (items && items[id]) || d;
         if(isProcessing(cur)
-           || hasActiveDispatch(cur)
            || colOf(cur) !== colOf(d)
            || String(cur.askVersion || "") !== String(d.askVersion || "")
            || String(cur.replyId || "") !== String(d.replyId || "")
@@ -970,14 +950,13 @@ body.dragging .drop.over{border-color:var(--you)}
       r.appendChild(undo);
     }
     // 返事を保存済みの項目は、保留にしても「返事を保存済み」に残って動かないので、保留のボタンを出さない。保留にしたいときは、返事を取り消してからにする。
-    if(colOf(d) === "you" && !unhandled && !isDispatched(d)){
+    if(colOf(d) === "you" && !unhandled){
       var hb = text("button", d.hold ? "Back to TODO" : "Put on hold");
       hb.type = "button";
       hb.addEventListener("click", function(){ delete opened[id]; setHold(hb, id, !d.hold); });
       r.appendChild(hb);
     }
-    if(isDispatched(d)) r.appendChild(text("small", "Dispatched " + ago(d.forwardedAt) + (d.reply ? ": " + d.reply : "")));
-    else if(processing) r.appendChild(text("small", "Processing (started " + ago(d.sentAt) + ")" + (d.reply ? ": " + d.reply : "")));
+    if(processing) r.appendChild(text("small", "Processing (started " + ago(d.sentAt) + ")" + (d.reply ? ": " + d.reply : "")));
     else if(unhandled) r.appendChild(text("small", "Replied " + ago(d.repliedAt) + (d.reply ? ": " + d.reply : "")));
     else if(d.updatedAt) r.appendChild(text("span", "Updated " + ago(d.updatedAt), "when"));
     box.appendChild(r);
@@ -1198,26 +1177,17 @@ body.dragging .drop.over{border-color:var(--you)}
       if(id.charAt(0) === "_") return;
       var d = items[id];
       var c = colOf(d);
-      var unhandledDone = c === "done" && waitingForClaude(d) && !isDispatched(d) && !hasActiveDispatch(d);
+      var unhandledDone = c === "done" && waitingForClaude(d);
       if(c === "done" && !isToday(d.updatedAt) && id !== focus && !unhandledDone) return;
       groups[c].push([id, d]);
     });
-    // WAITING・DONE の項目に残った未処理（未配送）の返事も、TODO の下の REPLIED / PROCESSING に出して隠れないようにする。
+    // WAITING・DONE の項目に残った未処理の返事も、TODO の下の REPLIED / PROCESSING に出して隠れないようにする。
     ["waiting", "done"].forEach(function(colKey){
       groups[colKey] = groups[colKey].filter(function(p){
-        if(waitingForClaude(p[1]) && !isDispatched(p[1])){ groups.you.push(p); return false; }
+        if(waitingForClaude(p[1])){ groups.you.push(p); return false; }
         return true;
       });
     });
-    // 作業セッションへ配送済みの項目（you / waiting 列を問わず）を先に抽出し、WAITING 先頭にまとめる。
-    var dispatched = [];
-    ["you", "waiting"].forEach(function(colKey){
-      groups[colKey] = groups[colKey].filter(function(p){
-        if(isDispatched(p[1])){ dispatched.push(p); return false; }
-        return true;
-      });
-    });
-    dispatched.sort(function(a, b){ return isoCmp(b[1].repliedAt, a[1].repliedAt); });
     COLS.forEach(function(c){
       // TODO は、Claude の順番に出す（手で動かした位置は、下で入れる）。ほかの列は、新しく更新したものを上に出す。
       groups[c].sort(c === "you" ? byOrder : function(a, b){ return String(b[1].updatedAt || "").localeCompare(String(a[1].updatedAt || "")); });
@@ -1247,11 +1217,8 @@ body.dragging .drop.over{border-color:var(--you)}
         if(moved) bar.removeAttribute("hidden"); else bar.setAttribute("hidden", "");
         bar.hidden = !moved;
       }
-      if(c === "waiting" && dispatched.length){
-        dispatched.forEach(function(p){ put(ul, "waiting", p); });
-      }
       list.forEach(function(p){ put(ul, c, p); });
-      if(!list.length && !(c === "waiting" && dispatched.length)) ul.appendChild(text("li", c === "you" ? "Nothing for you right now." : "None", "empty"));
+      if(!list.length) ul.appendChild(text("li", c === "you" ? "Nothing for you right now." : "None", "empty"));
       if(replied.length){
         var sep = document.createElement("li"); sep.className = "sep"; sep.appendChild(text("span", "REPLIED", "label")); sep.appendChild(document.createTextNode(String(replied.length)));
         if(roomCan) sep.appendChild(sendButton(replied.length));
@@ -1264,7 +1231,7 @@ body.dragging .drop.over{border-color:var(--you)}
         ul.appendChild(psep);
         processing.forEach(function(p){ put(ul, "you", p); });
       }
-      document.getElementById("n-" + c).textContent = String(c === "waiting" ? list.length + dispatched.length : list.length);
+      document.getElementById("n-" + c).textContent = String(list.length);
     });
     drawDiagrams();
   }
@@ -1279,7 +1246,7 @@ body.dragging .drop.over{border-color:var(--you)}
       var targets = Object.keys(items).filter(function(k){
         if(k.charAt(0) === "_") return false;
         var cur = items[k];
-        return waitingForClaude(cur) && !isDispatched(cur) && !isProcessing(cur);
+        return waitingForClaude(cur) && !isProcessing(cur);
       });
       if(!targets.length){ refresh(); return; }
       b.disabled = true;

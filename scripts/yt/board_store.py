@@ -7,8 +7,9 @@
       正本を <フォルダ>/<collection>/<項目の ID>.json に書き出す。board pending・writes・mark-sent・receipt・archive の
       --board には、この <フォルダ> を渡す（read_db に out_dir を付けて書き出したフォルダと同じ形）。
       items と archive は、別のフォルダに書き出す（--board はフォルダの下をすべて読むため）。
-  yt board apply --store <置き場> --writes <ファイル>
+  yt board apply --store <置き場> --writes <ファイル> [--item <項目の ID>]
       board writes・mark-sent・receipt・archive が出した writes（write_db の batch と同じ形）を、正本に書く。
+      --item を付けたときは、items のその項目 1 件への update だけを受け付ける（作業のセッションが担当項目だけを更新するときに使う）。
       書く直前の正本に対して board-guard と同じ検査を行い、1 つでも当たれば 1 件も書かずに止める。
       writes を作ったあとに正本が変わっていたとき（返事が届いた、項番が進んだ、項目が消えた）も止める。
 
@@ -193,7 +194,26 @@ def _stale_problems(writes: List[Dict[str, Any]], live: Dict[str, Dict[str, Dict
 
 
 def apply(args: Any) -> None:
+    raw_item = getattr(args, "item", None)
+    only_item = ""
+    if raw_item is not None:
+        only_item = str(raw_item).strip()
+        if not only_item or not _safe_doc_id(only_item) or only_item.startswith("_"):
+            sys.exit(f"{raw_item!r}: --item には空でないボード項目の ID を指定する")
     writes = _load_writes(args.writes)
+    if only_item and (
+        len(writes) != 1
+        or writes[0]["collection"] != "items"
+        or writes[0]["op"] != "update"
+        or writes[0]["doc_id"] != only_item
+    ):
+        reason = (
+            "YOUR TURN!!! への書き込みを止めました（1 件も書いていません）。\n"
+            f"- --item {only_item}: 担当項目 {only_item} 1 件への update だけを書けます"
+            "（別項目の変更・新規作成と項番採番・削除・退避は窓口に任せてください）"
+        )
+        _record_stop(reason)
+        sys.exit(reason)
     with store_lock(args.store):
         live = {name: read_collection(args.store, name) for name in COLLECTIONS}
         item_docs = [{"doc_id": w["doc_id"], "op": w["op"], "data": w["data"]} for w in writes if w["collection"] == "items"]

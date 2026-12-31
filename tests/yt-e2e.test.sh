@@ -2,7 +2,7 @@
 # your-turn 単体 1 ループ E2E 検証（v5.0.0）:
 #   出題（board writes + hook board-guard + stopReason）→ Artifact DB 反映（set / update + __delete__）→
 #   選択肢変更（手並べ userMovedAt と返事欄の保全）→ 実 board.html saveReply（links + replyNote + stopReason 保存）→
-#   mark-sent PROCESSING ロック → pending --plan（forward_session）→ retro record（agreed / failed_autonomy をボードの返事と分けて記録）→
+#   mark-sent PROCESSING ロック → pending --plan（handle）→ retro record（agreed / failed_autonomy をボードの返事と分けて記録）→
 #   handled 反映 → decisions-YYYY-MM.jsonl / retro insights の一覧までを一気通貫検証する。
 set -euo pipefail
 unset CDPATH
@@ -350,12 +350,12 @@ json.dump(cur, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False, ind
 PY
 fi
 
-# Step 4: 会話「答えた」時の PROCESSING ロック（mark-sent）→ board pending --plan が forward_session を返す
+# Step 4: 会話「答えた」時の PROCESSING ロック（mark-sent）→ board pending --plan が handle を返す
 ms_now="$(python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
 ms_batch="$(python3 -B "$YT" board mark-sent --board "$WORK/board" --now "$ms_now")"
-check "E2E Step4: mark-sent が PROCESSING ロックを生成して board-guard を通り、pending --plan が forward_session を返し replies に stopReason が残る" \
+check "E2E Step4: mark-sent が PROCESSING ロックを生成して board-guard を通り、pending --plan が handle を返し replies に stopReason が残る" \
   "$(apply_write_db_batch "$ms_batch")|$(python3 -B "$YT" board pending --board "$WORK/board" --plan | jq -r '.items[0].route')|$(jq -r '.replies[0].stopReason' "$WORK/board/items/pr-acme-service-10.json")" \
-  "applied|forward_session|irreversible"
+  "applied|handle|irreversible"
 
 # Step 5: ボード外の会話合意（agreed）と自律失敗（failed_autonomy）を yt retro record で記録
 python3 -B "$YT" retro record --state-dir "$YOUR_TURN_STATE_DIR" --kind agreed --title "マイグレーションは段階リリースにする" --stop-reason policy --at "2026-12-14T10:06:00Z" >/dev/null

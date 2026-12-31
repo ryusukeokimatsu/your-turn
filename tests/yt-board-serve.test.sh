@@ -93,6 +93,7 @@ check "知らないホスト名での読み取りを断る（名前の付け替�
 check "知らないホスト名での保存を断る" "$(req POST /api/items/note-a '{"hold":false}' 'Host=evil.example.test' | cut -c1-3)" "403"
 check "--allow-host に渡したホスト名は受け付ける" "$(req GET / '' 'Host=board.example.test' | head -c 3)" "200"
 check "--allow-host の名前は、ポートが付いていても受け付ける" "$(req GET / '' 'Host=board.example.test:8787' | head -c 3)" "200"
+check "127.0.0.1 と localhost はポート転送でポート番号が変わっても受け付ける" "$(req GET / '' 'Host=localhost:54321' | head -c 3):$(req GET / '' 'Host=127.0.0.1:54321' | head -c 3)" "200:200"
 check "ページを、ほかのサイトのページに埋め込ませない" "$(python3 -B -c 'import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1] + "/").headers.get("Content-Security-Policy"))' "$BASE")" "frame-ancestors 'none'"
 check "断った保存では正本を変えない（ほかのサイト）" "$(cat "$STORE/items/note-a.json")" "$before"
 
