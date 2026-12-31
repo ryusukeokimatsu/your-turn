@@ -1,12 +1,12 @@
 # YOUR TURN!!! 仕組みと承認の境界
 
-`your-turn` が機械的に守る範囲と、Claude Code 本体や対象リポジトリに任せる範囲です。
+`your-turn` が機械的に守る範囲と、エージェント本体や対象リポジトリに任せる範囲です。
 
 ## 役割分担
 
-- 1 人が自分のマシンとアカウントで使う個人用のプラグインです。悪意ある実行者を隔離するサンドボックスではありません。
+- 1 人が自分のマシンとアカウントで使う個人用のツールです。悪意ある実行者を隔離するサンドボックスではありません。
 - **人が判断する境界**: `profile.md` で決めます。[stop-rules.md](../skills/board/references/stop-rules.md) の 4 条件が既定です。
-- **コマンドやツールの実行制限**: Claude Code の `permissions` / `autoMode`、個人フック、対象リポジトリの CI・Rulesets・Environments・`CODEOWNERS` が担います。`your-turn` は実行のゲートを持ちません。
+- **コマンドやツールの実行制限**: エージェント本体の権限設定（Claude Code の `permissions` / `autoMode` など）、個人フック、対象リポジトリの CI・Rulesets・Environments・`CODEOWNERS` が担います。`your-turn` は実行のゲートを持ちません。
 - **同梱フックが守るもの**: 下の表の 2 本です。
 
 ## 同梱フック

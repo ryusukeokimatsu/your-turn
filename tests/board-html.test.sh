@@ -554,7 +554,7 @@ staleSave.trigger("click");
 __assert("開いたあとに WAITING の待ち先が変わったら、古い画面からの補足を保存しない", __PATCHES.length - nPatchBefore, "0");
 waitRow = __BY_ID["col-waiting"].children.filter(function(li){ return li.textContent.indexOf("CI 待ち") >= 0; })[0];
 wta = __walk(waitRow, function(x){ return x.tagName === "TEXTAREA"; })[0];
-__assert("WAITING の補足欄は窓口への言づてと分かる案内を出す", /^Note for Claude/.test(wta.placeholder), "true");
+__assert("WAITING の補足欄は窓口への言づてと分かる案内を出す", /^Note about this item/.test(wta.placeholder), "true");
 var nPatchRedraw = __PATCHES.length;
 __buttons(waitRow, "Save reply")[0].trigger("click");
 __assert("待ち先が変わる前に書いた下書きは、再描画後の新しい画面でも 1 回目は保存せずに読み直しを促す", __PATCHES.length - nPatchRedraw, "0");
@@ -651,7 +651,7 @@ __assert("TODO は rank の小さい順、無い項目はあとに updatedAt の
 __assert("WAITING は rank に関係なく updatedAt の新しい順のまま",
   __BY_ID["col-waiting"].children.map(function(li){ return li.textContent.charAt(0); }).join(","), "X,W");
 __assert("順番の理由を、することの下に 1 行で出す", __why("A"), "Why here: #297 のマージ待ちで、prod への反映が止まっている");
-__assert("手で動かした項目は、そうと分かるようにし、Claude の理由も添える", __why("E"), "Moved by you \u00b7 Claude: 待って 10 日");
+__assert("手で動かした項目は、そうと分かるようにし、窓口の理由も添える", __why("E"), "Moved by you \u00b7 Why: 待って 10 日");
 __assert("理由の無い項目には理由の行を出さない", __why("C"), "(none)");
 __assert("手で動かした項目があると、Claude の順に戻すボタンを出す", __BY_ID["order-bar"].hidden, "false");
 

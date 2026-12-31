@@ -598,12 +598,12 @@ def writes(args):
         )
         if reply_lines or hard_problems:
             sys.exit(
-                "board-guard 事前検査で書き込みを止めました（Artifact 書き込み前に内容を修正してください）:\n"
+                "board-guard 事前検査で書き込みを止めました（書き込み前に内容を修正してください）:\n"
                 + "\n".join(reply_lines + hard_problems)
             )
         if soft_problems:
             print(
-                "board-guard 事前警告（このまま write_db すると deny されます）:\n"
+                "board-guard 事前警告（このまま書き込むと拒否されます）:\n"
                 + "\n".join(soft_problems),
                 file=sys.stderr,
             )

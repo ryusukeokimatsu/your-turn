@@ -2,7 +2,7 @@
 
 [English](daily-guide.en.md)
 
-毎日の操作は、初期設定でブックマークした判断の一覧ページと、Claude Code のチャット画面で行います。
+毎日の操作は、初期設定でブックマークした判断の一覧ページと、AI のチャット画面で行います。
 
 ## 1. 朝や仕事の区切りに
 
@@ -34,6 +34,5 @@
 
 ## Tips：スマホから操作するとき
 
-- パソコンのターミナルで `claude remote-control --permission-mode auto` を実行すると、パソコンのブラウザ（`claude.ai/code`）からもスマートフォンの Claude アプリ（Code タブのセッション一覧）からも操作できるセッションが立ち上がります。REPLIED に `Send to Claude` ボタンが出ない画面では、返事を保存したあとチャット画面で「答えた」と送ります。
-- `--permission-mode auto` は、操作を実行してよいかを Claude Code の自動審査に任せるモードです。信頼できるフォルダでだけ使ってください。
-- パソコンの手元で配っている一覧ページをスマートフォンから開く設定は、[configuration.md](configuration.md) を参照してください。
+- パソコンの手元で配っている一覧ページをスマートフォンから開く設定は、[configuration.md](configuration.md) を参照してください。返事を保存したら、リモート対応ターミナルなどのチャット画面で「答えた」と送ります。
+- Claude Code では、パソコンのターミナルで `claude remote-control --permission-mode auto` を実行すると、ブラウザ（`claude.ai/code`）やスマートフォンの Claude アプリ（Code タブ）からもセッションを操作できます（`--permission-mode auto` は操作の可否を自動審査に任せるモードのため、信頼できるフォルダでだけ使ってください）。

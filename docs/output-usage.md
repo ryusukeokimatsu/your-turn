@@ -1,6 +1,6 @@
 # YOUR TURN!!! 判断履歴の活用
 
-ボードで保存した返事は、判断履歴（`~/.your-turn/state/decisions-YYYY-MM.jsonl`）に残ります。会話での合意や自律実行の失敗は、`yt.py retro record` で同じ履歴に残せます。`/your-turn:retro` は、この履歴を読み返して次の 4 つを見直します。
+ボードで保存した返事は、判断履歴（`~/.your-turn/state/decisions-YYYY-MM.jsonl`）に残ります。会話での合意や自律実行の失敗は、`yt.py retro record` で同じ履歴に残せます。`retro` スキル（Claude Code では `/your-turn:retro`）は、この履歴を読み返して次の 4 つを見直します。
 
 ## 活用例
 

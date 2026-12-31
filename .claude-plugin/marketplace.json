@@ -1,6 +1,6 @@
 {
   "name": "your-turn",
-  "description": "Personal decision board, hub session, and decision history for Claude Code.",
+  "description": "Personal decision board and decision history for AI coding agents.",
   "owner": {
     "name": "ryusukeokimatsu"
   },
@@ -8,8 +8,8 @@
     {
       "name": "your-turn",
       "source": "./",
-      "description": "Gathers the decisions waiting on you onto one personal YOUR TURN!!! board: a single hub session collects items, runs your replies, starts worker sessions, and keeps a decision history you can reread.",
-      "version": "13.0.0",
+      "description": "Gathers the decisions waiting on you onto one personal YOUR TURN!!! board, runs your replies, hands off work with worker sessions, and keeps a decision history you can reread.",
+      "version": "13.0.1",
       "author": {
         "name": "ryusukeokimatsu"
       },

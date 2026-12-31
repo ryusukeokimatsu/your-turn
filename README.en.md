@@ -6,10 +6,10 @@
 
 <p align="center"><strong>Open your board in the morning to find the decisions waiting on you — each with evidence and options ready to pick.</strong><br><a href="README.md">日本語</a></p>
 
-A Claude Code plugin that gathers the decisions waiting on you onto one personal board.
+Gathers the decisions waiting on you onto one personal board (supports Claude Code, Codex CLI, Antigravity, and more).
 
-- **One board**: Pending items from your issue tracker, code reviews, messages, calendar, and parallel worker sessions line up with evidence, options, and a recommendation.
-- **One hub**: A single hub session collects items, reads your replies, and starts worker sessions.
+- **One board**: Pending items from your issue tracker, code reviews, messages, calendar, and worker sessions line up with evidence, options, and a recommendation.
+- **Any hub**: Collect items, run your replies, and hand off work with worker sessions from any agent against the same board.
 - **A record you can reread**: Replies, agreements, and failed autonomous runs stay in your local decision history ([examples](docs/output-usage.md) / [production decision-log study on Zenn (JA)](https://zenn.dev/ryskokmt/articles/db91969413acf9)).
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! board view"></p>
@@ -23,7 +23,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-After installing, run `/your-turn:setup` in the Claude Code desktop app.
+In Claude Code, run `/your-turn:setup` after installing. For Codex CLI, Antigravity, and other Agent Skills setups, see [docs/configuration.md](docs/configuration.md#別の形での導入).
 
 ## Docs
 

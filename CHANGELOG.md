@@ -2,6 +2,13 @@
 
 Plugin の更新前に、各バージョンで利用者から見える挙動がどう変わるかを確認するための記録です（内部のリファクタリングやテスト整備のみの変更は載せません）。開発者向けの決まりの変更は、各版の「開発者向け」に分けて載せます。各バージョンは同名の Git タグ（`vX.Y.Z`）および GitHub Release と対応します。7.x 以前の版は GitHub Releases を参照してください。
 
+## [13.0.1] - 2026-12-31
+
+### 改善・修正
+- **文書・スキル・ボード画面の案内をエージェント非依存の簡潔な記述に揃えました**（`README.md`・`README.en.md`・`docs/`・`skills/`・`scripts/yt/`）:
+  - `README`・`docs/daily-guide`・`docs/configuration.md`・`docs/threat-model.md`・`board.html` のトーストやヘルプ表示・`setup check` の案内から、Claude Code デスクトップアプリや Artifact 専用を前提にしていた古い表現を外し、Claude Code・Codex CLI・Antigravity のどれで使っても迷わない表記に整理しました。
+  - `skills/board/references/stop-rules.md` で会話合意へのフォールバック条件が「Artifact を使えない環境」のまま残っていた箇所を、手元の `boardStore` 利用環境と矛盾しないよう「ボードを使えない環境」に修正しました。
+
 ## [13.0.0] - 2026-12-31
 
 ### 破壊的変更（窓口のステートレス化とボード項目での受け渡しへの一本化）
