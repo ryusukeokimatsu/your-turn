@@ -12,20 +12,20 @@
 
 | 場所 | 内容 |
 |---|---|
-| Claude Code Plugin | スキル（`board`・`setup`・`retro`）と同梱フック（[threat-model.md](threat-model.md)） |
+| スキル・同梱フック | スキル（`board`・`setup`・`retro`）。Claude Code Plugin 導入時は同梱フックも登録されます（[threat-model.md](threat-model.md)） |
 | `~/.your-turn/config/` | `config.json` と `profile.md` |
-| `claude.ai` | 個人専用のボード（Artifact）。項目と返事は Artifact 側に保存され、同じ `boardUrl` で別の端末からも開けます |
+| 手元のフォルダ または `claude.ai` | 個人専用のボード。手元（`boardStore`、例: `~/.your-turn/board/`）または `claude.ai` の Artifact に項目と返事が保存されます |
 | `~/.your-turn/state/` | 判断履歴などの内部状態 |
-| `~/.claude/settings.json` | `setup` で Auto Mode 連携を選んだときだけ、差分を追加します |
+| `~/.claude/settings.json` | Claude Code で Auto Mode 連携を選んだときだけ、差分を追加します |
 
 ## 設定キー
 
-`~/.your-turn/config/` の `config.json` と `profile.md` に書きます。`/your-turn:setup` で更新するか、直接編集します。
+`~/.your-turn/config/` の `config.json` と `profile.md` に書きます。`setup` スキル（Claude Code では `/your-turn:setup`）で更新するか、直接編集します。
 
 | 対象 | 書く場所 | 既定値 | 書き方 |
 |---|---|---|---|
 | 集める所 | `profile.md` の `## 集める所` | 接続済みのツールから自動選択 | `課題の置き場`・`コードレビュー`・`連絡ツール`・`予定ツール`・`メモの置き場`・`振り返りの置き場` を書く。使わない項目は `なし` |
-| 止まる所 | `profile.md` の `## 止まる所` | なし（[4 条件](../skills/board/references/stop-rules.md) のとおり） | 1 行に 1 つ、`- 聞かずに進める: <操作と範囲>` か `- 先に聞く: <操作と範囲>` を書く。この行は AI が自分から聞くのをやめるだけで、Claude Code 本体の設定で止まる操作はボードに来ます |
+| 止まる所 | `profile.md` の `## 止まる所` | なし（[4 条件](../skills/board/references/stop-rules.md) のとおり） | 1 行に 1 つ、`- 聞かずに進める: <操作と範囲>` か `- 先に聞く: <操作と範囲>` を書く。この行は AI が自分から聞くのをやめるだけで、エージェント本体の権限設定で止まる操作はボードに来ます |
 | 同時に動かす作業セッションの数 | `config.json` の `maxWorkSessions` | `5` | 1 以上の整数 |
 | ボードの正本の置き場 | `config.json` の `boardStore` | なし（Artifact に置く） | 手元のフォルダのパスを書くと、項目と返事をそこに置く。ページは `yt.py board serve` が配り、`boardUrl` にはその URL を書く |
 
@@ -162,7 +162,7 @@ cp ~/.your-turn/state/decisions-*.jsonl ~/your-turn-backup/
 
 ### 既存のフックがボードの操作を止める
 
-`Artifact`・`Bash`・`mcp__*` を `deny` や承認要求で止める既存のフックがあると、ボードの読み書きが止まることがあります。`/your-turn:setup` が干渉候補を示します。
+`Artifact`・`Bash`・`mcp__*` を `deny` や承認要求で止める既存のフックがあると、ボードの読み書きが止まることがあります。`setup` スキル（`/your-turn:setup`）が干渉候補を示します。
 
 ### プラグインの更新後に `Plugin directory does not exist` で止まる
 
@@ -170,7 +170,7 @@ cp ~/.your-turn/state/decisions-*.jsonl ~/your-turn-backup/
 
 ### 自己点検を手で回す
 
-`yt.py setup check` は、必須ツール・設定ファイル・ボード URL の形式を確かめ、`[NG]` と `[WARN]` の行に直し方を出します。`/your-turn:setup` の最後に実行されます。手動では次のとおりです。
+`yt.py setup check` は、必須ツール・設定ファイル・ボード URL の形式を確かめ、`[NG]` と `[WARN]` の行に直し方を出します。`setup` スキルの最後に実行されます。手動では次のとおりです。
 
 ```bash
 python3 -B <your-turnのパス>/scripts/yt.py setup check

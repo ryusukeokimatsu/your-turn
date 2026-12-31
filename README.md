@@ -6,10 +6,10 @@
 
 <p align="center"><strong>朝、ボードを開くと「自分が決めること」が根拠と選択肢つきで並んでいる。</strong><br><a href="README.en.md">English</a></p>
 
-人の判断待ちを、個人用のボード 1 枚に集める Claude Code プラグインです。
+人の判断待ちを、個人用のボード 1 枚に集めるスキルです（Claude Code・Codex CLI・Antigravity 対応）。
 
-- **ボード 1 枚にまとまる**: 課題管理・コードレビュー・連絡ツール・予定表と、並列の作業セッションの確認待ちが、根拠・選択肢・おすすめつきで並びます。
-- **窓口 1 つで回る**: 窓口のセッションが、集める・返事を読む・作業セッションを立てる、を受け持ちます。
+- **ボード 1 枚にまとまる**: 課題管理・コードレビュー・連絡・予定と作業セッションの確認待ちが、根拠・選択肢・おすすめつきで並びます。
+- **どの窓口からでも回る**: どのエージェントからでも同じボードを見て、集める・返事を読む・作業セッションと結果を受け渡す、を回せます。
 - **記録が残り、読み返せる**: 返事・合意・自律実行の失敗が、手元の判断履歴に残ります（[活用例](docs/output-usage.md) / [実運用での判断ログ計測（Zenn）](https://zenn.dev/ryskokmt/articles/db91969413acf9)）。
 
 <p align="center"><img src="images/hero.png" width="100%" alt="YOUR TURN!!! のボード画面"></p>
@@ -23,7 +23,7 @@ claude plugin marketplace add ryusukeokimatsu/your-turn
 claude plugin install your-turn@your-turn
 ```
 
-導入後は、Claude Code デスクトップアプリで `/your-turn:setup` を実行します。
+Claude Code は導入後に `/your-turn:setup` を実行します。Codex CLI・Antigravity などは [別の形での導入](docs/configuration.md#別の形での導入) を参照してください。
 
 ## 文書
 

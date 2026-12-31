@@ -136,7 +136,7 @@ body.dragging .drop.over{border-color:var(--you)}
 </style>
 <main>
 <header>
-  <h1>YOUR TURN!!! <span id="ver" class="ver">v13.0.0</span></h1>
+  <h1>YOUR TURN!!! <span id="ver" class="ver">v13.0.1</span></h1>
   <div class="hdr-right"><span id="status" role="status">Loading...</span><button type="button" id="help-toggle" aria-expanded="false" aria-controls="help-drawer">Help</button></div>
 </header>
 <aside id="help-drawer" class="help-drawer" aria-label="Board help" hidden>
@@ -145,13 +145,13 @@ body.dragging .drop.over{border-color:var(--you)}
     <dt>Chat prompts</dt>
     <dd><code>さあやるぞ</code> / <code>更新して</code> — collect &amp; refresh &middot; <code>答えた</code> — run saved replies &middot; <code>今どうなってる？</code> — read-only status &middot; <code>整理して</code> — archive prior-day DONE</dd>
     <dt>On this board</dt>
-    <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong> &rarr; <strong>Send to Claude</strong> (or send <code>答えた</code> in chat on mobile/views without the button). Sending only notifies Claude; if you cancel the send dialog, nothing changes. Claude moves the replies to <strong>PROCESSING</strong> when it starts on them, which locks editing until handled. <strong>Won't do</strong> / <strong>Already done</strong> are choices too: Claude checks the source before moving to DONE. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts unsent replies.</dd>
+    <dd>Pick a choice (click again to unselect) + optional note &rarr; <strong>Save reply</strong> &rarr; <strong>Send to Claude</strong> (or send <code>答えた</code> in chat on views without the button). Sending only notifies the hub; if you cancel the send dialog, nothing changes. Replies move to <strong>PROCESSING</strong> when handling starts, which locks editing until done. <strong>Won't do</strong> / <strong>Already done</strong> are choices too: the source is checked before moving to DONE. Drag TODO rows to reorder or drop onto <strong>ON HOLD</strong>. <strong>Undo reply</strong> reverts unsent replies.</dd>
     <dt>Settings</dt>
-    <dd>Run <code>/your-turn:setup</code> in Claude Code to check prerequisites and change settings. Keys: <code>?</code> toggles help, <code>Esc</code> closes.</dd>
+    <dd>Run the <code>setup</code> skill (<code>/your-turn:setup</code> in Claude Code) to check prerequisites and change settings. Keys: <code>?</code> toggles help, <code>Esc</code> closes.</dd>
   </dl>
 </aside>
 <div id="receipt" class="receipt" hidden></div>
-<section class="you"><details class="fold" data-key="you" open><summary>TODO <span class="n" id="n-you"></span></summary><div class="order-bar" id="order-bar" hidden><span>Items you moved stay put until Claude updates them. Others follow Claude's order.</span><button type="button" id="order-reset">Use Claude's order</button></div><ul id="col-you" class="drop" data-hold="0"></ul><div class="sep hold-sep" id="hold-sep">ON HOLD <span id="n-hold"></span></div><ul id="col-hold" class="drop" data-hold="1"></ul></details></section>
+<section class="you"><details class="fold" data-key="you" open><summary>TODO <span class="n" id="n-you"></span></summary><div class="order-bar" id="order-bar" hidden><span>Items you moved stay put until updated.</span><button type="button" id="order-reset">Reset order</button></div><ul id="col-you" class="drop" data-hold="0"></ul><div class="sep hold-sep" id="hold-sep">ON HOLD <span id="n-hold"></span></div><ul id="col-hold" class="drop" data-hold="1"></ul></details></section>
 <section class="waiting"><details class="fold" data-key="waiting" open><summary>WAITING <span class="n" id="n-waiting"></span></summary><ul id="col-waiting"></ul></details></section>
 <section class="done"><details class="fold" data-key="done"><summary>DONE <span class="n" id="n-done"></span></summary><ul id="col-done"></ul></details></section>
 </main>
@@ -669,7 +669,7 @@ body.dragging .drop.over{border-color:var(--you)}
     var e = document.createElement("div");
     e.className = "why";
     if(mine) e.appendChild(text("span", "Moved by you", "mine"));
-    if(mine && reason) e.appendChild(document.createTextNode(" \u00b7 Claude: "));
+    if(mine && reason) e.appendChild(document.createTextNode(" \u00b7 Why: "));
     else if(reason) e.appendChild(document.createTextNode("Why here: "));
     if(reason) e.appendChild(document.createTextNode(reason));
     return e;
@@ -785,7 +785,7 @@ body.dragging .drop.over{border-color:var(--you)}
   function put(ul, fold, p){ var li = row(p[0], p[1]); rowAt[p[0]].fold = fold; ul.appendChild(li); }
 
   var DEFAULT_NOTE_PLACEHOLDER = "Write a reply or a question (optional)";
-  var WAITING_NOTE_PLACEHOLDER = "Note for Claude about this item (a question, new info, or what to do next)";
+  var WAITING_NOTE_PLACEHOLDER = "Note about this item (a question, new info, or what to do next)";
   var OVERRIDE_NOTE_PLACEHOLDER = "Optional: why a different choice? (helps improve future recommendations)";
   var REASON_CHIPS = ["Scope or timing", "Missing context", "Risk too high", "Preference"];
   function noteHasChip(val, label){
@@ -906,7 +906,7 @@ body.dragging .drop.over{border-color:var(--you)}
     send.type = "button";
     send.disabled = processing;
     send.addEventListener("click", function(){
-      if(isProcessing((items && items[id]) || d)){ say("Claude is processing this reply."); return; }
+      if(isProcessing((items && items[id]) || d)){ say("This reply is being processed."); return; }
       if(!picked && !ta.value.trim()){ say("Pick an answer or write something before saving."); return; }
       // 書き始めたあとに問いか待ち先が変わっていたら、一度止めて読み直してもらう（もう一度押せば、今の問いへの返事として保存する）。
       var dr0 = drafts[id];
@@ -978,7 +978,7 @@ body.dragging .drop.over{border-color:var(--you)}
   function commitSaveReply(btn, id, d, cur, reply, note){
     if(isProcessing(cur)){
       btn.disabled = false;
-      say("Claude is processing this reply.");
+      say("This reply is being processed.");
       return;
     }
     // 開いたあとに列・問い・対象版・別タブでの返事保存が変わっていたら上書き保存しない。
@@ -1045,7 +1045,7 @@ body.dragging .drop.over{border-color:var(--you)}
     col.doc(id).update(patch).then(function(){
       ++writeSeq;
       if(typeof col.onSnapshot !== "function"){ applyLocalPatch(id, patch); refresh(); }
-      say(done || (roomCan ? "Reply saved." : "Reply saved. When you are done answering, tell Claude \"答えた\" once in the chat."));
+      say(done || (roomCan ? "Reply saved." : "Reply saved. When you are done answering, send \"答えた\" (or \"Replied\") in chat."));
     }, function(err){
       if(onFail) onFail();
       btn.disabled = false;
@@ -1104,7 +1104,7 @@ body.dragging .drop.over{border-color:var(--you)}
     allThen(Object.keys(writes).map(function(k){ return col.doc(k).update(writes[k]); }), function(){
       ++writeSeq;
       if(typeof col.onSnapshot !== "function"){ Object.keys(writes).forEach(function(k){ applyLocalPatch(k, writes[k]); }); refresh(); }
-      say(extra ? "Moved back to TODO at that place." : "Moved. Your order stays until you choose Claude's order.");
+      say(extra ? "Moved back to TODO at that place." : "Moved. Your order stays until you reset order.");
     }, function(err){
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
     });
@@ -1117,7 +1117,7 @@ body.dragging .drop.over{border-color:var(--you)}
     allThen(ids.map(function(k){ return col.doc(k).update({userAfter: null, userMovedAt: null}); }), function(){
       ++writeSeq;
       if(typeof col.onSnapshot !== "function"){ ids.forEach(function(k){ applyLocalPatch(k, {userAfter: null, userMovedAt: null}); }); refresh(); }
-      say("Back to Claude's order.");
+      say("Order reset.");
     }, function(err){
       say("Could not save (" + ((err && err.code) || "unknown") + ").");
     });
@@ -1261,7 +1261,7 @@ body.dragging .drop.over{border-color:var(--you)}
         .then(function(){
           if(failedOnce) return;
           b.disabled = false;
-          say("Sent (" + targets.length + "). Claude moves them to PROCESSING when it starts.");
+          say("Sent (" + targets.length + "). Moves to PROCESSING when it starts.");
         }, function(err){
           fail((err && (err.code || err.message)) || "unknown");
         });

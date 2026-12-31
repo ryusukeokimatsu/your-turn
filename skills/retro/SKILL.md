@@ -1,6 +1,6 @@
 ---
 name: retro
-description: ユーザーと AI の仕事の回し方を振り返る。セッションの記録と判断履歴から、ユーザーが AI に入れた注意や差し戻しを数え、2 回以上繰り返したものを、原因を確かめていちばん安く防げる場所で守らせる案にする。ユーザーが `/your-turn:retro` で呼んだときだけ起動する。
+description: ユーザーと AI の仕事の回し方を振り返る。セッションの記録と判断履歴から、ユーザーが AI に入れた注意や差し戻しを数え、2 回以上繰り返したものを、原因を確かめていちばん安く防げる場所で守らせる案にする。ユーザーが `/your-turn:retro`（または `retro` スキルの明示指定）で呼んだときだけ起動する。
 disable-model-invocation: true
 license: MIT
 ---
@@ -33,7 +33,7 @@ license: MIT
 6. **案を作る（還元と廃止の両方向）。**
    - 2 回以上出た種類には散文を足さず、原因（欠落／未読／構造不備／`description` 不足）を切り分け、次の優先順で防ぐ案を作る:
      1. **対象リポジトリや開発組織の構造・型・CI・Rulesets・Environments・lint・`CODEOWNERS` への PR**
-     2. **テスト、または Claude Code の `permissions` / `autoMode` / 個人フック**
+     2. **テスト、またはエージェント本体の権限設定（Claude Code の `permissions` / `autoMode` など）・個人フック**
      3. **機械化できない判断だけ文書**（AI のおすすめ `recommended` が人の判断とずれた原因や `agreed` の合意が、対象プロジェクトの目的・成功指標や設計原則の未記載にあるときは、対象リポジトリの文書へそれらを明記する PR 案にする）
    - 追加したガードレールや文書ルールは `yt.py retro watch add --id <ID> --label <説明>`（同梱の `board-guard` と、止めた記録を `~/.your-turn/state/stop-log.jsonl` に追記するフックは `--signal stop-log:<hook>`、追記しないフックとそれ以外は既定の `manual`、`--target <置き場>` 付き）で台帳に登録する。過去実例で失敗を検証してから入れ、一時例外には理由・期限（`YYYY-MM-DD`）・人の承認を必須として `waitFor` に期限を置く。
    - 発火ゼロのフック・陳腐化したガードレール・不要文書は、足す案より先に外す・まとめる案を出す。

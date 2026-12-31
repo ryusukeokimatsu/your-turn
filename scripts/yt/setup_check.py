@@ -79,7 +79,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     board_url = ""
     board_store = ""
     if not os.path.isfile(cfg_file):
-        ng(f"設定ファイルがありません: {cfg_file}（/your-turn:setup を実行してください）")
+        ng(f"設定ファイルがありません: {cfg_file}（setup スキルを実行してください）")
     else:
         cfg_data: Any = None
         try:
@@ -115,7 +115,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 ok(f"設定ファイル（フック用）: {cfg_file}")
 
     if not os.path.isfile(profile_file):
-        ng(f"プロフィールがありません: {profile_file}（/your-turn:setup を実行してください）")
+        ng(f"プロフィールがありません: {profile_file}（setup スキルを実行してください）")
     elif os.path.getsize(profile_file) == 0:
         ng(f"プロフィールが空です: {profile_file}")
     else:
@@ -131,7 +131,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if board_url and not re.match(r"^https?://[^/\s]+(/[^\s]*)?$", board_url):
                 ng(f"ボード URL の形式が不正です（yt.py board serve が出した URL か、ほかの端末から開く経路の URL を指定してください）: {board_url}")
         elif not board_url:
-            warn("ボード URL が未設定（空文字）です: 会話出力モードで動作します（ボード画面を使う場合は Artifact を公開して config.json の boardUrl に保存してください）")
+            warn("ボード URL が未設定（空文字）です: 会話出力モードで動作します（ボード画面を使う場合は config.json に boardStore または boardUrl を設定してください）")
         elif re.match(r"^https://[^/\s]+/[^\s]+$", board_url):
             ok(f"ボード URL: {board_url}（Claude Code セッション内では read_db で到達も確認してください）")
         else:
