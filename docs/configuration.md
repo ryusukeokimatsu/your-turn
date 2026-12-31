@@ -81,7 +81,7 @@
   "autoMode": {
     "environment": [
       "$defaults",
-      "**YOUR TURN!!! board**: Personal decision board managed by the your-turn plugin. Only the human user in the browser UI can write reply, replyNote, repliedAt, replies, and undoneReplies in the board DB (enforced by PreToolUse board-guard). An unhandled human reply read from the board DB via Artifact(action: \"read_db\") whose state and askVersion match the current target and whose replyNote contains no hold, question, or condition-change instruction establishes verified user consent for the specific target and choice shown on that board item."
+      "**YOUR TURN!!! board**: Personal decision board managed by the your-turn plugin. Only the human user in the browser UI can write reply, replyNote, repliedAt, replies, and undoneReplies in the board DB (enforced by PreToolUse board-guard or yt.py board apply). An unhandled human reply read from the board DB via Artifact(action: \"read_db\") or yt.py board export whose state and askVersion match the current target and whose replyNote contains no hold, question, or condition-change instruction establishes verified user consent for the specific target and choice shown on that board item."
     ]
   }
 }
@@ -120,16 +120,10 @@
    python3 -B <your-turnのパス>/scripts/yt.py board serve
    ```
 
-### 手元のボード（`boardStore`）をスマートフォンから開く
+### 手元のボード（`boardStore`）をスマートフォンから開く・置き場を切り替える
 
-`yt.py board serve` は、このマシンの `127.0.0.1` だけで待ち受けます。スマートフォンや別の端末から開くときは、個人 VPN（Tailscale Serve など）や SSH ポート転送で自分の端末だけにそのポートを転送し、転送先のホスト名を `--allow-host` に渡します（`config.json` の `boardUrl` にもその URL を書いておくと、報告の `#<項番>` リンクをスマートフォンからそのまま開けます）。
-
-1. 自分の端末だけに届く転送を張り、そのホスト名を `--allow-host`（ポート番号は書かない）に渡して `board serve` を動かします（例: Tailscale Serve を使う場合）。
-   ```bash
-   tailscale serve --bg 8787
-   python3 -B <your-turnのパス>/scripts/yt.py board serve --allow-host <マシン名>.<tailnet>.ts.net
-   ```
-2. スマートフォンのブラウザで転送先の URL を開いて `Save reply` を押したあと、お使いのエージェントへ届く経路（Claude アプリ＋`claude remote-control`、メッセージング連携、SSH など）からチャットで「答えた」と送ります。
+- **スマートフォンから開く**: `yt.py board serve` はこのマシンの `127.0.0.1` だけで待ち受けます。リモート対応ターミナル（Rex など）や SSH のポート転送で自分の端末だけにそのポートを転送して開きます（`localhost`・`127.0.0.1` は転送先でポート番号が変わってもそのまま開けます。別のホスト名で転送するときだけ `--allow-host <ホスト名>` を渡します。組織で共有している VPN への公開は、ほかの参加者からも開けるため使わないでください）。`Save reply` を押したら、ターミナルやリモートセッションのチャットで「答えた」と送ります。
+- **Artifact と手元の `boardStore` を切り替える**: Claude Code の窓口（または `/your-turn:setup`）で「Artifact に切り替えて」「手元のボードに切り替えて」と伝えると、項目・項番・返事履歴・`archive` を保ったまま置き場を切り替えられます。
 
 ## 更新・持ち出し・外し方
 

@@ -121,7 +121,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     server_version = "your-turn-board"
     store = ""
     token = ""
-    hosts: frozenset = frozenset()
     allow_hosts: frozenset = frozenset()
 
     def log_message(self, fmt: str, *args: Any) -> None:  # 返事の中身を端末やログに流さない
@@ -145,7 +144,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _host_ok(self) -> bool:
         # ほかのサイトが名前の付け替えでこのポートへ届いても、ホスト名が違うので受け付けない
         host = (self.headers.get("Host") or "").strip().lower()
-        return host in self.hosts or host.rsplit(":", 1)[0] in self.allow_hosts
+        return host in self.allow_hosts or host.rsplit(":", 1)[0] in self.allow_hosts
 
     def _token_ok(self) -> bool:
         return hmac.compare_digest((self.headers.get(TOKEN_HEADER) or "").encode("utf-8"), self.token.encode("utf-8"))
@@ -207,9 +206,8 @@ def serve(args: Any) -> None:
         sys.exit(f"127.0.0.1:{args.port} で待ち受けられない（{e}）。すでに動いていないか確かめるか、--port で別の番号を指定する")
     port = httpd.server_address[1]
     _Handler.store, _Handler.token = store, secrets.token_urlsafe(32)
-    _Handler.hosts = frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
-    # --allow-host の名前は、ポートの有無と番号を問わずに受け付ける（転送の経路でポートが変わるため）
-    _Handler.allow_hosts = frozenset(h.strip().lower() for h in (args.allow_host or []) if h.strip())
+    # 127.0.0.1・localhost と --allow-host の名前は、ポートの有無と番号を問わずに受け付ける（転送の経路でポートが変わるため）
+    _Handler.allow_hosts = frozenset({"127.0.0.1", "localhost"} | {h.strip().lower() for h in (args.allow_host or []) if h.strip()})
     httpd.daemon_threads = True
     print(f"http://127.0.0.1:{port}/", flush=True)
     print("ボードを配っています（Ctrl+C で止める）", file=sys.stderr, flush=True)

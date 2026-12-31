@@ -17,6 +17,7 @@ license: MIT
 | 「さあやるぞ」「更新して」「ボードを更新して」「整理して」「今どうなってる？」 | [playbooks/collect.md](playbooks/collect.md) |
 | 「答えた」、またはボードの「Send to Claude」から合図（`your-turn-replied`）が届いた | 下の「返事を任せる」（窓口は手順のファイルを読まない） |
 | 「始めて」、または `board pending --plan` の `route` が `dispatch_session` | [playbooks/dispatch.md](playbooks/dispatch.md) |
+| 「Artifact に切り替えて」「手元のボードに切り替えて」のようにボードの置き場の切り替えを頼まれた | `setup` スキルの「置き場の切り替え」に従って切り替える |
 | 作業のセッションが自分の仕事の項目を書き換える | 下の「自分の項目を書き換える」 |
 
 - 窓口はセッション固有の状態を持たないため、別のセッションや別のエージェントに切り替えたときも引き継ぎ手順は要らず、そのまま「更新して」「答えた」で続けられる。
