@@ -32,7 +32,9 @@ The top section lists only the items you decide. Click an item to open:
 - Inspect a message or document: Paste the URL and say "Check this"
 - Check how to operate the page: Press `Help` or `?` on your Decision Page
 
-## Tips: Operating from Your Phone
+## 5. Using from Your Phone
 
-- To open a locally served Decision Page from your phone, see [configuration.md](configuration.md). Save your replies on the page and send "Replied" in your remote terminal or chat.
-- With Claude Code, run `claude remote-control --permission-mode auto` in a terminal on your computer to start a session accessible from `claude.ai/code` and from the Code tab in the Claude mobile app (`--permission-mode auto` lets automatic review decide whether each action may run; use it only in trusted folders).
+| Where Your Decision Page Lives | Open the Decision Page | Apply Replies |
+|---|---|---|
+| Default (web URL) | Open your bookmarked URL | Press `Send to Claude (N)` (or send "Replied" from the Claude app connected via [Remote Control](https://code.claude.com/docs/en/remote-control)) |
+| Local folder on your computer | Open via port forwarding ([configuration.md](configuration.md)) | Send "Replied" in your remote chat session |

@@ -32,7 +32,9 @@
 - 気になる連絡や資料を確認してもらう: URL を貼って「確認して」
 - 操作方法を確かめる: 一覧ページ右上の `Help` ボタンか `?` キーで開きます
 
-## Tips：スマホから操作するとき
+## 5. スマートフォンから使うとき
 
-- パソコンの手元で配っている一覧ページをスマートフォンから開く設定は、[configuration.md](configuration.md) を参照してください。返事を保存したら、リモート対応ターミナルなどのチャット画面で「答えた」と送ります。
-- Claude Code では、パソコンのターミナルで `claude remote-control --permission-mode auto` を実行すると、ブラウザ（`claude.ai/code`）やスマートフォンの Claude アプリ（Code タブ）からもセッションを操作できます（`--permission-mode auto` は操作の可否を自動審査に任せるモードのため、信頼できるフォルダでだけ使ってください）。
+| 一覧ページの置き場 | 一覧ページを開く | 返事を反映する |
+|---|---|---|
+| 既定（Web の URL） | ブックマークした URL を開く | `Send to Claude (N)` を押す（または [Remote Control](https://code.claude.com/docs/en/remote-control) で接続した Claude アプリから「答えた」と送る） |
+| パソコンの手元のフォルダ | [configuration.md](configuration.md) のポート転送で開く | リモート接続したチャット画面で「答えた」と送る |
